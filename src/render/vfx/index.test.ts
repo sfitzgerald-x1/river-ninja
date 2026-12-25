@@ -349,6 +349,36 @@ const runner = (anim: CharacterView['anim'], speed: number, grounded = true) => 
   kind: 'player', id: 1, pos: v3(0, 0, -6.5), anim, vel: v3(0, 0, -speed), height: 1.7, hp: 5, grounded,
 } as CharacterView);
 
+it('kicks the existing render camera only for a full player release', () => {
+  for (const level of [1, 2, 3]) {
+    const { scene, vfx, bus } = harness();
+    const actor = { ...runner('cast', 0), yaw: 0 };
+    scene.userData.fireCharge = { holding: true, level, progress: 1 };
+    scene.userData.breathPalm = new T.Vector3(.5, 1.5, -6.5);
+    vfx.update(.03, [actor], .03);
+    expect(vfx.shakeOffset().length()).toBe(0);
+    scene.userData.fireCharge = undefined;
+    bus.emit('throw', { kind: 'fireBolt', ownerId: 1, projectileId: 82, vel: v3(0, 0, 24), pos: v3(0, 1, -6.5) });
+    vfx.update(.016, [actor], .046);
+    expect(vfx.shakeOffset().length() > 0).toBe(level === 3);
+    vfx.update(.15, [actor], .196);
+    expect(vfx.shakeOffset().length()).toBe(0);
+    vfx.dispose();
+  }
+});
+
+it('reads the palm published before VFX and clears both charge and draw on level reload', () => {
+  const { scene, vfx } = harness();
+  const actor = { ...runner('cast', 0), yaw: 0 };
+  const effect = scene.getObjectByName('Dragon’s Breath wreath')!;
+  scene.userData.fireCharge = { holding: true, level: 3, progress: 1 };
+  scene.userData.breathPalm = new T.Vector3(.5, 1.5, -6.5);
+  vfx.update(.03, [actor], .03); expect(effect.visible).toBe(true);
+  vfx.setLevel({ backdrop: {} as Level['backdrop'] });
+  expect(scene.userData.fireCharge).toBeUndefined(); expect(effect.visible).toBe(false);
+  vfx.update(.03, [actor], .06); expect(effect.visible).toBe(false);
+});
+
 describe('garden weather', () => {
   it('moves snow and pollen through a frozen fight, holds on pause, and falls back to sim time', () => {
     const { scene, vfx } = harness();
@@ -651,7 +681,7 @@ describe('combat variety', () => {
       if (k >= 43) expect(glintAt(stamps, markOne), `frame ${k}`).toBe(false); // its own bolts landed: gone
     }
   });
-  it('draws the dragon for the Empress’s bolts, the gold comet for the Shogun’s and the ink-and-red one for the player’s; unknown bolts keep the comet', () => {
+  it('draws the dragon for the Empress’s bolts, the gold comet for the Shogun’s and a separate palm sphere for the player’s; unknown bolts keep the comet', () => {
     const player = runner('idle', 0), shogun = { ...windup('shogun'), id: 3, boss: 'shogun', anim: 'idle' } as CharacterView;
     const actors = [player, { ...empress('idle', 0), telegraph: undefined }, shogun];
     const count = (ownerId: number | null, id: number) => {
@@ -663,7 +693,7 @@ describe('combat variety', () => {
     };
     const dragon = count(2, 11), shogunBolt = count(3, 12), playerBolt = count(1, 13), unknown = count(null, 14);
     expect(shogunBolt).toBe(13); // his black comet: six ink-and-gold segments and a pale gold head
-    expect(playerBolt).toBe(16 + 15); // his own ink-and-red comet (7 segments, a red spill, an ember head) plus the 15-fleck launch spray
+    expect(playerBolt).toBe(0); // the same sphere handles charge and flight, with no separate red comet or chest spray
     expect(dragon).not.toBe(unknown);
     // A readable head on a small budget: well under the first pass's 109 stamps per bolt.
     expect(dragon).toBeGreaterThan(unknown); expect(dragon).toBeLessThanOrEqual(40);
@@ -2509,7 +2539,8 @@ describe('InkVfx', () => {
     bus.emit('shake', { trauma: 5 }); vfx.update(0.01, [], 0.24);
     expect(vfx.shakeOffset().x).not.toBe(0); bus.emit('playerRespawn', { pos });
     expect(vfx.shakeOffset()).toMatchObject(v3()); expect(stamps.count).toBe(0);
-    vfx.init(scene, new T.PerspectiveCamera()); expect(scene.children).toHaveLength(9); // four ink batches, cut marks, snow, pollen, low fire and the cage
+    vfx.init(scene, new T.PerspectiveCamera()); expect(scene.children).toHaveLength(10); // four ink batches, cut marks, snow, pollen, low fire, the cage and Dragon’s Breath
+    expect(scene.getObjectByName('Dragon’s Breath wreath')?.visible).toBe(false);
     expect(scene.getObjectByName('Fire cage')?.visible).toBe(false);
     vfx.dispose(); expect(scene.children).toHaveLength(0);
   });
@@ -2717,7 +2748,7 @@ describe('InkVfx', () => {
   it('caps burst workloads and removes only the impacted trail', () => {
     const { bus, vfx, scene, stamps } = harness();
     for (let i = 0; i < 150; i++) bus.emit('land', { id: i, pos, impact: 25 });
-    vfx.update(0.01, [], 0.01); expect(scene.children).toHaveLength(9);
+    vfx.update(0.01, [], 0.01); expect(scene.children).toHaveLength(10);
     expect(stamps.count).toBeLessThanOrEqual(stamps.instanceMatrix.count);
     bus.emit('playerRespawn', { pos });
     for (let i = 1; i <= 2; i++) bus.emit('throw', { ownerId: 1, pos, vel: up, projectileId: i });

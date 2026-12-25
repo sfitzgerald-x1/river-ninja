@@ -209,7 +209,7 @@ try {
   await shot('free-phase');
   await send('touchEnd');
 
-  // Exercise deterministic HUD transitions and the game's actual Input edges without a second sim.
+  // Drive the real touch layer and Input one fixed step at a time.
   await page.route('**/touch-harness', r => r.fulfill({ contentType: 'text/html', body:
     '<meta name="viewport" content="width=device-width,initial-scale=1"><canvas style="position:fixed;inset:0;width:100%;height:100%"></canvas>' }));
   await page.goto(new URL('/touch-harness', url).href);
@@ -238,6 +238,50 @@ try {
       }, nearby === 'heavy' ? [player, guard] : [player]);
     };
   });
+  // Let the real motor decide which dodge breaks crouch. Check the button before any further touch can repaint it.
+  await page.evaluate(async () => {
+    const { rig } = await import('/src/mechanics/player/testkit.ts');
+    const { flatLevel } = await import('/src/mechanics/player/kickkit.ts');
+    const { TrainingDummy } = await import('/src/mechanics/shared/testing/stubs.ts');
+    const r = rig({ x: 0, y: 0, z: 0 }, { level: flatLevel([]) });
+    window.alertGuard = () => { r.sim.add(new TrainingDummy({ id: 801, pos: { x: 0, y: 0, z: 10 }, awareness: 'alert' })); };
+    window.stepPlayer = n => {
+      for (let i = 0; i < n; ++i) r.step(window.sample());
+      return { crouched: r.p.body.crouched, mode: r.p.motor.mode, quiet: !!r.p.body.stealthRoll };
+    };
+  });
+  const step = (n = 1) => page.evaluate(n => window.stepPlayer(n), n);
+  const sneak = button('sneak');
+  const expectSneak = async on => {
+    assert.equal(await sneak.getAttribute('aria-pressed'), String(on));
+    assert.equal(await sneak.evaluate(b => b.classList.contains('held')), on);
+  };
+  for (const alert of [false, true]) {
+    if (alert) await page.evaluate(() => window.alertGuard());
+    await sneak.tap();
+    assert.equal((await step(5)).crouched, true);
+    await expectSneak(true);
+    await button('dodge').tap();
+    const roll = await step();
+    assert.equal(roll.mode, 'dodge');
+    assert.equal(roll.quiet, !alert);
+    await expectSneak(!alert);
+    assert.deepEqual(await step(80), { crouched: !alert, mode: 'ground', quiet: false });
+    await expectSneak(!alert);
+    if (!alert) {
+      await sneak.tap();
+      assert.equal((await step()).crouched, false);
+      await expectSneak(false);
+    }
+  }
+  await sneak.tap();
+  assert.equal((await step(5)).crouched, true);
+  await button('jump').tap();
+  assert.equal((await step()).mode, 'air');
+  await expectSneak(false);
+  await step();
+  console.log('PASS: quiet roll stays lit and crouched, one tap stands; alerted dodge and jump clear Sneak.');
+
   // No render loop here: only explicit HUD updates can advance or expire the lesson.
   await page.evaluate(() => window.hud('running', 0, 0, 1, false));
   assert.equal(await hint.isVisible(), false);

@@ -4,12 +4,14 @@ import { smoothstep } from '../../core/math';
 import type { Contacts } from './contacts';
 import type { Rig } from './pose';
 import { stroke } from './strikes';
+import { Breath } from './breath';
 
 const up = T.Object3D.DEFAULT_UP;
 
 // This is the last pose layer, in actor space. Save its input separately:
 // neither the gait mixer nor a new attack should inherit a spent ability.
 export class PlayerAbilities {
+  readonly breath: Breath;
   private joints: T.Object3D[];
   private saved: T.Quaternion[];
   private applied = false;
@@ -65,6 +67,7 @@ export class PlayerAbilities {
   launching = false;
 
   constructor(private bones: Record<string, T.Object3D>) {
+    this.breath = new Breath(bones);
     const torso = [
       bones.spine_01,
       bones.spine_02,
@@ -77,6 +80,7 @@ export class PlayerAbilities {
     this.torso = torso.map((bone) => ({ bone, displayed: new T.Quaternion(), target: new T.Quaternion() }));
     this.joints = [
       ...torso,
+      bones.pelvis,
       bones.thigh_l,
       bones.calf_l,
       bones.foot_l,
@@ -92,7 +96,7 @@ export class PlayerAbilities {
     ];
     this.saved = this.joints.map(() => new T.Quaternion());
   }
-  // Fire is an arm layer. Keep the original view intact for that layer and
+  // Fire layers over the motor. Keep the original view intact for that layer and
   // VFX, but feed the mixer, transitions and foot IK the same locomotion
   // sample they would have received without the cast. A second impulse or
   // touchdown can change all three motor fields between display samples.
@@ -161,6 +165,7 @@ export class PlayerAbilities {
     this.fired = true;
   }
   vanish(e: GameEvents['teleport']) {
+    this.breath.reset();
     this.departed = Number.isFinite(this.stepAt);
     this.start = this.stepAt;
     this.stepAt = NaN;
@@ -490,7 +495,18 @@ export class PlayerAbilities {
     const moving = a === 'walk' || a === 'run' || a === 'sprint' || a === 'idle' || a === 'skid';
     const free =
       moving || a === 'jump' || a === 'fall' || a === 'land' || a === 'sneak' || a === 'crouch' || a === 'doubleJump';
-    if (a === 'cast' && v.aim) {
+    const raised = this.breath.sample(v, this.now, this.fired, this.releaseAt, free);
+    if (raised) {
+      // The stationary legacy cast faces its target. Keep the planted
+      // heading instead, and use the fire event's actual aim on release.
+      if (a === 'cast' && v.aim) {
+        rig.yaw = v.yaw;
+        this.aim.copy(v.aim);
+      }
+      this.casting = this.fired = false;
+      this.releaseAt = this.chestTime = -Infinity;
+      this.release = Infinity;
+    } else if (a === 'cast' && v.aim) {
       this.aim.copy(v.aim);
       this.casting = true;
       this.release = Infinity;
@@ -515,7 +531,7 @@ export class PlayerAbilities {
     // Let the chest meet the gait before removing the layer, rather than
     // cutting it off on the last arm frame. Interrupts still take priority.
     const fire =
-      this.casting || this.release < 0.205 || (Number.isFinite(this.release) && Number.isFinite(this.chestTime));
+      raised || this.casting || this.release < 0.205 || (Number.isFinite(this.release) && Number.isFinite(this.chestTime));
     if (!fire) this.chestTime = -Infinity;
     // A midair Step carries the jump through both portals. Don't switch to
     // the ground crouch for one visible sample or defer it until touchdown.
@@ -594,7 +610,8 @@ export class PlayerAbilities {
     // Wrist IK refreshes child world matrices. Preserve the actual sheathe
     // scale and grip offset, including partial blends out of a weapon clip.
     this.before.setFromMatrixPosition(this.gripR);
-    if (fire) this.fire(v, rig, ik);
+    if (raised) this.breath.pose(v, rig, ik, this.aim, this.now, dt);
+    else if (fire) this.fire(v, rig, ik);
     else if (blink) {
       const launch = this.launching;
       const weight = launch ? 1 : 1 - smoothstep(0.035, 0.21, this.landing);

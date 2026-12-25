@@ -2,7 +2,7 @@
 // sorcerer (height, distances, how she gives ground, how blows set a charge back) is read from his SORCERER and CLOSE, never copied.
 import type { Actor, HitInfo, ProjectileLike, ProjectileView, SimContext , PetalWaveView } from '../../core/contract';
 import type { Vec3 } from '../../core/math';
-import { boxCenter, closestPointOnBox, dist3, forwardFromYaw, inflateBox, norm3, rightFromYaw, segmentBox } from '../../core/math';
+import { boxCenter, closestPointOnBox, dist3, forwardFromYaw, norm3, rightFromYaw, segmentBoxT } from '../../core/math';
 import { deliverHit, isThrownHit, makeHit, type HitResultEx, type MechanicsHitInfo } from '../shared/damage';
 import { hostileTo } from '../shared/hitbox';
 import { chestOf } from '../shared/targeting';
@@ -231,12 +231,12 @@ export class Light implements ProjectileLike {
         // (a roll answers one light: who has evaded it sees it hang for a while before it can touch him again)
         if (this.phase !== 'out' && this.hung < L.seen - 1e-9 && this.evaded.has(a.id)) continue;
         const body = a.bounds();
-        const h = segmentBox(this.pos, d, inflateBox(body, L.radius));
-        if (!h || h.t > t || (first && h.t === t)) continue;
-        const at = { x: this.pos.x + d.x * h.t, y: this.pos.y + d.y * h.t, z: this.pos.z + d.z * h.t };
+        const ht = segmentBoxT(this.pos, d, body, L.radius);
+        if (ht < 0 || ht > t || (first && ht === t)) continue;
+        const at = { x: this.pos.x + d.x * ht, y: this.pos.y + d.y * ht, z: this.pos.z + d.z * ht };
         if (!ctx.physics.lineOfSight(at, closestPointOnBox(body, at)) && !ctx.physics.lineOfSight(at, boxCenter(body))) continue;
         first = a;
-        t = h.t;
+        t = ht;
       }
       if (!first) return false;
       if (this.six && !this.six.hits.may(first.id, this.six.three, ctx.time)) {

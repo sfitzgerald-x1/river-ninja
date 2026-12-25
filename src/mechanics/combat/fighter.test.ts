@@ -3,16 +3,25 @@ import { describe, expect, it } from 'vitest';
 import type { InputState } from '../../core/contract';
 import { FIXED_DT } from '../../core/contract';
 import { emptyInput } from '../../core/input';
-import { Rng } from '../../core/math';
-import { alertOn, at, flatLevel, setupReal, spawn } from '../phantom/testkit';
+import { box3, Rng } from '../../core/math';
+import { alertOn, at, flatLevel, setupReal, solid, spawn } from '../phantom/testkit';
 import { decentBot, hintFor } from './bench';
 import { beforeBlow, EYE_GUARD, everyStrike, fighterBot, GameEye, onLaunch, onSeenLeap, senseFor, viewOf, type Notice, type StrikeLog, type StrikeNow } from './fighter';
 
 type B = any; // eslint-disable-line @typescript-eslint/no-explicit-any
 
+/** Enclosed ±18 m arena keeping `decentBot` inside the white's 24 m leash (Captain 09038429; #894 leash-stretch). */
+const arenaLevel = () =>
+  flatLevel([
+    { ...solid(box3(-19, -1, -19, -18, 5, 19)), climbable: false },
+    { ...solid(box3(18, -1, -19, 19, 5, 19)), climbable: false },
+    { ...solid(box3(-19, -1, -19, 19, 5, -18)), climbable: false },
+    { ...solid(box3(-19, -1, 18, 19, 5, 19)), climbable: false },
+  ]);
+
 function fight(seed: number, o: { notice?: Notice; miss?: number; old?: boolean; seconds?: number }) {
   const a = seed * 2.399963;
-  const w = setupReal([spawn(921, at(Math.sin(a) * 9, 0, Math.cos(a) * 9), a + Math.PI, 'phantom', { groupId: 9 })], at(0, 0.01, 0), flatLevel()) as B;
+  const w = setupReal([spawn(921, at(Math.sin(a) * 9, 0, Math.cos(a) * 9), a + Math.PI, 'phantom', { groupId: 9 })], at(0, 0.01, 0), o.old ? arenaLevel() : flatLevel()) as B;
   const p = w.player, q = w.phantoms[0];
   p.health.max = p.health.hp = 999;
   q.health.max = q.health.hp = 9999; // (it goes on striking)

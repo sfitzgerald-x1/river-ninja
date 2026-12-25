@@ -41,7 +41,7 @@ export function palaceRimVertex(x: number, z: number): boolean {
 }
 
 /** raises the ground in place; returns the vertices it changed */
-export function shapePalaceRim(t: Grid): number[] {
+export function shapePalaceRim(t: Grid, skipGorge = false): number[] {
   if (!PALACE_RIM_ON.on) return [];
   const P = PALACE_RIM;
   const cs = t.cellSize;
@@ -57,24 +57,26 @@ export function shapePalaceRim(t: Grid): number[] {
     if (t.heights[i] === was[i]) changed.push(i);
     t.heights[i] = y;
   };
-  const W = P.west;
-  for (let z = W.z0; z <= W.z1; z += cs)
-    for (let x = W.x0; x < W.x1; x += cs) {
-      if (h(x, z) <= P.rock) continue;
-      const edge = h(W.x1, z);
-      raise(x, z, edge > P.rock ? Math.min(top(x, z), Math.max(h(x, z), edge) + (P.step * (W.x1 - x)) / cs) : top(x, z));
-    }
-  const E = P.east;
-  for (let z = E.z0; z <= E.z1; z += cs)
-    for (let x = E.x0; x <= E.x1; x += cs) {
-      if (h(x, z) <= P.rock || x === P.ridge.x && z <= P.ridge.z1) continue;
-      let south = 0;
-      while (south < 9 && h(x, z - (south + 1) * cs) > P.rock) south++;
-      const d = Math.min((x - E.x0) / cs, south);
-      if (d > 0) raise(x, z, Math.min(top(x, z), h(x, z) + P.step * d));
-    }
-  for (let z = P.ridge.z0; z <= P.ridge.z1; z += cs) if (h(P.ridge.x, z) > P.rock) raise(P.ridge.x, z, top(P.ridge.x, z) + P.ridge.up);
-  for (const [x, z, y] of P.ridge.into) if (h(x, z) > P.rock) raise(x, z, y);
+  if (!skipGorge) {
+    const W = P.west;
+    for (let z = W.z0; z <= W.z1; z += cs)
+      for (let x = W.x0; x < W.x1; x += cs) {
+        if (h(x, z) <= P.rock) continue;
+        const edge = h(W.x1, z);
+        raise(x, z, edge > P.rock ? Math.min(top(x, z), Math.max(h(x, z), edge) + (P.step * (W.x1 - x)) / cs) : top(x, z));
+      }
+    const E = P.east;
+    for (let z = E.z0; z <= E.z1; z += cs)
+      for (let x = E.x0; x <= E.x1; x += cs) {
+        if (h(x, z) <= P.rock || x === P.ridge.x && z <= P.ridge.z1) continue;
+        let south = 0;
+        while (south < 9 && h(x, z - (south + 1) * cs) > P.rock) south++;
+        const d = Math.min((x - E.x0) / cs, south);
+        if (d > 0) raise(x, z, Math.min(top(x, z), h(x, z) + P.step * d));
+      }
+    for (let z = P.ridge.z0; z <= P.ridge.z1; z += cs) if (h(P.ridge.x, z) > P.rock) raise(P.ridge.x, z, top(P.ridge.x, z) + P.ridge.up);
+    for (const [x, z, y] of P.ridge.into) if (h(x, z) > P.rock) raise(x, z, y);
+  }
   const N = P.ward;
   for (let z = N.z + cs; z <= N.z1; z += cs) for (let x = N.x0; x <= N.x1; x += cs) raise(x, z, Math.min(N.floor + N.rise * (z - N.z), h(N.like, z) - 1 + 1.2 * rough(x, z)));
   return changed;
