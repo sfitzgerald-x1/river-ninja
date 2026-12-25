@@ -973,6 +973,7 @@ export function createGardenGroupsBattle(opts: GardenGroupsOptions): GardenGroup
             else if (s < 0.95) put(man, lerp3(r.start, r.end, s / 0.95));
             else put(man, r.end);
           }
+          clearFor[4] = 0; // hold Winter's round stone gate open through the entire entrance until the cut back (Garrison ba4598b6)
         } else if (shown.butcherElapsed !== undefined && shown.keeper) {
           // Unified Spring opening + Butcher leap (Captain 7b5b3975):
           // 0..2.50 s: gate bursts & bandits storm out while Butcher watches in his niche;
