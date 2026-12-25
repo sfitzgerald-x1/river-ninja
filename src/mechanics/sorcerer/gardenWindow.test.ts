@@ -265,7 +265,7 @@ describe('garden post-cast sword window (Lead 25027a43)', { timeout: 90_000 }, (
         if (s.pos.y - w.sim.physics.groundHeight(s.pos.x, s.pos.z, s.pos.y + 1).y <= 0.85) lowDur += FIXED_DT;
         if (s.stats.warps > warpsAtStart) warpsDuringWin++;
         const d = distXZ(w.player.pos, s.pos);
-        const atk = d <= 2.4 && !pressed ? (pressed = true, ['attack' as const]) : [];
+        const atk = d <= 2.2 && s.pos.y <= 0.85 && !pressed ? (pressed = true, ['attack' as const]) : [];
         w.step(scriptedInput(d > 1.8 ? ['forward', 'sprint'] : [], atk, [], yaw));
       } else {
         w.step(scriptedInput([], [], [], yaw));
