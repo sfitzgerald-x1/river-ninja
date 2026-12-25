@@ -32,7 +32,7 @@ export function flashes(t: number) { const p = (t - LOCK) / (1 - LOCK), x = p < 
 
 type Ctx = CanvasRenderingContext2D;
 /** One sign of this frame: where in the world, its size (a part of the picture's height), its colour and its bright heart. */
-export interface FarSign { x: number; y: number; z: number; share: number; color: string; heart: string; flash?: number }
+export interface FarSign { bow?: boolean; x: number; y: number; z: number; share: number; color: string; heart: string; flash?: number }
 /** One brushed stroke through (0, 0) along x, `len` long and `wide` at its thickest: it swells off its middle and its edge is uneven, always the
  *  same way (it must not crawl from frame to frame). */
 function brush(c: Ctx, len: number, wide: number, seed: number) {
@@ -45,11 +45,17 @@ function brush(c: Ctx, len: number, wide: number, seed: number) {
 /** Light on steel, painted on the layer over the picture, as the marks at its edge are: there no plant between can cover it, nor the ink lines that
  *  the finished picture gets. One long slanted stroke and a short one beside it, `size` px long, beside the point (`x`, `y`) and not on it, so that
  *  whoever holds the weapon stays in view. `color` is only a breath round it, and ink lies under one side: so it stands on snow too. */
-export function paintSign(c: Ctx, x: number, y: number, size: number, color: string, heart: string, flash = 0) {
+export function paintSign(c: Ctx, x: number, y: number, size: number, color: string, heart: string, flash = 0, bow = false) {
   // (side by side, never across: a thick cross reads as a thrown shuriken, a thin one as a sword)
   const wide = Math.max(2.2, size * (0.085 + 0.05 * flash)), strokes = (k: number, more: number) => { brush(c, size * (1 + 0.15 * flash) * k, wide + more, 1); c.save(); c.translate(0.17 * size, 0.15 * size); c.rotate(-0.1); brush(c, size * (0.44 + 0.2 * flash) * k, 0.7 * wide + more, 2); c.restore(); };
   c.save(); c.translate(x + 0.36 * size, y - 0.3 * size); c.rotate(-0.98);
   c.fillStyle = color; for (let i = 3; i > 0; i--) { c.globalAlpha = 0.17 + 0.2 * flash; strokes(1 + 0.06 * i, size * (0.075 + 0.05 * flash) * i); }
-  c.save(); c.translate(-0.015 * size, 0.045 * size); c.globalAlpha = 0.85; c.fillStyle = P.ink; strokes(1, size * 0.015); c.restore();
+  if (bow) {
+    // Blossom washes out the red halo. Give both strokes an unbroken ink edge and a red inner rim.
+    c.globalAlpha = 1; c.fillStyle = P.ink; strokes(1.18, size * 0.17);
+    c.fillStyle = color; strokes(1.09, size * 0.072);
+  } else {
+    c.save(); c.translate(-0.015 * size, 0.045 * size); c.globalAlpha = 0.85; c.fillStyle = P.ink; strokes(1, size * 0.015); c.restore();
+  }
   c.globalAlpha = 1; c.fillStyle = heart; strokes(1, 0); c.restore();
 }

@@ -8,7 +8,7 @@ import { battleProblems, heldGround, setBattleAsleep, standsBy, type StandByV2 }
 import { deliverHit, makeHit, NO_HIT, type HitResultEx, type MechanicsHitInfo } from '../shared/damage';
 import { fireField } from '../shared/fire';
 import { findAssassinationTarget, inFrame, inPicture, inPlayerView, VIEW_HALF_DEG } from '../shared/perception';
-import { SharedTurn } from '../shared/turn';
+import { SharedTurn, TURN } from '../shared/turn';
 import { NINJA } from '../shared/tuning';
 import { arena, archerSpawn } from '../archer/testkit';
 import { isWisp } from '../wisp';
@@ -793,5 +793,98 @@ describe('while his hands are busy the blades hold', () => {
     expect(f.b.reports()[0].state).toBe('fighting');
     expect(f.tells(CASTER), 'the caster is held').toEqual([]);
     pressed(f, 'the caster held', from, walk);
+  });
+});
+
+
+describe('the garden ring on level ground', () => {
+  const lawn = (press: number, visible: boolean) => {
+    const keeper = 3081, id = 3160;
+    const f = tower([red(keeper, 0, 30), red(id, 0, 12, { fodder: true })], [], at(0, 0, 0), {
+      ground: [box3(-20, 0, -5, 20, 0, 40)], waves: [],
+      acts: [{ keeper, mains: [keeper], company: [id], press }],
+    });
+    f.notice(id);
+    const squad = squadFor(f.w.sim.physics, G);
+    squad.requestThrow(id); // the bid he had while holding off must not pin a pressing red here
+    const look = scriptedInput([], [], [], visible ? 0 : PI);
+    look.cameraPos = at(0, 2.4, visible ? -3 : 3);
+    look.aspect = 16 / 9;
+    look.fovY = PI / 3;
+    for (let i = 0; i < 360; i++) f.b.step(f.w.sim.step(look, FIXED_DT));
+    return { f, id, squad };
+  };
+  it('with a place he closes from 12 m instead of keeping the throw bid behind the player', () => {
+    const { f, id } = lawn(2, false);
+    expect(f.tells(id).some(e => e.p.kind === 'slash')).toBe(true);
+  });
+  it('only a visible waiter throws when the keeper has the only place', () => {
+    const { f, id, squad } = lawn(1, true);
+    expect(squad.turn!.ring(id)).not.toBeNull();
+    expect(f.tells(id)[0]?.p).toMatchObject({ kind: 'throw', duration: NINJA.throwTelegraph });
+    const star = f.w.events('throw', p => p.ownerId === id)[0];
+    expect(star.time - f.tells(id)[0].time).toBeGreaterThanOrEqual(NINJA.throwTelegraph - 1e-6);
+    expect(lawn(1, false).f.tells(id)).toHaveLength(0);
+  });
+});
+
+describe('spring stars: he hangs over the lawn', () => {
+  // Translate (45.6, 81.8, 881.3) to the fixture floor at (0, 0, 0). Six reds stand behind him, the wall in front.
+  const hang = () => {
+    const ids = [3160, 3161, 3162, 3163, 3164, 3165];
+    const f = tower(ids.map((id, i) => red(id, i * 2 - 5, -10 - (i % 3), { fodder: true })),
+      [box3(-6, 0, 0.45, 6, 3.6, 2)], at(0, 1.8, 0), {});
+    f.pose = { anim: 'ledgeHang', grounded: false };
+    f.w.player.update = () => {}; // keep the stub on the lip, not falling
+    Object.assign(f.w.player.pos, f.he);
+    f.w.player.receiveHit = () => ({ ...NO_HIT });
+    for (const id of ids) f.notice(id);
+    const step = (wall: boolean) => {
+      const look = scriptedInput([], [], [], wall ? 0 : PI);
+      // Publish the projection: without it inPicture uses the hanging player's facing, not this camera.
+      look.cameraPos = wall ? at(0, 4, -4) : at(0, 3.4, 0.2);
+      look.aspect = 16 / 9;
+      look.fovY = PI / 3;
+      f.b.step(f.w.sim.step(look, FIXED_DT));
+    };
+    step(true);
+    const turn = squadFor(f.w.sim.physics, G).turn!;
+    const tells = () => f.w.events('enemyTelegraph');
+    return { ...f, ids, step, turn, tells };
+  };
+
+  it.each([true, false])('six reds: camera on the wall (%s); stars fly only after their warning', (wall) => {
+    const f = hang(), from = f.w.sim.time;
+    f.turn.stage(3081, new Set(f.ids), 4);
+    for (let i = 0; i < 15 * 60; i++) f.step(wall);
+    const tells = f.tells(), marks = [...tells.map((e) => e.time), f.w.sim.time];
+    expect(tells.length, 'the reds warn').toBeGreaterThan(1);
+    const first = marks[0] - from, gap = Math.max(...tells.map((e, i) => marks[i + 1] - e.time));
+    console.log(`[spring stars] ${wall ? 'wall' : 'reds'}: ${tells.length} warnings, first ${first.toFixed(2)} s, max after ${gap.toFixed(2)} s`);
+    expect(first).toBeLessThanOrEqual(4.5);
+    if (wall) expect(first).toBeGreaterThanOrEqual(TURN.behindGraceSec - FIXED_DT - 1e-6);
+    expect(gap).toBeLessThanOrEqual(4);
+    for (const e of tells) {
+      const duration = wall ? TURN.behindWarningSec : NINJA.throwTelegraph;
+      expect(e.p).toMatchObject({ kind: 'throw', duration });
+      if (e.time + duration + FIXED_DT >= f.w.sim.time) continue;
+      const star = f.w.events('throw', (p) => p.ownerId === e.p.enemyId).find((t) => t.time >= e.time);
+      expect(star!.time - e.time).toBeGreaterThanOrEqual(duration - 1e-6);
+      expect(star!.time - e.time).toBeLessThanOrEqual(duration + FIXED_DT + 1e-6);
+    }
+  });
+
+  it('the keeper has the only place; looking back after a warning does not shorten it', () => {
+    const f = hang();
+    f.turn.stage(3081, new Set(f.ids), 1);
+    for (let i = 0; i < 270 && !f.tells().length; i++) f.step(true);
+    const first = f.tells()[0];
+    expect(first?.p).toMatchObject({ kind: 'throw', duration: TURN.behindWarningSec });
+    const id = first.p.enemyId as number;
+    expect(f.turn.holds(id)).toBe(true);
+    expect(f.turn.ring(id)).not.toBeNull();
+    for (let i = 0; i < 60; i++) f.step(false);
+    const star = f.w.events('throw', (p) => p.ownerId === id)[0];
+    expect(star.time - first.time).toBeCloseTo(TURN.behindWarningSec, 6);
   });
 });

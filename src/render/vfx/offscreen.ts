@@ -56,7 +56,7 @@ const RECTS = 24;
 /** Not an actor: the id of a mark to a landing spot. */
 const SPOT = -2, VOLLEY = -3, FIRE_GAP = Math.PI / 9; // separate incoming directions over 20°
 
-interface Tell { /** her arrow is in the air (its projectile, else -1): from 40 m it takes over a second to him, and the mark stays with it */ shot: number; /** s until it is with him */ eta: number; /** she draws again while it flies: one mark for both, the arrow's first; the new draw keeps its own time until then */ again: boolean; /** his view says so itself (`signHidden`): his warning runs and nothing of it can be read */ sign: boolean; nextKind: Kind; nextAge: number; nextDuration: number; /** meant for somebody else for now: kept, not painted */ aside: boolean; /** in the picture (its place there, px), and for how long yet its mark hangs there */ over: boolean; sx: number; sy: number; held: number; live: boolean; id: number; x: number; y: number; z: number; kind: Kind; age: number; duration: number; seen: boolean; ended: number; checked: boolean; /** s left at most of the leap it has become, and that landing's tell id */ air: number; landing: number; /** has he had a view since this began? */ viewed: boolean; /** where a thrown fire will land, not an attacker: whose it is, and that landing's tell id */ spot: boolean; owner: number; tell: number; angle: number; alpha: number; /** where on the edge it was last drawn (screen angle; NaN: nowhere yet) */ at: number }
+interface Tell { blade: boolean; /** her arrow is in the air (its projectile, else -1): from 40 m it takes over a second to him, and the mark stays with it */ shot: number; /** s until it is with him */ eta: number; /** she draws again while it flies: one mark for both, the arrow's first; the new draw keeps its own time until then */ again: boolean; /** his view says so itself (`signHidden`): his warning runs and nothing of it can be read */ sign: boolean; nextKind: Kind; nextAge: number; nextDuration: number; /** meant for somebody else for now: kept, not painted */ aside: boolean; /** in the picture (its place there, px), and for how long yet its mark hangs there */ over: boolean; sx: number; sy: number; held: number; live: boolean; id: number; x: number; y: number; z: number; kind: Kind; age: number; duration: number; seen: boolean; ended: number; checked: boolean; /** s left at most of the leap it has become, and that landing's tell id */ air: number; landing: number; /** has he had a view since this began? */ viewed: boolean; /** where a thrown fire will land, not an attacker: whose it is, and that landing's tell id */ spot: boolean; owner: number; tell: number; angle: number; alpha: number; /** where on the edge it was last drawn (screen angle; NaN: nowhere yet) */ at: number }
 
 /** The mark's chevron size (px) for a screen. */
 export const markSize = (w: number, h: number) => clamp(Math.min(w, h) * 0.036, 13, 22);
@@ -105,12 +105,14 @@ const left = (t: Tell) => t.shot >= 0 ? t.eta : Math.max(0, t.air > 0 ? t.air - 
 /** Whether `a` matters more than `b`: a warning still live before one that fades, then the one that strikes sooner (they all run
  *  down together, so the order holds while they live), then what flies before a blade, then the older. */
 const before = (a: Tell, b: Tell) => {
+  // Projected blades take only the space and pulse slots left by the existing marks.
+  if (a.blade !== b.blade) return !a.blade;
   if (a.ended < 0 !== b.ended < 0) return a.ended < 0;
   const d = left(a) - left(b); if (Math.abs(d) > 1e-6) return d < 0;
   return flies(a.kind) !== flies(b.kind) ? flies(a.kind) : a.age > b.age;
 };
-const newTell = (): Tell => ({ shot: -1, eta: 0, again: false, sign: false, nextKind: 'shoot', nextAge: 0, nextDuration: 0, aside: false, over: false, sx: 0, sy: 0, held: 0, live: false, id: -1, x: 0, y: 0, z: 0, kind: 'slash', age: 0, duration: 0, seen: false, ended: -1, checked: false, air: 0, landing: -1, viewed: false, spot: false, owner: -1, tell: -1, angle: 0, alpha: 0, at: NaN });
-const newMark = () => ({ x: 0, y: 0, angle: 0, alpha: 0, urgency: 0, count: 0, color: P.enemyRed as string, quiet: false, reach: 0, over: false, sx: 0, sy: 0 });
+const newTell = (): Tell => ({ blade: false, shot: -1, eta: 0, again: false, sign: false, nextKind: 'shoot', nextAge: 0, nextDuration: 0, aside: false, over: false, sx: 0, sy: 0, held: 0, live: false, id: -1, x: 0, y: 0, z: 0, kind: 'slash', age: 0, duration: 0, seen: false, ended: -1, checked: false, air: 0, landing: -1, viewed: false, spot: false, owner: -1, tell: -1, angle: 0, alpha: 0, at: NaN });
+const newMark = () => ({ blade: false, x: 0, y: 0, angle: 0, alpha: 0, urgency: 0, count: 0, color: P.enemyRed as string, quiet: false, reach: 0, over: false, sx: 0, sy: 0 });
 /** How far past the ellipse a mark at `a` goes: in the lower half out towards the screen's corners, where the eye looks for it; above, the
  *  corners are the HUD's (his health, the dials, the clock). */
 const outward = (a: number) => { const c = Math.cos(a), s = Math.sin(a); return s > 0 ? (c ** 4 + s ** 4) ** -0.25 : 1; };
@@ -136,6 +138,7 @@ export class OffscreenTells {
   hidden: (id: number) => boolean = () => false;
   /** An attacker in the picture of whose warning nothing can be seen: its mark hangs there. */
   unseen: (id: number) => boolean = () => false;
+  bladeCovered: (id: number, eye: T.Vector3, player: CharacterView, sign: boolean) => boolean = (_, _eye, _player, sign) => sign;
   /** Whether the camera sees that point past everything solid: an arrow in the picture tells of itself only then. */
   sees: (x: number, y: number, z: number) => boolean = () => true;
   private v = new T.Vector3();
@@ -189,6 +192,10 @@ export class OffscreenTells {
         t.air = (e.dangerStart ?? e.duration) + AIR_SPARE; t.landing = e.tellId ?? -1; t.seen = true; t.ended = -1;
       }),
       bus.on('groundTellLit', e => { down(e.ownerId, e.tellId); landed(e.ownerId, e.tellId); }), bus.on('groundTellEnd', e => { down(e.ownerId, e.tellId); landed(e.ownerId, e.tellId); settle(e.ownerId, e.tellId); }), bus.on('groundTellCancel', e => { down(e.ownerId, e.tellId); landed(e.ownerId, e.tellId); settle(e.ownerId, e.tellId); }),
+      // The knight plants before cutting. The swipe is the contact tick even on a miss.
+      bus.on('swipe', e => {
+        for (const t of this.tells) if (t.live && t.id === e.ownerId && t.kind === 'thrust' && t.ended < 0) t.ended = 0;
+      }),
       bus.on('hit', e => { if (e.killed) drop(e.targetId); }),
       bus.on('assassinate', e => drop(e.targetId)),
       bus.on('playerDied', () => this.clear()),
@@ -254,6 +261,7 @@ export class OffscreenTells {
         else if (!t.seen) { t.live = false; continue; }
         // The view shows the tell's end (its blow, or a hit that cancelled it); a committed tell keeps `telegraph`. A charge is not over
         // as it starts: its mark stays for as long as he runs, or thrusts (the Hollow Ronin's dash): no lane on the ground says that he comes.
+        else if (t.kind === 'thrust' && (a.anim === 'thrust' || (a.ninjaClass === 'heavy' && a.anim === 'attack'))) continue;
         else if (t.kind !== 'rush' || (a.anim !== 'rush' && a.anim !== 'thrust')) t.ended = simDt;
       } else if (t.age >= t.duration) {
         // A view that never publishes its wind-up (or no view): the event's own duration, fading from when it ran out.
@@ -342,10 +350,14 @@ export class OffscreenTells {
         v.set(t.x, t.y + (t.spot ? 0.2 : CHEST), t.z).project(camera);
         t.over = v.z < 1 && v.x >= -1 && v.x <= 1 && v.y >= -1 && v.y <= 1;
       }
+      const blade = !flies(t.kind) && t.ended < 0 && t.viewed;
+      if (blade && t.sign && !this.bladeCovered(t.id, camera.position, player, true)) { t.held = 0; t.at = NaN; continue; }
+      t.blade = t.over && blade && (t.sign || this.bladeCovered(t.id, camera.position, player, false));
       if (t.over) { // on screen: its own tell shows it (at a landing spot, the small flames), or the mark does (and stays a moment, for one who slips in and out of sight)
         t.at = NaN;
-        // Mechanics already handles brief occlusion for signHidden. Never add a second hold.
-        if (t.sign) t.held = 0;
+        // A blade has no afterglow. Re-evaluate cover on this picture alone.
+        if (t.blade) t.held = HOLD;
+        else if (!flies(t.kind)) { t.held = 0; continue; }
         else {
           const covered = t.shot >= 0 ? !this.sees(t.x, t.y + CHEST, t.z) : this.unseen(t.id);
           t.held = covered ? (t.id === VOLLEY ? BALL_HOLD : HOLD) : t.held - dt;
@@ -363,7 +375,7 @@ export class OffscreenTells {
       const ax = flat > 1e-6 ? (1 - up) * side / flat : 0, ay = (flat > 1e-6 ? (1 - up) * -ahead / flat : 1 - up) - up * Math.sign(rise), angle = Math.atan2(ay, ax);
       const fadeIn = clamp(t.age / FADE_IN, 0, 1);
       const fadeOut = t.ended < 0 ? 1 : 1 - clamp(t.ended / (t.seen ? END_FADE : EXPIRE_FADE), 0, 1);
-      t.alpha = t.sign ? 1 : fadeIn * fadeOut; // Keep the full pulse even on the first hidden frame.
+      t.alpha = t.sign || t.blade ? 1 : fadeIn * fadeOut; // Keep the full pulse even on the first hidden frame.
       // A new mark is at once where it belongs; one already there slides.
       const most = SLIDE * dt; if (t.over) t.angle = Math.PI / 2; else t.angle = t.at = t.at === t.at ? round(t.at + clamp(round(angle, t.at), -most, most), 0) : angle;
       if (t.alpha <= 0) continue;
@@ -376,12 +388,13 @@ export class OffscreenTells {
       const urgency = clamp(t.age / t.duration, 0, 1);
       let k = this.marks[0], shared = false;
       for (let i = 0; i < this.shown && !shared; i++) {
-        const m = this.marks[i]; if (m.over !== t.over) continue;
+        const m = this.marks[i]; if (m.over !== t.over || t.blade || m.blade) continue;
         if (t.over ? Math.hypot(m.sx - t.sx, m.sy - t.sy) < 1.5 * markSize(w, h) : Math.abs(round(m.angle, t.angle)) < (t.id === VOLLEY ? FIRE_GAP : MERGE_ANGLE)) { k = this.marks[i]; shared = true; }
       }
       if (shared) { k.count++; k.alpha = Math.max(k.alpha, t.alpha); k.urgency = Math.max(k.urgency, urgency); continue; }
       if (this.shown === this.marks.length) this.marks.push(newMark());
       k = this.marks[this.shown]; k.quiet = this.shown >= MAX_MARKS; this.shown++;
+      k.blade = t.blade;
       k.angle = t.angle; k.alpha = t.alpha; k.urgency = urgency; k.count = 1; k.color = colour(t.kind); k.over = t.over; k.sx = t.sx; k.sy = t.sy;
     }
     if (!this.shown) return;
@@ -396,6 +409,12 @@ export class OffscreenTells {
         for (let j = 0; j < 4 && !done; j++) {
           const a = OVER[j], x = k.sx - Math.cos(a) * reach, y = k.sy - Math.sin(a) * reach + (j ? 0.8 * reach : 0);
           if (((x - cx) / ex) ** 2 + ((y - cy) / ey) ** 2 > 1 || blocked(x, y, reach, rects, n)) continue;
+          let taken = false;
+          for (let j = 0; j < i; j++) {
+            const other = this.marks[j];
+            if ((k.blade || other.blade) && Math.hypot(other.x-x, other.y-y) < .85*(reach+other.reach)) { taken = true; break; }
+          }
+          if (taken) continue;
           k.x = x; k.y = y; k.angle = a; done = true;
         }
         if (done) continue;

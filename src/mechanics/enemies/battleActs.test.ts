@@ -2890,6 +2890,38 @@ describe('the big waves: a later wave by how many have fallen (`fallenCount`)', 
       expect(watch(p, 3).calls.some(c => c.ids.includes(four[0]))).toBe(false);
     }
   });
+  it('refill.own: only the wall bows pass the two whole groups at the gate, and never the cap', () => {
+    const main = 9200, lieutenant = 9201, reds = [ids(9210, 3), ids(9220, 3)], bows = ids(9230, 6), bandit = 9240;
+    const company = ALL.slice(0, 16), when = { kind: 'allFallen' as const, ids: [main] };
+    const p = bigPlay([{ mains: [main, lieutenant], maxAlive: 16, company, later: [
+      { ids: [main], when: { kind: 'fallenCount', ids: company, count: 11 } },
+      { ids: [lieutenant], when }, ...reds.map(ids => ({ ids, when, from: ['gate'] })),
+    ], refill: { ids: [...bows, bandit], for: company.slice(0, 7), own: bows, to: 16, from: ['gate'] } },
+    // Keep Play's pre-posted keepers standing by for their own seasons.
+    { keeper: K2 }, { keeper: K3 }, { keeper: K4 }]);
+    p.enter();
+    p.run(1);
+    fall(p, company.slice(0, 11));
+    p.run(1);
+    p.hp(main, 0);
+    // Five survivors, the lieutenant and six reserved reds leave just four places for the bows.
+    const first = watch(p, 2 * (GARDEN.hideSignSec + 1));
+    expect(first.calls.filter(c => !c.hideId).flatMap(c => c.ids)).toEqual([lieutenant, ...bows.slice(0, 4)]);
+    expect(first.signs.map(s => s.ids)).toEqual(reds);
+    expect(first.calls.filter(c => c.hideId).map(c => c.ids)).toEqual(reds);
+    expect(first.calls.find(c => c.ids.includes(bows[0]))!.t).toBeLessThan(first.calls.find(c => c.hideId)!.t);
+    fall(p, company.slice(11, 13));
+    const second = watch(p, 1);
+    expect(second.calls.map(c => [c.hideId, c.ids])).toEqual([[undefined, bows.slice(4)]]);
+    expect(second.signs).toEqual([]);
+    p.hp(company[13], 0);
+    const last = watch(p, GARDEN.hideSignSec + 1);
+    expect(last.calls.map(c => [c.hideId, c.ids])).toEqual([['gate', [bandit]]]);
+    p.hp(lieutenant, 0);
+    expect(p.step().actWon?.length).toBe(1);
+    console.log('[battle] refill.own peak including arrivals', p.most.floor, 'gate', [...first.signs, ...last.signs].map(s => s.ids));
+    expect(p.most.floor).toBe(16);
+  });
   it('a lethal crossing orders both groups before the waiting refill, with no partial group', () => {
     const four = ids(9110, 4), three = ids(9120, 3);
     const p = begin(bigPlay([{ keeper: K2, mains: [K2, K3], maxAlive: 16, company: ALL.slice(0, 14), later: [
@@ -3601,7 +3633,8 @@ describe('fodder off its turn cuts him off (`holds`)', () => {
       { ...who(ids3[1], -1.2, 1.5), fodder: true },
       { ...who(ids3[2], 1.2, 1.5), fodder: true },
     ];
-    const f = real(reds, [{ company: ids3, holds: [PT] }], [], []);
+    // One place: both stay behind. With two the second blade flanks into view (next row).
+    const f = real(reds, [{ company: ids3, holds: [PT], press: 1 }], [], []);
     const world = f.w.sim.physics;
     const tellsOf = (from: number, to: number) =>
       f.tells(ids3[1], ids3[2]).filter((e) => e.time >= from - 1e-6 && e.time <= to + 1e-6);
@@ -3620,7 +3653,7 @@ describe('fodder off its turn cuts him off (`holds`)', () => {
     expect((first.p as { duration?: number }).duration ?? 0, 'warning ≥ 0.8 s').toBeGreaterThanOrEqual(TURN.behindWarningSec - 1e-6);
 
     // Second part: a holder let go counts in fodderView again from THAT EXACT STEP (resets the 3 s behind-him clock immediately)
-    const g = real(reds, [{ company: ids3, holds: [PT] }], [], []);
+    const g = real(reds, [{ company: ids3, holds: [PT], press: 1 }], [], []);
     const gw = g.w.sim.physics;
     g.run(2.2); // 9611 holds PT in view; behind-him clock has been running for ~2.2 s (0.8 s from firing)
     expect(cutOffFor(gw, ids3[0])).toBe(PT);
@@ -3633,6 +3666,29 @@ describe('fodder off its turn cuts him off (`holds`)', () => {
     // Run another 1.8 s (past t = 3.0 s, to t = 4.0 s) while 9611 stays in view in front: behind-him reds MUST NOT fire!
     g.run(1.8);
     expect(g.tells(ids3[1], ids3[2]), 'holder back in view on that step kept behind-him reds quiet past 3 s').toEqual([]);
+  });
+  it('with two places the second rear blade flanks into view; only a visible slash warns before grace', () => {
+    const PT = at(0, 0, 14);
+    const ids3 = [9611, 9612, 9613];
+    // 9611 right in front at PT (holder in view), 9612 and 9613 behind the player (at z = 1.5, player at z = 5 looking +z)
+    const reds: EnemySpawn[] = [
+      { ...who(ids3[0], 0, 14), fodder: true },
+      { ...who(ids3[1], -1.2, 1.5), fodder: true },
+      { ...who(ids3[2], 1.2, 1.5), fodder: true },
+    ];
+    const f = real(reds, [{ company: ids3, holds: [PT] }], [], []);
+    let checked = 0;
+    f.run(TURN.behindGraceSec - FIXED_DT, () => {
+      const tells = f.tells(...ids3);
+      for (const e of tells.slice(checked)) {
+        const tell = e.p as { enemyId: number; kind: string; duration: number };
+        const n = f.of(tell.enemyId);
+        expect(inPicture(f.w.ctx(), at(n.pos.x, 1, n.pos.z))).toBe(true);
+        expect(tell).toMatchObject({ kind: 'slash', duration: NINJA.slashTelegraph });
+      }
+      checked = tells.length;
+    });
+    expect(f.tells(ids3[2]).length).toBeGreaterThan(0);
   });
   it('only classes reading cutOffFor (reds) take points: a fodder bandit right at the point does not take a hold slot', () => {
     // GUARDS battle.ts cutOffs: `canCutOff === true`

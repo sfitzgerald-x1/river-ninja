@@ -33,6 +33,7 @@ import type { Library } from './library';
 import { enemyTime, hop, stroke, swing, swipeTime } from './strikes';
 import { Motion } from './motion';
 import { Heavy } from './heavy';
+import { towerTime, drawTowerGuard } from './towerEntrance';
 import { Contacts } from './contacts';
 import { strafing } from './steps';
 import { Bow, drawingBow } from './bow';
@@ -1645,6 +1646,7 @@ export class Rig {
       this.scene.position.y = Math.min(0, foot + 0.065);
       this.scene.updateMatrixWorld(true);
     }
+    if (a === 'dead') this.heavy?.fall(v, this, this.contacts);
     if (a === 'throw' && v.aim) this.groundedAim(v);
     const starRoll = a === 'dodge' && evade?.kind === 'roll';
     if (starRoll) this.rollFeet(v, evade.t);
@@ -1814,6 +1816,8 @@ export class Rig {
     this.sorcerer?.advance(this, v, this.contacts, dt);
     this.peony?.advance(this, v, this.contacts, dt);
     if (raider && fitting) raider.rest(v, this, dt);
+    const tower = towerTime(v);
+    if (tower !== undefined && this.variant === 'blade') drawTowerGuard(this, this.contacts, tower);
     this.guard?.remember(v, this.scene, this.nodes, this.yaw);
   }
 

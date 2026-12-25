@@ -1,5 +1,7 @@
+import { EntranceWind, type Slider } from './entranceWind';
 import * as T from 'three';
 import { CalledMark } from './calledMark';
+import { BladeCover } from './bladeCover';
 import { elsewhere, OffscreenTells } from './offscreen';
 import { WellLights } from './wells';
 import type { BattleView, BossId, CharacterView, FireZoneView, GameEvents, GroundSampler, HitKind, Level, ProjectileView, ScreenProjector, Solid, VfxSystem } from '../../core/contract';
@@ -267,6 +269,46 @@ export class InkVfx implements VfxSystem {
   private lowFire?: LowFire;
   private rain?: FireRain;
   private rainMarks?: RainMarks;
+  // Only the garden owns these batches; the journey never builds a rack or live lists.
+  private events?: EventBus<GameEvents>;
+  private wind?: {
+    detach?: () => void;
+    warm?: ReturnType<typeof EntranceWind.prepare>;
+    gusts: Set<EntranceWind>;
+    slides: Map<number, EntranceWind | null>; // null: spent, even if the final pose is held
+    claimed: Set<number>;
+    skipped: boolean;
+    sliding: boolean;
+    cuts: number;
+  };
+  private attachWind() {
+    const wind = this.wind, bus = this.events;
+    if (!wind || !bus) return;
+    wind.detach?.();
+    const begin = bus.on('bossEntrance', () => { this.stopWind(); wind.skipped = false; });
+    const cue = bus.on('bossEntranceCue', e => {
+      if (e.cue === 'skipped') { this.stopWind(); wind.skipped = true; }
+      if (wind.skipped || !this.scene || this.camera?.userData.cinematic !== true) return;
+      if (e.id === 'garden-ronin' && e.cue === 'slide') wind.sliding = true;
+      if ((e.cue === 'swipe' && (e.id === 'garden-samurai' || e.id === 'garden-ronin')) ||
+          (e.cue === 'wave' && e.id === 'garden-sorceress')) {
+        // Warm blade cuts low first, then Ash high as their slides cross.
+        const high = e.id === 'garden-ronin' && wind.cuts++ === 1;
+        wind.gusts.add(EntranceWind.start(this.scene, e, wind.warm?.pool, this.level?.solids, high));
+      }
+    });
+    wind.detach = () => { begin(); cue(); };
+  }
+  private stopWind() {
+    const wind = this.wind;
+    if (!wind) return;
+    wind.cuts = 0; wind.sliding = false;
+    wind.claimed.clear();
+    for (const spray of wind.slides.values()) spray?.release();
+    wind.slides.clear();
+    for (const gust of wind.gusts) gust.release();
+    wind.gusts.clear();
+  }
   private cages?: FireCages;
   private readonly deckAt = (at: Vec3, radius: number, deckY?: number) =>
     deckY === undefined ? undefined : fireDeck(this.physics ?? this.levelPhysics(), at, radius, deckY);
@@ -421,6 +463,12 @@ export class InkVfx implements VfxSystem {
   /** The visible surface under a ward, from the ground sampler (sampled once per ward column when the level is set). */
   private readonly wardGround = (x: number, z: number, fromY: number) => this.sample ? this.sample(x, z, fromY)?.y : undefined;
   setLevel(level: Pick<Level, 'backdrop'> & Partial<Pick<Level, 'rivers' | 'solids' | 'forts' | 'spawns' | 'barredGates' | 'battles' | 'decor'>>) {
+    if (level.solids !== this.level?.solids || !this.wind) {
+      this.stopWind(); this.wind?.detach?.(); this.wind?.warm?.dispose();
+      this.wind = level.solids?.some(s => s.tag === 'summer-tower')
+        ? { gusts: new Set(), slides: new Map(), claimed: new Set(), cuts: 0, skipped: false, sliding: false } : undefined;
+      this.attachWind();
+    }
     this.level = level; this.ownPhysics = undefined; this.wells.setLevel(level, y => snowAt(level, y));
     this.gateDust.clear(); this.gateDust.setGates(level.barredGates);
     this.gateHeal.clear(); this.gateHeal.setSolids(level.solids);
@@ -466,6 +514,7 @@ export class InkVfx implements VfxSystem {
     return snowAt(this.level, y);
   }
   init(scene: T.Scene, camera: T.PerspectiveCamera) {
+    this.stopWind();
     this.drops?.dispose(); this.decals?.dispose(); this.cutDecals?.dispose(); this.stamps?.dispose(); this.ribbons?.dispose(); this.camera = camera;
     this.snow?.dispose(); this.snow = new Snow(scene); this.scene = scene; this.snow.roof?.setCover(this.weatherCover);
     this.enemySwipes?.dispose(); this.enemySwipes = new EnemySwipes(scene, camera, this.strokes.length);
@@ -490,6 +539,7 @@ export class InkVfx implements VfxSystem {
   dispose() {
     for (const unsub of this.off) unsub();
     this.off.length = 0; this.clear(); this.lines.dispose(); this.wells.dispose(); this.flashWindows.dispose();
+    this.wind?.detach?.(); this.wind?.warm?.dispose(); this.wind = undefined; this.events = undefined;
     this.enemySwipes?.dispose(); this.enemySwipes = undefined;
     this.drops?.dispose(); this.decals?.dispose(); this.cutDecals?.dispose(); this.stamps?.dispose(); this.ribbons?.dispose(); this.snow?.dispose(); this.pollen?.dispose(); this.wards?.dispose(); this.wards = undefined;
     this.cages?.dispose(); this.cages = undefined;
@@ -501,7 +551,11 @@ export class InkVfx implements VfxSystem {
   }
   /** Edge marks for enemy wind-ups whose source is off screen (see offscreen.ts). */
   readonly offscreen = (() => {
-    const o = new OffscreenTells();
+    const o = new OffscreenTells(), blades = new BladeCover();
+    o.bladeCovered = (id, eye, player, sign) => {
+      const actor = this.actor(id), physics = this.physics ?? this.levelPhysics();
+      return actor && physics ? blades.covered(physics, eye, actor, player, sign) : sign;
+    };
     o.hidden = id => this.portals.multiple(id) || silent(id); o.unseen = id => this.noSign.has(id); // (`silent` keeps a mark away on purpose, `unseen` puts one where nothing else warns: the first goes before)
     o.sees = (x, y, z) => { const physics = this.physics ?? this.levelPhysics(), to = this.losTo; to.x = x; to.y = y; to.z = z; return !physics || !this.camera || physics.lineOfSight(this.camera.position, to); };
     return o;
@@ -520,6 +574,7 @@ export class InkVfx implements VfxSystem {
   /** A held disengage (see 'bossDisengaged'): the boss, and the sim time it was announced. */
   private pendingEnd = -1; private pendingAt = 0;
   private clear() {
+    this.stopWind();
     this.farSigns.length = this.charges.length = this.glints = 0;
     this.peonySpells.clear();
     this.wave.clear(); this.crest?.dispose(); this.crest = undefined;
@@ -1094,6 +1149,12 @@ export class InkVfx implements VfxSystem {
         name: 'tip trails',
         apply: () => {
           if (this.enemySwipes) undo.push(this.enemySwipes.warmIn());
+          // Share this post-target draw; no extra scene pass or live entrance cue.
+          if (this.wind && this.scene) {
+            const { group } = this.wind.warm ??= EntranceWind.prepare(this.level?.solids ?? []);
+            undo.push(() => group.removeFromParent());
+            this.scene.add(group);
+          }
           // the Shogun's trail is created now for good (hidden; without a master blade it draws nothing, as before): a
           // temporary one disposed after the warm draw would release its program, and the real one compile it again
           if (!this.masterSwipe && this.scene) this.masterSwipe = new MasterSwipe(this.scene);
@@ -1344,6 +1405,8 @@ export class InkVfx implements VfxSystem {
     this.eventTime = eventTime;
     for (const unsub of this.off) unsub();
     this.clear();
+    this.events = bus;
+    this.attachWind();
     this.off = [
       ...this.offscreen.attach(bus), ...this.wells.attach(bus, () => this.eventTime?.() ?? this.previousTime ?? 0),
       // A battle starts over while he lives: one swipe of ink at each post, as whoever belongs there stands on it again.
@@ -1858,7 +1921,7 @@ export class InkVfx implements VfxSystem {
       const at = bowOf(v, this.p), k = farness(this.depth(at)), glint = k > 0 && this.inSight(at, v);
       if (!(k > 0.5 ? glint && this.framed(at) : this.cameraSees(at, v, true))) this.noSign.add(v.id);
       if (!glint) continue;
-      this.farSigns.push({ x: at.x, y: at.y, z: at.z, share: k * swell(v.animProgress) * (1 + 0.06 * Math.sin(time * 19 + v.id)), color: P.enemyRed, heart: P.eyeWhite, flash: k * flashes(v.animProgress) });
+      this.farSigns.push({ x: at.x, y: at.y, z: at.z, bow: true, share: Math.min(1, 2 * k) * 1.4 * swell(v.animProgress) * (1 + 0.06 * Math.sin(time * 19 + v.id)), color: P.enemyRed, heart: P.eyeWhite, flash: k * flashes(v.animProgress) });
     }
   }
   private arc(s: Stroke, radius: number, start: number, sweep: number, width: number,
@@ -2991,6 +3054,28 @@ export class InkVfx implements VfxSystem {
     this.huntMarks.follow(this.actorFn);
     const simDt = Math.max(0, this.previousTime === undefined ? Math.min(dt, time) : time - this.previousTime);
     this.previousTime = time;
+    const wind = this.wind;
+    if (wind && (wind.sliding || wind.gusts.size)) {
+      // Entrance holds the simulation clock; frame time still runs unless paused.
+      if (this.camera?.userData.cinematic !== true) {
+        this.stopWind();
+      } else if (this.scene && wind.sliding && !wind.skipped) {
+        for (const v of views) {
+          const s = (v as Slider).winterEntranceS;
+          if (s === undefined || s < 0 || s > .95) continue;
+          let spray = wind.slides.get(v.id);
+          if (spray === null) continue;
+          if (!spray) wind.slides.set(v.id, spray = EntranceWind.start(this.scene, { id: 'slide', pos: v.pos }, wind.warm?.pool));
+          spray.slide(v,s);
+        }
+        for (const [id,spray] of wind.slides) if (spray && !spray.advance(dt)) {
+          spray.release(); wind.slides.set(id, null);
+        }
+      }
+      for (const gust of wind.gusts) if (!gust.advance(dt, views, wind.claimed)) {
+        gust.release(); wind.gusts.delete(gust);
+      }
+    }
     // Stamped with the end of its step (the event clock); measured against the committed sim time of this render (the
     // HUD does the same): a 1 s hold holds through 60 ticks and ends on the 61st, in both.
     if (this.pendingEnd >= 0 && time - this.pendingAt >= DISENGAGE_HOLD - 1e-9) { const id = this.pendingEnd; this.pendingEnd = -1; this.endEncounter(id); }
@@ -3308,7 +3393,7 @@ export class InkVfx implements VfxSystem {
     }
     if (this.camera) this.lines.draw(c, w, h, this.camera);
     for (const q of this.charges) { const p = project(q); if (p.visible) paintCharge(c, p.x, p.y, q.size * signHeight(w, h) / 720, q); }
-    for (const q of this.farSigns) { const p = project(q); if (p.visible) { const tall = signHeight(w, h), off = (q.gap ?? 0) * tall; paintSign(c, p.x + 0.55 * off, p.y - 0.83 * off, q.share * tall, q.color, q.heart, q.flash); } }
+    for (const q of this.farSigns) { const p = project(q); if (p.visible) { const tall = signHeight(w, h), off = (q.gap ?? 0) * tall; paintSign(c, p.x + 0.55 * off, p.y - 0.83 * off, q.share * tall, q.color, q.heart, q.flash, q.bow); } }
     // The Hollow Ronin's string marks: each cut's place, as a small numeral at its floor mark.
     this.cutMarks.drawScreen(c, this.previousTime ?? 0, project, this.chipSeen);
     if (this.camera) {

@@ -1290,7 +1290,7 @@ export interface Battle {
     /** Swelling fodder cap tied to `of`'s health fraction (`at: [2/3, 1/3]`, `caps: [4, 6, 9]` or `[6, 9, 12]`). `ids`: the members this cap counts and holds back; absent = all fodder. Absent = fixed cap. */
     swell?: { of: number; at: [number, number]; caps: [number, number, number]; ids?: number[] };
     /** One-time fodder refill when a main enemy falls and another main still stands, by `batch` (default 3) after `signSec` (default 3 s). `for`: parallel to `ids` — `ids[i]` comes only if `for[i]` has fallen; absent = first missing count. Absent = no refill. */
-    refill?: { ids: number[]; for?: number[]; to: number; from: string[]; batch?: number; signSec?: number };
+    refill?: { ids: number[]; for?: number[]; own?: number[]; to: number; from: string[]; batch?: number; signSec?: number };
     /** Later sub-waves in this season triggered by engagement on a box (`engagedOn`) or named ids falling (`allFallen`), optional `after` s delay. Absent = none.
      *  `fallbackBox` limits only the standing timer, defaulting to the engagement box. */
     later?: { ids: number[]; from?: string[]; after?: number; when:
@@ -2428,6 +2428,8 @@ export interface GameEvents {
    *  for every gate; one that stood open, or was still swinging, then has `restored: true`: draw it open at once.
    *  No event on a load: a gate not in the save's `opened` stands open. */
   barredGateShut: { gateId: number; pos: Vec3; state: 'shutting' | 'shut' | 'open'; shutIn?: number; restored?: boolean };
+  /** Timed audio/VFX beat inside a boss entrance (fired on the entrance's own clock, never on load/reset; `'skipped'` fades out active cues on skip). */
+  bossEntranceCue: { id: string; cue: 'leap' | 'land' | 'scrape' | 'roar' | 'run' | 'draw' | 'swipe' | 'slide' | 'wave' | 'skipped'; pos: Vec3; seconds?: number };
   /** The full heal at a barred gate's threshold (`BarredGate.heal`), emitted once after HP increases: `amount` = the whole
    *  pips actually restored (≥ 1); `pos` = the heal box's XZ centre at its walkable floor, not its lower face. VFX, audio and
    *  the HUD play the threshold's heal from this event alone, never from `barredGate` or a restored snapshot. No companion
@@ -2548,6 +2550,31 @@ export interface GameEvents {
   /** The run ended: victory over the Shogun, or the player died (a run allows no deaths). */
   /** `rank`: null when unranked (death, or slower than the top entries), else 1-based. */
   runEnd: { result: RunResult; rank: number | null };
+  /** A cinematic boss/keeper entrance begins (bossEntrance.ts). */
+  bossEntrance: {
+    /** Unique entrance id (remembered in the save once seen, so Space/tap skips on retry). */
+    id: string;
+    /** Keeper actor id. */
+    keeperId: number;
+    /** Camera eye position (m) for the heroic shot. */
+    camPos: Vec3;
+    /** Camera look-at target (m). */
+    lookAt: Vec3;
+    /** Total duration in seconds (typically 2..2.5 s). */
+    duration: number;
+    /**
+     * SEVERAL SHOTS, one after the other with a hard cut between them (a squad bursts out of a door and is next seen climbing
+     * a tower). ABSENT = ONE SHOT, as ever: `camPos` and `lookAt` above.
+     * `until`: when a shot ends, in s from the start, rising. `camPos` / `lookAt`: the points the eye and the look pass, evenly
+     * spread over the shot; one point stands still. From the last shot's `until` to `duration` the camera goes back behind the
+     * player and then looks toward the last `lookAt` point, so that he knows where to go.
+     */
+    shots?: { until: number; camPos: Vec3[]; lookAt: Vec3[]; /** vertical field of view in degrees; ABSENT = the player's own */ fov?: number }[];
+    /** When true, another entrance follows immediately (no return glide to the player at the end, and the next entrance cuts straight in while keeping the player's saved camera for its own return). */
+    chain?: boolean;
+    /** When true, Space/tap skips this entrance even on the first viewing (e.g. the Shogun's opening scene, jumping straight to Spring's entrance). */
+    skipFirst?: boolean;
+  };
   /** Camera shake request (0..1 trauma). */
   shake: { trauma: number };
   /** Request brief time slow (hit-stop / perfect dodge). */

@@ -30,6 +30,43 @@ function setup() {
 }
 const angleOf = (t: OffscreenTells) => t.marks[0].angle;
 
+it('holds the knight through lunge and plant until the swipe, or until interrupted', () => {
+  for (const interrupted of [false, true]) {
+    const { tells, tell, bus } = setup(), cam = chase();
+    const knight = enemy(7, v3(0, 0, -7), 'thrust');
+    knight.ninjaClass = 'heavy';
+    tells.bladeCovered = () => true;
+    const frame = (anim: CharacterView['anim']) => {
+      knight.anim = anim; tells.update(1/60, [player, knight]); tells.layout(W, H, cam, player); return tells.shown;
+    };
+    tell(7, knight.pos, 'thrust', .5);
+    for (let i = 0; i < 30; i++) expect(frame('windup')).toBe(1);
+    knight.telegraph = undefined;
+    for (let i = 0; i < 12; i++) expect(frame('thrust')).toBe(1);
+    for (let i = 0; i < 4; i++) expect(frame('attack')).toBe(1);
+    if (!interrupted) bus.emit('swipe', { ownerId: 7, pos: knight.pos, dir: v3(0,0,1), planeNormal: v3(0,1,0), radius: 2.65, arc: 1, comboIndex: 0, air: false });
+    expect(frame(interrupted ? 'stagger' : 'attack')).toBe(0);
+  }
+});
+
+it('four earlier covered blades cannot change the arrow’s position, size, colour or pulse', () => {
+  const run = (count: number) => {
+    const { tells, tell } = setup(), views = [player];
+    tells.bladeCovered = () => true; tells.unseen = () => true;
+    for (let i = 0; i < count; i++) {
+      const a = enemy(5+i, v3(1, 0, -9), 'slash');
+      tell(a.id, a.pos, 'slash', .3); views.push(a);
+    }
+    const archer = enemy(10, v3(1, 0, -9), 'shoot');
+    tell(10, archer.pos, 'shoot', .9); views.push(archer);
+    tells.update(.1, views); tells.layout(W, H, chase(), player);
+    expect(tells.shown).toBe(1 + count);
+    expect(tells.marks[0]).toMatchObject({ blade: false, quiet: false, over: true });
+    return tells.marks[0];
+  };
+  expect(run(4)).toEqual(run(0));
+});
+
 it('marks nothing while the source is on screen', () => {
   const { tells, tell } = setup();
   const a = enemy(5, v3(1, 0, -8), 'shoot');

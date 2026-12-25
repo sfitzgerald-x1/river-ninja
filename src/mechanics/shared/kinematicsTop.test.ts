@@ -315,19 +315,32 @@ describe('bounded sweep on long tops (> 4 m): Rules 1–3 and cost bound', () =>
     expect(Math.hypot(body.pos.x - home.x, body.pos.z - home.z), 'returned to home instead of sliding along 30 m coping').toBeLessThan(0.5);
   });
 
-  it('cost bound: 4 bodies on a 66 m coping, 60 steps — every step stays well under 16 ms', () => {
+  // (The Lead, 25 Dec: this row used to assert a wall clock, under 16 ms a step, and went red on a loaded machine with nothing wrong. A clock is never
+  //  asserted in a test file: the 16 ms bar is Performance's, on the Mac. What this row holds is the WORK: how many times a step asks the physics.)
+  it('cost bound: 4 bodies on a 66 m coping, 60 steps — the physics queries of a step stay bounded, and far under a search of its whole length', () => {
     const coping = { id: nextId++, box: box3(-33, -1, -0.5, 33, 2, 0.5), material: 'stone', slideTop: true } as Solid;
     const phys = new PhysicsWorld(level([coping]));
-    let maxMs = 0;
+    let asked = 0;
+    const count = <K extends 'groundHeight' | 'isFree' | 'querySolids' | 'raycast' | 'lineOfSight'>(k: K): void => {
+      const real = (phys[k] as (...a: unknown[]) => unknown).bind(phys);
+      (phys as unknown as Record<string, unknown>)[k] = (...a: unknown[]) => { asked++; return real(...a); };
+    };
+    (['groundHeight', 'isFree', 'querySolids', 'raycast', 'lineOfSight'] as const).forEach(count);
+    let most = 0, first = 0;
     for (let step = 0; step < 60; step++) {
-      const t0 = performance.now();
+      asked = 0;
       for (let k = 0; k < 4; k++) {
         const body = { pos: { x: -25 + k * 16, y: 2, z: 0 }, vel: { x: 0, y: 0, z: 0 }, radius: 0.35, height: 1.7 };
         offTrunkTop({ grounded: false, groundSolid: null, capStop: coping } as { grounded: boolean; groundSolid: Solid | null }, body, { physics: phys, time: step * FIXED_DT });
       }
-      const dt = performance.now() - t0;
-      if (dt > maxMs) maxMs = dt;
+      if (step === 0) first = asked;
+      if (asked > most) most = asked;
     }
-    expect(maxMs, `max step ${maxMs.toFixed(2)} ms`).toBeLessThan(16);
+    console.log(`[kinematicsTop] 66 m coping, 4 bodies: ${first} physics queries in the first step, ${most} at the most in any of 60`);
+    expect(most, 'something is asked at all (the counter is wired)').toBeGreaterThan(0);
+    // (measured 25 Dec: 120 in every step, 30 a body, whatever the coping's length. A third over that is the bound; a sweep that grew with the
+    //  wall's 66 m would be several times it.)
+    expect(most, `at most ${most} queries in a step`).toBeLessThanOrEqual(160);
+    expect(most, 'the same work in every step').toBe(first);
   });
 });

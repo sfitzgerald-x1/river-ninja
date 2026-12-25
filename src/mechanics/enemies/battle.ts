@@ -109,8 +109,9 @@ export interface HidePlace { readonly id: string; readonly at: Vec3; readonly ex
  *  `ids` (not in contract.ts yet): these alone are counted and held back, and one of the mains among them waits until caps[1] opens. Absent: everybody of the company and wave but the mains. */
 export interface ActSwell { readonly of: number; readonly at: readonly [number, number]; readonly caps: readonly [number, number, number]; readonly ids?: readonly number[] }
 /** ONCE A SEASON, as one of its mains falls and another who has arrived still stands: so many of `ids` that `to` of the fodder are up again, out of the hiding places `from`.
- *  `for` (not in contract.ts yet; as long as `ids`): ids[i] comes only if for[i] has fallen, all of those and nobody else, whatever `to` says: so no two ever share a post. */
-export interface ActRefill { readonly ids: readonly number[]; readonly to: number; readonly from: readonly string[]; readonly batch?: number; readonly signSec?: number; readonly for?: readonly number[] }
+ *  `for` (as long as `ids`): ids[i] comes only if for[i] has fallen, all of those and nobody else, whatever `to` says: so no two ever share a post.
+ *  `own`: these members come by their own way, still subject to `send`'s cap and whole-group reservations. */
+export interface ActRefill { readonly ids: readonly number[]; readonly to: number; readonly from: readonly string[]; readonly batch?: number; readonly signSec?: number; readonly for?: readonly number[]; readonly own?: readonly number[] }
 /** Another wave in the same season, once, `after` s from its `when` ('engagedOn': also from the fall of `id`, wherever the player stands), without an entrance. `from`: out of these hiding places (absent: by their own way, as a company). */
 export interface ActLater {
   readonly ids: readonly number[];
@@ -961,7 +962,9 @@ class Garden {
     this.refilled.add(this.act - 1);
     const { for: posts } = refill;
     const ids = posts ? refill.ids.filter((_, i) => fallen.has(posts[i])) : refill.ids.slice(0, Math.max(0, refill.to - this.living(up, fallen).fodder));
-    this.hide(ids, refill.from, refill.batch, refill.signSec);
+    const own = ids.filter((id) => refill.own?.includes(id));
+    this.other.push(...own);
+    this.hide(own.length ? ids.filter((id) => !own.includes(id)) : ids, refill.from, refill.batch, refill.signSec);
   }
   /** They wait in these hiding places for their sign. (None of them is there: they come as a company does, or nobody would ever see them.) */
   private hide(ids: readonly number[], from: readonly string[], batch: number = GARDEN.hideBatch, signSec: number = GARDEN.hideSignSec): void {
