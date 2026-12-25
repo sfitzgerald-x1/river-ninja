@@ -43,7 +43,7 @@ beforeAll(() => {
     const { min, max } = level.solids.find(s => s.tag === 'summer-tower' && s.box.max.y === q.y)!.box;
     return box3(min.x, q.y - 0.5, min.z, max.x, q.y + 3, max.z);
   };
-  b.towerHold ??= { id: 3110, top: drum(top), terrace: drum(terrace), belowSec: 25 };
+  b.towerHold = { ...(b.towerHold ?? { id: 3110, top: drum(top), terrace: drum(terrace) }), belowSec: 25 }; // (these rows' own number: the garden's may change)
 }, 120_000);
 
 function watch(start = top) {

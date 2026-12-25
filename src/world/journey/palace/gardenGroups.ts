@@ -257,7 +257,7 @@ export function placeGardenGroups(level: Level): Battle {
     // (THE KNIGHT AND HIS TWO GUARDS keep the tower until the player's feet are near it or one of them is struck; read only while summer is open)
     leaps: M.leaps,
     // (THE KNIGHT HOLDS HIS TOWER, the captain and the Mechanics Lead, 24 Dec: until the player has stood on the top, has hurt him, or has stayed below for 25 s; his two guards keep to the same two platforms)
-    towerHold: { id: M.mains[0], top: M.top, terrace: M.terrace, belowSec: 25 },
+    towerHold: { id: M.mains[0], top: M.top, terrace: M.terrace, belowSec: 18 },
     standBy: [M.mains[0], ...M.guards.map((g) => g.id)].map((id, i, all) => ({ id, on: i ? [M.top, M.terrace] : [M.hold], also: all.filter((q) => q !== id) })),
     canopies: [flat(P.tower.crown.rect, P.tower.crown.from + up, P.tower.crown.to + up)],
     // (`gap`: the bows' own pause between two arrows, the Mechanics Lead; first figure, for 10 to 12 warnings a minute)
