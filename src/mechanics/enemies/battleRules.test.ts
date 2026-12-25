@@ -796,6 +796,38 @@ describe('while his hands are busy the blades hold', () => {
   });
 });
 
+
+describe('the garden ring on level ground', () => {
+  const lawn = (press: number, visible: boolean) => {
+    const keeper = 3081, id = 3160;
+    const f = tower([red(keeper, 0, 30), red(id, 0, 12, { fodder: true })], [], at(0, 0, 0), {
+      ground: [box3(-20, 0, -5, 20, 0, 40)], waves: [],
+      acts: [{ keeper, mains: [keeper], company: [id], press }],
+    });
+    f.notice(id);
+    const squad = squadFor(f.w.sim.physics, G);
+    squad.requestThrow(id); // the bid he had while holding off must not pin a pressing red here
+    const look = scriptedInput([], [], [], visible ? 0 : PI);
+    look.cameraPos = at(0, 2.4, visible ? -3 : 3);
+    look.aspect = 16 / 9;
+    look.fovY = PI / 3;
+    for (let i = 0; i < 360; i++) f.b.step(f.w.sim.step(look, FIXED_DT));
+    return { f, id, squad };
+  };
+  it('with a place he closes from 12 m instead of keeping the throw bid behind the player', () => {
+    const { f, id } = lawn(2, false);
+    expect(f.tells(id).some(e => e.p.kind === 'slash')).toBe(true);
+  });
+  it('only a visible waiter throws when the keeper has the only place', () => {
+    const { f, id, squad } = lawn(1, true);
+    expect(squad.turn!.ring(id)).not.toBeNull();
+    expect(f.tells(id)[0]?.p).toMatchObject({ kind: 'throw', duration: NINJA.throwTelegraph });
+    const star = f.w.events('throw', p => p.ownerId === id)[0];
+    expect(star.time - f.tells(id)[0].time).toBeGreaterThanOrEqual(NINJA.throwTelegraph - 1e-6);
+    expect(lawn(1, false).f.tells(id)).toHaveLength(0);
+  });
+});
+
 describe('spring stars: he hangs over the lawn', () => {
   // Translate (45.6, 81.8, 881.3) to the fixture floor at (0, 0, 0). Six reds stand behind him, the wall in front.
   const hang = () => {
