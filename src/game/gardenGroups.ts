@@ -1471,7 +1471,6 @@ export function createGardenGroupsBattle(opts: GardenGroupsOptions): GardenGroup
     atGate = [];
     springOpened = wonSeasons >= 1;
     lampsCame = false;
-    wispsDue = false;
     wisps?.reset(context()); // (it ends them first)
     remove(new Set(sim.actors.filter((a) => a.faction === 'enemy' && (latecomers.has(a.id) || (isWisp(a) && a.groupId === groupId)))));
     settle();
