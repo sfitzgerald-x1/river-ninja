@@ -1414,6 +1414,19 @@ export function washMaterial(field: T.Texture, b: Backdrop, terrain = false, spi
             paperInk=mix(paperInk,slate,.69*exposure);
             paperInk*=1.-.57*exposure*nearRock*(1.-smoothstep(.01,.095,seam));
             depth=max(depth,exposure*catchment*(.17+.56*shelf*nearRock+.24*max(0.,N.y)));
+            #ifdef WATCH_BASIN
+              // The stepped east shoulder above the Watch reads as a tall
+              // ink rectangle at grazing angles. Break its two strokes at
+              // the same faults that carry the windblown snow. Keep the
+              // ledges in the wash, flush with the collision heightfield.
+              vec2 inset=vec2(8.,5.)-abs(p.xz-vec2(125.,531.));
+              float shoulder=smoothstep(0.,2.,min(inset.x,inset.y))*smoothstep(72.,82.,p.y);
+              if(shoulder>0.) {
+                float chip=smoothstep(.34,.67,wind.g+.53*fleck+.18*abs(fract(fault)-.5));
+                depth=max(depth,shoulder*exposure*chip*shelf*.91);
+                if(inkPass) nib*=1.-shoulder*(1.-.38*chip*(1.-shelf));
+              }
+            #endif
           }
           #endif
           #if defined(GARDEN_SEASONS) && defined(TERRAIN) && defined(DRIFT_LEDGE)

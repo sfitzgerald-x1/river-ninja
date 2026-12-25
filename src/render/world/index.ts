@@ -74,7 +74,7 @@ import { forecourt, paving } from './forecourt';
 import { drillYard } from './drillYard';
 import { audienceHall } from './audienceHall';
 import { kingWall } from './kingWall';
-import { watchTower } from './watchTower';
+import { watchCliff, watchTower } from './watchTower';
 import { watchWheel } from './watchWheel';
 import { sakuraWatch } from './sakuraWatch';
 import { bellMarker, FortRites } from './shrine';
@@ -459,6 +459,7 @@ export class InkWorldRenderer implements WorldRenderer {
     const gardenDoors:Solid[]=[];
     let garden=false,curb=false;
     const watch=watchTower(walls);
+    if(watch) for(const s of watch.cliffs) this.root.add(watchCliff(s,wash));
     const rampart = kingWall(walls, terrain);
     if (rampart) this.root.add(rampart.mesh);
     // Only the thousand gates share this opening. Keep the original solid
