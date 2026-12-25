@@ -319,8 +319,9 @@ vfx?.setWeatherCover?.(world.weatherCover?.() ?? [], world.snowOnSurface?.bind(w
 chars.setGroundSampler?.(groundSampler);
 const hud = components.createHud();
 hud?.attach(sim.events, () => sim.time + stepDt, () => sim.time); // events stamp the step's end; renders measure on committed sim time
-// only listens; fetches nothing before load() (after the first picture, at the end of the boot)
-const sound = createAudio({ events: sim.events, level, physics: sim.physics, playerId: () => player.id, growth: (p) => denseDepth(sim, p), overWater: () => (player.view().motorAnim ?? player.view().anim) === 'waterSkim', snowOn: (x, y, z) => world.snowOnSurface?.(x, y, z) ?? false });
+// only listens; opens the device once this stretch of the boot is done (≈ 0.3 s of main thread, better spent while the driver links
+// the shaders started below); fetches nothing before load() (after the first picture, at the end of the boot)
+const sound = createAudio({ events: sim.events, level, physics: sim.physics, playerId: () => player.id, growth: (p) => denseDepth(sim, p), overWater: () => (player.view().motorAnim ?? player.view().anim) === 'waterSkim', snowOn: (x, y, z) => world.snowOnSurface?.(x, y, z) ?? false, openLater: true });
 const post = components.createPost();
 stage.onResize((w, h, dpr) => post?.setSize(w, h, dpr));
 // PARALLEL SHADER COMPILE (perf, load time: the first frames behind the boot veil compiled every program synchronously,
