@@ -5,6 +5,7 @@ import { describe, expect, it } from 'vitest';
 import { FIXED_DT, type Action, type Battle, type EnemySpawn, type HitKind, type InputState, type Level, type Solid } from '../../core/contract';
 import { scriptedInput } from '../../core/input';
 import { angleDiff, box3, dirFromYawPitch, distXZ, rightFromYaw, type Vec3 } from '../../core/math';
+import { terrainFromFn } from '../../core/terrain';
 import { arena, flatLevel, solid } from '../archer/testkit';
 import { NinjaActor, squadFor } from '../enemies';
 import { Battles } from '../enemies/battle';
@@ -24,8 +25,8 @@ type Rules = Partial<Omit<Battle, 'groupId' | 'gap'>>;
 const P = (x: number, z: number, y = 0): Vec3 => ({ x, y, z });
 const sp = (id: number, x: number, z: number, cls: 'wanderer' | 'blade', extra: Partial<EnemySpawn> = {}): EnemySpawn => ({ id, kind: 'ninja', class: cls, pos: P(x, z), yaw: PI, groupId: G, ...extra });
 
-function build(enemies: EnemySpawn[], rules: Rules | null, he: Vec3 = P(0, 0), solids: Solid[] = []) {
-  const level: Level = { ...flatLevel(solids), ...(rules ? { battles: [{ groupId: G, gap: GAP, ...rules }] } : {}) };
+function build(enemies: EnemySpawn[], rules: Rules | null, he: Vec3 = P(0, 0), solids: Solid[] = [], more: Partial<Level> = {}) {
+  const level: Level = { ...flatLevel(solids), ...more, ...(rules ? { battles: [{ groupId: G, gap: GAP, ...rules }] } : {}) };
   level.spawns = { ...level.spawns, enemies };
   const w = arena(enemies, he, { level });
   const r = w.enemies.filter((e): e is WandererActor => e instanceof WandererActor);
@@ -775,5 +776,70 @@ describe('THE WAITING RONIN', () => {
     // (fails without his entry in BATTLE_READY)
     const f = build([sp(S, 0, 8, 'wanderer'), sp(7802, 4, 9, 'blade')], { standBy: [{ id: S, fallen: 1 }] });
     expect(battleProblems(f.w.sim.level)).toEqual([]);
+  });
+});
+
+describe('ACTS-SCOPED BRIDGE & PERCH THROW (Lead 43278862)', () => {
+  // (acts without a `ground`: the runner's garden, which would make people wait, needs one. The ronin asks for `acts` alone)
+  const ACTS: Rules = { acts: [{}] };
+  const S = 7801;
+  it('a bridge the planner does not know: in acts he walks up its ramp by the walk links, within 8 s; without acts the graph is never asked', () => {
+    // (fails without walkLinks: he holds off below. The terrain lies 6 m under the basin's slab, so the planner, which knows floors up to 4.5 m over
+    // it, has none here. Treads of 0.35 m, x 9 down to 0, then the deck, round the corner to the player. The solids beside ramp and deck leave no
+    // room to hop or climb up from the slab, nobody stands on them (slideTop), and those along the deck hide him from the ronin's straight way)
+    const wall = (x0: number, z0: number, x1: number, z1: number, top: number) => solid(box3(x0, 0, z0, x1, top, z1), 'stone', { slideTop: true });
+    const RISE = 0.35, TREAD = 1.5, STEPS = 6, TOP = RISE * (STEPS + 1);
+    const bridge = (): Solid[] => [
+      solid(box3(-20, -1, -20, 25, 0, 30)),
+      ...Array.from({ length: STEPS }, (_, i) => solid(box3((STEPS - 1 - i) * TREAD, 0, -2, (STEPS - i) * TREAD, RISE * (i + 1), 2))),
+      solid(box3(-4, 0, -2, 0, TOP, 14)),
+      wall(7.5, 2, 9, 2.4, 0.95), wall(0, 2, 7.5, 2.4, 6), wall(-4.4, -2.4, 9, -2, 6),
+      wall(0, 2.4, 0.4, 14.4, 2.9), wall(-4.4, 14, 0, 14.4, 2.9), wall(-4.4, -2, -4, 14, 2.9),
+    ];
+    const cross = (rules: Rules) => {
+      WandererActor.resetNavFallbacks();
+      const f = build([sp(S, 10.3, 0, 'wanderer', { yaw: Math.atan2(-12.3, 11.5) })], rules, P(-2, 11.5, TOP), bridge(), { terrain: terrainFromFn(-80, -80, 1, 161, 161, () => -6) });
+      expect(f.r[0].pos.y, 'he starts in the basin').toBeCloseTo(0, 1);
+      f.w.alertAll();
+      return { up: f.run(8, () => f.r[0].view().grounded && f.r[0].pos.y >= TOP - 0.05), n: WandererActor.navFallbacks };
+    };
+    try {
+      const on = cross(ACTS), off = cross({});
+      expect(on.n, 'ways by the graph').toBeGreaterThan(0);
+      expect(on.up, 'on the deck').toBe(true);
+      expect(off, 'without acts').toEqual({ up: false, n: 0 });
+    } finally {
+      WandererActor.resetNavFallbacks();
+    }
+  });
+  /** The player on a perch 3 m high, the ronin 11 m off below it, and a mate up there who does nothing but what the row says of him. */
+  const perched = (rules: Rules, awareness: 'alert' | 'unaware' = 'alert') => {
+    const f = build([sp(S, 0, 11, 'wanderer'), sp(7802, 1.6, 0, 'blade', { pos: P(1.6, 0, 3) })], rules, P(0, 0, 3), [solid(box3(-2.3, 0, -1.2, 2.3, 3, 1.2))]);
+    const red = f.reds[0], view = red.view.bind(red), mate = { warns: false };
+    red.update = () => {};
+    red.awareness = () => awareness;
+    red.view = () => ({ ...view(), telegraph: mate.warns ? 'slash' : undefined });
+    f.r[0].notice(f.w.ctx(), { ...f.w.player.pos }, 'group');
+    return { f, mate, thrown: () => f.w.events('enemyTelegraph', (p) => p.enemyId === S && p.kind === 'throw').map((e) => e.time) };
+  };
+  it('the player on a perch, an alert mate beside him: in acts only a warning of the mate, open or up to 2 s old, holds the shuriken back; without acts his being there does', () => {
+    // (the first part fails without the rule of acts in mayThrow: he never throws; the second without `mateWarnAt`: he throws as the warning ends)
+    const idle = perched(ACTS);
+    expect(idle.f.run(4, () => idle.thrown().length > 0), 'in acts, the mate idle: he throws').toBe(true);
+
+    const busy = perched(ACTS);
+    busy.mate.warns = true;
+    busy.f.run(5);
+    expect(busy.thrown(), 'the warning open').toEqual([]);
+    const ended = busy.f.w.sim.time;
+    busy.mate.warns = false;
+    expect(busy.f.run(4, () => busy.thrown().length > 0), 'the warning long over: he throws').toBe(true);
+    expect(busy.thrown()[0] - ended, 's after the warning').toBeGreaterThanOrEqual(2 - 2 * FIXED_DT);
+
+    const plain = perched({});
+    plain.f.run(8);
+    expect(plain.thrown(), 'without acts, the mate idle but alert').toEqual([]);
+    const alone = perched({}, 'unaware');
+    expect(alone.f.run(4, () => alone.thrown().length > 0), 'without acts, the mate unaware: it was he who held it back').toBe(true);
   });
 });
