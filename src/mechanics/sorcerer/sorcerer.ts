@@ -1205,7 +1205,7 @@ export class SorcererActor implements EnemyActor, PressureArcher {
       this.windowTotal += dt;
       const baseY = this.windowSpot ? this.windowSpot.y : this.floor(ctx, this.pos.x, this.pos.z);
       const atSpot = !this.windowSpot || distXZ(this.pos, this.windowSpot) <= 1.0;
-      if ((atSpot && this.pos.y - baseY <= 0.85) || this.windowTotal >= 1.5) this.windowLeft = Math.max(0, this.windowLeft - dt);
+      if ((atSpot && this.pos.y - baseY <= 0.85) || this.windowTotal >= 4.0) this.windowLeft = Math.max(0, this.windowLeft - dt);
       if (this.windowHpStart - this.health.hp >= this.health.max / 3 - 1e-6) this.windowLeft = 0;
       if (this.windowLeft <= 0) { this.windowSpot = null; this.windowTotal = 0; this.deckRelocFor = 0; }
     }
@@ -2027,14 +2027,14 @@ export class SorcererActor implements EnemyActor, PressureArcher {
   private offSeason(ctx: SimContext, x: number, z: number): boolean {
     return this.inSeasonAct(ctx) && !onActiveGround(ctx.physics, this.seasonBattle!, x, z, undefined, false);
   }
-  /** (Lead 25027a43 + 6962a622, open-ground garden `acts` only) Begin the 2.0 s low sword window at the player's floor level (<= 16 checks once per cast). */
+  /** (Lead 25027a43 + 6962a622 + ab192a6a, open-ground garden `acts` only) Begin the 2.0 s low sword window 3.5..5.0 m from P (preferring in-picture, shortest flight; fallback <=12 m). */
   private startWindow(ctx: SimContext): void {
     const P = ctx.player?.alive() ? ctx.player.pos : this.lastKnown;
     const G = this.ground;
     if (!P || !G) return;
-    const patches = fireField(ctx.physics).views().filter((v) => v.faction === 'enemy');
+    const patches = fireField(ctx.physics).views();
     let cands = 0;
-    const floorFor = (x: number, z: number): number | null => {
+    const floorFor = (x: number, z: number, checkPath: boolean): number | null => {
       cands++;
       if (distXZ({ x, y: 0, z }, P) > 12.0 + 1e-6 || this.offSeason(ctx, x, z)) return null;
       const gh = ctx.physics.groundHeight(x, z, P.y + 1.5);
@@ -2047,26 +2047,53 @@ export class SorcererActor implements EnemyActor, PressureArcher {
       } else if (G.at(ctx, x, z) === null || G.bank(ctx, x, z)) {
         return null;
       }
+      if (ctx.physics.querySolids(bodyBox({ pos: { x, y: gh.y + 0.5, z }, radius: R, height: H })).length > 0) return null;
+      // Captain 4edd9562 #1: landing spot must be free of other actor bodies (player or enemies).
+      for (const a of ctx.actors) {
+        if (a.id === this.id || !a.alive()) continue;
+        if (Math.hypot(x - a.pos.x, z - a.pos.z) < 1.25 && Math.abs(gh.y - a.pos.y) < 2.2) return null;
+      }
+      const spotV = { x, y: gh.y, z };
       for (const v of patches) {
         if (Math.hypot(x - v.pos.x, z - v.pos.z) < v.radius + 2.0) return null;
+        // Captain 4edd9562 #2: straight way from P to spot must be clear of ALL burning ground!
+        if (checkPath && distXZ(nearestOn(P, spotV, v.pos), v.pos) < v.radius + 0.4) return null;
+      }
+      for (const q of this.tells.values()) {
+        if (q.until <= ctx.time) continue;
+        if (distXZ(nearestOn(q.a, q.b, spotV), spotV) <= q.r + 1.0) return null;
+        if (checkPath && distXZ(nearestOn(P, spotV, q.a), q.a) <= q.r + 0.4) return null;
       }
       return gh.y;
     };
-    const hereY = floorFor(this.pos.x, this.pos.z);
-    let best: { x: number; y: number; z: number; cost: number } | null = hereY !== null ? { x: this.pos.x, y: hereY, z: this.pos.z, cost: 0 } : null;
+    const dx = this.pos.x - P.x, dz = this.pos.z - P.z;
+    const base = Math.atan2(dz, dx);
+    type Pick = { x: number; y: number; z: number; inPic: boolean; cost: number };
+    const better = (cur: Pick | null, x: number, z: number, checkPath: boolean): Pick | null => {
+      const fy = floorFor(x, z, checkPath);
+      if (fy === null) return cur;
+      const inPic = wholeOnScreen(ctx, { x, y: fy + 0.5, z });
+      const cost = distXZ(this.pos, { x, y: 0, z });
+      if (!cur || (inPic && !cur.inPic) || (inPic === cur.inPic && cost < cur.cost)) return { x, y: fy, z, inPic, cost };
+      return cur;
+    };
+    let best: Pick | null = null;
+    const elevatedP = P.y > ctx.physics.terrainHeight(P.x, P.z) + 2.0;
+    const primaryRadii = elevatedP ? [3.5, 2.5, 4.5] : [4.2, 3.5, 5.0];
+    for (const r of primaryRadii) {
+      for (const off of [0, 0.55, -0.55, 1.1, -1.1, 1.8, -1.8, Math.PI]) {
+        best = better(best, P.x + Math.cos(base + off) * r, P.z + Math.sin(base + off) * r, true);
+      }
+      if (best?.inPic) break;
+    }
     if (!best) {
-      const dx = this.pos.x - P.x, dz = this.pos.z - P.z;
-      const base = Math.atan2(dz, dx);
-      const radii = P.y > ctx.physics.terrainHeight(P.x, P.z) + 2.0 ? [2.0, 3.5, 0.5] : [Math.min(Math.hypot(dx, dz), 10.5), 8.0, 5.0];
-      for (const r of radii) {
-        for (const off of [0, 0.65, -0.65, 1.3, -1.3]) {
-          const x = P.x + Math.cos(base + off) * r, z = P.z + Math.sin(base + off) * r;
-          const fy = floorFor(x, z);
-          if (fy === null) continue;
-          const cost = distXZ(this.pos, { x, y: 0, z });
-          if (!best || cost < best.cost) best = { x, y: fy, z, cost };
+      best = better(best, this.pos.x, this.pos.z, false);
+      if (!best) {
+        const fbRadii = elevatedP ? [1.5, 0.5] : [Math.min(Math.hypot(dx, dz), 10.5), 8.0, 6.0];
+        for (const r of fbRadii) {
+          for (const off of [0, 0.65, -0.65, 1.3, -1.3]) best = better(best, P.x + Math.cos(base + off) * r, P.z + Math.sin(base + off) * r, false);
+          if (best) break;
         }
-        if (best) break;
       }
     }
     const checks = cands * patches.length;
@@ -2667,7 +2694,8 @@ export class SorcererActor implements EnemyActor, PressureArcher {
       else this.dip = Math.min(this.dip, Math.max(eased, off - SORCERER.takeOff * dt));
     }
     // (never into a roof: under one he hangs as much lower as it takes)
-    const free = this.windowLeft > 0 ? (this.windowSpot ? this.windowSpot.y : g) + 0.5 : g + this.raised + this.lift - this.dip;
+    const winApproach = this.windowLeft > 0 && this.windowSpot && this.windowSpot.y > g + 2.0 && distXZ(this.pos, this.windowSpot) > 1.2;
+    const free = this.windowLeft > 0 ? (this.windowSpot ? this.windowSpot.y : g) + (winApproach ? 2.2 : 0.5) : g + this.raised + this.lift - this.dip;
     const y = Math.min(free, this.ceiling(ctx, g));
     this.under = free - y;
     const rise = clamp(y - this.pos.y, -SORCERER_AI.climb * dt, SORCERER.takeOff * dt);

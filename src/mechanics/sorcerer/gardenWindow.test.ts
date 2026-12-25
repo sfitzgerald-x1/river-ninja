@@ -311,4 +311,116 @@ describe('garden post-cast sword window (Lead 25027a43)', { timeout: 90_000 }, (
     expect(lostW1, 'lost at most 1/2 maxHp (+ 1 finishing blow) in window 1').toBeLessThanOrEqual(maxHp * 0.55);
     expect(diedInWindow === -1 || diedInWindow >= 3, 'falls in window 3 at the earliest').toBe(true);
   });
+
+  it('(i) standing-still player (Lead ab192a6a): after every cast with a window he is low within 5 m for 2.0 s; prints minChargeDist', () => {
+    const w = arena([spawn(3105, at(13, 0, 0), -Math.PI / 2, { groupId: 71 })], at(0, 0, 0), {
+      level: gardenLevel(true),
+      maxHp: 5000,
+    });
+    const s = w.sorcerers[0];
+    w.step();
+    w.alertAll();
+    let inWin = false, wasWin = false, winCount = 0, nearLowSec = 0, minNearLow = Infinity, minChargeDist = Infinity, wasCharge = false;
+    for (let k = 0; k < Math.round(35 / FIXED_DT); k++) {
+      const yaw = yawOf({ x: s.pos.x - w.player.pos.x, y: 0, z: s.pos.z - w.player.pos.z });
+      w.step(scriptedInput([], [], [], yaw));
+      const ch = s.debug().act === 'charge';
+      if (ch && !wasCharge) minChargeDist = Math.min(minChargeDist, distXZ(w.player.pos, s.pos));
+      wasCharge = ch;
+      inWin = s.view().castPhase === 'land';
+      if (inWin && !wasWin) { winCount++; nearLowSec = 0; }
+      if (inWin && s.pos.y <= 0.85 && distXZ(w.player.pos, s.pos) <= 5.3) nearLowSec += FIXED_DT;
+      if (!inWin && wasWin) minNearLow = Math.min(minNearLow, nearLowSec);
+      wasWin = inWin;
+    }
+    console.log(`[gardenWindow] (i) standing still: windows=${winCount}, minNearLow5m=${minNearLow.toFixed(2)}s (bar >=1.9s), minChargeDist=${minChargeDist.toFixed(2)}m`);
+    expect(winCount).toBeGreaterThanOrEqual(2);
+    expect(minNearLow, 'low within 5 m for full 2.0 s after every cast').toBeGreaterThanOrEqual(1.9);
+    expect(minChargeDist, 'never begins a charge nearer than today').toBeGreaterThanOrEqual(8.5);
+  });
+
+  it('(j) walking-only player, never sprinting (Lead ab192a6a): strikes tell in every window, 1/3 limit ends it, falls in window >= 3', () => {
+    const w = arena([spawn(3105, at(13, 0, 0), -Math.PI / 2, { groupId: 71 })], at(0, 0, 0), {
+      level: gardenLevel(true),
+      maxHp: 5000,
+    });
+    const s = w.sorcerers[0];
+    w.step();
+    w.alertAll();
+    const maxHp = s.view().maxHp;
+    let windows = 0, wasWin = false, hitsInWin = 0, windowsWithHit = 0, hpAfterW1 = -1, diedInWindow = -1;
+    w.sim.events.on('hit', (e) => { if (e.targetId === s.id && e.attackerId === w.player.id && e.kind === 'swipe') hitsInWin++; });
+    for (let k = 0; k < Math.round(55 / FIXED_DT); k++) {
+      const yaw = yawOf({ x: s.pos.x - w.player.pos.x, y: 0, z: s.pos.z - w.player.pos.z });
+      const inWin = s.view().castPhase === 'land';
+      if (inWin && !wasWin) { windows++; hitsInWin = 0; }
+      if (!inWin && wasWin) {
+        if (hitsInWin > 0) windowsWithHit++;
+        if (windows === 1) hpAfterW1 = s.view().hp;
+      }
+      wasWin = inWin;
+      const d = distXZ(w.player.pos, s.pos);
+      // WALK only (NO 'sprint'!), strike when in reach
+      if (inWin) w.step(scriptedInput(d > 1.7 ? ['forward'] : [], d <= 2.4 && k % 12 === 0 ? ['attack'] : [], [], yaw));
+      else w.step(scriptedInput([], [], [], yaw));
+      if (!s.alive() && diedInWindow < 0) {
+        if (hitsInWin > 0) windowsWithHit++;
+        diedInWindow = windows;
+        break;
+      }
+    }
+    const lostW1 = hpAfterW1 >= 0 ? maxHp - hpAfterW1 : maxHp;
+    console.log(`[gardenWindow] (j) walking-only (no sprint): windows=${windows}, windowsWithHit=${windowsWithHit}, lostW1=${lostW1}/${maxHp}, diedInWindow=${diedInWindow}`);
+    expect(windowsWithHit, 'walking player lands blows in every window').toBeGreaterThanOrEqual(3);
+    expect(hpAfterW1, 'alive at end of window 1 (1/3 cap)').toBeGreaterThan(0);
+    expect(lostW1).toBeGreaterThanOrEqual(maxHp / 3 - 1e-6);
+    expect(diedInWindow, 'falls in window 3 at the earliest').toBeGreaterThanOrEqual(3);
+  });
+
+  it('(k) landing spot avoids actor bodies & coming down deals 0 damage/push (Captain 4edd9562 #1)', () => {
+    const G = 76;
+    const redSpawn = { id: 9176, kind: 'ninja' as const, pos: at(4.2, 0, 0), yaw: -Math.PI / 2, groupId: G };
+    const lv = flat({ extra: { battles: [{ groupId: G, gap: 0.4, acts: [{}] }] } });
+    const w = arena([spawn(3105, at(13, 0, 0), -Math.PI / 2, { groupId: G })], at(0, 0, 0), { level: lv, maxHp: 5000 });
+    const red = new NinjaActor(redSpawn, { shuriken: (w.sorcerers[0] as unknown as { deps: { shuriken: never } }).deps.shuriken });
+    w.sim.add(red);
+    const s = w.sorcerers[0];
+    w.step();
+    w.alertAll();
+    let landSpot: Vec3 | null = null, landingHits = 0;
+    w.sim.events.on('hit', (e) => { if (e.attackerId === s.id && s.view().castPhase === 'land') landingHits++; });
+    for (let k = 0; k < Math.round(12 / FIXED_DT); k++) {
+      // Pin red right at (4.2, 0) where sorcerer would otherwise prefer to land!
+      Object.assign(red.pos, { x: 4.2, y: 0, z: 0 });
+      w.step(scriptedInput([], [], [], yawOf({ x: s.pos.x - w.player.pos.x, y: 0, z: s.pos.z - w.player.pos.z })));
+      if (s.view().castPhase === 'land' && !landSpot) landSpot = { ...(s as unknown as { windowSpot: Vec3 }).windowSpot };
+    }
+    const distFromRed = landSpot ? distXZ(landSpot, at(4.2, 0, 0)) : 0;
+    console.log(`[gardenWindow] (k) body-free landing: landSpot=${landSpot ? `(${landSpot.x.toFixed(1)},${landSpot.z.toFixed(1)})` : 'null'}, distFromRed=${distFromRed.toFixed(2)}m, landingHits=${landingHits}`);
+    expect(landSpot).not.toBeNull();
+    expect(distFromRed, 'moves landing spot clear of body at (4.2, 0)').toBeGreaterThanOrEqual(1.2);
+    expect(landingHits, 'coming down hurts nobody').toBe(0);
+  });
+
+  it('(l) fire burning between player and preferred spot: picks clear side so straight way P->spot has no fire (Captain 4edd9562 #2)', () => {
+    const w = arena([spawn(3105, at(13, 0, 0), -Math.PI / 2, { groupId: 71 })], at(0, 0, 0), {
+      level: gardenLevel(true),
+      maxHp: 5000,
+    });
+    const s = w.sorcerers[0];
+    w.step();
+    w.alertAll();
+    const fire = (s as unknown as { fire: { ignite: (c: unknown, p: unknown) => void } }).fire;
+    let landSpot: Vec3 | null = null;
+    for (let k = 0; k < Math.round(12 / FIXED_DT); k++) {
+      // Keep a burning patch right at (2.2, 0) between player (0,0) and the straight-east spot (4.2, 0)!
+      if (s.debug().act === 'cast') fire.ignite(w.sim.context(scriptedInput(), FIXED_DT), { x: 2.2, y: 0, z: 0 });
+      w.step(scriptedInput([], [], [], yawOf({ x: s.pos.x - w.player.pos.x, y: 0, z: s.pos.z - w.player.pos.z })));
+      if (s.view().castPhase === 'land' && !landSpot) landSpot = { ...(s as unknown as { windowSpot: Vec3 }).windowSpot };
+    }
+    const zOff = landSpot ? Math.abs(landSpot.z) : 0;
+    console.log(`[gardenWindow] (l) fire between P & preferred spot: landSpot=${landSpot ? `(${landSpot.x.toFixed(1)},${landSpot.z.toFixed(1)})` : 'null'}, |z|=${zOff.toFixed(2)}m`);
+    expect(landSpot).not.toBeNull();
+    expect(zOff, 'steers landing spot off the fire-blocked east line').toBeGreaterThanOrEqual(1.5);
+  });
 });
