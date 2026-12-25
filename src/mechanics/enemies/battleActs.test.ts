@@ -3646,7 +3646,25 @@ describe('fodder off its turn cuts him off (`holds`)', () => {
     f.run(0.8);
     expect(f.held(), '1.5 s out of view: both let go').toEqual([null, null, null, null]);
   });
-  it('a holder counts as neither in nor out of his picture: two behind him wait 3 s then one warns (≥ 0.8 s), and letting go counts again from that step', () => {
+  // These controls concern the ordinary clock. Both attackers have already spent their first turn.
+  function pastArrival(turn: SharedTurn, reds: number[]) {
+    for (const [i, id] of reds.entries()) {
+      const at = -6 + 2 * i;
+      turn.begin(id, at, at + 1);
+      turn.end(id, at + 0.5);
+    }
+  }
+  it('garden arrival: the first rear slash may start early but gives the full long warning; the next waits', () => {
+    const id = 9612;
+    const f = real([{ ...who(id, 0, 1.5), fodder: true }], [{ company: [id] }], [], []);
+    f.run(TURN.behindGraceSec - FIXED_DT);
+    const tells = f.tells(id);
+    expect(tells).toHaveLength(1);
+    expect(tells[0].p).toMatchObject({ kind: 'slash', duration: TURN.behindWarningSec });
+    const strike = f.w.events('swipe', e => e.ownerId === id)[0];
+    expect(strike.time - tells[0].time).toBeGreaterThanOrEqual(TURN.behindWarningSec - 1e-6);
+  });
+  it('a holder counts as neither in nor out of his picture: two veterans behind him wait 3 s then one warns (≥ 0.8 s), and letting go counts again from that step', () => {
     // GUARDS battle.ts step(): cutOffs() before fodderView(); fodderView(): `run.cutOff.has(a.id)`
     const PT = at(0, 0, 14);
     const ids3 = [9611, 9612, 9613];
@@ -3658,6 +3676,7 @@ describe('fodder off its turn cuts him off (`holds`)', () => {
     ];
     // One place: both stay behind. With two the second blade flanks into view (next row).
     const f = real(reds, [{ company: ids3, holds: [PT], press: 1 }], [], []);
+    pastArrival(f.turn(), ids3.slice(1));
     const world = f.w.sim.physics;
     const tellsOf = (from: number, to: number) =>
       f.tells(ids3[1], ids3[2]).filter((e) => e.time >= from - 1e-6 && e.time <= to + 1e-6);
@@ -3677,6 +3696,7 @@ describe('fodder off its turn cuts him off (`holds`)', () => {
 
     // Second part: a holder let go counts in fodderView again from THAT EXACT STEP (resets the 3 s behind-him clock immediately)
     const g = real(reds, [{ company: ids3, holds: [PT], press: 1 }], [], []);
+    pastArrival(g.turn(), ids3.slice(1));
     const gw = g.w.sim.physics;
     g.run(2.2); // 9611 holds PT in view; behind-him clock has been running for ~2.2 s (0.8 s from firing)
     expect(cutOffFor(gw, ids3[0])).toBe(PT);
@@ -3690,7 +3710,7 @@ describe('fodder off its turn cuts him off (`holds`)', () => {
     g.run(1.8);
     expect(g.tells(ids3[1], ids3[2]), 'holder back in view on that step kept behind-him reds quiet past 3 s').toEqual([]);
   });
-  it('with two places the second rear blade flanks into view; only a visible slash warns before grace', () => {
+  it('with two places the second veteran rear blade flanks into view; only a visible slash warns before grace', () => {
     const PT = at(0, 0, 14);
     const ids3 = [9611, 9612, 9613];
     // 9611 right in front at PT (holder in view), 9612 and 9613 behind the player (at z = 1.5, player at z = 5 looking +z)
@@ -3700,6 +3720,7 @@ describe('fodder off its turn cuts him off (`holds`)', () => {
       { ...who(ids3[2], 1.2, 1.5), fodder: true },
     ];
     const f = real(reds, [{ company: ids3, holds: [PT] }], [], []);
+    pastArrival(f.turn(), ids3.slice(1));
     let checked = 0;
     f.run(TURN.behindGraceSec - FIXED_DT, () => {
       const tells = f.tells(...ids3);
