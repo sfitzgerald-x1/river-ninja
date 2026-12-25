@@ -252,4 +252,79 @@ describe('winter low wall cure via shared ground planner (Lead e4be6b09)', () =>
     expect(solved, 'all 12 reds get routes both with and without 7 ghosts').toBe(12);
     expect(maxLate, 'no red route arrives > 0.25 s later with 7 ghosts asking alongside').toBeLessThanOrEqual(0.25);
   });
+
+  it('player 4.8 m up on a balcony with ghosts below: 0 wayOnFoot asks in 30 s (Lead 4fbc192c)', { timeout: 60_000 }, () => {
+    const base = flatLevel([
+      { id: 9701, box: box3(-26, 0, -8, -22, 4.8, -2), material: 'wood', tag: 'pagoda-balcony' },
+    ]);
+    const battle: Battle = { groupId: 601, gap: 0.4, ground: GROUND, acts: [{ ground: GROUND, members: [3118, 3313] }] } as unknown as Battle;
+    const level: Level = { ...base, battles: [battle] };
+    const look = scriptedInput([], [], [], -Math.PI / 2);
+    const playerAt = { x: -23.8, y: 4.8, z: -5 };
+    const w = setupReal([], { ...playerAt }, level, -Math.PI / 2);
+    const wraith = createWraith({
+      id: 3118, kind: 'ninja', class: 'wisp', pos: { x: -27.5, y: 0, z: -5 }, yaw: Math.PI / 2,
+      groupId: 601, ground: GROUND, patrol: [{ x: -27.5, y: 0, z: -5 }],
+    }, level) as WraithActor;
+    w.sim.add(wraith);
+    const host: WispHost = {
+      id: 601, alive: () => true, wispQuiet: () => false, plannedCuts: () => [],
+      wispInCourt: (p) => p.x >= -45 && p.x <= -5 && p.z >= -28 && p.z <= 28,
+      wispSquad: () => null, garden: true, battleGroup: 601, actGround: GROUND,
+    };
+    let charger: WispActor | null = null;
+    const flock: WispFlock = {
+      leadAim: true, windup: WISP.charge.windup,
+      chargeFree: () => charger === null, claimCharge: (a) => { charger = a; }, releaseCharge: (a) => { if (charger === a) charger = null; },
+    };
+    const wisp = new WispActor(3313, host, { x: -27.5, y: 0, z: -6 }, flock, null, playerAt);
+    w.sim.add(wisp);
+    w.step(look);
+    wraith.notice(w.ctx(), playerAt, 'hit');
+    (wraith as unknown as { seq: string; presence: number; inPictureT: number }).seq = 'hover';
+    (wraith as unknown as { presence: number }).presence = 1;
+    (wraith as unknown as { inPictureT: number }).inPictureT = 0.5;
+    for (let i = 0; i < 30 * 60; i++) {
+      Object.assign(w.player.pos, playerAt);
+      w.step(look);
+    }
+    const wrAsks = (wraith as unknown as { wallRouter: { asks: number } }).wallRouter.asks;
+    const wiAsks = (wisp as unknown as { wallRouter: { asks: number } }).wallRouter.asks;
+    console.log(`[low-wall balcony-4.8m] 30 s: wraithAsks=${wrAsks}, wispAsks=${wiAsks}`);
+    expect(wrAsks + wiAsks, '0 wayOnFoot asks when player is 4.8 m above ghost floor').toBe(0);
+  });
+
+  it('sealed wall with no way round at all: exponential backoff (2->4->8->16 s) caps attempts at <= 6 in 30 s', { timeout: 60_000 }, () => {
+    // Fully enclosed room around the player at (-22, 0, -5): no gate, no open end
+    const base = flatLevel([
+      { id: 9801, box: box3(-24.85, 0, -10, -24.35, 3.0, 0), material: 'stone', tag: 'sealed' },
+      { id: 9802, box: box3(-19.65, 0, -10, -19.15, 3.0, 0), material: 'stone', tag: 'sealed' },
+      { id: 9803, box: box3(-24.85, 0, -10.5, -19.15, 3.0, -10), material: 'stone', tag: 'sealed' },
+      { id: 9804, box: box3(-24.85, 0, 0, -19.15, 3.0, 0.5), material: 'stone', tag: 'sealed' },
+    ]);
+    const battle: Battle = { groupId: 601, gap: 0.4, ground: GROUND, acts: [{ ground: GROUND, members: [3118] }] } as unknown as Battle;
+    const level: Level = { ...base, battles: [battle] };
+    const look = scriptedInput([], [], [], -Math.PI / 2);
+    const playerAt = { x: -22.0, y: 0, z: -5 };
+    const w = setupReal([], { ...playerAt }, level, -Math.PI / 2);
+    const wraith = createWraith({
+      id: 3118, kind: 'ninja', class: 'wisp', pos: { x: -25.8, y: 0, z: -5 }, yaw: Math.PI / 2,
+      groupId: 601, ground: GROUND, patrol: [{ x: -25.8, y: 0, z: -5 }],
+    }, level) as WraithActor;
+    w.sim.add(wraith);
+    w.step(look);
+    wraith.notice(w.ctx(), playerAt, 'hit');
+    (wraith as unknown as { seq: string; presence: number; inPictureT: number }).seq = 'hover';
+    (wraith as unknown as { presence: number }).presence = 1;
+    (wraith as unknown as { inPictureT: number }).inPictureT = 0.5;
+    for (let i = 0; i < 30 * 60; i++) {
+      Object.assign(w.player.pos, playerAt);
+      w.step(look);
+    }
+    const attempts = (wraith as unknown as { wallRouter: { attempts: number } }).wallRouter.attempts;
+    const asks = (wraith as unknown as { wallRouter: { asks: number } }).wallRouter.asks;
+    console.log(`[low-wall sealed-30s] attempts=${attempts}, totalAsks=${asks}`);
+    expect(attempts, 'exponential backoff keeps search attempts <= 6 in 30 s').toBeLessThanOrEqual(6);
+    expect(attempts, 'at least 1 search attempted before backing off').toBeGreaterThanOrEqual(1);
+  });
 });

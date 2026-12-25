@@ -15,8 +15,9 @@ import { footPlanner } from '../enemies/wayHome';
 import { newWayAsker, wayOnFoot, type WayAsker, type WayPlanner } from '../shared/wayOnFoot';
 
 const ASK_MAX = 1.5; // s: max time spent waiting on 'unknown' before backing off
-const BACKOFF = 2.0; // s: cooldown after timeout / 'none' / 'unproven'
-const REPLAN_PLAYER_MOVE = 3.0; // m: drop cached route if player moves this far from route's goal
+const BACKOFF = 2.0; // s: initial cooldown after timeout / 'none' / 'unproven'
+const BACKOFF_MAX = 16.0; // s: cap for exponential backoff on the same unreachable goal
+const REPLAN_PLAYER_MOVE = 3.0; // m: drop cached route / reset backoff if player moves this far
 const WAYPOINT_REACH = 0.35; // m: reach corner/gate waypoint before turning (matches WISP.radius)
 
 /** Shared per-PhysicsWorld ghost ticket: at most ONE ghost asks `wayOnFoot` every 3 ticks (leaves reds unstarved).
@@ -33,16 +34,23 @@ export class GhostWallRouter {
   private idx = 0;
   private goal: Vec3 | null = null;
   private backoffUntil = -Infinity;
+  private backoffDur = BACKOFF;
+  private failGoal: Vec3 | null = null;
   /** Counter: how many times a route was obtained and followed (0 on open ground / non-act battles). */
   uses = 0;
   /** Counter: how many `wayOnFoot` calls were issued by this ghost. */
   asks = 0;
+  /** Counter: how many distinct search attempts (held queries) were started. */
+  attempts = 0;
 
   clear(): void {
     this.held = null;
     this.route = null;
     this.idx = 0;
     this.goal = null;
+    this.backoffDur = BACKOFF;
+    this.backoffUntil = -Infinity;
+    this.failGoal = null;
   }
 
   /** True while a foot-route search is pending or a route is actively being followed. */
@@ -55,6 +63,12 @@ export class GhostWallRouter {
    * Returns the next waypoint `Vec3` to drift toward, or `null` when no route is active yet (caller falls back).
    */
   step(ctx: SimContext, pos: Vec3, target: Vec3): Vec3 | null {
+    // 0. Same-floor gate (Lead 4fbc192c): ground planner only serves same-floor walls (<= GRID.stairRise vertical gap)
+    if (Math.abs(target.y - pos.y) > GRID.stairRise) {
+      this.held = null;
+      return null;
+    }
+
     // 1. Follow an existing route if still valid for `target`
     if (this.route) {
       if (this.goal && distXZ(this.goal, target) > REPLAN_PLAYER_MOVE) {
@@ -66,7 +80,12 @@ export class GhostWallRouter {
       }
     }
 
-    // 2. Backoff window after timeout / 'none' / 'unproven'
+    // 2. Exponential backoff window after timeout / 'none' / 'unproven' (resets if player moved > 3 m)
+    if (this.failGoal && distXZ(this.failGoal, target) > REPLAN_PLAYER_MOVE) {
+      this.backoffDur = BACKOFF;
+      this.backoffUntil = -Infinity;
+      this.failGoal = null;
+    }
     if (ctx.time < this.backoffUntil) {
       this.held = null;
       return null;
@@ -82,7 +101,11 @@ export class GhostWallRouter {
       this.planner = footPlanner(ctx.physics);
     }
 
-    const h = (this.held ??= { from: { ...pos }, to: { ...target }, since: ctx.time, asker: newWayAsker() });
+    if (!this.held) {
+      this.held = { from: { ...pos }, to: { ...target }, since: ctx.time, asker: newWayAsker() };
+      this.attempts++;
+    }
+    const h = this.held;
     this.asks++;
     let r = wayOnFoot(h.asker, this.planner, h.from, h.to, ctx.time, GRID.stairRise + 0.1);
     if (r === 'unknown') {
@@ -91,9 +114,13 @@ export class GhostWallRouter {
     }
     this.held = null;
     if (typeof r === 'string' || r.length === 0) {
-      this.backoffUntil = ctx.time + BACKOFF;
+      this.backoffUntil = ctx.time + this.backoffDur;
+      this.backoffDur = Math.min(BACKOFF_MAX, this.backoffDur * 2);
+      this.failGoal = { ...target };
       return null;
     }
+    this.backoffDur = BACKOFF;
+    this.failGoal = null;
     this.route = [...r];
     this.idx = 0;
     this.goal = { ...target };
