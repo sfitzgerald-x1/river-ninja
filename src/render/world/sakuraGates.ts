@@ -2,6 +2,7 @@ import * as T from 'three';
 import type { Level, Solid } from '../../core/contract';
 import { Rng, type Box3 } from '../../core/math';
 import type { Heightfield } from '../../core/terrain';
+import { loadAtlas } from './atlas';
 import { partitionGates } from './villageGates';
 import { courseHeight, damp, riverLintel, stone as stones } from './kingWall';
 
@@ -632,7 +633,7 @@ export function drawSakuraGates(openings: readonly Opening[], material = new T.M
     disposed = true;
     material.map?.dispose();
   });
-  const ready = new T.TextureLoader().loadAsync(new URL('./sakuraGates.webp', import.meta.url).href).then(
+  const ready = loadAtlas(new URL('./sakuraGates.webp', import.meta.url).href).then(
     (map) => {
       if (disposed) {
         map.dispose();

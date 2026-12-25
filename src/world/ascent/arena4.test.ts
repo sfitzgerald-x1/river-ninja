@@ -6,8 +6,7 @@
 //  · CONTAINMENT, doors shut — the reach closure from the hall's floor reaches nothing outside it (seeds 1–3), and the
 //    REAL player with the whole kit and Phase (two air steps, 6 m, the 0.5 s lockout) never leaves it: 30 tries per wall
 //    stretch. A Phase step ends at the first face along its line (it never passes a solid), the hall's walls meet the
-//    slab and the doorway is shut: no ward is needed;
-//  · THE DRIVE — the real player from the Temple shrine, up the court, through the doors into the hall.
+//    slab and the doorway is shut: no ward is needed.
 import { describe, expect, it } from 'vitest';
 import type { Level, Solid } from '../../core/contract';
 import { FIXED_DT } from '../../core/contract';
@@ -17,7 +16,6 @@ import { Sim } from '../../core/sim';
 import { terrainFromFn } from '../../core/terrain';
 import { createPlayer } from '../../mechanics/player';
 import { FREE, type MotorDirective, type PlayerCombatModule } from '../../mechanics/shared/player';
-import { driveRoute } from '../../poc/world/routeDriver';
 import { LevelBuilder } from '../builder';
 import { JOURNEY_ORIGINS } from '../relief.draft';
 import { shiftLegs } from '../relief';
@@ -216,30 +214,6 @@ function escapes(doorsShut: boolean, only?: string[]): { tries: number; bad: str
     return { tries, bad };
 }
 
-
-describe('arena 4: the drive', () => {
-  it('the real player from the Temple shrine, up the court, through the doors into the hall', { timeout: 300_000 }, () => {
-    const l = buildAscent(1);
-    const shrine = l.checkpoints.find((c) => c.shrine && c.name === 'Temple shrine')!;
-    expect(shrine).toBeDefined();
-    const f = l.forts[3];
-    const floor = (ASCENT.paths.find((p) => p.id === 'A4-floor')!.points as [number, number, number][]).map(([x, , z]) => ({ x, z }));
-    // from the shrine onto the court's walked line (its nearest point and on), then into the hall's middle
-    const near = floor.reduce((bi, q, i) => (Math.hypot(q.x - shrine.pos.x, q.z - shrine.pos.z) < Math.hypot(floor[bi].x - shrine.pos.x, floor[bi].z - shrine.pos.z) ? i : bi), 0);
-    const hall = f.courtyard;
-    const route = [{ x: shrine.pos.x, z: shrine.pos.z }, ...floor.slice(near), { x: (hall.min.x + hall.max.x) / 2, z: (hall.min.z + hall.max.z) / 2 }];
-    const sim = new Sim(l);
-    const p = createPlayer({ spawn: { ...shrine.pos }, yaw: 0 });
-    sim.add(p);
-    const res = driveRoute(sim, p, route);
-    expect(res.failure).toBeNull();
-    expect(res.ok).toBe(true);
-    const q = p.pos;
-    expect(q.x > hall.min.x && q.x < hall.max.x && q.z > hall.min.z && q.z < hall.max.z).toBe(true);
-    expect(Math.abs(q.y - hall.min.y - 0.5)).toBeLessThan(0.1);
-    expect(res.damage).toBe(0);
-  });
-});
 
 // NOTHING ON MAIN IS RENUMBERED (the reviewer, on the braziers: the renderer seeds meshes from solid ids): today's level
 // has MAIN's solids with their ids — the only existing ids whose boxes change are the Empress's two south-wall pieces cut

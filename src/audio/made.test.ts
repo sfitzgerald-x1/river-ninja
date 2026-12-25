@@ -384,6 +384,22 @@ describe('what lasts', () => {
     expect(loops('berserk-on')[0].loopEnd).toBeCloseTo(2.65);
   });
 
+  it('a loop with a round is not read through for its onset; every other take is', async () => {
+    fakeBrowser((n, v) => vi.stubGlobal(n, v), SOUND_NAMES, 2.5);
+    let decoded = 0;
+    let read = 0;
+    vi.stubGlobal('AudioContext', class extends FakeContext {
+      override decodeAudioData(): Promise<unknown> {
+        decoded++;
+        return Promise.resolve({ duration: 3, sampleRate: 1000, getChannelData: () => (read++, new Float32Array(3000).fill(0.1)) });
+      }
+    });
+    await play();
+    await vi.waitFor(() => expect(decoded).toBe(SOUND_NAMES.length * 2)); // (two versions of each, one take)
+    await new Promise((r) => setTimeout(r, 0));
+    expect(read).toBe((SOUND_NAMES.length - LASTING.length) * 2);
+  });
+
   it('a round that is longer than its file is not played, and the rest is', async () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
     done.push(() => warn.mockRestore());

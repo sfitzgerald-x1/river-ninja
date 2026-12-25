@@ -23,7 +23,8 @@ const smooth = x => (x = Math.max(0, Math.min(1, x)), x * x * (3 - 2 * x));
 const offsets = {
   Pine: [[0,-.04],[0,-.04],[0,-.035],[0,-.04],[.01,-.04]],
   GiantPine: [[0,.01],[-.02,0],[.02,0]],
-  CherryBlossom: [[0,-.17],[.15,-.2],[.16,-.06],[.06,-.22],[.02,-.15]],
+  // Slots only (see stub): the game grows its own sakura in these five.
+  CherryBlossom: [null,null,null,null,null],
   CommonTree: [[0,.04],[.01,.05],[0,.03]],
   TwistedTree: [[.1,-.08],[-.04,0],[0,-.05]],
 };
@@ -41,15 +42,34 @@ async function image(texture, leaf) {
   texture.setImage(textures.get(uri)).setMimeType(leaf ? 'image/png' : 'image/jpeg').setURI('');
 }
 
-async function add(species, index, [dx,dz]) {
+// nature.ts swaps the cherries' geometry for sprig() on load, but still reads
+// their node names, primitive order and bark / blossom materials. Ship one
+// triangle per primitive. Its proportions differ by variant and primitive:
+// dedup() merges identical meshes whatever their names, and quantizing
+// cancels a mere difference in size.
+function stub(doc, mesh, index) {
+  const buffer = doc.getRoot().listBuffers()[0];
+  const accessor = (type, array) => doc.createAccessor().setType(type).setArray(array).setBuffer(buffer);
+  for (const [i, p] of mesh.listPrimitives().entries()) {
+    const width = .1*index + .05*i;
+    for (const semantic of p.listSemantics()) p.setAttribute(semantic, null);
+    p.setAttribute('POSITION', accessor('VEC3', new Float32Array([0,0,0, width,0,0, 0,1,0])))
+      .setAttribute('TEXCOORD_0', accessor('VEC2', new Float32Array([0,0, 1,0, 0,1])))
+      .setIndices(accessor('SCALAR', new Uint16Array([0,1,2])));
+  }
+}
+
+async function add(species, index, center) {
   const name = `${species}_${index}`;
   const doc = await io.read(join(src, `${name}.gltf`));
   doc.setLogger(log);
   const node = doc.getRoot().listNodes()[0], mesh = node.getMesh();
   node.setName(name); mesh.setName(name);
+  if (!center) stub(doc, mesh, index);
+  const [dx,dz] = center ?? [0,0];
   const height = Math.max(...mesh.listPrimitives().map(p => p.getAttribute('POSITION').getMax([])[1]));
   const pine = species.endsWith('Pine');
-  const spread = species === 'Pine' ? .98 : species === 'GiantPine' ? .87 : species === 'CherryBlossom' ? .72 : .88;
+  const spread = species === 'Pine' ? .98 : species === 'GiantPine' ? .87 : .88;
   for (const p of mesh.listPrimitives()) {
     const mat = p.getMaterial(), leaf = mat.getName().startsWith('Leaves');
     mat.setNormalTexture(null).setAlphaMode(leaf ? 'MASK' : 'OPAQUE');
@@ -57,6 +77,7 @@ async function add(species, index, [dx,dz]) {
     p.setAttribute('COLOR_0', null);
     // The loader reconstructs smooth normals after the fork deformation.
     p.setAttribute('NORMAL', null);
+    if (!center) continue;
     const xyz = p.getAttribute('POSITION').getArray();
     for (let i = 0; i < xyz.length; i+=3) {
       const t = xyz[i+1]/height;
@@ -67,8 +88,8 @@ async function add(species, index, [dx,dz]) {
       const s = spread * (.12 + .88 * smooth(t / (pine ? .19 : .31)));
       const lift = pine ? .33 : .42;
       const y = lift + t*(1-lift);
-      // Keep the lower graft buried inside the smallest bole, even for the
-      // windswept cherry. Release the artist's limbs at the crown junction.
+      // Keep the lower graft buried inside the smallest bole, even for a
+      // windswept tree. Release the artist's limbs at the crown junction.
       const graft = Math.min(s, .016 / Math.max(.001, Math.hypot(x,z)));
       // Do not pinch the ends of a hanging spray into the graft. Those
       // vertices belong to the canopy even when they droop below the fork.
@@ -79,7 +100,8 @@ async function add(species, index, [dx,dz]) {
   }
   await doc.transform(prune(), weld());
   for (const p of mesh.listPrimitives()) {
-    if (p.getMaterial().getAlphaMode() !== 'MASK') {
+    // Simplifying could collapse a stub's only triangle.
+    if (center && p.getMaterial().getAlphaMode() !== 'MASK') {
       simplifyPrimitive(p, { simplifier: MeshoptSimplifier, ratio: .42, error: .0018 });
     }
   }
