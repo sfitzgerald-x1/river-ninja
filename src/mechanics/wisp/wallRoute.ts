@@ -7,12 +7,16 @@
 // Reuses the reds' `footPlanner` (`gentle = true`, exact ninja body radius/height matching `WISP.radius`/`WISP.height`),
 // limits all ghosts together to at most ONE `wayOnFoot` call per simulation step, caps `'unknown'` waits at 1.5 s with
 // a 2.0 s back-off on failure, and clears `held` whenever it stops asking.
-import type { SimContext } from '../../core/contract';
-import { distXZ, type Vec3 } from '../../core/math';
+import type { Actor, SimContext } from '../../core/contract';
+import { distXZ, forwardFromYaw, wrapAngle, type Vec3 } from '../../core/math';
 import type { PhysicsWorld } from '../../core/physics';
 import { GRID } from '../bandit/groundPath';
 import { footPlanner } from '../enemies/wayHome';
+import { inArena } from '../shared/battle';
+import { inPicture } from '../shared/perception';
+import { yawToward } from '../shared/targeting';
 import { newWayAsker, wayOnFoot, type WayAsker, type WayPlanner } from '../shared/wayOnFoot';
+import { chargeIsClear, ghostSpotOk, WISP, type WispHost } from './wisp';
 
 const ASK_MAX = 1.5; // s: max time spent waiting on 'unknown' before backing off
 const BACKOFF = 2.0; // s: initial cooldown after timeout / 'none' / 'unproven'
@@ -24,6 +28,7 @@ const WAYPOINT_REACH = 0.35; // m: reach corner/gate waypoint before turning (ma
  *  Each ghost keeps its own `footPlanner(phys)` instance (lazy, created only when blocked) so 7 simultaneous ghosts
  *  never evict each other from `GRID.openSlots` (3), while still sharing the same `PhysicsWorld` cell cache & gentle budget. */
 const LAST_ASK_TIME = new WeakMap<PhysicsWorld, number>();
+const LAST_RISE_TIME = new WeakMap<PhysicsWorld, number>();
 const GHOST_ASK_GAP = 0.05; // s (3 ticks at 60 Hz): leaves 2 of 3 steps completely free for reds
 
 export class GhostWallRouter {
@@ -56,6 +61,11 @@ export class GhostWallRouter {
   /** True while a foot-route search is pending or a route is actively being followed. */
   active(): boolean {
     return this.held !== null || this.route !== null;
+  }
+
+  /** True when the route planner has answered no/timed out and is currently backing off (no way found). */
+  failed(now: number): boolean {
+    return !this.active() && now < this.backoffUntil;
   }
 
   /**
@@ -128,4 +138,56 @@ export class GhostWallRouter {
     while (this.idx < this.route.length && distXZ(pos, this.route[this.idx]) <= WAYPOINT_REACH) this.idx++;
     return this.idx < this.route.length ? this.route[this.idx] : null;
   }
+}
+
+/** Bounded search (<= 320 physics probes, at most 1 ghost per step) for a valid `inArena` rising place on the player's
+ *  level (|dy| <= 1.2 m) with clear LOS and a valid `chargeIsClear` lane to `player.pos`.
+ *  `attempt === 1` prefers spots inside `inPicture`; `attempt >= 2` (or fallback) picks nearest his picture's centre. */
+export function findLevelRiseSpot(
+  ctx: SimContext,
+  host: WispHost,
+  member: object,
+  player: Actor,
+  attempt: number,
+  maxProbes = 320,
+): { spot: Vec3 | null; probes: number; deferred?: boolean } {
+  const lastRise = LAST_RISE_TIME.get(ctx.physics);
+  if (lastRise !== undefined && Math.abs(lastRise - ctx.time) < 1e-9) return { spot: null, probes: 0, deferred: true };
+  LAST_RISE_TIME.set(ctx.physics, ctx.time);
+  const camYaw = ctx.input.cameraYaw;
+  let probes = 0;
+  let bestInPic: Vec3 | null = null, bestInPicAng = Infinity;
+  let bestAny: Vec3 | null = null, bestAnyAng = Infinity;
+
+  for (const r of [4.8, 6.4, 3.6]) {
+    for (let k = 0; k < 12; k++) {
+      if (probes >= maxProbes) return { spot: bestInPic ?? (attempt >= 2 ? bestAny : null) ?? bestAny, probes };
+      const a = camYaw + ((k % 2 === 0 ? 1 : -1) * Math.ceil(k / 2) * Math.PI) / 6;
+      const f = forwardFromYaw(a);
+      const rx = player.pos.x + f.x * r;
+      const rz = player.pos.z + f.z * r;
+      if (!inArena(ctx.physics, member, rx, rz, player.pos.y)) continue;
+      probes++;
+      const g = ctx.physics.groundHeight(rx, rz, player.pos.y + 1.5);
+      if (!Number.isFinite(g.y) || Math.abs(g.y - player.pos.y) > 1.2) continue;
+      const spot: Vec3 = { x: rx, y: g.y, z: rz };
+      probes += 2;
+      if (!ghostSpotOk(ctx, host, spot)) continue;
+      probes++;
+      if (!ctx.physics.lineOfSight({ x: spot.x, y: spot.y + WISP.chest, z: spot.z }, { x: player.pos.x, y: player.pos.y + 1.0, z: player.pos.z })) continue;
+      const yaw = yawToward(spot, player.pos);
+      const len = distXZ(spot, player.pos) - WISP.charge.short;
+      if (len < WISP.charge.minLen || len > WISP.charge.maxLen) continue;
+      probes += Math.ceil(len / 0.35) + 4;
+      if (!chargeIsClear(ctx, host, spot, yaw, len)) continue;
+      const ang = Math.abs(wrapAngle(yawToward(player.pos, spot) - camYaw));
+      probes++;
+      if (inPicture(ctx, { x: spot.x, y: spot.y + WISP.chest, z: spot.z })) {
+        if (ang < bestInPicAng) { bestInPicAng = ang; bestInPic = spot; }
+        if (attempt === 1) return { spot: bestInPic, probes };
+      }
+      if (ang < bestAnyAng) { bestAnyAng = ang; bestAny = spot; }
+    }
+  }
+  return { spot: bestInPic ?? bestAny, probes };
 }

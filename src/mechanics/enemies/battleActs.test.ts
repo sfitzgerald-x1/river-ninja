@@ -1781,18 +1781,19 @@ describe('the garden by quarters: the fight goes with him', () => {
     stand(q, 0, -2);
     startsOver(q, 0, 'inside');
   });
-  it('with a strip: whoever has come out on it has followed him, and he himself is warned on it as ever', () => {
-    // GUARDS Garden.follows: `onActiveGround(..., false)`
+  it('beyond a strip only a warning holds the clock, even with an alert pursuer two metres away', () => {
     const p = walk({ strip: 4 });
     stand(p, 0, -3);
     p.run(1);
     expect(p.b.away()).toEqual({ groupId: G, left: 10, of: 10, visit: 0, warning: true });
     stand(p, 0, -5);
     place(p, K3, 0, -3);
-    p.run(12);
-    expect([outsideOf(p), p.b.away()?.warning]).toEqual([0, undefined]);
-    place(p, K3, 0, 1);
-    startsOver(p, 0);
+    p.run(2);
+    expect(outsideOf(p)).toBeCloseTo(2, 9);
+    warn(p, K3);
+    p.run(GARDEN.followWarnSec);
+    expect(outsideOf(p)).toBeCloseTo(2, 9);
+    startsOver(p, 2);
   });
   it('a warning dies with whoever gave it', () => {
     const p = walk();

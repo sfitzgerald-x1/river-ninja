@@ -23,7 +23,7 @@ import * as T from 'three';
 import { BODY_SIZE, CROUCH_HEIGHT, FIXED_DT, type CharacterView, type GameEvents } from '../../core/contract';
 import { EventBus } from '../../core/events';
 import { rightFromYaw } from '../../core/math';
-import { CHARACTER_DRAW_DISTANCE, InkCharacterRenderer } from './index';
+import { CHARACTER_DRAW_DISTANCE, InkCharacterRenderer, type UpcomingCharacter } from './index';
 import { Rig } from './pose';
 import { masterBlade } from './disciplines';
 import { model, joints, shellInk, shellGold, type Joint } from './model';
@@ -63,6 +63,200 @@ function hero(): CharacterView {
     targetId: null,
   };
 }
+
+describe('ahead of the next wave', () => {
+  const arrivals: CharacterView[] = [
+    hero(),
+    ...(['blade', 'archer', 'bandit', 'phantom', 'heavy', 'wanderer', 'lieutenant', 'berserker', 'sorcerer', 'sorceress', 'wisp'] as const)
+      .map(ninjaClass => ({ ...hero(), kind: 'ninja' as const, ninjaClass })),
+    { ...hero(), kind: 'ninja', ninjaClass: 'wisp', maxHp: 3, hp: 3 },
+    { ...hero(), kind: 'ninja', ninjaClass: 'heavy', guard: 'heavy' },
+    ...(['dragonEmpress', 'banditKing', 'hollowRonin', 'shogun', undefined] as const)
+      .map(boss => ({ ...hero(), kind: 'shogun' as const, boss })),
+    { ...hero(), kind: 'shogun', boss: 'shogun', height: 2.4 },
+  ];
+  for (const v of arrivals) {
+    const key: UpcomingCharacter = {
+      kind: v.kind, variant: v.ninjaClass ?? v.boss, guardian: v.maxHp === 3,
+      armoured: v.guard !== undefined || v.height > 2,
+    };
+    it(`reuses the actual meshes and starts like new: ${key.variant ?? key.kind} ${key.armoured ? 'armoured' : key.guardian ? 'guardian' : v.boss ? 'boss' : ''}`, async () => {
+      const game = new InkCharacterRenderer(), fresh = new InkCharacterRenderer();
+      const scene = new T.Scene();
+      game.init(scene);
+      fresh.init(new T.Scene());
+      const events = new EventBus<GameEvents>();
+      game.attach(events, () => 1);
+      await Promise.all([game.ready, fresh.ready]);
+      try {
+        expect(game.prepare([key])).toBe(true);
+        const built = game['reserve'][0].actor!;
+        const skin = built.rig.body, skeleton = skin.skeleton, coats = built['coats'];
+        skeleton.computeBoneTexture();
+        const texture = skeleton.boneTexture;
+        const old: CharacterView = {
+          ...v, id: 700, yaw: 2.8, pos: { x: 90, y: 6, z: -40 }, vel: { x: 6, y: -1, z: -5 },
+          hp: 1, charge: 1, animProgress: 0.3, animTime: 0.3, invulnerable: true, hitFlash: 1,
+          gardenSeason: 'spring', secondHalf: true, armourCracked: true, snowAssassin: true,
+        };
+        for (const anim of ['run', 'attack', 'chargeWindup', 'dead', 'run'] as const)
+          game.sync([{ ...old, anim }], FIXED_DT, 0.95);
+        game.sync([{ ...old, anim: 'run', phased: true, presence: 0.7, hidden: true }], FIXED_DT, 1);
+        events.emit('hit', { kind: 'swipe', targetId: old.id, attackerId: 2, pos: old.pos, dir: old.vel, damage: 1, killed: false, heavy: false });
+        expect(game['actors'].get(old.id)).toBe(built);
+        game.sync([], 0, 1);
+        expect(scene.children).toHaveLength(0);
+        expect(scene.userData.weaponTips.size).toBe(0);
+        expect(game.prepare([key])).toBe(true);
+        expect(game['reserve'][0].actor).toBe(built);
+        const born = { ...v, yaw: -0.3, pos: { x: 2, y: 0, z: 4 } };
+        for (const [i, anim] of (['idle', 'run', 'attack'] as const).entries()) {
+          const views = [{ ...born, anim, animTime: 0.2, animProgress: 0.27 }];
+          for (const r of [game, fresh]) r.sync(views, i ? FIXED_DT : 0, 1 + i * FIXED_DT);
+          const a = game['actors'].get(v.id)!, b = fresh['actors'].get(v.id)!;
+          expect(a).toBe(built);
+          expect(a.rig.body).toBe(skin);
+          expect(a.rig.body.skeleton.boneTexture).toBe(texture);
+          expect(a['coats']).toBe(coats);
+          expect(a.root.visible).toBe(b.root.visible);
+          expect(a.root.position).toEqual(b.root.position);
+          expect(a.root.quaternion.toArray()).toEqual(b.root.quaternion.toArray());
+          expect(a.rig.matrices, anim).toEqual(b.rig.matrices);
+          expect(a.rig.body.skeleton.bones.map(b => b.matrixWorld)).toEqual(b.rig.body.skeleton.bones.map(b => b.matrixWorld));
+          expect(a.scarf?.mesh.visible).toBe(b.scarf?.mesh.visible);
+          expect(a.scarf?.points).toEqual(b.scarf?.points);
+          expect(a['toes']?.mesh.visible).toBe(b['toes']?.mesh.visible);
+          expect(a['traces']?.mesh.visible).toBe(b['traces']?.mesh.visible);
+          for (const [j, coat] of coats.entries()) {
+            const other = b['coats'][j];
+            expect([coat.transparent, coat.depthWrite]).toEqual([other.transparent, other.depthWrite]);
+            for (const name of ['impact', 'fade', 'tension', 'ghost', 'charge', 'fury', 'lineWeight', 'presence', 'stealth', 'secondHalf', 'gardenDye', 'snowAssassin', 'omen', 'fractureTime', 'cowl', 'pleat', 'drape'])
+              expect(coat.uniforms[name]?.value, name).toEqual(other.uniforms[name]?.value);
+          }
+        }
+      } finally {
+        game.dispose();
+        fresh.dispose();
+      }
+    });
+  }
+
+  it('stages away from the live scene, restores the active target on failure and releases parked resources', async () => {
+    const game = new InkCharacterRenderer(), scene = new T.Scene();
+    game.init(scene);
+    await game.ready;
+    const wanted = [{ kind: 'ninja' }] as const;
+    const previous = new T.WebGLRenderTarget();
+    const set = vi.fn(), draw = vi.fn((s: T.Scene) => {
+      expect(s).not.toBe(scene);
+      expect(s.children).toHaveLength(2); // actor and black scarf
+      expect(scene.children).toHaveLength(0);
+      expect(game['actors'].size).toBe(0);
+    });
+    const gpu = {
+      info: { autoReset: true }, getRenderTarget: () => previous, getActiveCubeFace: () => 3,
+      getActiveMipmapLevel: () => 2, setRenderTarget: set, render: draw,
+    } as unknown as T.WebGLRenderer;
+    draw.mockImplementationOnce(() => { throw new Error('draw failed'); });
+    try {
+      expect(() => game.prepare(wanted, gpu)).toThrow('draw failed');
+      expect(set).toHaveBeenLastCalledWith(previous, 3, 2);
+      expect(gpu.info.autoReset).toBe(true);
+      expect(game['stage']!.scene.children).toHaveLength(0);
+      expect(game.prepare(wanted, gpu)).toBe(true);
+      expect(game.prepare(wanted, gpu)).toBe(true);
+      expect(draw).toHaveBeenCalledTimes(2);
+      const target = vi.spyOn(game['stage']!.target, 'dispose');
+      const actor = game['reserve'][0].actor!;
+      const released = vi.spyOn(actor.rig.body.skeleton, 'dispose');
+      const scarf = vi.spyOn(actor.scarf!.mesh.geometry, 'dispose');
+      game.dispose();
+      expect(target).toHaveBeenCalledOnce();
+      expect(released).toHaveBeenCalledOnce();
+      expect(scarf).toHaveBeenCalledOnce();
+    } finally {
+      if (game['library']) game.dispose();
+      previous.dispose();
+    }
+  });
+
+  it('warms one of each costume behind the veil, then spends those very spares on the first wave', async () => {
+    const game = new InkCharacterRenderer(), scene = new T.Scene();
+    game.init(scene);
+    const render = vi.fn();
+    const gpu = {
+      info: { autoReset: true }, getRenderTarget: () => null, getActiveCubeFace: () => 0,
+      getActiveMipmapLevel: () => 0, setRenderTarget: vi.fn(), render,
+    } as unknown as T.WebGLRenderer;
+    const red = { kind: 'ninja' } as const, bow = { ...red, variant: 'archer' } as const;
+    const knight = { ...red, variant: 'heavy' } as const, wisp = { ...red, variant: 'wisp' } as const;
+    const kinds = [red, bow, { ...red, variant: 'blade' } as const, knight, { ...knight, armoured: true },
+      bow, wisp, { ...wisp, guardian: true }];
+    game.warmFirstOfKind(kinds, gpu); // asset load missed its deadline
+    expect(game['reserve']).toHaveLength(0);
+    await game.ready;
+    try {
+      const clone = vi.spyOn(game['library']!, 'instance');
+      game.warmFirstOfKind(kinds, gpu);
+      game.warmFirstOfKind(kinds, gpu);
+      expect(game['reserve']).toHaveLength(6);
+      expect(clone).toHaveBeenCalledTimes(6);
+      expect(render).toHaveBeenCalledTimes(6);
+      expect(scene.children).toHaveLength(0);
+      const [blade, archer] = game['reserve'].map(s => s.actor);
+      const wave = [bow, red, bow, red];
+      expect(game.prepare(wave, gpu)).toBe(false);
+      expect(game['reserve']).toHaveLength(4);
+      expect(render).toHaveBeenCalledTimes(7);
+      expect(game.prepare(wave, gpu)).toBe(true);
+      expect(render).toHaveBeenCalledTimes(8);
+      game.sync([{ ...hero(), ...red, id: 1 }, { ...hero(), ...red, ninjaClass: 'archer', id: 2 }], 0, 0);
+      expect(game['actors'].get(1)).toBe(blade);
+      expect(game['actors'].get(2)).toBe(archer);
+      expect(clone).toHaveBeenCalledTimes(8);
+    } finally { game.dispose(); }
+  });
+
+  it('prepares one per call, reconciles counts, and never holds an early arrival back', async () => {
+    const game = new InkCharacterRenderer(), scene = new T.Scene();
+    game.init(scene);
+    const red = { kind: 'ninja' } as const, bow = { ...red, variant: 'archer' } as const;
+    const wave = [red, bow, red];
+    expect(game.prepare(wave)).toBe(false);
+    await game.ready;
+    try {
+      const clone = vi.spyOn(game['library']!, 'instance');
+      expect(game.prepare(wave)).toBe(false);
+      expect(clone).toHaveBeenCalledTimes(1);
+      expect(game.prepare(wave)).toBe(false);
+      expect(clone).toHaveBeenCalledTimes(2);
+      expect(game.prepare([red, red, bow])).toBe(true);
+      expect(game.prepare(wave)).toBe(true);
+      expect(clone).toHaveBeenCalledTimes(3);
+      expect(scene.children).toHaveLength(0);
+      const archer = game['reserve'][1].actor!;
+      const dispose = vi.spyOn(archer.rig.body.skeleton, 'dispose');
+      game.prepare([red, red]);
+      expect(dispose).toHaveBeenCalledOnce();
+      const reds = [1, 2, 3].map(id => ({ ...hero(), ...red, id }));
+      game.sync(reds, 0, 0);
+      expect(game['actors'].size).toBe(3);
+      expect(clone).toHaveBeenCalledTimes(4);
+      game.sync(reds.map(v => ({ ...v, id: v.id + 10 })), FIXED_DT, 1);
+      expect(clone).toHaveBeenCalledTimes(5); // two retirements fit, one overflow
+      game.sync([], 0, 1);
+      expect(game['reserve'].filter(s => s.actor)).toHaveLength(2);
+      expect(game.prepare([])).toBe(true);
+      expect(game['reserve']).toHaveLength(0);
+      game.sync(reds, 0, 1);
+      game.sync([], 0, 1);
+      expect(game['reserve']).toHaveLength(0);
+      clone.mockRestore();
+    } finally {
+      game.dispose();
+    }
+  });
+});
 
 it('dyes only matching garden leaders and clears a reused actor on a paused redraw', async () => {
   const renderer = new InkCharacterRenderer();

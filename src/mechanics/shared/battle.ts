@@ -136,7 +136,7 @@ export function setGroundPartOff(world: PhysicsWorld, groupId: number, index: nu
 /** On this battle's ground as it is now, for the PLAYER (and an outsider): its `ground`, and every part one of whose `ids` lives. With `part.above`, only feet at or above it are on the part (so standing/jumping beneath a balcony stays on `ground`).
  *  While an act is open: that act's ground, and the strip round it (`strip` false: without it), but for a passage and a part that is closed: those stay outside, however near. Before one that has a mark begins: the mark.
  *  In a passage with `above` he is outside whatever lies under it; below that height it is not there. */
-export function onActiveGround(world: PhysicsWorld, b: Battle, x: number, z: number, y?: number, strip = true): boolean {
+export function onActiveGround(world: PhysicsWorld, b: Battle, x: number, z: number, y?: number, strip = true, reach = 0): boolean {
   if (!b.ground) return false;
   if (passagesOf(b)?.some((q) => q.above !== undefined && inPassage(q, x, z, y))) return false;
   const act = ACT_GROUND.get(world)?.get(b.groupId), v2 = b as GardenBattleV2;
@@ -157,7 +157,7 @@ export function onActiveGround(world: PhysicsWorld, b: Battle, x: number, z: num
     }
   }
   if (onGround(act ?? b.ground, x, z)) return true;
-  if (!act || !strip || !v2.strip || shut || !onGround(act, x, z, v2.strip)) return false;
+  if (!act || !strip || !v2.strip || shut || !onGround(act, x, z, v2.strip + reach)) return false; // (`reach`: edgeBetween's, m beyond the strip; 0 for everybody else)
   return !passagesOf(b)?.some((q) => inPassage(q, x, z, y));
 }
 /** One that begins on a mark (`starts`) and has not: its mark is there for the player alone. */
@@ -315,13 +315,41 @@ function looksOn(world: PhysicsWorld, enemy: object, x: number, z: number): bool
   const cs = companiesOf(b);
   return !!cs && onCompanies(world, b.groupId, cs, x, z);
 }
+/** m: how near a fighting member the player may stand BEYOND the strip and still be in the fight with that member; and how far above or below him. */
+export const EDGE_REACH = 3.5, EDGE_REACH_UP = 1.5;
+/** (for a bench: how often the one ray of the rule below was cast) */
+export const EDGE_STATS = { reachRays: 0 };
+/** AT ARM'S LENGTH THERE IS NO EDGE (the captain, 25 Dec; summer's arm K, ordinary 5: seven stood a metre from him on the strip, looked round and did
+ *  nothing, because he stood half a metre beyond it). In a battle of ACTS with a strip, while an act is open: between the player and a member who HAS
+ *  ARRIVED in that act, does not stand by, and stands on the open act's ground or its strip himself, no edge lies while the player is within EDGE_REACH of
+ *  him (and EDGE_REACH_UP in height), no farther beyond the strip than that, in no passage and on no closed part, with nothing solid between the two.
+ *  ONLY HIS OWN BATTLE'S EDGE is waived: a player who stands on another unwon battle's ground is across THAT battle's edge, however near (the Enemies
+ *  coder's review). It is the one question, so it holds for his seeing, his hearing and the player's hits alike. Nobody steps beyond the strip for it (inArena is not
+ *  asked here). One ray, cast only when everything else holds: for a player who is on the ground, or nobody's neighbour, it costs nothing. */
+export function atArmsLength(ctx: SimContext, enemy: object, him: { pos: Vec3 }): boolean {
+  const b = battleOf(ctx.level, groupOf(enemy)), v2 = b as GardenBattleV2 | undefined, e = enemy as { id?: number; pos?: Vec3 };
+  if (!b?.ground || !v2?.acts?.length || !((v2.strip ?? 0) > 0) || !e.pos || e.id === undefined) return false;
+  const w = ctx.physics;
+  if (!ACT_GROUND.get(w)?.has(b.groupId) || !arrivedInAct(w, enemy) || standsBy(w, e as { id: number })) return false;
+  const dx = him.pos.x - e.pos.x, dz = him.pos.z - e.pos.z;
+  if (dx * dx + dz * dz > EDGE_REACH * EDGE_REACH || Math.abs(him.pos.y - e.pos.y) > EDGE_REACH_UP) return false;
+  if (!onActiveGround(w, b, e.pos.x, e.pos.z, e.pos.y) || !onActiveGround(w, b, him.pos.x, him.pos.z, him.pos.y, true, EDGE_REACH)) return false;
+  const won = WON.get(w), asleep = ASLEEP.get(w);
+  for (const o of ctx.level.battles!) {
+    if (o === b || won?.has(o.groupId) || asleep?.has(o.groupId)) continue;
+    const cs = companiesOf(o);
+    if (cs ? onCompanies(w, o.groupId, cs, him.pos.x, him.pos.z) : !!o.ground && onActiveGround(w, o, him.pos.x, him.pos.z, him.pos.y)) return false;
+  }
+  EDGE_STATS.reachRays++;
+  return w.lineOfSight({ x: e.pos.x, y: e.pos.y + 1, z: e.pos.z }, { x: him.pos.x, y: him.pos.y + 1, z: him.pos.z });
+}
 /** Does such an edge lie between this enemy and the player, or does its battle sleep? The one question for SEEING, HEARING, springing on him AND for the
  *  player's hits, so that they cannot drift apart. SLEEP holds for every member of the sleeping battle, with a ground or without, whatever his class. The
  *  EDGE is there only for an enemy who keeps to it himself: any other is an ordinary enemy to the player in both directions, wherever the two stand (the
  *  Lead 859f8e5e, fba43511: she could not see him, and his throws struck her all the same). */
 export function edgeBetween(ctx: SimContext, enemy: object, him: { id: number; pos: Vec3 } | null): boolean {
   return !!ctx.level.battles && !!him && him.id === ctx.player?.id
-    && (!!ASLEEP.get(ctx.physics)?.has(groupOf(enemy)!) || (wrongSide(ctx.physics, enemy, him.pos.x, him.pos.z, true, him.pos.y) && keepsToEdge(ctx.physics, enemy as Actor) && !looksOn(ctx.physics, enemy, him.pos.x, him.pos.z)));
+    && (!!ASLEEP.get(ctx.physics)?.has(groupOf(enemy)!) || (wrongSide(ctx.physics, enemy, him.pos.x, him.pos.z, true, him.pos.y) && keepsToEdge(ctx.physics, enemy as Actor) && !looksOn(ctx.physics, enemy, him.pos.x, him.pos.z) && !atArmsLength(ctx, enemy, him)));
 }
 const classOf = (e: EnemySpawn): string => e.boss ?? (e.kind === 'ninja' ? e.class ?? 'blade' : e.kind);
 const KEEPS = new WeakMap<Actor, boolean>();

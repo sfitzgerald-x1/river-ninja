@@ -136,7 +136,7 @@ export class SceneOnlyEntrance extends BossEntrance {
 export interface GardenGroupsOptions {
   sim: Sim;
   setup: GardenGroupsSetup;
-  battles: Pick<HeartBattles, 'held' | 'holdEntrance' | 'releaseEntrance' | 'setClearedActs'>;
+  battles: Pick<HeartBattles, 'held' | 'holdEntrance' | 'releaseEntrance' | 'setClearedActs' | 'list'>;
   /** Spawn these exactly as at a load, into the sim at once. */
   spawn(spawns: EnemySpawn[]): void;
   /** This one stands somewhere else at once (drawn there, not sliding there). */
@@ -158,6 +158,11 @@ export interface GardenGroupsOptions {
   reducedMotion?: boolean;
 }
 
+/** One who has not come yet, as the drawing tells its figures apart (render/characters, UpcomingCharacter). */
+export interface GardenNext { id: number; kind: 'ninja'; variant: ReturnType<NonNullable<ReturnType<typeof groupStage>>['classOf']>; armoured: boolean; guardian: boolean }
+/** Figures are built ahead only so near the seal (m; the garden reaches 90 m east of it), and of a season under way only so many of a kind beside the next season's first. */
+const NEXT_WITHIN_M = 110, NEXT_OF_A_KIND = 4;
+
 export interface GardenGroupsBattle extends GardenBattle {
   readonly wonSeasons: number;
   readonly shutterDown: boolean;
@@ -167,6 +172,10 @@ export interface GardenGroupsBattle extends GardenBattle {
   /** Same as `returnToSeal`, adding `hidden` (sampled at 4 Hz via `lineOfSight` from `camPos` to 0.3 m over the seal, ignoring leaves; Garrison b3bc5310). */
   returnToSealFor(camPos: Vec3, now: number): { pos: Vec3; hidden: boolean } | null;
   doorState(group: Season): DoorState;
+  /** Who comes next: a new list only when it has changed (main.ts hands it to the drawing, which builds these figures one a picture). */
+  upcoming(): readonly GardenNext[];
+  /** Who opens the season he stands before, wherever he is: the kinds to warm up behind the boot veil. */
+  openers(): readonly GardenNext[];
   /** After a death has put the level's people back (worldReset.ts does so AFTER `rewind`): the keepers of the seasons he has won go again. */
   settle(): void;
 }
@@ -495,9 +504,40 @@ export function createGardenGroupsBattle(opts: GardenGroupsOptions): GardenGroup
     opts.onPagodaLit?.(next);
   }
 
+  // ---------------------------------------------------------------- who comes next (for the picture alone)
+  const brought = new Set<number>();
+  /** everybody who opens a season with its keeper, and all who come later in it, in the order in which they are due */
+  const openersOf = (act: Season): number[] => [...stage.entrances[act].map((e) => e.id), ...(acts[act - 1].company ?? [])];
+  const dueIn = (act: Season): number[] => [...new Set([...openersOf(act), ...laterOf(act), ...(acts[act - 1].refill?.ids ?? [])])];
+  /** (the drawing asks for a kind of figure, not for a man, and after its opening no season brings more than four of a kind at once) */
+  const fewOfEach = (ids: readonly number[]): number[] => ids.filter((id, i) => ids.slice(0, i).filter((q) => stage.classOf(q) === stage.classOf(id)).length < NEXT_OF_A_KIND);
+  let next: readonly GardenNext[] = [], nextFor = '';
+  /** Changes nothing and decides nothing: the drawing builds these figures ahead of time, one a picture. The same list until somebody has come. */
+  const asNext = (id: number): GardenNext => {
+    const variant = stage.classOf(id);
+    return { id, kind: 'ninja', variant, armoured: variant === 'heavy', guardian: variant === 'wisp' };
+  };
+  /** The people who open the season he stands before, however far away he is (for the warm-up behind the veil). */
+  const openers = (): readonly GardenNext[] => (wonSeasons < SEASONS.length ? openersOf((wonSeasons + 1) as Season).filter((id) => !inSim(id)).map(asNext) : []);
+  function upcoming(): readonly GardenNext[] {
+    const p = sim.player?.pos, state = opts.battles.list().find((b) => b.groupId === groupId)?.state, fighting = state === 'fighting';
+    const near = !!p && wonSeasons < SEASONS.length && Math.hypot(p.x - sealPos.x, p.z - sealPos.z) < NEXT_WITHIN_M;
+    if (!fighting) brought.clear(); // (it starts over: all of them come again)
+    const key = `${near} ${fighting} ${wonSeasons} ${brought.size}`;
+    if (key === nextFor) return next;
+    nextFor = key;
+    if (!near) return (next = []); // (nor after the fourth season)
+    const now = (wonSeasons + 1) as Season, out = (ids: readonly number[]): number[] => ids.filter((id) => !brought.has(id) && !inSim(id));
+    // (the next season's people only once this one's opening has come in whole: until then these are enough)
+    const first = out(openersOf(now)), later = fewOfEach(out(dueIn(now).filter((id) => !openersOf(now).includes(id))));
+    const ids = !fighting ? first : [...first, ...later, ...(first.length || now === SEASONS.length ? [] : out(openersOf((now + 1) as Season)))];
+    return (next = ids.map(asNext));
+  }
+
   // ---------------------------------------------------------------- who comes and goes
   function bringIn(spawn: EnemySpawn): Actor {
     opts.spawn([spawn]);
+    brought.add(spawn.id);
     const man = inSim(spawn.id);
     if (!man) throw new Error(`the garden's groups: nobody came in as ${spawn.id}`);
     opts.placed?.(spawn.id);
@@ -1548,6 +1588,8 @@ export function createGardenGroupsBattle(opts: GardenGroupsOptions): GardenGroup
       return wonSeasons;
     },
     doorState: (g) => doors[g],
+    upcoming,
+    openers,
     settle,
     onStep(out, ctx) {
       stepLeaving(ctx.dt);

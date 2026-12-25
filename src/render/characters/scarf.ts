@@ -183,6 +183,16 @@ export class Scarf {
     });
     this.mesh = new T.Mesh(g, mat);
   }
+  // A different wearer, not a blink. Seed BOTH Verlet samples from the
+  // new collar on first display, even for dt=0 or two spawns centimetres apart.
+  reset() {
+    this.fresh = true;
+    this.still = false;
+    this.turnLag = this.quietTime = this.wallHold = this.slipstream = this.gustPhase = this.rage = 0;
+    this.mesh.position.setScalar(0);
+    for (const p of this.points) p.setScalar(0);
+    for (const p of this.old) p.setScalar(0);
+  }
   // Even a shortened blink is a cut, never a tug on the departing tail.
   detach() {
     this.fresh = true;

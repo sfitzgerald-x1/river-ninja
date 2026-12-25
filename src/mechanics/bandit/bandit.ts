@@ -189,8 +189,8 @@ export const BANDIT_AI = {
 } as const;
 
 /** For the tests only. `news` false: news of where the player stands now has no time, as before. `hang` false: the rules for a player who hangs, and for a ledge no way up leads off, are off, and all is as it was. `past` false: on a raised walk he minds
- *  the nearest mate before him only (besideMates), and all is as it was without pastMates. */
-export const BANDIT_TEST = { hang: true, news: true, past: true };
+ *  the nearest mate before him only (besideMates), and all is as it was without pastMates. `edge` false: with his middle over an edge every direction is refused (overEdge). */
+export const BANDIT_TEST = { hang: true, news: true, past: true, edge: true };
 
 /** He hangs from an edge, or moves along it by his hands. (Not one who climbs, pulls himself over or runs along a wall.) */
 const HANGS: ReadonlySet<AnimState> = new Set<AnimState>(['ledgeHang', 'shimmy']);
@@ -2564,12 +2564,21 @@ export class BanditActor implements EnemyActor, HoldMember {
   /** The motor's footing rule along `dir` over the next 0.75 m (sampled from 3 cm: a cut corner is refused too). A battle's edge
    *  counts no farther than `far`, where he is going: a place just inside it can be reached. */
   private pathOk(ctx: SimContext, dir: Vec3, far = Infinity): boolean {
+    let carried = false;
     for (const d of [0.03, 0.1, 0.3, 0.5, 0.75]) {
       const x = this.pos.x + dir.x * d;
       const z = this.pos.z + dir.z * d;
-      if (!this.supported(ctx, this.pos, x, z) || (d <= far && this.barred(x, z))) return false;
+      if (d <= far && this.barred(x, z)) return false;
+      if (this.supported(ctx, this.pos, x, z)) carried = true;
+      else if (carried || d > R || !this.overEdge(ctx, this.pos.x, this.pos.z) || !this.overEdge(ctx, x, z)) return false;
     }
     return true;
+  }
+  /** ONLY THE RIM OF HIS BODY CARRIES HIM (he jumped onto a stair from its open side, and came down with his middle beside it): the floor under his middle lies deeper
+   *  than he may step. Every direction begins over that drop then, the one back onto the stair too, and he stood there for good. So as far as his body reaches it does
+   *  not count, if what comes after it carries him (the motor's own check lets him go for the same reason, integrate()). */
+  private overEdge(ctx: SimContext, x: number, z: number): boolean {
+    return BANDIT_TEST.edge && this.grounded && this.pos.y - ctx.physics.groundHeight(x, z, this.pos.y + MOVE.stepHeight + 0.05).y > this.edgeLimit() + 0.02 && !hazardFor(ctx.physics, { x, y: this.pos.y, z }, R, this.stand);
   }
   /** A refused move becomes a blocking contact (facing it) for the steerer, for BANDIT_AI.rejectMemory s. */
   private reject(ctx: SimContext, dir: Vec3): void {
