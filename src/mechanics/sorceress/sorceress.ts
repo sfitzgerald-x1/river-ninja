@@ -1667,8 +1667,8 @@ export class SorceressActor implements EnemyActor, PressureArcher {
         this.indoorSpotIdx = 0;
         this.indoorWait = job.wait ? { x: job.wait.x, z: job.wait.z } : null;
         this.indoorForP = { ...job.p };
-        this.indoorNextAt = ctx.time + 1.0;
         const k = `${Math.round(job.p.x)},${Math.round(job.p.y)},${Math.round(job.p.z)}`;
+        this.indoorNextAt = picked.length === 0 && (this.indoorCache.get(k)?.passes ?? 0) === 0 ? ctx.time : ctx.time + 1.0;
         const prev = this.indoorCache.get(k);
         const passes = (prev?.passes ?? 0) + 1;
         this.indoorCache.set(k, {
@@ -1687,7 +1687,9 @@ export class SorceressActor implements EnemyActor, PressureArcher {
       if (!this.seen && this.indoorSpots.length > 0) {
         this.indoorStuckFor += ctx.dt;
         if (this.indoorStuckFor >= 1.0) {
-          this.indoorSpots.splice(this.indoorSpotIdx % this.indoorSpots.length, 1);
+          const bad = this.indoorSpots.splice(this.indoorSpotIdx % this.indoorSpots.length, 1)[0];
+          const c = this.indoorCache.get(cellKey);
+          if (c && bad) c.spots = c.spots.filter((q) => Math.hypot(q.x - bad.x, q.z - bad.z) > 0.1);
           this.indoorStuckFor = 0;
         }
       } else {
@@ -1702,8 +1704,11 @@ export class SorceressActor implements EnemyActor, PressureArcher {
     } else {
       this.indoorStuckFor += ctx.dt;
       if (this.indoorStuckFor >= 1.5) {
-        if (this.indoorSpots.length > 0) this.indoorSpots.splice(this.indoorSpotIdx % this.indoorSpots.length, 1);
-        else this.indoorWait = null;
+        if (this.indoorSpots.length > 0) {
+          const bad = this.indoorSpots.splice(this.indoorSpotIdx % this.indoorSpots.length, 1)[0];
+          const c = this.indoorCache.get(cellKey);
+          if (c && bad) c.spots = c.spots.filter((q) => Math.hypot(q.x - bad.x, q.z - bad.z) > 0.1);
+        } else this.indoorWait = null;
         this.indoorStuckFor = 0;
         this.indoorStuckAt = { ...this.pos };
       }
