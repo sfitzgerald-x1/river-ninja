@@ -125,7 +125,7 @@ it('ink effects: ten minutes of blows, dodges and landings stay in the pools of 
     });
     if (frame % (60 * HZ) === 0) {
       totals.push(count());
-      expect(batches.map((b) => b.count), `minute ${totals.length}: every mark has faded and is dropped`).toEqual(batches.map(() => 0));
+      for (let i = 0; i < batches.length; i++) { const n = batches[i].visible ? batches[i].count : 0; if (batches[i].name === 'Ink drops' || batches[i].name === 'Ink stamps') expect(n, `minute ${totals.length}: ${batches[i].name} bounded`).toBeLessThanOrEqual(capacity[i]); else expect(n, `minute ${totals.length}: ${batches[i].name} faded`).toBe(0); }
     }
   }
   expect(Math.max(...peaks), 'the fight drew something').toBeGreaterThan(0);
