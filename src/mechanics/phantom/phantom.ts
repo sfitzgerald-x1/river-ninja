@@ -681,7 +681,6 @@ export class PhantomActor implements EnemyActor, Hunter {
   // (Lead da7708b5, battles with acts only) on-foot navFor route so a white never parks under a reachable elevated player
   private navRoute: NavLink[] | null = null;
   private navTo = GROUND;
-  private navAt = -Infinity;
   private navPending = false;
   private navNoRouteTo = GROUND;
   private navNoRouteUntil = -Infinity;
@@ -3003,7 +3002,6 @@ export class PhantomActor implements EnemyActor, Hunter {
         this.navPending = true;
       } else {
         this.navPending = false;
-        this.navAt = ctx.time;
         this.navTo = theirs;
         const r = res.route;
         if (r && r.length > 0 && r.every((l) => l.kind === 'walk')) {

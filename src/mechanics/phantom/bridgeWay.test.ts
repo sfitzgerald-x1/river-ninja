@@ -12,7 +12,7 @@ import { buildJourney } from '../../world/ascent/journey';
 import { WATCH_V2_ON } from '../../world/journey/watchV2On';
 import { arena, at, bladeSpawn, flatLevel } from '../archer/testkit';
 import { Battles } from '../enemies/battle';
-import { GROUND, navFor, surfaceAt } from '../enemies/nav';
+import { navFor, surfaceAt } from '../enemies/nav';
 import { yawToward } from '../shared/targeting';
 import { NINJA } from '../shared/tuning';
 import { PhantomActor } from './phantom';
