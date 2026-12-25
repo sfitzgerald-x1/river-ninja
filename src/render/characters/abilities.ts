@@ -80,6 +80,7 @@ export class PlayerAbilities {
     this.torso = torso.map((bone) => ({ bone, displayed: new T.Quaternion(), target: new T.Quaternion() }));
     this.joints = [
       ...torso,
+      bones.pelvis,
       bones.thigh_l,
       bones.calf_l,
       bones.foot_l,
@@ -95,7 +96,7 @@ export class PlayerAbilities {
     ];
     this.saved = this.joints.map(() => new T.Quaternion());
   }
-  // Fire is an arm layer. Keep the original view intact for that layer and
+  // Fire layers over the motor. Keep the original view intact for that layer and
   // VFX, but feed the mixer, transitions and foot IK the same locomotion
   // sample they would have received without the cast. A second impulse or
   // touchdown can change all three motor fields between display samples.
@@ -609,7 +610,7 @@ export class PlayerAbilities {
     // Wrist IK refreshes child world matrices. Preserve the actual sheathe
     // scale and grip offset, including partial blends out of a weapon clip.
     this.before.setFromMatrixPosition(this.gripR);
-    if (raised) this.breath.pose(rig, ik, this.aim, this.now, dt);
+    if (raised) this.breath.pose(v, rig, ik, this.aim, this.now, dt);
     else if (fire) this.fire(v, rig, ik);
     else if (blink) {
       const launch = this.launching;
