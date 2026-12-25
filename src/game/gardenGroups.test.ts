@@ -2,7 +2,7 @@
 // order. Spring from its opening over the Butcher's leap to the save; a load after it, at the seal before summer; a death in summer, which leaves spring won, and one in spring, which takes it all back.
 import { beforeAll, describe, expect, it } from 'vitest';
 import { BarredGates } from '../core/barredGates';
-import type { Actor, EnemySpawn, InputState, Level, SimContext } from '../core/contract';
+import type { Actor, EnemySpawn, InputState, Level, ProjectileView, SimContext } from '../core/contract';
 import { FIXED_DT } from '../core/contract';
 import { GateController } from '../core/gates';
 import { emptyInput } from '../core/input';
@@ -12,6 +12,7 @@ import { forgetSquads, prepareNav } from '../mechanics/enemies';
 import { navFor, supportAt } from '../mechanics/enemies/nav';
 import { GARDEN } from '../mechanics/enemies/battle';
 import { forgetWhites } from '../mechanics/phantom';
+import { isWisp } from '../mechanics/wisp';
 import type { Player } from '../mechanics/player';
 import { deliverHit, makeHit } from '../mechanics/shared/damage';
 import { buildJourney } from '../world/ascent/journey';
@@ -706,6 +707,56 @@ describe("the garden's four seasons in the game (seed 1)", () => {
     const far = page();
     far.go({ ...far.outside, z: far.outside.z + 200 });
     expect(far.garden.upcoming(), 'far away').toEqual([]);
+    expect(far.garden.openers().map((q) => q.variant).sort().join(' '), 'but who will open it is known').toBe(page().garden.openers().map((q) => q.variant).sort().join(' '));
+    expect(far.garden.openers().length).toBeGreaterThan(4);
+  }, T);
+
+  it('going back in the middle of an opening ends the scene, in every season: it does not count as seen, and nobody of it is left', () => {
+    for (const won of [0, 1, 2, 3]) {
+      const p = page(won ? emptySave({ gardenSeasons: won }) : null), { garden } = p;
+      p.go(p.foot);
+      p.until(() => garden.entrance.active, 2, `season ${won + 1} opens`);
+      const { id } = garden.entrance.current!;
+      for (let n = 0; n < 30; n++) p.step();
+      p.battles.rewind();
+      expect([garden.entrance.active, garden.entrance.current, garden.entrance.seenIds().includes(id), p.state(), p.living(p.came.map((q) => q.id))], `season ${won + 1}`).toEqual([false, null, false, 'waiting', []]);
+    }
+  }, T);
+
+  it('as an opening begins nothing flies any more, his own neither; what is stuck stays', () => {
+    const p = page(emptySave({ gardenSeasons: 1 })), { sim, garden, player } = p;
+    const shot = (owner: 'enemy' | 'player', stuck = false) => {
+      const id = sim.nextId(), pos = { ...player.pos, y: player.pos.y + 5 };
+      let flies = true;
+      return { id, alive: () => flies, cut: () => void (flies = false), update: () => undefined, view: (): ProjectileView => ({ id, kind: 'arrow', owner, pos, vel: { x: 0, y: 0, z: 0 }, spin: 0, stuck }) };
+    };
+    const theirs = shot('enemy'), stuck = shot('enemy', true), his = shot('player');
+    sim.projectiles.push(theirs, stuck, his);
+    p.go(p.foot);
+    p.until(() => garden.entrance.active, 2, 'summer opens');
+    expect([theirs, stuck, his].map((q) => sim.projectiles.includes(q) && q.alive())).toEqual([false, true, false]);
+    expect([theirs.alive(), stuck.alive(), his.alive()], 'cut, for whoever still holds it').toEqual([false, true, false]);
+  }, T);
+
+  it('autumn starts over: her ghosts are gone and rise anew, and the pagoda’s lamps, out with its archers, are lit again', () => {
+    const p = page(emptySave({ gardenSeasons: 2 })), { sim, garden } = p, ghosts = (): number => sim.actors.filter((a) => isWisp(a) && a.hp() > 0).length;
+    const lawn: Vec3 = { x: 15.5, y: sim.physics.groundHeight(15.5, 851, P.floor + palaceLift(p.level) + 1).y, z: 851 };
+    for (const round of ['the first time', 'and again']) {
+      p.go(p.foot);
+      p.until(() => garden.entrance.active, 3, `${round}: autumn opens`);
+      p.until(() => !garden.entrance.active, 20, `${round}: its opening is over`);
+      p.go(lawn);
+      expect(garden.pagodaLit, `${round}: lit`).toBe(true);
+      p.until(() => ghosts() > 0, 30, `${round}: ghosts rise`);
+      p.until(() => p.living(C[3].posted).length === C[3].posted.length, 20, `${round}: her archers are at their posts`);
+      p.fell(C[3].posted);
+      p.step();
+      expect(garden.pagodaLit, `${round}: the lamps are out`).toBe(false);
+      p.go(p.outside);
+      p.until(() => p.state() === 'waiting', 16, `${round}: it starts over`);
+      p.step();
+      expect([ghosts(), garden.pagodaLit], `${round}: no ghost is left, and the lamps are lit`).toEqual([0, true]);
+    }
   }, T);
 
   it('winter second ronin (3115) receives gardenLeader winterAsh and hpMul 1.5 from GardenCome (Garrison c5af6431)', () => {

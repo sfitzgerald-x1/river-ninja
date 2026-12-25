@@ -97,8 +97,7 @@ async function loadGarden() {
   const { GARDEN_OPENING_ID, OPENING_TIMES, createGardenOpening, openingFromPlan, openingShogunWalk, overTrigger } = await import('./gardenOpening');
   const { GARDEN_SEAL_XZ, gardenOpeningSeenBySave, gardenResumePose } = await import('./gardenSeasonSave');
   const { GardenIntroShogun } = await import('../mechanics/boss/master/gardenIntro');
-  const { GARDEN_BATTLE_GROUP } = await import('../world/journey/palace/gardenBattle');
-  const { GARDEN_GROUPS_ON, placeGardenGroups } = await import('../world/journey/palace/gardenGroups');
+  const { GARDEN_BATTLE_GROUP, GARDEN_GROUPS_ON, placeGardenGroups } = await import('../world/journey/palace/gardenGroups');
   const { COURT_GATE, COURT_HEAD_SHRINE } = await import('../world/journey/palace/courtKeepers');
   return {
     SceneOnlyEntrance, createGardenGroupsBattle, prepareGardenGroupDoors,
