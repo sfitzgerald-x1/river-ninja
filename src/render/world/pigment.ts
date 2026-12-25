@@ -30,6 +30,8 @@ export function inkField(seed: number) {
     const lean = r.range(-0.85, -0.09) * size, w = r.range(5, 33);
     const seed = r.int(1, 999999);
     for (const dx of [0, x < 220 ? 512 : -512]) for (const dy of [0, y < 220 ? 512 : -512]) {
+      // Most wrapped copies miss the sheet. 16 px covers bleed, bend and width.
+      if (x + dx + w + 16 < 0 || x + dx + lean - 16 > 512 || y + dy + size + 16 < 0 || y + dy - 16 > 512) continue;
       const q = new Rng(seed);
       c.save(); c.translate(x + dx, y + dy);
       wash(c, q, q.chance(.5) ? '#000' : '#fff', [[0, 0], [w, 4], [lean + w * .4, size], [lean, size]], 5, .28);
@@ -48,6 +50,9 @@ export function inkField(seed: number) {
     const x = r.range(0, 512), z = r.range(0, 512), seed = r.int(1, 999999);
     for (const dx of [0, -512]) for (const dz of [0, z < 256 ? 512 : -512]) {
       const q = new Rng(seed), length = q.range(8, 93), lift = q.range(-.38, .27);
+      const slope = lift * length;
+      if (x + dx + Math.max(length, 30) + 5 < 0 || x + dx - 5 > 512
+        || z + dz + Math.max(0, slope) + 16 < 0 || z + dz + Math.min(0, slope) - 16 > 512) continue;
       for (let j = 0; j < 7; j++) {
         const from = q.range(0, length * .5), to = q.range(.54, 1) * length, y = z + dz + q.range(-5, 5);
         brush(c, q, '#fff', x + dx + from, y + from * lift, x + dx + to, y + to * lift,

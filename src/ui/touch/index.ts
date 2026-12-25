@@ -50,7 +50,7 @@ export function createTouchControls(input: Input, canvas: HTMLCanvasElement, opt
   const gestures = new Gestures(input, opts.sensitivity ?? 2);
   const layer = document.createElement('div');
   layer.className = 'rn-touch';
-  layer.innerHTML = `<div class="stick"><svg viewBox="0 0 64 64">${ring}</svg><div class="knob"></div></div>
+  layer.innerHTML = `<div class="stick"><svg viewBox="0 0 64 64">${ring}</svg><div class="knob"></div><span>Move</span></div>
     <div class="cluster">${buttons.map((b, i) =>
       `<button type="button" tabindex="-1" data-action="${b}" aria-label="${labels[b]}">${seal(b, i * 109)}</button>`
     ).join('')}<button type="button" tabindex="-1" data-action="drink" aria-label="Tap to drink">${seal('drink', buttons.length * 109)}</button></div>`;
@@ -59,20 +59,18 @@ export function createTouchControls(input: Input, canvas: HTMLCanvasElement, opt
   stick.style.width = stick.style.height = `${RADIUS * 2}px`;
   const keys = {} as Record<Button, HTMLButtonElement>;
   for (const b of buttons) keys[b] = layer.querySelector(`[data-action="${b}"]`)!;
-  const hints = new CombatHints(keys.throw);
-  const caption = document.createElement('span');
-  caption.className = 'sword-caption';
-  caption.textContent = 'Attack';
-  keys.heavy.append(caption);
+  const hints = new CombatHints(keys.throw, keys.heavy);
   const myKeys = abilityButtons.map((b) => keys[b]);
   deniedKeys = myKeys; deniedLayer = layer;
   const clearDenied = () => { for (const k of myKeys) k.classList.remove('denied'); };
   for (const k of myKeys) k.addEventListener('animationend', (e) => { if (e.animationName === 'rn-denied') k.classList.remove('denied'); }, { signal });
   const whyTimers = new Map<HTMLElement, number>();
   const tellLocked = (button: HTMLElement) => {
-    // The note sits to the button's left: its whole panel (padding included) wraps within the room there, keeping a
-    // gutter from the screen's edge.
-    button.style.setProperty('--room', `${Math.max(96, Math.min(240, button.getBoundingClientRect().left - 8 - 10))}px`); // 8 px gap, 10 px gutter
+    // All three locked seals share the space beside the first, never over another power.
+    for (const key of myKeys) key.classList.remove('why-on');
+    const left = keys.ability1.getBoundingClientRect().left;
+    button.style.setProperty('--gap', `${button.getBoundingClientRect().left - left + 6}px`);
+    button.style.setProperty('--room', `${Math.max(92, Math.min(210, left - 14))}px`);
     button.classList.add('why-on');
     clearTimeout(whyTimers.get(button));
     whyTimers.set(button, window.setTimeout(() => button.classList.remove('why-on'), 1500));
@@ -178,7 +176,6 @@ export function createTouchControls(input: Input, canvas: HTMLCanvasElement, opt
       paintStick();
     }
     for (const b of buttons) keys[b].classList.toggle('held', b === 'heavy' ? gestures.swordHeld : !!down[b]);
-    if (gestures.swordUses >= 10 && !caption.hidden) caption.hidden = true;
     keys.sneak.setAttribute('aria-pressed', String(!!down.sneak));
   }
   function reset() {
@@ -290,6 +287,7 @@ export function createTouchControls(input: Input, canvas: HTMLCanvasElement, opt
       if (layer.hidden) return;
       for (const update of abilities) update(hud.abilities);
       hints.update(hud, views);
+      gestures.contextReady = hints.contextual;
       // A throw would land: the shuriken and Fire buttons carry a red pip, like the mark on the foe, each only while
       // that action is ready.
       const pips = throwPips(hud);
