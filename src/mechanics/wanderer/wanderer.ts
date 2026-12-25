@@ -2994,7 +2994,7 @@ export class WandererActor implements EnemyActor {
     if (ctx.time - this.prog.t >= AI.stuckAfter) this.routeUntil = ctx.time + AI.routeFor;
     const eye = (q: Vec3) => ({ x: q.x, y: q.y + 0.6, z: q.z });
     let wp = goal;
-    if (this.routeUntil > ctx.time || (d > 4 && !ctx.physics.lineOfSight(eye(this.pos), eye(goal))) || (this.inActs(ctx) && Math.abs(goal.y - this.pos.y) > AI.sameLevel)) wp = this.routeTo(ctx, goal) ?? goal;
+    if (this.routeUntil > ctx.time || (d > 4 && !ctx.physics.lineOfSight(eye(this.pos), eye(goal))) || (this.inActs(ctx) && (goal.y - this.pos.y > JUMP_CLEARANCE || this.pos.y - goal.y > AI.sameLevel))) wp = this.routeTo(ctx, goal) ?? goal;
     const walls = this.refused && this.refused.until > ctx.time ? [...this.walls, { normal: { x: this.refused.nx, y: 0, z: this.refused.nz }, solid: null }] : this.walls;
     this.steer.observeWalls(walls);
     const r = this.steer.seek(ctx.physics, { pos: this.pos, vel: this.vel, grounded: this.grounded }, wp, v, wp === goal ? arrive : 0.3, ctx.dt);
@@ -3060,9 +3060,8 @@ export class WandererActor implements EnemyActor {
     const to = supportAt(ctx.physics, floor.x, floor.z, floor.y + 0.5).id;
     if (from === null || to === null || from === to) return;
     if (!inArena(ctx.physics, this, floor.x, floor.z, floor.y)) return;
-    let links = nav.route(this.pos, from, floor, to);
-    // (down from a deck the reds' shortest way is a drop over its edge: asked again for the way on foot alone)
-    if (links?.some((l) => l.kind !== 'walk') && this.pos.y - floor.y > AI.sameLevel) links = nav.route(this.pos, from, floor, to, [], notWalked(nav));
+    // (down from a deck the reds' shortest way is a drop over its edge: ask once for the way on foot alone)
+    const links = nav.route(this.pos, from, floor, to, [], this.pos.y - floor.y > AI.sameLevel ? notWalked(nav) : undefined);
     if (!links?.length || !links.every((l) => l.kind === 'walk' && inArena(ctx.physics, this, l.end.x, l.end.z, l.end.y))) return;
     const path: Vec3[] = [];
     for (const l of links) path.push({ ...l.start }, { ...l.end });
