@@ -1,26 +1,41 @@
 // A walkable deck over passable lawn: the one-floor planner saw only the lawn. Use the
 // actual summer tower, west stair, rails and battle strip; only the knight is alive.
 import { beforeAll, expect, it } from 'vitest';
-import { FIXED_DT, type Level } from '../../core/contract';
+import { FIXED_DT, type Battle, type Level } from '../../core/contract';
 import { dist3, distXZ, type Vec3 } from '../../core/math';
 import { PhysicsWorld } from '../../core/physics';
-import { courtLevel } from '../../world/journey/palace/courtBattle.testkit';
-import { placeGardenGroups } from '../../world/journey/palace/gardenGroups';
 import { HALL_FIRST_ON } from '../../world/journey/palace/hallIsFirst';
+import * as palaceGround from '../../world/palaceGround';
 import { BATTLE } from '../enemies/battle';
 import { setActiveActGround } from '../shared/battle';
 import { alertOn, setup } from './testkit';
 
+// The summer court and its groups land in other pieces: these rows are skipped until both files are here, then run by themselves.
+const court = Object.values(import.meta.glob('../../world/journey/palace/courtBattle.testkit.ts', { eager: true }))[0] as { courtLevel(seed: number, groups: boolean): Level } | undefined;
+const garden = Object.values(import.meta.glob('../../world/journey/palace/gardenGroups.ts', { eager: true }))[0] as { placeGardenGroups(level: Level): Battle } | undefined;
+const templeCourt = Object.values(import.meta.glob('../../world/journey/palace/templeCourt.ts', { eager: true }))[0] as { TEMPLE_COURT_ON: { on: boolean } } | undefined;
+const NO_COURT = !court || !garden;
+/** The court is off as shipped: on while this level is built, then as it was. */
+function buildCourt(): { level: Level; battle: Battle } {
+  const switches = [HALL_FIRST_ON, templeCourt!.TEMPLE_COURT_ON, (palaceGround as unknown as { TEMPLE_COURT_GROUND_ON: { on: boolean } }).TEMPLE_COURT_GROUND_ON];
+  const before = switches.map((s) => s.on);
+  try {
+    for (const s of switches) s.on = true;
+    const level = court!.courtLevel(1, false);
+    return { level, battle: garden!.placeGardenGroups(level) };
+  } finally { switches.forEach((s, i) => { s.on = before[i]; }); }
+}
+
 let level: Level;
 beforeAll(() => {
-  const shipped = HALL_FIRST_ON.on;
-  HALL_FIRST_ON.on = true;
-  try { level = courtLevel(1, false); } finally { HALL_FIRST_ON.on = shipped; }
+  if (NO_COURT) return;
+  const built = buildCourt();
+  level = built.level;
   // The 30 s budget starts on release. Keep the same unheld route as the original control.
-  level.battles = [{ ...placeGardenGroups(level), towerHold: undefined }];
+  level.battles = [{ ...built.battle, towerHold: undefined }];
 }, 120_000);
 
-it.each([['west deck', 48.5, 877.75], ['south arm', 50.5, 868.75]] as const)(
+it.skipIf(NO_COURT).each([['west deck', 48.5, 877.75], ['south arm', 50.5, 868.75]] as const)(
   'the knight walks to spring’s %s and warns within 30 s', (name, x, z) => {
     const post = level.spawns.enemies.find(e => e.class === 'heavy' && e.id === 3110)!;
     const battle = level.battles![0], leaps = battle.leaps!;

@@ -1297,7 +1297,7 @@ export interface Battle {
     /** Later sub-waves in this season triggered by engagement on a box (`engagedOn`) or named ids falling (`allFallen`), optional `after` s delay. Absent = none.
      *  `fallbackBox` limits only the standing timer, defaulting to the engagement box. */
     later?: { ids: number[]; from?: string[]; after?: number; when:
-      | { kind: 'engagedOn'; id: number; box: Box3; fallbackSec?: number; fallbackBox?: Box3 }
+      | { kind: 'engagedOn'; id: number; box: Box3; fallbackSec?: number; fallbackBox?: Box3; /** ... and so many s after the act opened they come wherever he stands. Absent = never by themselves. */ anywaySec?: number }
       | { kind: 'allFallen'; ids: number[] }
       /** Count distinct falls in this act, or wait after the last of the alternate list falls. `orStruck` also calls the wave on a standby's first turned hit. */
       | { kind: 'fallenCount'; ids: number[]; count: number; orAll?: { ids: number[]; afterSec: number }; orStruck?: number }
@@ -1309,6 +1309,8 @@ export interface Battle {
     casterHold?: { caster: number; whileAlive: number; box: Box3 };
     /** Max active white (phantom) ninjas in this act while a main still lives (excess whites stay hidden in their hiding place, never waiting in plain view). Absent = 1 (GARDEN.whitesUp). */
     whitesUp?: number;
+    /** (`mains` with `ends: 'all'`) These never keep the act open: as it ends they break off with the stragglers (archers left at their posts). Absent = everybody counts. */
+    leaves?: number[];
   }[];
   /** (acts) Hiding places fodder emerge from, 3 s after a sign shown there (Garrison gardenWaves.ts). Absent = none. */
   hides?: { id: string; at: Vec3; exit: Vec3; maxAtOnce: number; sign: 'bamboo' | 'wood' | 'sand' | 'ice' | 'door' }[];
@@ -1571,6 +1573,9 @@ export interface CharacterView {
   sorceressSeason?: 'autumn';
   /** Costume from the leader's spawn, independent of the current season. */
   gardenLeader?: EnemySpawn['gardenLeader'];
+  /** The season of the temple's garden whose battle this actor belongs to: the colours of its ninjas (user 2026-12-25). Only drawn;
+   *  the game puts it on the view. Absent = ordinary colours. A leader's own costume (`gardenLeader`) goes first. */
+  gardenSeason?: 'spring' | 'summer' | 'autumn' | 'winter';
   /** Snow-forest phantom from an ambush spawn (the white, stronger assassin variant; user 2026-12-19); retained after
    *  springing, including phase and death. Absent = an ordinary actor. */
   snowAssassin?: boolean;
