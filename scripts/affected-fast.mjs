@@ -123,6 +123,25 @@ const watchMapInputs = [
   'src/world/watchCrags.ts', 'src/world/relief.ts',
   'src/world/journey/leg4.ts', 'src/world/ascent/journey.ts',
 ];
+const isWorld = (file) => file.startsWith('src/world/');
+// The survey checks every garrison, including new rosters and placement changes that can keep a body awake.
+const garrisonMapInput = (file) => isWorld(file) && (source(file) || file.endsWith('.json'))
+  && file !== 'src/world/bodySurvey.ts' // test-only standability survey
+  && !/(?:^|[/.])(?:test|spec|testkit|fixtures|testing|measure|bench)(?:[/.]|$)/.test(file);
+const mechanicsPaths = (groups) => Object.entries(groups)
+  .flatMap(([dir, names]) => names.map((name) => `src/mechanics/${dir}/${name}.ts`));
+const battleSleepInputs = [
+  'src/core/contract.ts', 'src/core/physics.ts', 'src/core/sim.ts', 'src/game/battles.ts', 'src/game/registry.ts',
+  ...mechanicsPaths({
+    enemies: ['battle', 'cutOff', 'index', 'squad', 'steer'],
+    shared: ['arrival', 'battle', 'battleOverlook', 'damage', 'enemy', 'kinematics', 'lastLook', 'perception',
+      'rest', 'separation', 'shrineQuiet', 'tuning', 'turn'],
+  }),
+];
+const mournerActors = mechanicsPaths({
+  heavy: ['index', 'heavy', 'ambush'], phantom: ['index', 'phantom', 'appear', 'hunt', 'huntController'],
+  sorcerer: ['index', 'sorcerer'], wanderer: ['index', 'wanderer'], wisp: ['index', 'battleWisp', 'wraith', 'wisp'],
+});
 // Cross-folder proofs audited from actual missed PR failures. These select named
 // proofs, not their directory or every test behind a helper or factory barrel.
 const proofWatches = new Map([
@@ -134,7 +153,7 @@ const proofWatches = new Map([
   ['src/mechanics/phantom/pursuearea.test.ts', ['src/mechanics/archer/archer.ts', 'src/mechanics/archer/index.ts']],
   ['src/mechanics/boss/reviewer/resume3Review.test.ts', [
     // resume2Rig builds real Phantom, Heavy, Hollow Ronin, Master and legacy Shogun actors (#894).
-    ...Object.entries({
+    ...mechanicsPaths({
       phantom: ['index', 'phantom', 'appear', 'hunt', 'huntController'],
       heavy: ['index', 'heavy', 'ambush'],
       ronin: ['index', 'ronin', 'blink'],
@@ -144,10 +163,24 @@ const proofWatches = new Map([
       shared: ['leashStretch'],
       enemies: ['index', 'squad'],
       wisp: ['index', 'wisp'],
-    }).flatMap(([dir, names]) => names.map((name) => `src/mechanics/${dir}/${name}.ts`)),
+    }),
+  ]],
+  ['src/mechanics/shared/garrisonSleep.test.ts', [
+    garrisonMapInput, ...battleSleepInputs, ...mournerActors, 'src/game/mapEdition.ts',
+    ...mechanicsPaths({
+      archer: ['index', 'archer'], bandit: ['index', 'bandit', 'king'], berserker: ['index', 'berserker'],
+      boss: ['index', 'shogun', 'master/index', 'master/master'], empress: ['index', 'empress'], enemies: ['ninja'],
+      ronin: ['index', 'ronin'], sorceress: ['index', 'sorceress'],
+    }),
+  ]],
+  // The real Phantom must not go back to sleep after an unnoticed visit to the mourners' battle ground.
+  ['src/mechanics/phantom/battleRest.test.ts', [
+    ...battleSleepInputs, ...mournerActors,
+    'src/world/ascent/journey.ts', 'src/world/relief.ts', 'src/world/stretch.ts',
+    'src/world/journey/leg4.ts', 'src/world/journey/forestHunt.ts', 'src/world/journey/heartWell.ts',
+    'src/world/journey/mourners.ts', 'src/world/journey/mournersOn.ts', 'src/world/journey/postStretch.ts',
   ]],
 ]);
-const isWorld = (file) => file.startsWith('src/world/');
 const worldArea = (file) => {
   if (!isWorld(file)) return undefined;
   if (file.startsWith('src/world/journey/palace/') || /^(?:palace|winter)/.test(posix.basename(file))) return 'palace';
@@ -172,7 +205,8 @@ export function selectAffectedFast(tests, changed, files, read = (file) => readF
   const touched = new Set(inputs);
   const crossFolderProofs = new Set();
   for (const [test, watches] of proofWatches) {
-    if (!touched.has(test) && !inputs.some((file) => !file.endsWith('.test.ts') && watches.some((watch) => matchesGlob(file, watch)))) continue;
+    if (!touched.has(test) && !inputs.some((file) => !file.endsWith('.test.ts')
+      && watches.some((watch) => typeof watch === 'function' ? watch(file) : matchesGlob(file, watch)))) continue;
     if (!tests.includes(test)) throw new Error(`missing watched fast proof: ${test}`);
     crossFolderProofs.add(test);
   }
