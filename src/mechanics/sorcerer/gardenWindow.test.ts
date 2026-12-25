@@ -52,7 +52,7 @@ describe('garden post-cast sword window (Lead 25027a43)', { timeout: 90_000 }, (
         const relY = s.pos.y - w.sim.physics.groundHeight(s.pos.x, s.pos.z, s.pos.y + 1).y;
         if (relY < minRelYAfterCast) minRelYAfterCast = relY;
         if (relY <= 0.85) lowDur += FIXED_DT;
-        const press = d <= 2.4 && k % 15 === 0 ? ['attack' as const] : [];
+        const press = d <= 2.4 && swordHits < 1 && k % 15 === 0 ? ['attack' as const] : [];
         w.step(scriptedInput(['forward', 'sprint'], press, [], yaw));
       } else {
         w.step(scriptedInput([], [], [], yaw));
@@ -265,7 +265,7 @@ describe('garden post-cast sword window (Lead 25027a43)', { timeout: 90_000 }, (
         if (s.pos.y - w.sim.physics.groundHeight(s.pos.x, s.pos.z, s.pos.y + 1).y <= 0.85) lowDur += FIXED_DT;
         if (s.stats.warps > warpsAtStart) warpsDuringWin++;
         const d = distXZ(w.player.pos, s.pos);
-        w.step(scriptedInput(d > 1.8 ? ['forward', 'sprint'] : [], d <= 2.4 && k % 12 === 0 ? ['attack'] : [], [], yaw));
+        w.step(scriptedInput(d > 1.8 ? ['forward', 'sprint'] : [], d <= 2.4 && hits < 1 && k % 12 === 0 ? ['attack'] : [], [], yaw));
       } else {
         w.step(scriptedInput([], [], [], yaw));
         if (winStarted && !inWin) break;
@@ -278,4 +278,36 @@ describe('garden post-cast sword window (Lead 25027a43)', { timeout: 90_000 }, (
     expect(s.stats.safetyWarps, 'safety warp never fires on open ground').toBe(0);
   });
 
+
+  it('(h) 1/3 maxHp window cap (Lead ddd0c4ad): flat-out combo where he comes down leaves him alive after window 1 (lost 1/3..1/2 maxHp) & falls in window >= 3', () => {
+    const w = arena([spawn(3105, at(10, 0, 0), -Math.PI / 2, { groupId: 71 })], at(0, 0, 0), {
+      level: gardenLevel(true),
+      maxHp: 5000,
+    });
+    const s = w.sorcerers[0];
+    w.step();
+    w.alertAll();
+    const maxHp = s.view().maxHp;
+    let windows = 0, wasWin = false, hpAfterW1 = -1, diedInWindow = -1;
+    for (let k = 0; k < Math.round(45 / FIXED_DT); k++) {
+      const yaw = yawOf({ x: s.pos.x - w.player.pos.x, y: 0, z: s.pos.z - w.player.pos.z });
+      const inWin = s.view().castPhase === 'land';
+      if (inWin && !wasWin) windows++;
+      if (!inWin && wasWin && windows === 1) hpAfterW1 = s.view().hp;
+      wasWin = inWin;
+      const d = distXZ(w.player.pos, s.pos);
+      if (inWin) {
+        w.step(scriptedInput(d > 1.6 ? ['forward', 'sprint'] : [], d <= 2.4 && k % 10 === 0 ? ['attack'] : [], [], yaw));
+      } else {
+        w.step(scriptedInput(d > 4.0 ? ['forward'] : [], [], [], yaw));
+      }
+      if (!s.alive() && diedInWindow < 0) { diedInWindow = windows; break; }
+    }
+    const lostW1 = hpAfterW1 >= 0 ? maxHp - hpAfterW1 : maxHp;
+    console.log(`[gardenWindow] (h) 1/3 maxHp cap: maxHp=${maxHp}, lostW1=${lostW1} (${((100*lostW1)/maxHp).toFixed(0)}%), hpAfterW1=${hpAfterW1}, diedInWindow=${diedInWindow}`);
+    expect(hpAfterW1, 'alive at the end of window 1 (not felled in one window)').toBeGreaterThan(0);
+    expect(lostW1, 'lost at least 1/3 maxHp in window 1').toBeGreaterThanOrEqual(maxHp / 3 - 1e-6);
+    expect(lostW1, 'lost at most 1/2 maxHp (+ 1 finishing blow) in window 1').toBeLessThanOrEqual(maxHp * 0.55);
+    expect(diedInWindow === -1 || diedInWindow >= 3, 'falls in window 3 at the earliest').toBe(true);
+  });
 });

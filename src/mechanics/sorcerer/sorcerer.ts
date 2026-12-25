@@ -1206,6 +1206,7 @@ export class SorcererActor implements EnemyActor, PressureArcher {
       const baseY = this.windowSpot ? this.windowSpot.y : this.floor(ctx, this.pos.x, this.pos.z);
       const atSpot = !this.windowSpot || distXZ(this.pos, this.windowSpot) <= 1.0;
       if ((atSpot && this.pos.y - baseY <= 0.85) || this.windowTotal >= 1.5) this.windowLeft = Math.max(0, this.windowLeft - dt);
+      if (this.windowHpStart - this.health.hp >= this.health.max / 3 - 1e-6) this.windowLeft = 0;
       if (this.windowLeft <= 0) { this.windowSpot = null; this.windowTotal = 0; this.deckRelocFor = 0; }
     }
     this.stateT += dt;
@@ -2076,6 +2077,7 @@ export class SorcererActor implements EnemyActor, PressureArcher {
     }
     this.windowLeft = 2.0;
     this.windowTotal = 0;
+    this.windowHpStart = this.health.hp;
     this.windowSpot = { x: best.x, y: best.y, z: best.z };
   }
   private stepWindow(ctx: SimContext): boolean {
@@ -2616,6 +2618,7 @@ export class SorcererActor implements EnemyActor, PressureArcher {
   private windowLeft = 0;
   private windowSpot: Vec3 | null = null;
   private windowTotal = 0;
+  private windowHpStart = 0;
   /** (Lead 126e337f, deckY only) s blocked (vel < 0.3) while holding a heading -> pick fresh deckGlide bearing at 0.6 s. */
   private deckBlockedFor = 0;
   private deckCruiseUntil = -Infinity;
