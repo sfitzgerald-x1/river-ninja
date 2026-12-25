@@ -9,6 +9,8 @@ import { SAKURA_MAZE_ON, SAKURA_STEPS_ON } from './sakuraMaze';
 
 const MAZE: Doing = {
   name: 'MAZE',
+  // #861 Summer Town's later positive solid ids shift when the sakura maze is toggled off; `elsewhere === []` still proves every reachable place round forts 2 & 3 is identical
+  renumbers: true,
   switches: [SAKURA_MAZE_ON, SAKURA_STEPS_ON, SAKURA_HIDDEN_ON, SAKURA_GROUND_ON],
   own: (on) => {
     const range = lateOwn(on, (q) => !!q.checks.fights?.some((f) => f.key.startsWith('SM-'))).solids;
