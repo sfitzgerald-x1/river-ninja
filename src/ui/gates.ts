@@ -6,7 +6,7 @@ import type { EventBus } from '../core/events';
 import type { GameEvents, HudView } from '../core/contract';
 import { clamp } from '../core/math';
 import { PALETTE as P } from '../core/palette';
-import { streak } from '../render/vfx/brush';
+import { streak } from './still';
 
 type Ctx = CanvasRenderingContext2D;
 
@@ -14,8 +14,9 @@ export const AWAY_LINE = 'Return to the fight';
 
 /** The keeper slot supplies its font, scale and touch-safe position. The sim owns the entire clock. */
 export function drawBattleAway(c: Ctx, away: NonNullable<HudView['battleAway']>, wide: number) {
+  if (!AWAY_LINE.trim()) return;
   const fraction = away.of > 0 ? clamp(away.left / away.of, 0, 1) : 0;
-  c.save(); c.translate(-wide / 2, 0);
+  c.save(); c.globalAlpha = 1; c.translate(-wide / 2, 0);
   c.save(); c.translate(-30, 4); c.globalAlpha = .9; streak(c, wide + 60, 44, P.paper, 611); c.restore();
   c.lineJoin = 'round'; c.lineWidth = 4; c.strokeStyle = P.paper; c.fillStyle = P.ink;
   c.strokeText(AWAY_LINE, 0, 8); c.fillText(AWAY_LINE, 0, 8);

@@ -138,6 +138,7 @@ export class Engine {
   private gone = false;
   private told = false;
   private unhear: (() => void) | null = null; // from the settings
+  private soon: ReturnType<typeof setTimeout> | undefined; // the opening put off by arm(true)
   // the master's last ramp, to continue from where it is (a node's own `value` is not reliable during a ramp in every browser)
   private ramp = { from: 0, to: 0, at: 0, time: 0 };
   // the camera
@@ -158,17 +159,38 @@ export class Engine {
   }
 
   /** Opens the sound device, still suspended, and waits for a gesture. Starts nothing.
-   *  Now, behind the loading screen: opening it takes up to half a second, and at his first key press he would feel that. The gesture only wakes it. */
-  arm(): void {
+   *  Now, behind the loading screen: opening it takes up to half a second, and at his first key press he would feel that. The gesture only wakes it.
+   *  `later`: not in this task but in one of its own right after it, so that what the boot starts next (the shader compile, which the driver
+   *  goes on with by itself) does not wait for the device; the places are sorted there too. A gesture that comes sooner opens it at once. */
+  arm(later = false): void {
     if (typeof window === 'undefined' || typeof document === 'undefined') return;
     this.hidden = document.hidden;
     for (const g of GESTURES) window.addEventListener(g, this.gesture, { capture: true, passive: true });
     document.addEventListener('visibilitychange', this.shown);
     this.unhear = this.settings.onChange(this.volume);
+    if (later) this.soon = setTimeout(() => {
+      this.early();
+      this.sortPlaces();
+    }, 0);
+    else this.early();
+  }
+
+  private early(): void {
+    if (this.ctx || this.gone || this.failed) return;
     try {
       this.open();
     } catch {
       // (a browser that opens none without a gesture: at the first one it is tried again, and then it is told)
+    }
+  }
+
+  private sortPlaces(): void {
+    if (this.gone || this.lost) return;
+    try {
+      this.places?.prepare();
+    } catch (e) {
+      this.lost = true;
+      this.complain(e);
     }
   }
 
@@ -399,6 +421,7 @@ export class Engine {
     if (this.gone) return;
     this.gone = true;
     this.decoded = false;
+    clearTimeout(this.soon);
     if (typeof window !== 'undefined') for (const g of GESTURES) window.removeEventListener(g, this.gesture, { capture: true });
     if (typeof document !== 'undefined') document.removeEventListener('visibilitychange', this.shown);
     this.unhear?.();
@@ -679,7 +702,8 @@ export class Engine {
             const buffer = await decodeOne(ctx, bin.slice(at, at + bytes));
             if (this.gone) return;
             if (round !== undefined && !(round > 0 && LOOP_FROM + round <= buffer.duration)) throw new Error(`${name}/${version}: shorter than its round`);
-            bank[version].push({ buffer, from: onset(buffer), round });
+            // (a loop with a round starts at LOOP_FROM: reading through its half minute for an onset would be for nothing, and in mid-play)
+            bank[version].push({ buffer, from: round === undefined ? onset(buffer) : 0, round });
             any = true;
           } catch (e) {
             this.complain(e);
