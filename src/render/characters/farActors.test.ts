@@ -209,3 +209,104 @@ it.each([60, 40, 25])('extends the hold only for quiet ninjas past 45 m at %i fp
     r.dispose();
   }
 });
+
+describe('boss outlines', () => {
+  const bosses = [
+    ['shogun', 2.5], ['banditKing', 2.6], ['hollowRonin', 1.85], ['dragonEmpress', 1.85],
+  ] as const;
+  type Ink = T.Mesh<T.BufferGeometry, T.ShaderMaterial>;
+  function meshes(r: InkCharacterRenderer, id: number) {
+    const all = r['actors'].get(id)!.root.children.filter((o): o is Ink => o instanceof T.Mesh);
+    const hulls = all.filter((o) => o.material.defines?.HULL);
+    return { all, hulls, fills: all.filter((o) => o.material.uniforms?.sockets && !hulls.includes(o)) };
+  }
+
+  it.each(bosses)('tapers and then skips every %s hull at 70–90 m, in both directions', async (boss, height) => {
+    const r = await cast(), me = view(1, { kind: 'player' }), v = view(4, { kind: 'shogun', boss, height });
+    // The Empress has no mannequin, so only one hull.
+    const count = boss === 'dragonEmpress' ? 1 : 2;
+    let t = 0;
+    try {
+      const ranges = [0, 42, 58, 70, 75, 80, 85, 89.99, 90, 120, 200];
+      let previous = 1;
+      for (const d of [...ranges, ...[...ranges].reverse()]) {
+        me.pos.z = d;
+        r.sync([v, me], FIXED_DT, (t += FIXED_DT));
+        const { hulls, fills } = meshes(r, v.id);
+        expect(hulls).toHaveLength(count);
+        for (const hull of hulls) {
+          const { lineWeight, fade } = hull.material.uniforms;
+          expect(hull.visible, `${d} m`).toBe(d < 90);
+          expect(fade.value).toBe(lineWeight.value);
+          if (d <= 70) expect(lineWeight.value).toBe(1);
+          if (d === 80) expect(lineWeight.value).toBeCloseTo(0.55, 1);
+          // Nothing is left to pop on the frame that drops the draw.
+          if (d === 89.99) expect(lineWeight.value).toBeLessThan(0.00001);
+        }
+        const weight = hulls[0].material.uniforms.lineWeight.value;
+        if (d > 0 && t <= ranges.length * FIXED_DT) expect(weight).toBeLessThanOrEqual(previous);
+        previous = weight;
+        // Fill, fur and the ink they share are untouched.
+        for (const fill of fills) {
+          expect(fill.visible).toBe(true);
+          expect(fill.material.uniforms.fade.value).toBe(1);
+        }
+        expect(r['actors'].get(v.id)!['wash'].lineWeight.value).toBe(1);
+      }
+      // No player to measure from (portrait, menu): the full line.
+      r.sync([v], FIXED_DT, (t += FIXED_DT));
+      expect(meshes(r, v.id).hulls.every((o) => o.visible && o.material.uniforms.fade.value === 1)).toBe(true);
+    } finally {
+      r.dispose();
+    }
+  });
+
+  it('keeps the full line for the opening scene, where the camera is close but the player is up to 58 m away', async () => {
+    const r = await cast(), me = view(1, { kind: 'player' });
+    const v = view(4, { kind: 'shogun', boss: 'shogun', height: 2.5 });
+    // Far corner of the trigger to the temple gate (gardenPlan.ts, opening).
+    me.pos.x = 41;
+    me.pos.z = 854;
+    v.pos.z = 895;
+    try {
+      r.sync([v, me], FIXED_DT, FIXED_DT);
+      for (const hull of meshes(r, v.id).hulls) {
+        expect(hull.visible).toBe(true);
+        expect(hull.material.uniforms.lineWeight.value).toBe(1);
+      }
+    } finally {
+      r.dispose();
+    }
+  });
+
+  it('holds the halo of a distant charge, then eases it out after a cancel', async () => {
+    const r = await cast(), me = view(1, { kind: 'player' });
+    const v = view(4, { kind: 'shogun', boss: 'shogun', height: 2.5 });
+    me.pos.z = 120;
+    let t = 0;
+    const frame = () => {
+      r.sync([v, me], FIXED_DT, (t += FIXED_DT));
+      return meshes(r, v.id).hulls.map((o) => (o.visible ? (o.material.uniforms.lineWeight.value as number) : 0));
+    };
+    try {
+      expect(frame()).toEqual([0, 0]);
+      v.anim = 'chargeWindup';
+      for (const charge of [0.1, 0.5, 1]) {
+        v.charge = charge;
+        for (const weight of frame()) expect(weight).toBeCloseTo(charge);
+      }
+      v.anim = 'idle';
+      v.charge = 0;
+      let last = 1;
+      for (let i = 0; i < 12; i++) {
+        const [costume, body] = frame();
+        expect(costume).toBe(body);
+        expect(last - costume).toBeLessThanOrEqual(FIXED_DT / 0.15 + 1e-6);
+        last = costume;
+      }
+      expect(last).toBe(0);
+    } finally {
+      r.dispose();
+    }
+  });
+});

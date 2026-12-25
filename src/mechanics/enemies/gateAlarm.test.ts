@@ -34,7 +34,8 @@ const LOUDLY: Record<string, (t: number, p: Vec3) => InputState> = {
   runs: () => scriptedInput(['forward']),
   sprints: () => scriptedInput(['forward', 'sprint']),
   'jumps, sneak held': (_t, p) => scriptedInput(p.z > -2.5 ? ['forward', 'sneak', 'jump'] : ['forward'], p.z > -2.5 && p.z < -2 ? ['jump'] : []),
-  'rolls, sneak held': (_t, p) => scriptedInput(p.z > -2.5 ? ['forward', 'sneak'] : ['forward'], p.z > -1.8 && p.z < -1.2 ? ['dodge'] : []),
+  'rolls standing up': (_t, p) => scriptedInput(['forward'], p.z > -1.8 && p.z < -1.2 ? ['dodge'] : []),
+  'runs crouched': () => scriptedInput(['forward', 'sneak', 'sprint']),
 };
 
 describe("a gate's alarm", () => {
@@ -60,13 +61,13 @@ describe("a gate's alarm", () => {
       expect(cross(w, input).alert).toEqual([-1, -1]);
     }
   });
-  it('sneaking, or in Phase at a run: nothing, 20 of 20; one step upright in the box, and they are called', () => {
+  it('sneaking, rolling out of the crouch (the user: it stays stealthy), or in Phase at a run: nothing, 20 of 20; one step upright in the box, and they are called', () => {
     // GUARDS ninja.ts gateCrossed(): the stealth test
-    for (const how of ['sneaks', 'phase', 'stands up inside'] as const) for (let k = 0; k < 20; k++) {
+    for (const how of ['sneaks', 'rolls out of the crouch', 'phase', 'stands up inside'] as const) for (let k = 0; k < 20; k++) {
       const w = setupReal(pair(), at((k % 7) - 3, 0, how === 'phase' ? -6 : -2.2 - k * 0.03), wideFlat());
       if (how === 'phase') (w.player as unknown as { stealth(): object }).stealth = () => ({ sneaking: false, hidden: true, untargetable: true, phased: true, noiseRadius: 0 });
       w.run(0.4, how === 'phase' ? emptyInput() : scriptedInput(['sneak']));
-      const r = cross(w, (_t, p) => (how === 'phase' ? scriptedInput(['forward']) : scriptedInput(how === 'stands up inside' && p.z > 0 ? ['forward'] : ['forward', 'sneak'])));
+      const r = cross(w, (_t, p) => (how === 'phase' ? scriptedInput(['forward']) : scriptedInput(how === 'stands up inside' && p.z > 0 ? ['forward'] : ['forward', 'sneak'], how === 'rolls out of the crouch' && p.z > -1.8 && p.z < -1.2 ? ['dodge'] : [])));
       expect(r.entered, `${how} ${k}`).toBeGreaterThan(0);
       if (how === 'stands up inside') {
         expect(Math.min(...r.alert), `${how} ${k}`).toBeGreaterThan(0);

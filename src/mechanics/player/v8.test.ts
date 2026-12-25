@@ -222,13 +222,28 @@ describe('5: sneak toggle sanity (down.sneak stays true after one press)', () =>
     expect(r.p.stealth().sneaking).toBe(true);
     expect(r.p.body.speedXZ()).toBeCloseTo(MOVE.sneakSpeed, 2);
   });
-  it('a held sprint key beats the toggled sneak (sprint), and a dodge press rolls out of the sneak', () => {
+  it('a held sprint key stays in a fast crouched run when unalerted, and breaks sneak into full sprint when an enemy is alerted; dodge still rolls', () => {
+    // Unalerted (user, 25 Dec): holding sprint in crouch stays crouched at 4.8 m/s
     const r = field();
     r.run(30, { down: ['forward', 'sneak'] });
     expect(r.p.stealth().sneaking).toBe(true);
-    U(r, () => r.p.body.speedXZ() >= MOVE.sprintSpeed - 1e-6, { down: ['forward', 'sneak', 'sprint'] }, 120);
-    expect(r.p.motor.sprinting).toBe(true);
-    expect(r.p.stealth().sneaking).toBe(false);
+    r.run(40, { down: ['forward', 'sneak', 'sprint'] });
+    expect(r.p.body.crouched).toBe(true);
+    expect(r.p.body.speedXZ()).toBeGreaterThan(MOVE.sneakSpeed + 1.5);
+    expect(r.p.body.speedXZ()).toBeLessThan(MOVE.runSpeed);
+    // Alerted: holding sprint beats the sneak toggle into full sprint, as before
+    const rAlert = field();
+    const ap = { x: rAlert.p.pos.x, y: rAlert.p.pos.y, z: rAlert.p.pos.z + 8 };
+    rAlert.sim.add({
+      id: 991, faction: 'enemy', pos: ap, vel: { x: 0, y: 0, z: 0 }, yaw: Math.PI,
+      hp: () => 3, maxHp: () => 3, alive: () => true, awareness: () => 'alert',
+      bounds: () => box3(ap.x - 0.35, ap.y, ap.z - 0.35, ap.x + 0.35, ap.y + 1.7, ap.z + 0.35), receiveHit: () => {}, update: () => {},
+      view: () => ({ id: 991, kind: 'ninja', pos: ap, vel: { x: 0, y: 0, z: 0 }, yaw: Math.PI, height: 1.7, radius: 0.35, anim: 'idle', animProgress: 0, hp: 3, maxHp: 3, awareness: 'alert' }),
+    } as never);
+    rAlert.run(30, { down: ['forward', 'sneak'] });
+    U(rAlert, () => rAlert.p.body.speedXZ() >= MOVE.sprintSpeed - 1e-6, { down: ['forward', 'sneak', 'sprint'] }, 120);
+    expect(rAlert.p.motor.sprinting).toBe(true);
+    expect(rAlert.p.stealth().sneaking).toBe(false);
     const r2 = field();
     r2.run(30, { down: ['forward', 'sneak'] });
     r2.step({ down: ['forward', 'sneak', 'dodge'], pressed: ['dodge'] });

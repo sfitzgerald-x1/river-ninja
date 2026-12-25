@@ -550,34 +550,6 @@ export function restingProblems(level: Level, phys: PhysicsWorld): string[] {
   return out;
 }
 
-/** (Superseded in validateAscent by the terrain coder's `validateWater`; kept for its tests.) The river never folds: every flowing reach descends (never rising downstream) at ≤ 10° per segment, and every
- *  height change between consecutive reaches is exactly one `Fall` (lip at the upper reach's end, foot at the lower's
- *  start). */
-export function riverProblems(level: Level): string[] {
-  const out: string[] = [];
-  const reaches = level.rivers.filter((r) => r.flow > 0);
-  const falls = ((level as Level & { falls?: { lip: { x: number; y: number; z: number }; foot: { x: number; y: number; z: number } }[] }).falls ?? []);
-  for (const [ri, r] of reaches.entries())
-    for (let k = 1; k < r.points.length; k++) {
-      const run = Math.hypot(r.points[k].x - r.points[k - 1].x, r.points[k].y - r.points[k - 1].y);
-      const dy = r.surfaceY[k] - r.surfaceY[k - 1];
-      const deg = (Math.atan2(Math.abs(dy), run) * 180) / Math.PI;
-      if (dy > 1e-6 || deg > 10 + 1e-6) out.push(`river reach ${ri} segment ${k} at (${r.points[k].x.toFixed(1)}, ${r.points[k].y.toFixed(1)}): ${dy > 0 ? 'rises downstream' : `drops at ${deg.toFixed(1)}°`} (≤ 10°, a fall is its own record)`);
-    }
-  for (let i = 1; i < reaches.length; i++) {
-    const a = reaches[i - 1];
-    const b = reaches[i];
-    const ya = a.surfaceY[a.surfaceY.length - 1];
-    const yb = b.surfaceY[0];
-    const pa = a.points[a.points.length - 1];
-    const pb = b.points[0];
-    if (Math.abs(ya - yb) < 0.05) continue;
-    const n = falls.filter((f) => Math.hypot(f.lip.x - pa.x, f.lip.z - pa.y) < 8 && Math.hypot(f.foot.x - pb.x, f.foot.z - pb.y) < 8).length;
-    if (n !== 1) out.push(`river: reaches ${i - 1} → ${i} change height ${(ya - yb).toFixed(1)} m at (${pa.x.toFixed(1)}, ${pa.y.toFixed(1)}) with ${n} falls (exactly one)`);
-  }
-  return out;
-}
-
 /** The paths rounded and meandered: every walked path but the stairs (axis-aligned treads), the shrine alley and the
  *  slot ravine (straight between their walls), the pond's hops and — until the next cut — the thousand gates. */
 export const ROUNDED_PATHS = ['grove', 'toll-road', 'A1-floor', 'A1-court', 'A2-floor', 'A3-floor', 'temple-gate', 'A4-floor'];
@@ -1699,6 +1671,12 @@ export const SHRINE_OPEN_AT: readonly { name: string; at: readonly [number, numb
     at: [29, -148.6],
     open: 1.5,
     why: "where the sakura maze puts it: the way crosses a strip only 4 m wide between the King's wall and the river; off it he would run past the shrine without saving (the Mechanics Lead, 18f7cc59; World Construction, 2ba1468a). Without the maze it stands at the bridge head, and there the rule stays 3 m",
+  },
+  {
+    name: 'Garden gate shrine',
+    at: [39.2, 842],
+    open: 1.75,
+    why: 'with the temple’s garden: it stands on the terrace he comes in over, which is 4 m deep between its balustrades (0.7 m high; he looks over them) and shallow on purpose: a deeper one hid the garden from him.',
   },
 ];
 /** Activation zones whose way down is looked for to 70 m, BY SHRINE NAME AND ZONE: wall-walk W1 behind its tower door, over the palace's

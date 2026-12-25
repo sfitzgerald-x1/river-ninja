@@ -311,10 +311,11 @@ describe('a door that has shut over his last safe ground: he goes back on HIS si
     expect(arenas).toBeGreaterThanOrEqual(3);
     expect(out).toEqual([]);
   }, 120_000);
-  it('the fallback to the start of the journey is never needed: every resume pose of the level gives valid anchors (seeds 1 to 3)', () => {
-    const bad: string[] = [];
-    let n = 0;
-    for (const seed of [1, 2, 3]) {
+  // Keep the played seed in quick PR CI; proof-cases.json sends the alternate seeds to Nightly.
+  for (const seed of [1, 2, 3])
+    it(`seed ${seed}: the fallback to the start of the journey is never needed: every resume pose of the level gives valid anchors`, () => {
+      const bad: string[] = [];
+      let n = 0;
       const L = structuredClone(buildJourney(seed)) as Level;
       L.spawns.enemies = [];
       const sim = new Sim(L), p = createPlayer({ spawn: { ...L.spawns.player }, yaw: 0 });
@@ -328,11 +329,10 @@ describe('a door that has shut over his last safe ground: he goes back on HIS si
         const cp = p.respawnPoint, m = p.body as unknown as { anchorsUnproven: boolean };
         if (m.anchorsUnproven || Math.hypot(cp.x - pose.pos.x, cp.z - pose.pos.z) > 3) bad.push(`seed ${seed}, shrine ${id}: ${pose.source}`);
       }
-    }
-    console.log(`RESUMES ${n}, ${bad.length} without valid ground near`);
-    expect(n).toBeGreaterThan(20);
-    expect(bad).toEqual([]);
-  }, 120_000);
+      console.log(`RESUMES seed ${seed}: ${n}, ${bad.length} without valid ground near`);
+      expect(n).toBeGreaterThanOrEqual(7); // at least 21 poses over the three seeds, without any seed relying on the others
+      expect(bad).toEqual([]);
+    }, 120_000);
 });
 
 describe('on the real journey, nothing staged but where he stands', () => {

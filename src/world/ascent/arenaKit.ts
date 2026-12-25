@@ -68,9 +68,6 @@ export interface ArenaInfo {
  * deck (≤ 4.5 m, ≥ 2 × 2 m, 3 m headroom) or a perimeter wall top (≤ 4 m). Kick pairs are the gaps between two deck
  * blocks (faces ≥ 1.2 m wide, 2.5–4 m apart, DECK_H tall).
  */
-export const SOFT_H = 3.5;
-/** The henchmen's vault points in A1's palisade (his module vaults a 3.2 m palisade). */
-export const VAULT_H = 3.2;
 export const DECK_H = 4.2;
 /** Doors: 4 m (a perimeter top is ≤ 4 m). */
 export const DOOR_H = 4;

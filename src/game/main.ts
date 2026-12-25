@@ -63,7 +63,7 @@ import { endLinks, pauseMenu } from './menuWiring';
 import { RunStore, applySaveToLevel, bindPageLifecycle, fortGroups, isPractice, levelKey, levelShape, persistableKilled, provenWins, resumePoseOf, type BeatenFort, type LockManagerLike, type ReaderReason, type RunSave, type SavedPose, type SaveStorage } from './runSave';
 
 (window as unknown as { __rnBooted?: boolean }).__rnBooted = true; // game.html's boot watchdog: the module loaded
-const stage = createStage();
+const stage = createStage(undefined, undefined, false); // no canvas MSAA: InkPost only blits a fullscreen quad to it
 // Give an already-started, visible #boot-scene <video> a bounded chance to present its first playing frame before heavy work begins.
 await waitBootVideo(document);
 await bootStage('shaping the valley…', BOOT.level);

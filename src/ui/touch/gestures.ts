@@ -71,7 +71,7 @@ export class Gestures {
         return;
       }
       this.down[role] = role === 'sneak' ? !this.down.sneak : true;
-      if (role === 'jump' || role === 'dodge') this.down.sneak = false;
+      if (role === 'jump') this.down.sneak = false;
       this.publish();
     }
   }
@@ -201,6 +201,14 @@ export class Gestures {
     }
   }
 
+  /** A quiet roll keeps Sneak. Only the motor knows when a dodge actually broke crouch. */
+  clearSneak(): boolean {
+    if (!this.down.sneak) return false;
+    this.down.sneak = false;
+    this.publish();
+    return true;
+  }
+
   reset() {
     clearTimeout(this.swordHold);
     if (this.down.chargeAttack) this.input.cancelTouchCharge();
@@ -220,7 +228,7 @@ export class Gestures {
   }
 
   private publish() {
-    // A thumb overshooting the rim must not break stealth. Jump/dodge or tap sneak to leave it.
+    // A thumb overshooting the rim must not break stealth, even during a quiet roll.
     this.down.sprint = !this.down.sneak && (this.rim || this.doubled);
     this.input.setVirtual(this.down, this.move);
   }

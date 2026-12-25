@@ -66,8 +66,10 @@ for (const seed of SEEDS)
       expect(drawn.filter((q) => q.tag === HALL_CAP.tag)).toEqual([]);
       const own = new Set([hallRoof(L)!.id, cornerFill(L)!.id, ...eaves.map((q) => q.base.id)]);
       const [now, then] = [withoutSplinters(L), withoutSplinters(bare)];
-      expect(now.slice(0, then.length).map((q) => q.id)).toEqual(then.map((q) => q.id));
-      expect(now.slice(0, then.length).filter((q) => !own.has(q.id))).toEqual(then.filter((q) => !own.has(q.id)));
+      // (the caps are new, wherever they stand in the list: the Watch's pieces come after them)
+      const caps = new Set(eaves.map((q) => q.eave.id)), kept = now.filter((q) => !caps.has(q.id));
+      expect(kept.map((q) => q.id)).toEqual(then.map((q) => q.id));
+      expect(kept.filter((q) => !own.has(q.id))).toEqual(then.filter((q) => !own.has(q.id)));
       expect(slideTopProblems(L)).toEqual([]);
       expect(capExitProblems(L, ph)).toEqual([]);
     }, T);
