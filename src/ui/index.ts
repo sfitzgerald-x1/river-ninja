@@ -227,7 +227,7 @@ export const RESUME_WINDOW = 2;
 
 export class InkHud implements Hud {
   readonly drawsRun = true;
-  private view: HudView | null = null;
+  private view: (HudView & { battleReturn?: { pos: Vec3 } | null }) | null = null;
   /** Seconds the end screen has been up (0 while running). */
   private ended = 0;
   private flash = 0;
@@ -525,12 +525,12 @@ export class InkHud implements Hud {
     // A pip earned: its line, under the power dials (and their locked cue) — never over a boss card or a fire warning.
     this.hearts.drawLine(c, 10, (v.hidden ? 121 : 83) + 78);
     // A barred gate lifted: its line in the same place, or just under a pip's line when both show.
-    if (!v.battleAway) this.gateCue.draw(c, 10, (v.hidden ? 121 : 83) + 78 + (this.hearts.lineAlpha() > 0 ? 26 : 0));
+    if (!v.battleAway && !v.battleReturn) this.gateCue.draw(c, 10, (v.hidden ? 121 : 83) + 78 + (this.hearts.lineAlpha() > 0 ? 26 : 0));
     c.restore();
     this.run.draw(c, width, height, scale, v.run?.time, v.run?.kills, v.abilities, v.hidden, v.run?.deaths, v.fireCharge);
     this.rewards.draw(c, width, Math.min(scale, (width - 34) / 362));
     this.card.draw(c, width, height);
-    if (!this.hideLine) this.keepers.draw(c, width, height, time, project, v.keepers, v.player?.pos, scale, this.run.touch, this.card.standing(width, height), v.battleAway);
+    if (!this.hideLine) this.keepers.draw(c, width, height, time, project, v.keepers, v.player?.pos, scale, this.run.touch, this.card.standing(width, height), v.battleAway, v.battleReturn?.pos);
     if (v.lockOn && (this.lockTarget === null || !this.portals.multiple(this.lockTarget))) {
       const p = project(v.lockOn);
       if (p.visible) {
