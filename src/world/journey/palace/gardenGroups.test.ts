@@ -1,9 +1,15 @@
 // The four groups on the real level: each place is a place to stand on, each way is free, and everybody fights on his own group's ground.
 import { beforeAll, describe, expect, it } from 'vitest';
-import type { Battle, Level, Solid } from '../../../core/contract';
-import { box3, type Box3, type Vec3 } from '../../../core/math';
+import { FIXED_DT, type Battle, type InputState, type Level, type Solid } from '../../../core/contract';
+import { emptyInput } from '../../../core/input';
+import { Sim } from '../../../core/sim';
+import { components } from '../../../game/registry';
+import { BERSERKER } from '../../../mechanics/berserker';
+import { SORCERER } from '../../../mechanics/sorcerer/spells';
+import { inShrineQuiet } from '../../../mechanics/shared/shrineQuiet';
+import { box3, yawOf, type Box3, type Vec3 } from '../../../core/math';
 import { PhysicsWorld } from '../../../core/physics';
-import { gardenProblems, type GardenAct } from '../../../mechanics/enemies/battle';
+import { gardenProblems, type GardenAct, type Member } from '../../../mechanics/enemies/battle';
 import { battleProblems, onGround } from '../../../mechanics/shared/battle';
 import { buildJourney } from '../../ascent/journey';
 import { TEMPLE_COURT_GROUND_ON } from '../../palaceGround';
@@ -14,6 +20,7 @@ import { GARDEN_PLAN } from './gardenPlan';
 import { classOfGroups, GARDEN_COMPANY as C, GARDEN_GROUP, GARDEN_GROUPS_ON, GARDEN_IDS, groupStage, placeGardenGroups, seasonOfGroups, type GardenCome, type GardenGroups } from './gardenGroups';
 import { AUTUMN_GHOST_AREAS, AUTUMN_IDS, SIEGE_IDS, SPRING_REDS, SUMMER_ROW, springCrowd, type CrowdMember } from './gardenWaves';
 import { HALL_FIRST_ON } from './hallIsFirst';
+import { palaceLift } from './courtData';
 import { TEMPLE_COURT_ON } from './templeCourt';
 
 const T = 600_000, GROUPS = [1, 2, 3, 4] as const;
@@ -351,4 +358,95 @@ describe('the four groups of the garden', () => {
     expect(told.filter((p) => !accepted.test(p))).toEqual([]);
     expect(told.filter((p) => accepted.test(p)).length, 'the check still tells it').toBe(1);
   });
+
+  it("the entrance shrine's peace is the passage he comes in through and the landing, his jumps with it, and neither the steps down nor anywhere else in the garden", () => {
+    const P = GARDEN_PLAN, up = palaceLift(L), c = L.checkpoints.find((q) => q.id === 23)!, H = P.terrace, D = H.down, top = H.top + up, foot = P.floor + up;
+    const quiet = (x: number, y: number, z: number) => inShrineQuiet(L, { x, y, z }, 0.001);
+    expect(c.quiet?.length).toBe(2);
+    expect([quiet(c.pos.x, c.pos.y, c.pos.z), quiet(c.pos.x, c.pos.y + 4.5, c.pos.z)], 'at the shrine, and jumping there').toEqual([true, true]);
+    for (const dx of [-2, 0, 2]) for (const dz of [-2, 0, 2]) expect(quiet(c.pos.x + dx, c.pos.y, c.pos.z + dz), `${dx}, ${dz} m from the shrine`).toBe(true);
+    for (const q of [{ ...H.passage, z0: P.bounds.z0 }, H.quiet]) for (const x of [q.x0 + 0.2, q.x1 - 0.2]) for (const z of [q.z0 + 0.2, q.z1 - 0.2]) for (const y of [top, top + 4.5]) expect(quiet(x, y, z), `(${x.toFixed(1)}, ${y.toFixed(1)}, ${z.toFixed(1)})`).toBe(true);
+    for (const x of [D.x0 + 0.2, (D.x0 + D.x1) / 2, D.x1 - 0.2]) for (const z of [D.z0 + 0.3, D.z1 - 0.2]) for (const y of [foot, top]) expect(quiet(x, y, z), `on the steps (${x.toFixed(1)}, ${y.toFixed(1)}, ${z.toFixed(1)})`).toBe(false);
+    for (const [x, z] of [[(D.x0 + D.x1) / 2, D.z1 + 0.3], [H.quiet.x1 + 0.3, H.floor.z1 - 1], [H.floor.x0 - 0.3, H.floor.z1 - 1], [(H.up.x0 + H.up.x1) / 2, P.bounds.z0 - 0.3], [(P.open.x0 + P.open.x1) / 2, (P.open.z0 + P.open.z1) / 2]]) expect(quiet(x, foot, z), `outside at (${x.toFixed(1)}, ${z.toFixed(1)})`).toBe(false);
+    expect(L.checkpoints.filter((q) => q.quiet).map((q) => q.id)).toEqual([23]);
+    const F = H.floor;
+    const intrudes = (q: Level) => battleProblems(q).filter((m) => m.includes('quiet of shrine 23')).length;
+    expect(intrudes({ ...L, battles: [{ ...B, ground: [...B.ground!, box3(F.x0, foot, F.z0, F.x1, top + 3, F.z1)] }] })).toBeGreaterThan(0);
+  });
+
+  const looking = (p: Vec3, yaw: number): InputState => {
+    const i = emptyInput(), pitch = 0.1;
+    i.cameraYaw = yaw; i.cameraPitch = pitch;
+    i.cameraPos = { x: p.x - 4 * Math.sin(yaw), y: p.y + 2.2, z: p.z - 4 * Math.cos(yaw) };
+    i.aimDir = { x: Math.sin(yaw) * Math.cos(pitch), y: Math.sin(pitch), z: Math.cos(yaw) * Math.cos(pitch) };
+    i.fovY = Math.PI / 3; i.aspect = 16 / 9;
+    return i;
+  };
+  const body = (p: Vec3, r = 0.3, h = 1.7): Box3 => box3(p.x - r, p.y, p.z - r, p.x + r, p.y + h, p.z + r);
+  const show = (p: Vec3) => `(${p.x.toFixed(1)}, ${p.y.toFixed(1)}, ${p.z.toFixed(1)})`;
+
+  it('the berserker leaps out of his niche over the gate, through nothing, and stands on the ground before it at the end', () => {
+    const P = GARDEN_PLAN, up = palaceLift(L), N = P.berserkerGate, E = S.entrances[1].find((e) => e.id === C[1].keepers[0])!;
+    const mid: Vec3 = { x: (P.open.x0 + P.open.x1) / 2, y: P.floor + up, z: (P.open.z0 + P.open.z1) / 2 };
+    const leap = (more: Level['solids']) => {
+      const M: Level = { ...L, solids: [...L.solids.filter((q) => q.tag !== DOOR_PARTS.shutter), ...more], spawns: { ...L.spawns, player: mid, enemies: [L.spawns.enemies.find((e) => e.id === E.id) ?? { ...L.spawns.enemies.find((e) => e.id === C[4].keepers[0])!, id: E.id, pos: E.from }] } };
+      const sim = new Sim(M), p = components.createPlayer(sim, M), i = looking(p.pos, yawOf({ x: 1, y: 0, z: 0 }));
+      components.spawnSome(sim, M, M.spawns.enemies);
+      const him = sim.actors.find((a) => a.id === E.id) as Member, secs = him.enter!(sim.context(i, FIXED_DT), E.from, E.to), hit: string[] = [];
+      let top = -Infinity;
+      for (let n = 0; n < secs / FIXED_DT; n++) {
+        sim.step(i, FIXED_DT);
+        top = Math.max(top, him.pos.y);
+        if (!sim.physics.isFree(body({ ...him.pos, y: him.pos.y + 0.05 }, BERSERKER.radius, BERSERKER.height - 0.1))) hit.push(show(him.pos));
+      }
+      return { secs, hit, top, end: { ...him.pos }, off: Math.hypot(him.pos.x - E.to.x, him.pos.y - E.to.y, him.pos.z - E.to.z) };
+    };
+    const got = leap([]);
+    expect(got.secs).toBeGreaterThan(1);
+    expect(got.hit).toEqual([]);
+    expect(got.top, 'he leaps from the niche').toBeGreaterThan(E.from.y);
+    expect(got.off, show(got.end)).toBeLessThan(0.6);
+    const x = (E.from.x + E.to.x) / 2, stopped = leap([{ id: 990_001, box: box3(x - 0.5, P.floor + up, N.z - 6, x + 0.5, E.from.y + 12, N.z + 6), material: 'stone', tag: 'control' }]);
+    expect(stopped.hit.length > 0 || stopped.off > 0.6, 'a wall across his way').toBe(true);
+  }, T);
+
+  it('winter\'s two ronins walk out cleanly over solid ground to their stands and draw there', () => {
+    const P = GARDEN_PLAN, up = palaceLift(L);
+    const mid: Vec3 = { x: (P.open.x0 + P.open.x1) / 2, y: P.floor + up, z: (P.open.z0 + P.open.z1) / 2 };
+    for (const id of C[4].keepers) {
+      const E = S.entrances[4].find((e) => e.id === id)!;
+      const M: Level = { ...L, solids: L.solids.filter((q) => q.tag !== doorTag(4)), spawns: { ...L.spawns, player: mid, enemies: [L.spawns.enemies.find((e) => e.id === E.id) ?? { ...L.spawns.enemies.find((e) => e.id === C[4].keepers[0])!, id: E.id, pos: E.from }] } };
+      const sim = new Sim(M), p = components.createPlayer(sim, M), i = looking(p.pos, yawOf({ x: -1, y: 0, z: 0 }));
+      components.spawnSome(sim, M, M.spawns.enemies);
+      const him = sim.actors.find((a) => a.id === E.id) as Member, secs = him.enter!(sim.context(i, FIXED_DT), E.from, E.to), off: string[] = [];
+      expect(secs, `ronin ${id}`).toBeGreaterThan(0.5);
+      expect(Math.hypot(him.pos.x - E.from.x, him.pos.y - E.from.y, him.pos.z - E.from.z), `ronin ${id} begins at ${show(him.pos)}`).toBeLessThan(0.1);
+      for (let n = 0; n < secs / FIXED_DT; n++) {
+        sim.step(i, FIXED_DT);
+        const g = sim.physics.groundHeight(him.pos.x, him.pos.z, him.pos.y + 0.3);
+        if (Math.abs(him.pos.y - g.y) > 0.35 || him.pos.y < E.from.y - 0.3) off.push(show(him.pos));
+      }
+      expect(off, `ronin ${id}`).toEqual([]);
+      expect(Math.hypot(him.pos.x - E.to.x, him.pos.y - E.to.y, him.pos.z - E.to.z), `ronin ${id} at ${show(him.pos)}`).toBeLessThan(0.5);
+    }
+  }, T);
+
+  it('the Sorceress comes down from the balcony to the open ground before the pagoda, through nothing, and stands there', () => {
+    const P = GARDEN_PLAN, up = palaceLift(L), E = S.entrances[3].find((e) => e.id === C[3].keepers[0])!;
+    const mid: Vec3 = { x: (P.open.x0 + P.open.x1) / 2, y: P.floor + up, z: (P.open.z0 + P.open.z1) / 2 };
+    const M: Level = { ...L, solids: L.solids.filter((q) => q.tag !== PAGODA.shutter.tag), spawns: { ...L.spawns, player: mid, enemies: [L.spawns.enemies.find((e) => e.id === E.id) ?? { ...L.spawns.enemies.find((e) => e.id === C[4].keepers[0])!, id: E.id, pos: E.from }] } };
+    const sim = new Sim(M), p = components.createPlayer(sim, M), i = looking(p.pos, yawOf({ x: -1, y: 0, z: 0 }));
+    components.spawnSome(sim, M, M.spawns.enemies);
+    const her = sim.actors.find((a) => a.id === E.id) as Member, hit: string[] = [];
+    expect([M.spawns.enemies[0].class, E.from.y - E.to.y > 4]).toEqual(['sorceress', true]);
+    const secs = her.enter!(sim.context(i, FIXED_DT), E.from, E.to);
+    expect(secs).toBeGreaterThan(1);
+    for (let n = 0; n < secs / FIXED_DT; n++) {
+      sim.step(i, FIXED_DT);
+      if (!sim.physics.isFree(body(her.pos, 0.25, 1.4))) hit.push(show(her.pos));
+    }
+    expect(hit).toEqual([]);
+    expect(Math.hypot(her.pos.x - E.to.x, her.pos.z - E.to.z), show(her.pos)).toBeLessThan(0.6);
+    expect(Math.abs(her.pos.y - E.to.y - SORCERER.height), show(her.pos)).toBeLessThan(0.1);
+  }, T);
 });
