@@ -4402,12 +4402,14 @@ export class Motor implements MotorView {
     for (const o of cands) {
       // No hang through an overhead floor/deck (spring garden walk): candidate must present an outer face in front of
       // the player, not already cover his body centre overhead in XZ (use real disc for cylinders so 45° rims catch).
+      // Exception while climbing up under a roof eave (e.g. Heron Gate #130): allow only if `planPath` finds a real
+      // mantle path out and over the eave (never a dead hang under closed boards).
       const insideOverhead =
         o.shape === 'cylinder'
           ? Math.hypot(this.pos.x - (o.box.min.x + o.box.max.x) * 0.5, this.pos.z - (o.box.min.z + o.box.max.z) * 0.5) <
             Math.min(o.box.max.x - o.box.min.x, o.box.max.z - o.box.min.z) * 0.5 - 0.02
           : this.pos.x > o.box.min.x + 0.02 && this.pos.x < o.box.max.x - 0.02 && this.pos.z > o.box.min.z + 0.02 && this.pos.z < o.box.max.z - 0.02;
-      if (insideOverhead) continue;
+      if (insideOverhead && this.mode !== 'climb') continue;
       const T = o.box.max.y;
       for (const dd of [2 * BODY_R + 0.05, BODY_R + 0.05, 0.05, 0]) {
         const cx = this.pos.x + fwd.x * dd;
@@ -4417,7 +4419,10 @@ export class Motor implements MotorView {
           const dest = { x: cx, y: T + 0.01, z: cz };
           // No catch where a railing / obstacle on the rim blocks the pull-up across the edge into `dest`
           const rim = { x: (this.pos.x + cx) * 0.5, y: T + 0.01, z: (this.pos.z + cz) * 0.5 };
-          if (ph.isFree(this.bounds(h, dest)) && ph.isFree(this.bounds(h, rim))) return { top: T, normal: { ...n }, dest, destH: h, solid: o };
+          if (ph.isFree(this.bounds(h, dest)) && ph.isFree(this.bounds(h, rim))) {
+            if (insideOverhead && !this.planPath(dest, T + LOCAL.mantleClearance, n, h)) continue;
+            return { top: T, normal: { ...n }, dest, destH: h, solid: o };
+          }
         }
       }
     }

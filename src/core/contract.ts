@@ -1318,8 +1318,9 @@ export interface Battle {
    *  opens, each other one at half its keeper's health or when few reds are left, descending 2 at a time while fewer than 8 reds are on the floor. */
   waves?: { ids: number[] }[];
   /** TWO TURNS side by side instead of one: `far` are the members (ids) who shoot, all others are the blades. One warning open in each, and no two hits of
-   *  different members within `sep` s (absent: 1). Absent = one turn for all. */
-  lanes?: { far: number[]; sep?: number };
+   *  different members within `sep` s (absent: 1). `gap`: the far turn's own pause after an attack that was let go, in s (absent: the battle's `gap`).
+   *  Absent = one turn for all. */
+  lanes?: { far: number[]; sep?: number; gap?: number };
   /** Wisps of a battle: one rises as it begins, one from `from` (a point on the ground) after each member's fall, two at a time at
    *  most. Never a kill. The battle is won when the last member AND the last wisp are gone. Needs `ground`. Absent = none. */
   wisps?: { from: Vec3 };

@@ -54,10 +54,27 @@
       (function () {
         try {
           // Read only the save. No game imports, no waiting for main.ts, no changes to the run.
+          // Borders are the three forts' north exits.
+          function seasonAt(z) { return z >= 521 ? 'winter' : z >= 247 ? 'autumn' : z >= -118 ? 'summer' : 'spring'; }
+          var shrines = { 8: 'summer', 10: 'summer', 15: 'autumn', 18: 'winter', 21: 'winter', 22: 'winter', 23: 'winter', 24: 'winter', 25: 'winter' };
           function bootSeason() {
             try {
               var q = new URLSearchParams(location.search);
-              if (q.has('newrun') || q.has('at') || q.has('skip') || q.has('bosshp') || q.has('test') || q.get('level') === 'ascent') return 'spring';
+              if (q.has('test') || q.get('level') === 'ascent') return 'spring';
+              // A link that starts somewhere shows that place's season: named (?summer=1), a point (?at=x,y,z) or a spot (?at=boss3).
+              var order = ['spring', 'summer', 'autumn', 'winter'];
+              for (var i = 0; i < order.length; i++) if (q.get(order[i]) === '1') return order[i];
+              var at = q.get('at');
+              if (at && at !== 'start' && q.get('opening') !== '1') {
+                var parts = at.split(',');
+                if (parts.length === 2 || parts.length === 3) {
+                  return parts.every(function (t) { return t.trim() !== '' && Number.isFinite(Number(t)); }) ? seasonAt(Number(parts[parts.length - 1])) : 'spring';
+                }
+                var spot = /^(cp|boss|arena)(\d+)$/.exec(at);
+                if (spot) return (spot[1] === 'cp' ? shrines[spot[2]] : order[spot[2] - 1]) || 'spring';
+                return order[Math.min(3, Math.floor(Number(q.get('skip'))))] || 'spring'; // (a named section: by the forts behind it)
+              }
+              if (at || q.has('newrun') || q.has('skip') || q.has('bosshp') || q.get('opening') === '1') return 'spring';
               var n = Math.floor(Number(q.get('seed')));
               var seed = Number.isFinite(n) && n > 0 ? n : 1;
               var save = JSON.parse(localStorage.getItem('river-ninja.run.journey.' + seed));
@@ -68,13 +85,12 @@
                   ![save.shrines, save.killed, save.counted, save.spent].every(numbers) ||
                   !Array.isArray(save.beaten) || !save.beaten.every(function (b) { return b && Number.isFinite(b.fortId); }) ||
                   (save.shrine !== null && !Number.isFinite(save.shrine))) return 'spring';
-              // The saved position wins over the last shrine. Borders are the three forts' north exits.
+              // The saved position wins over the last shrine. 
               var p = save.pose;
               if (p && numbers([p.x, p.y, p.z, p.yaw])) {
-                return p.z >= 521 ? 'winter' : p.z >= 247 ? 'autumn' : p.z >= -118 ? 'summer' : 'spring';
+                return seasonAt(p.z);
               }
               // A death clears the pose. The shrine, not the old position, is the next start.
-              var shrines = { 8: 'summer', 10: 'summer', 15: 'autumn', 18: 'winter', 21: 'winter', 22: 'winter', 23: 'winter', 24: 'winter', 25: 'winter' };
               return shrines[save.shrine] || 'spring';
             } catch (_) { return 'spring'; }
           }

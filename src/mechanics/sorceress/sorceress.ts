@@ -21,7 +21,7 @@
 import type { Actor, AnimState, Awareness, CharacterView, EnemySpawn, HitInfo, Level, SimContext } from '../../core/contract';
 import { BODY_SIZE } from '../../core/contract';
 import type { Box3, Vec3 } from '../../core/math';
-import { clamp, dampAngle, dist3, distXZ, forwardFromYaw, lerp, rightFromYaw, Rng, wrapAngle, yawOf } from '../../core/math';
+import { boxContains, clamp, dampAngle, dist3, distXZ, forwardFromYaw, lerp, rightFromYaw, Rng, wrapAngle, yawOf } from '../../core/math';
 import { bodyBox, type Body } from '../../core/physics';
 import { ARCHER_AI, shotBookFor } from '../archer';
 import { maySlot, noteArrow, stampEligible, type Eligibility, type PressureArcher, type PressureFacts } from '../archer/pressure';
@@ -32,7 +32,7 @@ import { BERSERK_RESPECT, BerserkRespect, inBerserk, type Respect } from '../sha
 import { deliverHit, EVADED, Health, isThrownHit, makeHit, NO_HIT, scaledHp, type HitResultEx } from '../shared/damage';
 import { bossHoldsAlliesAt, classVariance, isEnemyActor, type AlertReason, type EnemyActor, type EnemyDeps } from '../shared/enemy';
 import { applyGravity, isUnstandableTop, offTrunkTop } from '../shared/kinematics';
-import { canHear, canSee, detectionRate, isPhased } from '../shared/perception';
+import { inFrame, canHear, canSee, detectionRate, isPhased } from '../shared/perception';
 import { bodyNearby } from '../shared/rest';
 import { chestOf, yawToward } from '../shared/targeting';
 import { AMBUSH, DROP, NINJA, STEALTH } from '../shared/tuning';
@@ -149,6 +149,9 @@ export class SorceressActor implements EnemyActor, PressureArcher {
   private alertReason: AlertReason = 'sight';
   private meter = 0;
   private seen = false;
+  private outsideSince = Infinity;
+  private balcony = false;
+  private chargingUp = false;
   private heard = false;
   private sinceSeen = Infinity;
   private lastKnown: Vec3 | null = null;
@@ -946,6 +949,14 @@ export class SorceressActor implements EnemyActor, PressureArcher {
       this.strikeByDive(ctx);
       if (!this.dead) this.perceive(ctx);
     }
+    // The Lady can seek the balcony while it is in sight. No spell through the pagoda wall.
+    const p = ctx.player;
+    const battle = this.season === 'autumn' && this.held && this.stage === 'ground' && this.upThere() ? battleOf(ctx.level, this.groupId) : null;
+    this.balcony = !!(battle?.sorceressCastsUp && battle.indoorRooms?.length && p?.alive() && !battle.indoorRooms.some(b => boxContains(b, p.pos)));
+    // OffscreenTells projects the source 1.2 m above her feet. No early cast behind a wall or in a clipped frame.
+    if (!this.balcony || !p || !this.seen || !ctx.input.fovY || !ctx.input.aspect || !ctx.physics.lineOfSight(this.mirror(), chestOf(p))
+        || inFrame(ctx.input, { ...this.pos, y: this.pos.y + 1.2 })) this.outsideSince = Infinity;
+    else if (this.outsideSince === Infinity) this.outsideSince = ctx.time;
     if (this.dead) {
       this.fall(ctx);
       this.updateAnim(dt);
@@ -993,7 +1004,8 @@ export class SorceressActor implements EnemyActor, PressureArcher {
         // keep her next spell from beginning)
         if (this.struckFor > 0 && this.braced && this.act === 'none' && P && this.aware === 'alert' && !this.astray && !this.keeps && this.due()) this.tryCast(ctx, P);
       } else if (this.act === 'charge') {
-        if (P && (distXZ(this.pos, P) < CLOSE.keepMin || this.ground!.bank(ctx, this.pos.x, this.pos.z))) this.keepAway(ctx, P, false);
+        if (P && this.balcony && this.chargingUp) this.takeWay(ctx, P, distXZ(this.pos, P), SORCERER.drift);
+        else if (P && (distXZ(this.pos, P) < CLOSE.keepMin || this.ground!.bank(ctx, this.pos.x, this.pos.z))) this.keepAway(ctx, P, false);
       } else if (this.astray && this.aware !== 'unaware') this.flyTo(ctx, this.home, SORCERER.drift, 0.5);
       else if (this.aware === 'unaware') this.goHome(ctx);
       else if (this.aware === 'alert' || this.respect.state() !== 'none') this.fight(ctx, P);
@@ -1197,7 +1209,7 @@ export class SorceressActor implements EnemyActor, PressureArcher {
     const sheltered = nearShrine(ctx.level, P, ARCHER_AI.noDraw.shrineR, ARCHER_AI.noDraw.shrineDy);
     if (sheltered && !this.answers.length) return no('shrine');
     if (!ctx.physics.lineOfSight(this.mirror(), chestOf(p)) || !ctx.physics.lineOfSight(chestOf(p), { x: this.pos.x, y: this.pos.y + SORCERESS.mirror.up, z: this.pos.z })) return no('line');
-    if (!wholeOnScreen(ctx, this.pos)) return no('his picture');
+    if (!(up && this.balcony && ctx.time - this.outsideSince >= 3 - 1e-9) && !wholeOnScreen(ctx, this.pos)) return no('his picture');
     const W = SORCERESS.wave;
     // (the wave: when it is due, on her own ground, for one who stands on it before the line it rises from, and with its way there open)
     const wave = !up && this.stage === 'ground' && !this.astray && d > SORCERESS.burst.within && d < W.ahead + W.travel && ctx.time >= this.waveAt - 1e-9 && this.hers(ctx, P.x, P.z) ? this.newWave(ctx, P) : null;
@@ -1237,6 +1249,7 @@ export class SorceressActor implements EnemyActor, PressureArcher {
     this.book(ctx, win.from, win.to);
     sq.turn?.begin(this.id, ctx.time, ctx.time + longest);
     this.act = spell === 'burst' ? 'draw' : spell === 'wave' ? 'wave' : 'charge';
+    this.chargingUp = up && this.balcony;
     this.actT = this.sent = this.chargeWarps = 0;
     this.six = six;
     if (spell === 'wave') {
@@ -1521,7 +1534,11 @@ export class SorceressActor implements EnemyActor, PressureArcher {
     if (this.keeps) return this.go(null, 0);
     const due = this.due();
     if (due && this.tryCast(ctx, P)) return;
-    if (this.upThere()) return this.go(null, 0); // (she waits below)
+    if (this.upThere()) {
+      if (!this.balcony) return this.go(null, 0);
+      // Stay within gathering speed during recovery; seek her line and his picture without outrunning the next spell.
+      return this.takeWay(ctx, P, distXZ(this.pos, P), SORCERER.drift);
+    }
     if (this.respect.state() !== 'none') return this.yieldTo(ctx, P);
     this.keepAway(ctx, P, due && this.waiting === 'his picture');
   }
@@ -1637,7 +1654,7 @@ export class SorceressActor implements EnemyActor, PressureArcher {
     for (let i = 0; i < SORCERER_AI.bearings; i++) {
       const f = forwardFromYaw((i / SORCERER_AI.bearings) * Math.PI * 2);
       const len = G.reach(ctx, this.pos, f, SORCERER_AI.look);
-      if (len < 0.8) continue;
+      if (len < 0.8 || (this.balcony && G.reach(ctx, this.pos, f, 0.01) < 0.01)) continue;
       const x = this.pos.x + f.x * len;
       const z = this.pos.z + f.z * len;
       const c = cost(x, z) + (Math.hypot(x - P.x, z - P.z) < SORCERER_AI.tooClose ? 10 : 0) + (this.heading ? (1 - (this.heading.x * f.x + this.heading.z * f.z)) * 1.5 : 0);
@@ -1645,7 +1662,7 @@ export class SorceressActor implements EnemyActor, PressureArcher {
       least = c;
       best = { x: f.x, z: f.z };
     }
-    if (best && (banked || d < CLOSE.keepMin - 1 || least < cost(this.pos.x, this.pos.z) - 0.3)) this.go(best, speed);
+    if (best && (this.balcony || banked || d < CLOSE.keepMin - 1 || least < cost(this.pos.x, this.pos.z) - 0.3)) this.go(best, speed);
     else this.go(null, 0);
   }
   /** One committed dash to wherever, within its reach, leaves the player farthest behind; never through him. */
@@ -1749,7 +1766,10 @@ export class SorceressActor implements EnemyActor, PressureArcher {
       if (G.reach(ctx, this.pos, dir, step) >= step - 1e-9 || (G.at(ctx, this.pos.x, this.pos.z) === null && this.aware === 'unaware')) {
         this.pos.x += this.vel.x * dt;
         this.pos.z += this.vel.z * dt;
-      } else this.vel.x = this.vel.z = 0;
+      } else {
+        this.vel.x = this.vel.z = 0;
+        if (this.balcony) this.planAt = ctx.time;
+      }
     }
     // up into the air when she is roused, down again only at home; the ground under her is followed smoothly, at one height
     const up = (!this.keeps || this.entered) && (this.aware === 'alert' || this.aware === 'searching' || (this.aware === 'unaware' ? !this.calm : this.lift > 0.3));
@@ -1840,6 +1860,7 @@ export class SorceressActor implements EnemyActor, PressureArcher {
       ...(this.slip ? { presence: warpPresence(this.slip) } : {}),
       ...(this.wave?.view() ? { petalWave: this.wave.view() } : {}),
       ...(warns ? { telegraph: 'fire' as const } : {}),
+      ...(warns && act === 'charge' && this.chargingUp && this.lastCtx && !wholeOnScreen(this.lastCtx, this.pos) ? { signHidden: true } : {}),
       ...(act !== 'none' ? { castPattern: act === 'draw' ? ('burst' as const) : w ? ('line' as const) : ('lights' as const), castPhase: warns ? ('charge' as const) : ('release' as const), castT } : {}),
       ...(act === 'charge' || act === 'cast' ? { lightCount: this.six ? (6 as const) : (3 as const) } : {}),
       ...(this.season ? { sorceressSeason: this.season } : {}),

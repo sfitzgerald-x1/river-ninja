@@ -21,6 +21,7 @@ class Lock {
     rest: new T.Vector3(),
     speed: new T.Vector3(),
     width: 0,
+    padding: 0,
     ringWidth: 0,
     ringDepth: 0,
     length: 0,
@@ -63,6 +64,7 @@ class Lock {
         b.width = (0.258 + 0.06 * cos(phase)) * w ** 0.81;
       }
       b.width += 0.001;
+      b.padding = b.width * 0.57;
       b.ringWidth = b.width * (1 + 0.127 * sin(2.4 * i + phase));
       b.ringDepth = (layer === 0 ? 0.64 : 0.455) * b.ringWidth;
       if (i) b.length = b.rest.distanceTo(this.nodes[i - 1].rest);
@@ -116,10 +118,6 @@ export class Pelt {
   private anchor = new T.Vector3();
   private prior = new T.Vector3();
   private delta = new T.Vector3();
-  private tangent = new T.Vector3();
-  private across = new T.Vector3();
-  private outward = new T.Vector3();
-  private goal = new T.Vector3();
   private temp = new T.Vector3();
   private position: T.BufferAttribute;
   private normal: T.BufferAttribute;
@@ -130,6 +128,7 @@ export class Pelt {
   private bounce = 0;
   private grounded = true;
   private seeded = false;
+  private waveTime = 0;
   private step = 0;
   private hack = 0;
   private bend = 0;
@@ -211,24 +210,25 @@ export class Pelt {
     // Turn, landing and rage envelopes follow the actor. Only the strand
     // integrator spends the renderer's bounded cloth budget.
     const steps = Math.max(1, Math.min(6, Math.ceil(clothDt * 60)));
+    this.waveTime = 2.82 * time;
     this.step = Math.min(1 / 60, clothDt / steps);
     this.contact = Math.min(0.135, 8.1 * this.step);
     for (let l = 0; l < this.locks.length; l++) {
       const strand = this.locks[l];
-      this.integrate(strand, time, reset, steps);
+      this.integrate(strand, reset, steps);
       this.draw(strand, l * stride);
     }
     this.bounce *= Math.exp(-dt * 6);
     this.position.needsUpdate = this.normal.needsUpdate = true;
   }
-  // Keep the numerical kernels small so the JIT can unbox their scalars
-  // without waiting for the whole actor update to become hot.
-  private integrate(strand: Lock, time: number, reset: boolean, steps: number) {
+  private integrate(strand: Lock, reset: boolean, steps: number) {
     const h = this.step,
       nodes = strand.nodes,
       back = strand.layer >= 2;
     this.bend = (back ? 10.8 : 21) * h;
-    const wave = 2.82 * time + 0.73 * strand.side + 0.29 * sin(strand.phase);
+    const decay = Math.exp(-(back ? 12 : 19) * h),
+      lag = back ? 0.83 : 0.23;
+    const wave = this.waveTime + 0.73 * strand.side + 0.29 * sin(strand.phase);
     nodes[0].p.copy(this.anchor).add(nodes[0].rest);
     for (let sub = 0; sub < steps; sub++) {
       for (let j = 1; j <= sections; j++) {
@@ -236,26 +236,28 @@ export class Pelt {
           t = j / sections,
           prev = nodes[j - 1];
         const ripple = sin(wave - 4 * t),
-          lag = back ? 0.83 : 0.23;
-        this.goal.copy(n.rest).add(this.anchor);
-        this.goal.x +=
-          t * lag * (0.15 * ripple + 0.236 * this.turn + 0.53 * this.hack) - 0.69 * t * this.charge * n.rest.x;
-        this.goal.y +=
-          t *
-          lag *
+          rest = n.rest,
+          p = n.p,
+          speed = n.speed;
+        const gx = rest.x + this.anchor.x +
+          (t * lag * (0.15 * ripple + 0.236 * this.turn + 0.53 * this.hack) - 0.69 * t * this.charge * rest.x);
+        let gy = rest.y + this.anchor.y + t * lag *
           (0.166 * cos(wave - 5 * t) + 0.42 * this.bristle + 0.65 * this.charge + 0.48 * this.bounce * sin(t * 5 - 1));
-        this.goal.z -= t * (0.59 * this.charge + 0.2 * this.bristle) * lag;
-        if (strand.layer === 0) this.goal.y -= 0.059 * t;
-        const p = n.p;
+        const gz = rest.z + this.anchor.z - t * (0.59 * this.charge + 0.2 * this.bristle) * lag;
+        if (strand.layer === 0) gy -= 0.059 * t;
         if (reset) {
-          p.copy(this.goal);
-          n.speed.setScalar(0);
+          p.x = gx;
+          p.y = gy;
+          p.z = gz;
+          speed.setScalar(0);
         } else {
-          const stiffness = back ? 175 + 246 * (1 - t) : 520;
-          n.speed
-            .addScaledVector(this.temp.subVectors(this.goal, p), stiffness * h)
-            .multiplyScalar(Math.exp(-(back ? 12 : 19) * h));
-          p.addScaledVector(n.speed, h);
+          const spring = (back ? 175 + 246 * (1 - t) : 520) * h;
+          speed.x = (speed.x + (gx - p.x) * spring) * decay;
+          speed.y = (speed.y + (gy - p.y) * spring) * decay;
+          speed.z = (speed.z + (gz - p.z) * spring) * decay;
+          p.x += speed.x * h;
+          p.y += speed.y * h;
+          p.z += speed.z * h;
         }
         this.constrain(n, prev);
       }
@@ -268,7 +270,7 @@ export class Pelt {
     // vertices across the limb axis: this inverts whole triangles
     // on a fast hack. The final armhole is cut per fragment below.
     this.temp.copy(p);
-    for (let k = 0; k < c.length; k++) c[k].separate(this.temp, n.width * 0.57);
+    for (let k = 0; k < c.length; k++) c[k].separate(this.temp, n.padding);
     const dx = p.x + (this.temp.x - p.x) * this.contact - prev.p.x;
     const dy = p.y + (this.temp.y - p.y) * this.contact - prev.p.y;
     const dz = p.z + (this.temp.z - p.z) * this.contact - prev.p.z;
@@ -287,32 +289,37 @@ export class Pelt {
     const nodes = lock.nodes;
     // Parallel transport the elliptical brush tip. Rebuilding a frame from
     // the world up axis at each point causes a visible flip at verticals.
-    if (lock.layer === 1) this.across.set(0, 0, 1);
-    else this.across.set(1, 0, 0);
+    let ux = lock.layer === 1 ? 0 : 1, uy = 0, uz = lock.layer === 1 ? 1 : 0;
+    const position = this.position.array, normal = this.normal.array;
+    let i = 3 * start;
     for (let j = 0; j <= sections; j++) {
-      const n = nodes[j];
-      this.tangent.subVectors(nodes[Math.min(sections, j + 1)].p, nodes[Math.max(0, j - 1)].p).normalize();
-      this.outward.crossVectors(this.tangent, this.across).normalize();
-      this.across.crossVectors(this.outward, this.tangent);
-      this.writeRing(n, 3 * (start + j * (facets + 1)));
-    }
-  }
-  private writeRing(n: Lock['nodes'][number], i: number) {
-    const { p, ringWidth: width, ringDepth: depth } = n;
-    const position = this.position.array,
-      normal = this.normal.array,
-      u = this.across,
-      v = this.outward;
-    for (let k = 0; k <= facets; k++, i += 3) {
-      const { x, y } = ring[k],
-        a = width * x,
-        b = depth * y;
-      position[i] = p.x + u.x * a + v.x * b;
-      position[i + 1] = Math.max(0.018, p.y + u.y * a + v.y * b);
-      position[i + 2] = p.z + u.z * a + v.z * b;
-      normal[i] = u.x * x + v.x * y;
-      normal[i + 1] = u.y * x + v.y * y;
-      normal[i + 2] = u.z * x + v.z * y;
+      const next = nodes[Math.min(sections, j + 1)].p,
+        prev = nodes[Math.max(0, j - 1)].p;
+      let tx = next.x - prev.x, ty = next.y - prev.y, tz = next.z - prev.z;
+      const inv = 1 / (Math.sqrt(tx * tx + ty * ty + tz * tz) || 1);
+      tx *= inv;
+      ty *= inv;
+      tz *= inv;
+      let vx = ty * uz - tz * uy, vy = tz * ux - tx * uz, vz = tx * uy - ty * ux;
+      const scale = 1 / (Math.sqrt(vx * vx + vy * vy + vz * vz) || 1);
+      vx *= scale;
+      vy *= scale;
+      vz *= scale;
+      ux = vy * tz - vz * ty;
+      uy = vz * tx - vx * tz;
+      uz = vx * ty - vy * tx;
+      const { p, ringWidth: width, ringDepth: depth } = nodes[j];
+      for (let k = 0; k <= facets; k++, i += 3) {
+        const { x, y } = ring[k],
+          a = width * x,
+          b = depth * y;
+        position[i] = p.x + ux * a + vx * b;
+        position[i + 1] = Math.max(0.018, p.y + uy * a + vy * b);
+        position[i + 2] = p.z + uz * a + vz * b;
+        normal[i] = ux * x + vx * y;
+        normal[i + 1] = uy * x + vy * y;
+        normal[i + 2] = uz * x + vz * y;
+      }
     }
   }
 }
