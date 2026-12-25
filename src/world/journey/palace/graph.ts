@@ -200,11 +200,8 @@ const raised = (b: Box3, dy: number): Box3 => box3(b.min.x, b.min.y + dy, b.min.
 /** How far the level stands over the heights the palace was built at: 0 without the new valley and during the build. Read from what is built (every
  *  wall-walk's deck is built at `LADDER.deck`, the landing before gate 11's door lower: so the highest of them), not from the lift's own record: a
  *  copied level has lost that record, and every height would be the old one without anybody noticing. */
-export function palaceLift(level: Level): number {
-  let top = -Infinity;
-  for (const s of level.solids) if (s.tag === 'walk-deck') top = Math.max(top, s.box.max.y);
-  return top > -Infinity ? Math.round((top - LADDER.deck) * 1000) / 1000 : 0;
-}
+import { palaceLift } from './courtData';
+export { palaceLift };
 
 /** The palace as a graph, on the stretched journey. Empty where the palace is not built (today's layout). */
 export function fortGraph(level: Level): FortGraph {

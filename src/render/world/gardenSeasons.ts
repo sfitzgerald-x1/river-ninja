@@ -2,8 +2,7 @@ import * as T from 'three';
 import type { Level } from '../../core/contract';
 import { Rng } from '../../core/math';
 import { GARDEN_PLAN } from '../../world/journey/palace/gardenPlan';
-import { courtStands, MAINS } from '../../world/journey/palace/templeCourt';
-import { palaceLift } from '../../world/journey/palace/graph';
+import { courtStands, MAINS, palaceLift } from '../../world/journey/palace/courtData';
 
 /** One static field shared by both ink washes, the grove, contacts and VFX.
  * R summer, G autumn, B spring, A winter. UV grows with world X and Z. */
