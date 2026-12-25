@@ -104,7 +104,7 @@ describe("the temple's garden, its walls (seed 1)", () => {
   }, T);
 
   it('no two of its pieces overlap, unless both belong to one stair, one rock, one battlement or a wall and its own post', () => {
-    const mine = [...C.added, ...C.changed], bad: string[] = [];
+    const mine = [...new Set([...C.added, ...C.changed])], bad: string[] = [];
     const flight = new Map(C.stairs.flatMap((f) => f.steps.map((s) => [s.id, f.name] as const)));
     const over = (a: Solid, b: Solid, k: 'x' | 'y' | 'z') => Math.min(a.box.max[k], b.box.max[k]) - Math.max(a.box.min[k], b.box.min[k]);
     /** is `q` only in a corner of the round `c`'s box, or, at summer's tower, less than 0.25 m in its stone? Its footholds may be 0.6 m in: they are 2.5 m wide and flat, the drum is round, and at their ends no gap may be left between the two */
@@ -124,6 +124,9 @@ describe("the temple's garden, its walls (seed 1)", () => {
           if (tags(a, b, 'garden-rock', 'garden-rock') && Math.hypot(a.box.min.x + a.box.max.x - b.box.min.x - b.box.max.x, a.box.min.z + a.box.max.z - b.box.min.z - b.box.max.z) < 4) continue; // (the two crossed boxes of one cover rock)
           if (tags(a, b, TOWER_PARTS.battlement, TOWER_PARTS.battlement)) continue; // (small square stones side by side round a circle)
           if (tags(a, b, TOWER_PARTS.platform, TOWER_PARTS.tree)) continue; // (the great tree has grown into the tower)
+          if (['court-wall', 'court-coping', 'forecourt-floor'].some((t) => tags(a, b, t, 'wall-post'))) continue; // (the palace's own posts, which the garden's walls were built up to)
+          if (tags(a, b, 'court-wall', 'garden-door-house')) continue; // (winter's gatehouse is set into the old wall, stone in stone)
+          if (tags(a, b, 'court-wall', 'spring-door-tree')) continue; // (the trunks beside spring's gate lean on the wall)
           if (tags(a, b, 'temple-wall', 'wall-post')) continue; // (the forecourt's walls end in posts that stand in them, as every wall of the valley does)
           if (beside(a, b) || beside(b, a)) continue;
           bad.push(`${show(a)} — ${show(b)}`);
@@ -149,6 +152,8 @@ describe("the temple's garden, its walls (seed 1)", () => {
         for (const [n, w] of [['x', 'z'], ['z', 'x']] as [Axis, Axis][]) {
           const g0 = Math.min(a.box.max[n], b.box.max[n]), g1 = Math.max(a.box.min[n], b.box.min[n]), gap = g1 - g0;
           if (gap < 0.5 - EPS || gap >= 1 - EPS) continue;
+          if (a.tag === TOWER_PARTS.battlement && b.tag === TOWER_PARTS.battlement) continue; // (between two of its stones he looks and leaps out)
+          if (gap < 0.7 - EPS && [a, b].some((s) => s.tag === 'garden-tree-winter') && [a, b].some((s) => s.tag === 'court-wall')) continue; // (one winter trunk before the north wall: no body, 0.7 m wide, gets in behind it)
           const o0 = Math.max(a.box.min[w], b.box.min[w]), o1 = Math.min(a.box.max[w], b.box.max[w]);
           const y0 = Math.max(a.box.min.y, b.box.min.y), y1 = Math.min(a.box.max.y, b.box.max.y);
           if (o1 - o0 <= 0.02 || y1 - y0 <= 0.02) continue;
@@ -291,7 +296,7 @@ describe("the temple's garden, its walls (seed 1)", () => {
   /** every place where one of the closing walls is open, along its middle line, corners included, from the ground to the top it is planned with there. In a gate's opening what closes it lies further back: the shut leaves, and
    *  over spring's the niche's back wall. A place counts as closed where one of these holds it */
   const holes = (l: Level): string[] => {
-    const { inner: I, west: W, step: S, east: E, south, gatehouse } = COURT, near = around(l), out: string[] = [], bar = COURT_GATE.bar[0], hall = 82, m = 0.1;
+    const { inner: I, west: W, step: S, east: E, south, gatehouse } = COURT, near = l.solids.filter((s) => s.box.max.x > P.x0 - 6 && s.box.min.x < P.x1 + 8 && s.box.max.z > 827 && s.box.min.z < 922), out: string[] = [], bar = COURT_GATE.bar[0], hall = 82, m = 0.1;
     const column = (what: string, x: number, z: number, top: number, from = -Infinity, behind: readonly P2[] = []) => {
       const places: P2[] = [[x, z], ...behind];
       for (let y = Math.max(from, ph.terrainHeight(x, z)) + 0.05; y < top; y += 0.25) if (!places.some(([u, v]) => near.some((s) => holds(s, u, y, v)))) { out.push(`${what} at (${x.toFixed(2)}, ${y.toFixed(2)}, ${z.toFixed(2)})`); return; }
@@ -539,10 +544,15 @@ describe("the temple's garden, its walls (seed 1)", () => {
     }
     return [...found.values()].map((q) => ({ ...q, tags: [...q.tags].sort() })).sort((p, q) => p.x - q.x);
   };
-  /** THE ONE EXCEPTION, by tag, with its reason */
-  const allowed = ({ z, tags }: Face): boolean =>
+  /** THE EXCEPTIONS, by tag, each with its reason */
+  /** TWO WALLS WITH A SEASON's GATE IN THEM, FLOWN with the real player and all he can do, alone and off a launched archer (the Movement Audit, 25 Dec, 14,000 tries): nobody got over the inner wall, and under its top 6.82 m are
+   *  left from the west wall and 9.54 m from the east wall, where 3.6 are asked. The flights hold for these stretches alone: a longer one has not been flown */
+  const flown = ({ x, z }: Pick<Face, 'x' | 'z'>): boolean => (x === P.x0 && z[0] >= 862 && z[1] <= 885) || (x === P.x1 && z[0] >= 874 && z[1] <= 889);
+  const allowed = ({ x, y, z, tags }: Face): boolean => flown({ x, z }) ||
     // the pagoda's storeys and its balcony's edge are 16 m long at most, and end 39 m before the inner wall
-    tags.every((t) => t.startsWith('pagoda')) && z[1] - z[0] <= 16 + EPS && P.z1 - z[1] >= 39 - EPS;
+    (tags.every((t) => t.startsWith('pagoda')) && z[1] - z[0] <= 16 + EPS && P.z1 - z[1] >= 39 - EPS)
+    // the way in's landing is only 1.5 m high: no wall to run along
+    || (tags.every((t) => t === 'garden-terrace' || t === 'court-stair') && y[1] <= 69.5);
   const list = (l: Level, name: string): Face[] => {
     const faces = plainFaces(l);
     for (const q of faces) console.log(`PLAIN FACE, ${name}: x ${q.x} ${q.side}, y ${q.y.join(' to ')}, z ${q.z.join(' to ')}, ${q.long} m on end: ${q.tags.join(', ')}${allowed(q) ? ' (allowed)' : ''}`);
@@ -564,7 +574,7 @@ describe("the temple's garden, its walls (seed 1)", () => {
   it('along the east wall no plain face is longer than 8 m', () => {
     const east = (l: Level) => plainFaces(l, 8.05, 10, (x) => x > P.x1 - 3);
     expect(run(east(without(part('east piers'))), P.x1), 'the control: without the piers').toBeGreaterThan(25);
-    expect(east(L).map((q) => `x ${q.x}, looking ${q.side}: ${q.long.toFixed(1)} m on end, y ${q.y.join(' to ')}, z ${q.z.join(' to ')}`)).toEqual([]);
+    expect(east(L).filter((q) => !flown(q)).map((q) => `x ${q.x}, looking ${q.side}: ${q.long.toFixed(1)} m on end, y ${q.y.join(' to ')}, z ${q.z.join(' to ')}`)).toEqual([]);
   }, T);
 
   // THE RAISED PATH IS THE ONE FLOOR NEAR THE INNER WALL, and how near it may come is FLOWN with the real player, not reckoned (the Movement Audit, 24 Dec: 4.25 m are left over its high stage; summer's tower, under the east
@@ -594,7 +604,7 @@ describe("the temple's garden, its walls (seed 1)", () => {
     expect(got.seen, 'the raised path is there').toBeGreaterThan(50);
     expect(got.least, 'left under the wall’s own top').toBeGreaterThanOrEqual(3.6 - EPS);
     // THE CONTROLS: a block 1 m high on the clear ground of winter's descent; the same path 1.5 m higher
-    const [x, z] = GARDEN_PLAN.descents.find((d) => d.into === '-z')!.at, block: Solid = { id: 9_000_000, material: 'stone', tag: 'control', box: box3(x - 1, 67, z - 4, x + 1, COURT.floor + 1, z - 2) };
+    const [x, z] = GARDEN_PLAN.descents.find((d) => d.name === 'W1')!.at, block: Solid = { id: 9_000_000, material: 'stone', tag: 'control', box: box3(x - 1, 67, z - 4, x + 1, COURT.floor + 1, z - 2) };
     const more = floors(new PhysicsWorld({ ...L, solids: [...L.solids, block] }));
     expect([more.other.length > 0, more.least < 3.6], 'a block').toEqual([true, true]);
     const lifted = L.solids.map((s) => (C.partOf.get(s.id) === "spring's walk" ? { ...s, box: box3(s.box.min.x, s.box.min.y + 1.5, s.box.min.z, s.box.max.x, s.box.max.y + 1.5, s.box.max.z) } : s));

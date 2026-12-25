@@ -854,8 +854,9 @@ export class ArcherActor implements EnemyActor, PressureArcher {
   private short: boolean | null = null;
   /** Draws refused because he stood on another group's ground (a refusal that goes on counts once), for the tests. */
   otherGroundRefused = 0;
-  /** Retreat rays stopped at the active act's ground edge (Lead 64d6f7b4); always 0 outside a battle with `ground`. */
+  /** Movement/plan rays stopped at the active act's ground edge; always 0 outside a battle with `ground`. */
   retreatGroundRefused = 0;
+  private actGroundBat: ReturnType<typeof battleOf> = undefined;
   private otherGroundAt = -Infinity;
   /** The other group last within `otherGround.fight` m of him, and when. */
   private fightOf = { groupId: -1, at: -Infinity };
@@ -1709,6 +1710,8 @@ export class ArcherActor implements EnemyActor, PressureArcher {
 
   // ---------------------------------------------------------------- update
   update(ctx: SimContext): void {
+    const actBat = battleOf(ctx.level, this.groupId);
+    this.actGroundBat = actBat?.ground && onActiveGround(ctx.physics, actBat, this.pos.x, this.pos.z, this.pos.y) ? actBat : undefined;
     const bound = !this.retired && this.bound(ctx);
     if (this.retired || (!bound && !this.guardBox)) return this.step(ctx);
     const from = { ...this.pos };
@@ -2291,6 +2294,18 @@ export class ArcherActor implements EnemyActor, PressureArcher {
         return 'blocked';
       }
     }
+    if (this.actGroundBat && !this.guardBox && (this.wish.x || this.wish.z)) {
+      const l = Math.hypot(this.wish.x, this.wish.z);
+      const ahead = R + 0.1;
+      const ax = this.pos.x + (this.wish.x / l) * ahead;
+      const az = this.pos.z + (this.wish.z / l) * ahead;
+      if (!onActiveGround(ctx.physics, this.actGroundBat, ax, az, this.pos.y)) {
+        this.retreatGroundRefused++;
+        this.steer.clearOutputs();
+        this.wish = { x: 0, z: 0 };
+        return 'blocked';
+      }
+    }
     if (face && this.steer.moveYaw !== null) this.wantYaw = this.steer.moveYaw;
     return r;
   }
@@ -2446,7 +2461,7 @@ export class ArcherActor implements EnemyActor, PressureArcher {
    * drop deeper than ARCHER_AI.stepDown between samples, no rise above the jump clearance (or up unwalkable terrain), no
    * hazard, the body volume free of solids.
    */
-  walkLen(phys: PhysicsWorld, from: Vec3, dir: Vec3, maxLen: number, budget?: { left: number }, stops?: readonly number[], extraStop?: (x: number, y: number, z: number) => boolean): number {
+  walkLen(phys: PhysicsWorld, from: Vec3, dir: Vec3, maxLen: number, budget?: { left: number }, stops?: readonly number[]): number {
     const keep = this.keepsPost(from);
     let prevY = from.y;
     let ok = 0;
@@ -2470,7 +2485,7 @@ export class ArcherActor implements EnemyActor, PressureArcher {
       const x = from.x + dir.x * s;
       const z = from.z + dir.z * s;
       if (shut?.({ x: from.x + dir.x * ok, y: prevY, z: from.z + dir.z * ok }, x, z)) break; // (a battle's edge, or her own box)
-      if (extraStop?.(x, prevY, z)) break;
+      if (this.actGroundBat && !onActiveGround(phys, this.actGroundBat, x, z, prevY)) { this.retreatGroundRefused++; break; }
       if (budget && --budget.left < 0) break;
       const g = groundTop(phys, x, z, prevY + JUMP_CLEARANCE + 0.05, WALK_GT); // (scratch: read before the next sample)
       // a tree TRUNK is scenery (user: "Drop tree climbing"): never jumped, never stood on — the walk ends at it, whatever
@@ -2598,17 +2613,9 @@ export class ArcherActor implements EnemyActor, PressureArcher {
     let bestScore = -Infinity;
     let reach = 0;
     this.candidates = [];
-    const bat = battleOf(ctx.level, this.groupId);
-    const keepAct = !!bat?.ground && onActiveGround(ctx.physics, bat, this.pos.x, this.pos.z, this.pos.y);
-    const stopOut = keepAct
-      ? (x: number, y: number, z: number) => {
-          if (!onActiveGround(ctx.physics, bat!, x, z, y)) { this.retreatGroundRefused++; return true; }
-          return false;
-        }
-      : undefined;
     for (const b of ARCHER_AI.fleeBearingsDeg) {
       const dir = forwardFromYaw(away + deg(b));
-      const len = this.walkLen(ctx.physics, this.pos, dir, ARCHER_AI.fleeReach, undefined, undefined, stopOut);
+      const len = this.walkLen(ctx.physics, this.pos, dir, ARCHER_AI.fleeReach);
       const x = this.pos.x + dir.x * len;
       const z = this.pos.z + dir.z * len;
       const to = { x, y: this.standY(ctx.physics, x, z, this.pos.y + 0.5), z };

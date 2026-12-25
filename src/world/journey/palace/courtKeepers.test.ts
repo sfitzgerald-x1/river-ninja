@@ -20,7 +20,6 @@ import { TEMPLE_COURT_GROUND_ON } from '../../palaceGround';
 import { ARROW_WALK } from './arrowWalk';
 import { sorceressFightsAt } from './courtBattle';
 import { ARCHERS_KEEP_TO, COURT_GATE, COURT_GROUNDS, COURT_HEAD_SHRINE, COURT_POSTS, COURT_SPACE, ENTRANCE_SHRINE, GARDEN_GROUND, SORCERESS_CALLED, SORCERESS_DUEL } from './courtKeepers';
-import { PAGODA, pagodaAt } from './courtPagoda';
 import { Flood } from './flood.testkit';
 import { GARDEN_PLAN as P, type Rect } from './gardenPlan';
 import { palaceLift } from './graph';
@@ -215,12 +214,12 @@ describe("the keepers of the temple's garden (seed 1)", () => {
   });
 
   describe("the first look, from the plan's `view` with the camera 2.5 m over the landing: nothing stands before what he is to see", () => {
-    const Q = P.shallow, V = P.bridge, C = pagodaAt().balcony, M = P.seal;
+    const Q = P.shallow, V = P.bridge, M = P.seal;
     /** each a hand's width before its face, so that the thing itself does not count; the bridge's middle: somebody's chest on its crown, for the rail hides the planks */
     const TO: Readonly<Record<string, readonly Vec3[]>> = {
       'the gate': [0.1, 2, 4].map((y) => ({ x: (P.gate.x0 + P.gate.x1) / 2, y: F + y, z: P.gate.z - 0.1 })),
       "the bridge's middle": [{ x: (V.x0 + V.x1) / 2, y: F + V.crown + 1.02, z: (V.z0 + V.z1) / 2 }],
-      "the balcony's north-east corner": [{ x: C.x1, y: BALCONY + PAGODA.rail.hand[1] + 0.02, z: C.z1 }],
+      // (not the balcony: the pagoda is shut behind its shutters until autumn, so there is nobody on it to be seen)
       // (the stone he has to walk to: its middle and the point of its ring farthest from him)
       'the seal': [0, M.r].map((d) => ({ x: M.at[0], y: F + M.up + 0.05, z: M.at[1] + d })),
     };
@@ -349,7 +348,7 @@ describe("the keepers of the temple's garden (seed 1)", () => {
       const w = ph.waterAt(x, z);
       if ((w && w.surfaceY > F + UP) || ph.inZone(box3(x - BODY.radius, F + UP, z - BODY.radius, x + BODY.radius, F + UP + 1.7, z + BODY.radius), 'deepWater')) bad.push(`(${x}, ${z}) is wet`);
     }
-    const planned: [readonly P2[], number][] = [[P.rocks, 2], [P.lanterns, 0.8], [P.stones, 1.5]];
+    const planned: [readonly P2[], number][] = [[P.rocks, 2], [P.lanterns, 0.8], [P.stones, 1.5], [Object.values(P.trees).flat().map(([x, z]): P2 => [x, z]), 0.1]];
     const strangers = (w: PhysicsWorld) => w.querySolids(box3(D.min.x, F + UP + 0.05, D.min.z, D.max.x, D.max.y + UP, D.max.z)).flatMap((s) => {
       const x = (s.box.min.x + s.box.max.x) / 2, z = (s.box.min.z + s.box.max.z) / 2;
       return planned.some(([list, r]) => list.some((q) => Math.hypot(q[0] - x, q[1] - z) <= r)) ? [] : [`#${s.id} ${s.tag} stands in it at (${x.toFixed(1)}, ${z.toFixed(1)})`];

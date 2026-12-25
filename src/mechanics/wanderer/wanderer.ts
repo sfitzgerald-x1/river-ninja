@@ -2966,12 +2966,13 @@ export class WandererActor implements EnemyActor {
     if (ctx.time - this.prog.t >= AI.stuckAfter) this.routeUntil = ctx.time + AI.routeFor;
     const eye = (q: Vec3) => ({ x: q.x, y: q.y + 0.6, z: q.z });
     let wp = goal;
-    if (this.routeUntil > ctx.time || (d > 4 && !ctx.physics.lineOfSight(eye(this.pos), eye(goal)))) wp = this.routeTo(ctx, goal) ?? goal;
+    if (this.routeUntil > ctx.time || (d > 4 && !ctx.physics.lineOfSight(eye(this.pos), eye(goal))) || (this.inActs(ctx) && goal.y - this.pos.y > JUMP_CLEARANCE)) wp = this.routeTo(ctx, goal) ?? goal;
     const walls = this.refused && this.refused.until > ctx.time ? [...this.walls, { normal: { x: this.refused.nx, y: 0, z: this.refused.nz }, solid: null }] : this.walls;
     this.steer.observeWalls(walls);
     const r = this.steer.seek(ctx.physics, { pos: this.pos, vel: this.vel, grounded: this.grounded }, wp, v, wp === goal ? arrive : 0.3, ctx.dt);
     this.wish = { x: this.steer.wish.x, z: this.steer.wish.z };
     this.jumpWish = this.steer.jump;
+    if (this.inActs(ctx) && wp !== goal && this.plan?.whole) this.jumpWish = false;
     // the edge of his ground: he stops at it, whatever he is after
     const w = Math.hypot(this.wish.x, this.wish.z);
     if (w > 0.1) {
@@ -3017,8 +3018,10 @@ export class WandererActor implements EnemyActor {
    *  one under `floor`, taken only if every link of it is walked. From bare ground there is none: the graph has no walk link off the terrain. */
   private walkLinks(ctx: SimContext, goal: Vec3, floor: Vec3): void {
     if (ctx.time - this.walkLinkAt < 1) return;
-    this.walkLinkAt = ctx.time;
     const nav = navFor(ctx.physics);
+    // (never disturb a red ninja's resumable route search in progress; defer without burning the 1 s cooldown)
+    if (nav.pendingAsker(ctx.time) !== -1) return;
+    this.walkLinkAt = ctx.time;
     const from = supportAt(ctx.physics, this.pos.x, this.pos.z, this.pos.y + 0.5).id;
     const to = supportAt(ctx.physics, floor.x, floor.z, floor.y + 0.5).id;
     if (from === null || to === null || from === to) return;
