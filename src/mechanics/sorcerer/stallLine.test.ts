@@ -3,6 +3,7 @@
  *  - Bare a0cca1d4 (whole cure off): warns=0, step2=0, step3=0 -> RED (fails step2>=1 & step3>=1).
  *  - Step 2 switched off (only Step 1 + Step 3): step2=0, step3=0, warns=0 -> RED (Step 1 returns null facing wall).
  *  - Step 3 switched off (only Step 1 + Step 2): step2>=3, step3=0, warns=0 -> RED (keeps repeating Step 2, never casts).
+ *  - Row 5 pitched-up control (picture check removed): casts rain unseen while player looks at sky -> RED.
  */
 import { describe, expect, it } from 'vitest';
 import { FIXED_DT } from '../../core/contract';
@@ -132,9 +133,12 @@ describe('summer stall clock Steps 1-3 with "line" & shared StallClock (Lead 831
         if (s.stats.step3Casts > indepMarksTot) {
           indepMarksTot++;
           const ctxNow = (s as unknown as { lastCtx: Parameters<typeof wholeOnScreen>[0] }).lastCtx;
-          const fire = (s as unknown as { fire: { ring: { centre: { x: number; y: number; z: number } } | null; cage: { centre: { x: number; y: number; z: number } } | null } }).fire;
-          const markPos = fire.ring?.centre ?? fire.cage?.centre ?? w.player.pos;
-          if (wholeOnScreen(ctxNow, markPos)) indepMarksOk++;
+          const sr = (s as unknown as { step3Rain: { lights: Array<{ at: { x: number; y: number; z: number } }> } | null }).step3Rain;
+          const fire = (s as unknown as { fire: { ring: { centre: { x: number; y: number; z: number } } | null } }).fire;
+          const marks = sr
+            ? sr.lights.filter((l) => Math.hypot(l.at.x - w.player.pos.x, l.at.z - w.player.pos.z) <= 2.0 + 1e-6).map((l) => l.at)
+            : fire.ring?.centre ? [fire.ring.centre] : [];
+          if (marks.length > 0 && marks.every((m) => wholeOnScreen(ctxNow, m))) indepMarksOk++;
         }
       }
       wasCharge = ch;
@@ -173,5 +177,40 @@ describe('summer stall clock Steps 1-3 with "line" & shared StallClock (Lead 831
     console.log(`[stallLine] 4. full HP staring at wall (no ground spell in kit): step2=${s.stats.step2Warps}, step3=${s.stats.step3Casts}, step2PhysQMax=${s.stats.step2PhysQMax}`);
     expect(s.stats.step2Warps, 'keeps taking Step 2 to show himself').toBeGreaterThanOrEqual(2);
     expect(s.stats.step3Casts, 'never invents a spell outside his own list').toBe(0);
+  }, 30_000);
+
+  it('5. wall-staring scene with camera pitched UP so ground at feet is out of picture (Lead 134c1090 #3): NO Step 3, repeats Step 2, 0 casts, 0 HP lost', () => {
+    const raw = summerJourney();
+    const wall = {
+      id: 9903,
+      tag: 'test-wall',
+      box: { min: { x: 78.0, y: 78.0, z: 850.0 }, max: { x: 79.0, y: 92.0, z: 876.0 } },
+      climbable: false,
+      blocksSight: true,
+      material: 'stone' as const,
+    };
+    const lv = { ...raw, solids: [...raw.solids, wall], battles: [{ groupId: 3100, gap: 0.4, acts: [{}] }] };
+    const w = arena([spawn(3105, at(86.8, 82.8, 864.5), 0, { groupId: 3100 })], at(80.8, 79.5, 862.3), {
+      level: lv,
+      maxHp: 5000,
+    });
+    const s = w.sorcerers[0];
+    w.step();
+    w.alertAll();
+    (s as unknown as { health: { hp: number; max: number } }).health.hp = (s as unknown as { health: { max: number } }).health.max * 0.5;
+    const hp0 = w.player.view().hp;
+    let warns = 0;
+    for (let k = 0; k < Math.round(20 / FIXED_DT); k++) {
+      const inp = scriptedInput([], [], [], -Math.PI / 2);
+      inp.cameraPitch = 0.95;
+      w.step(inp);
+      if (s.debug().act === 'charge') warns++;
+    }
+    const lostHp = hp0 - w.player.view().hp;
+    console.log(`[stallLine] 5. wall-staring camera pitched UP (20s): step2=${s.stats.step2Warps}, step3=${s.stats.step3Casts}, warns=${warns}, lostHp=${lostHp}`);
+    expect(s.stats.step2Warps, 'repeats Step 2 when ground marks are out of picture').toBeGreaterThanOrEqual(2);
+    expect(s.stats.step3Casts, 'NO Step 3 when ground marks are out of picture').toBe(0);
+    expect(warns, '0 casts while ground marks are out of picture').toBe(0);
+    expect(lostHp, '0 HP lost').toBe(0);
   }, 30_000);
 });
