@@ -3625,7 +3625,7 @@ export class Motor implements MotorView {
 
   /** True if pressing Space right now on this wall would climb up onto a valid ledge above rather than kick away. */
   private wouldWallUp(input: InputState): boolean {
-    const wish = moveDirWorld(input.move, input.cameraYaw);
+    const wish = moveDirWorld(input);
     return this.wallUpPlan(this.attachN, this.attachSolid, wish, lenXZ(wish)) !== null;
   }
 
