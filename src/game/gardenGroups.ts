@@ -24,6 +24,7 @@ import { SORCERER } from '../mechanics/sorcerer';
 import { GardenWisps, isWisp } from '../mechanics/wisp';
 import { doorPlaces } from '../world/journey/palace/gardenDoors';
 import { GARDEN_COMPANY, groupStage, type GardenCome, type GardenGroups, seasonOfGroups } from '../world/journey/palace/gardenGroups';
+import { AUTUMN_GHOST_AREAS } from '../world/journey/palace/gardenWaves';
 import { palaceLift } from '../world/journey/palace/graph';
 import type { HeartBattles } from './battles';
 import { BossEntrance, type BossEntranceSpec, type EntranceBeat } from './bossEntrance';
@@ -739,7 +740,7 @@ export function createGardenGroupsBattle(opts: GardenGroupsOptions): GardenGroup
     if (wispsDue && ctx.time < wispsFrom - 1e-9) return;
     if (wispsDue) {
       const { door, wall } = GARDEN_COMPANY[WISPS_ACT];
-      wisps ??= new GardenWisps(sim.level, { groupId, spots: stage.wisps, members: [...door, ...wall], keeper: stage.entrances[WISPS_ACT][0].id });
+      wisps ??= new GardenWisps(sim.level, { groupId, spots: stage.wisps, areas: AUTUMN_GHOST_AREAS, members: [...door, ...wall], keeper: stage.entrances[WISPS_ACT][0].id });
       wisps.start(ctx);
     } else wisps?.step(ctx);
     wispsDue = false;

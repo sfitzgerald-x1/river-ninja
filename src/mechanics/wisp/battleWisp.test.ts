@@ -11,7 +11,7 @@ import { deliverHit, makeHit } from '../shared/damage';
 import { VIEW_HALF_DEG } from '../shared/perception';
 import { TrainingDummy } from '../shared/testing/stubs';
 import { TURN } from '../shared/turn';
-import { GARDEN_WISP, GardenWisps } from './battleWisp';
+import { GARDEN_WISP, GardenWisps, type GardenWispSpec } from './battleWisp';
 import { WISP, type WispActor } from './wisp';
 
 const G = 90, KEEPER = 9004, IDS = [9041, 9042, 9043, 9044, 9045, 9046];
@@ -19,9 +19,9 @@ const TICKS = 3 * FIXED_DT;
 const WIDE = [box3(-25, 0, -20, 25, 0, 35)];
 const SPOTS = [at(-6, 0, 14), at(0, 0, 16), at(6, 0, 14)];
 
-interface Opts { ground?: Box3[]; he?: Vec3; spots?: Vec3[]; men?: Vec3[] }
+interface Opts { areas?: GardenWispSpec['areas']; ground?: Box3[]; he?: Vec3; spots?: Vec3[]; men?: Vec3[] }
 /** The battle, the player looking along +Z, the act's keeper far off, and its whites and reds at `men`. Not started yet. */
-function garden({ ground = WIDE, he = at(0, 0, 0), spots = SPOTS, men = [] }: Opts = {}) {
+function garden({ areas, ground = WIDE, he = at(0, 0, 0), spots = SPOTS, men = [] }: Opts = {}) {
   const level: Level = { ...flatLevel(), battles: [{ groupId: G, gap: 0.4, ground, pressing: { max: TURN.pressing.max, within: TURN.pressing.within } }] };
   const w = setup([], he, level), place = { ...he };
   const dummy = (id: number, pos: Vec3) => {
@@ -30,7 +30,7 @@ function garden({ ground = WIDE, he = at(0, 0, 0), spots = SPOTS, men = [] }: Op
     return d;
   };
   const keeper = dummy(KEEPER, at(22, 0, 32)), all = men.map((pos, i) => dummy(IDS[i], pos));
-  const g = new GardenWisps(level, { groupId: G, spots, members: all.map((m) => m.id), keeper: KEEPER });
+  const g = new GardenWisps(level, { groupId: G, spots, areas, members: all.map((m) => m.id), keeper: KEEPER });
   const rises: { t: number; id: number; at: Vec3; far: number }[] = [], strikes: { t: number; id: number }[] = [], cancels: number[] = [], lit: number[] = [];
   w.sim.events.on('groundTell', (e) => {
     if (e.kind === 'wispRise') rises.push({ t: w.sim.time, id: e.ownerId, at: { ...e.a }, far: distXZ(e.a, w.player.pos) });
@@ -305,6 +305,49 @@ describe('act 4\'s spawner', () => {
     f.run(GARDEN_WISP.retry + TICKS);
     expect(f.rises.length).toBe(3);
     for (const r of f.rises) expect(f.inView(r.at)).toBe(true);
+  });
+
+  it('rise areas bind both the first marks and a later fall outside them; the old five metres still apply without areas', () => {
+    const spots = [at(0, 0, 5.5), ...SPOTS.slice(1)];
+    const legacy = garden({ spots });
+    legacy.start();
+    expect(legacy.rises[0].far).toBe(5.5);
+    const areas = [{ x0: -9, z0: 5, x1: 9, z1: 11 }];
+    const f = garden({ areas, spots, men: [at(0, 0, 18)] });
+    f.start();
+    expect(f.rises).toHaveLength(3);
+    fall(f.men[0]);
+    f.run(GARDEN_WISP.riseDelay + TICKS);
+    expect(f.rises).toHaveLength(4);
+    for (const r of f.rises) {
+      expect(Math.abs(r.at.x)).toBeLessThanOrEqual(9);
+      expect(r.at.z).toBeGreaterThanOrEqual(5);
+      expect(r.at.z).toBeLessThanOrEqual(11);
+      expect(r.far).toBeGreaterThanOrEqual(6);
+      expect(f.inView(r.at)).toBe(true);
+    }
+  });
+
+  it('the lawn behind him: wait without a body or a mark; rise within two seconds of seeing it', () => {
+    const f = garden({ areas: [{ x0: -8, z0: 10, x1: 8, z1: 20 }] });
+    f.w.player.yaw = Math.PI;
+    f.start();
+    f.run(1);
+    expect(f.g.counts()).toEqual({ up: 0, risen: 0, owed: 3 });
+    expect(f.rises).toHaveLength(0);
+    f.w.player.yaw = 0;
+    f.run(2);
+    expect(f.rises[0].t).toBeLessThanOrEqual(3);
+  });
+
+  it('no permitted spot: nothing alive, and the keeper falling cancels even the waiting wisps', () => {
+    const f = garden({ areas: [] });
+    f.start();
+    expect(f.g.active()).toHaveLength(0);
+    expect(f.g.counts().owed).toBe(3);
+    fall(f.keeper);
+    f.step();
+    expect(f.g.counts()).toEqual({ up: 0, risen: 0, owed: 0 });
   });
 
   it('it starts over: all gone at once, and the next attempt has its own three', () => {

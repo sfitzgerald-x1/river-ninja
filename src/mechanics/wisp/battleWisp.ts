@@ -25,6 +25,8 @@ export const GARDEN_WISP = {
   totalCap: 7,
   /** m from the player, at least, to a place of rise */
   minRiseDist: 5,
+  /** In a battle with named rise areas, leave him another metre. */
+  areaRiseDist: 6,
   /** m between the named spots of the first ones, and from the places they take instead to any other wisp */
   spotGap: 5,
   /** m from a later one's place of rise to any other wisp */
@@ -41,6 +43,8 @@ export interface GardenWispSpec {
   readonly groupId: number;
   /** where the first ones rise, at the lake's edge: at least GARDEN_WISP.initialCount, on the ground, spotGap m apart */
   readonly spots: readonly Vec3[];
+  /** Where any wisp may rise, including one owed for a fall elsewhere. Absent: the whole ground as before. */
+  readonly areas?: readonly { x0: number; z0: number; x1: number; z1: number }[];
   /** ids of the act's whites and reds: for each of them that falls, one wisp */
   readonly members: readonly number[];
   /** the act's keeper: as he falls it is all over, in that very step. Absent: only `end` says so. */
@@ -231,7 +235,10 @@ export class GardenWisps implements WispFlock {
   }
   /** May one rise here: on the ground, far enough from him and from the others, a body's room, and in his picture, its mark and its chest? (The dear questions last.) */
   private fit(ctx: SimContext, p: Actor, x: number, z: number, from: number, gap: number): Vec3 | null {
-    if (!onGround(this.ground, x, z) || Math.hypot(x - p.pos.x, z - p.pos.z) < GARDEN_WISP.minRiseDist) return null;
+    const { areas } = this.spec;
+    if (areas && !areas.some((r) => x >= r.x0 && x <= r.x1 && z >= r.z0 && z <= r.z1)) return null;
+    const min = areas ? GARDEN_WISP.areaRiseDist : GARDEN_WISP.minRiseDist;
+    if (!onGround(this.ground, x, z) || Math.hypot(x - p.pos.x, z - p.pos.z) < min) return null;
     if (this.up.some((w) => w.active() && Math.hypot(x - w.pos.x, z - w.pos.z) < gap)) return null;
     const { y } = ctx.physics.groundHeight(x, z, from);
     if (!Number.isFinite(y)) return null;

@@ -286,8 +286,9 @@ describe('the four groups of the garden', () => {
     const pagoda = S.pagoda.places, trunks = GARDEN_PLAN.trees.autumn;
     expect(S.wisps.length).toBeGreaterThanOrEqual(3);
     const seasons = GARDEN_PLAN.seasons, lake = GARDEN_PLAN.lake, [px, pz] = GARDEN_PLAN.pagoda, far = (x: number, z: number, [u, v]: readonly [number, number]) => Math.hypot(x - u, z - v);
+    // (an area may reach past the ground, as at the landing of the way in: a ghost needs both, GardenWisps asks the ground too)
+    for (const r of AUTUMN_GHOST_AREAS) expect(onGround(B.acts![2].ground!, (r.x0 + r.x1) / 2, (r.z0 + r.z1) / 2), `the middle of ${JSON.stringify(r)} on autumn's ground`).toBe(true);
     for (const r of AUTUMN_GHOST_AREAS) for (const x of [r.x0, (r.x0 + r.x1) / 2, r.x1]) for (const z of [r.z0, (r.z0 + r.z1) / 2, r.z1]) {
-      expect(onGround(B.acts![2].ground!, x, z), `${x},${z} on autumn's ground`).toBe(true);
       expect(Math.max(Math.abs(x - px) - PAGODA.balcony.x1, Math.abs(z - pz) - PAGODA.balcony.z1), `${x},${z} from the balcony`).toBeGreaterThanOrEqual(1);
       expect(Math.hypot((x - lake.x) / (lake.rx + 3), (z - lake.z) / (lake.rz + 3)), `${x},${z} from the lake`).toBeGreaterThan(1);
       for (const other of [seasons.summer, seasons.spring, seasons.winter]) expect(far(x, z, other), `${x},${z} is autumn's more than another's`).toBeGreaterThan(far(x, z, seasons.autumn));
