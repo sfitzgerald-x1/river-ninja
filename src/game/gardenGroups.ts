@@ -16,6 +16,7 @@ import { emptyInput } from '../core/input';
 import { box3, clamp, copy3, dist3, distXZ, forwardFromYaw, lerp3, yawOf, type Box3, type Vec3 } from '../core/math';
 import type { Sim } from '../core/sim';
 import { isNinja, squadFor, squadsOf, type NinjaActor } from '../mechanics/enemies';
+import { navFor, supportAt } from '../mechanics/enemies/nav';
 import { warpPost, type Member } from '../mechanics/enemies/battle';
 import { WALL_WAVE, WallWave, chooseDescent, type DescentPoint } from '../mechanics/enemies/wallWave';
 import { setStandsBy } from '../mechanics/shared/battle';
@@ -26,7 +27,7 @@ import { GARDEN_COMPANY, groupStage, type GardenCome, type GardenGroups } from '
 import { palaceLift } from '../world/journey/palace/graph';
 import type { HeartBattles } from './battles';
 import { BossEntrance, type BossEntranceSpec, type EntranceBeat } from './bossEntrance';
-import { DROP_S, KEEPER_HEAL_PIPS, LEAVE_S, SHOT_S, type GardenBattle } from './gardenBattle';
+import { DROP_S, KEEPER_HEAL_PIPS, SHOT_S, type GardenBattle } from './gardenBattle';
 import { SPRING_GATE_RETURN_S, openingFromPlan } from './gardenOpening';
 
 export type Season = 1 | 2 | 3 | 4;
@@ -178,8 +179,8 @@ interface Shown { act: Season; keeper?: Member; wait: number; secs: number; t: n
 interface Drop { man: Actor; from: Vec3; to: Vec3; t: number }
 /** A door that says somebody is about to come out of it. */
 interface Sign { act: Season; left: number }
-/** One who runs home through his season's door. `goal`: where he is running to now, `runs`: he is not waiting for the door. */
-interface Leaving { man: Actor; act: Season; goal: Vec3; runs: boolean; t: number; fade: number }
+/** One who runs home through his season's door along a staggered nav route at LEAVE.speed (or vanishes in an ink-smoke puff before the next season's scene). */
+interface Leaving { man: Actor; act: Season; goal: Vec3; path?: Vec3[]; wp: number; routed?: boolean; puff?: boolean; runs: boolean; t: number; fade: number; lastPos: Vec3; stuckFor: number }
 /** A doorway and the room behind it, seen from above, under `top`; and along the way out (`f`, counted from the room's middle) the leaves' two faces and the ground before the door. */
 interface Doorway { x0: number; x1: number; z0: number; z1: number; top: number; f: Vec3; back: number; front: number; out: number }
 
@@ -784,12 +785,19 @@ export function createGardenGroupsBattle(opts: GardenGroupsOptions): GardenGroup
       leads.delete(id);
       const man = inSim(id);
       const act = seasonOf.get(id);
-      if (man && man.hp() > 0 && act) leaving.set(id, { man, act, goal: copy3(stage.doors[act].inside), runs: false, t: 0, fade: 0 });
+      if (man && man.hp() > 0 && act) leaving.set(id, { man, act, goal: copy3(stage.doors[act].inside), wp: 0, runs: false, t: 0, fade: 0, lastPos: copy3(man.pos), stuckFor: 0 });
     }
     wisps?.leaves(ids);
   }
   function stepLeaving(dt: number): void {
     const gone = new Set<Actor>();
+    let routedOne = false; // at most one nav.route() per 60 Hz step to avoid any frame hitch (Garrison 258a58b2)
+    const nav = navFor(sim.physics);
+    const vanishPuff = (id: number, l: Leaving, to: Vec3): void => {
+      if (l.puff) return;
+      l.puff = true;
+      sim.events.emit('teleport', { actorId: id, phase: 'vanish', from: copy3(l.man.pos), to: copy3(to), duration: 0.45 });
+    };
     for (const [id, l] of leaving) {
       l.t += dt;
       const fell = !(l.man.hp() > 0); // (he was struck down on his way: his body stays, as anybody's)
@@ -802,23 +810,49 @@ export function createGardenGroupsBattle(opts: GardenGroupsOptions): GardenGroup
       const p = man.pos, at = ahead(p.x, p.z), lined = Math.abs((p.x - inside.x) * f.z - (p.z - inside.z) * f.x) <= LEAVE.lined;
       /** m to the ground before the door, and is he there or nearer to the door? */
       const off = distXZ(p, out), near = off <= LEAVE.near || (lined && at <= way.out);
+      // Stagger one nav.route() per frame for survivors not yet lined up with their door (e.g. archers on the cherry walk)
+      if (!l.routed && !near && !routedOne) {
+        l.routed = true;
+        routedOne = true;
+        const fromSup = supportAt(sim.physics, p.x, p.z, p.y).id ?? -1;
+        const toSup = supportAt(sim.physics, out.x, out.z, out.y).id ?? -1;
+        const links = nav.route(p, fromSup, out, toSup);
+        if (links && links.length) {
+          l.path = links.flatMap((lk) => [copy3(lk.start), copy3(lk.end)]);
+          l.wp = 0;
+        }
+      }
       l.runs = false;
       if (l.fade === 0) {
         if (off <= LEAVE.opens || (lined && at <= way.out)) openDoor(act);
-        // (from the side he runs to the ground before the door first: through the doorway, not through the wall beside it)
-        l.goal = copy3(lined ? inside : out);
+        if (!near && l.path && l.wp < l.path.length) {
+          while (l.wp < l.path.length - 1 && distXZ(p, l.path[l.wp]) < 0.9) l.wp++;
+          l.goal = copy3(l.path[l.wp]);
+        } else {
+          l.goal = copy3(lined ? inside : out);
+        }
         const dx = l.goal.x - p.x, dz = l.goal.z - p.z, d = Math.hypot(dx, dz), step = Math.min(d, LEAVE.speed * dt);
         const nx = d > 1e-6 ? p.x + (dx / d) * step : p.x, nz = d > 1e-6 ? p.z + (dz / d) * step : p.z;
         const free = doors[act] === true && openingLeft[act] <= 0;
         if (!free && lined && at > way.back && ahead(nx, nz) < way.front + LEAVE.stop) put(man, copy3(p)); // (he waits before the leaves until they are out of his way)
-        else if (d > 0.6) {
+        else if (d > 0.35) {
           l.runs = true;
-          put(man, { x: nx, y: sim.physics.groundHeight(nx, nz, p.y + 1).y, z: nz }, { x: (dx / d) * LEAVE.speed, y: 0, z: (dz / d) * LEAVE.speed });
+          // Zero vel on put(): stepLeaving already moved pos by LEAVE.speed * dt (passing vel doubled speed to ~13 m/s; Garrison 258a58b2).
+          put(man, { x: nx, y: sim.physics.groundHeight(nx, nz, p.y + 1).y, z: nz }, { x: 0, y: 0, z: 0 });
         }
+        const moved = distXZ(man.pos, l.lastPos);
+        l.lastPos = copy3(man.pos);
+        l.stuckFor = moved < 0.02 ? l.stuckFor + dt : 0;
       }
-      if (l.fade > 0 || distXZ(man.pos, inside) <= 1.2 || (!near && l.t >= LEAVE_S + 0.8) || l.t >= LEAVE.last) {
+      const inRoom = distXZ(man.pos, inside) <= 1.2;
+      const stuck = !near && l.stuckFor >= 0.45 && l.t >= 0.7;
+      // Clear everyone cleanly before the next season's scene (~4 s after win): ninja ink-smoke puff if still outside the doorway!
+      const timeUp = (!near && l.t >= 2.8) || l.t >= 3.4;
+      if (l.fade > 0 || inRoom || stuck || timeUp) {
+        if (!inRoom && l.fade === 0) vanishPuff(id, l, inside);
         l.fade += dt;
-        if (l.fade >= LEAVE.fade - 1e-9) {
+        const fadeDur = l.puff ? 0.25 : LEAVE.fade;
+        if (l.fade >= fadeDur - 1e-9) {
           leaving.delete(id);
           gone.add(man);
         }
