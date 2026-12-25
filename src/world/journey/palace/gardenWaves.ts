@@ -48,9 +48,9 @@ const FILES: readonly { id: number; file: readonly [number, number, number, numb
 ];
 
 /** THE THREE REDS WHO STORM OUT WITH THE FIRST THREE BANDITS (the user, 25 Dec, of spring as he played it: "Yes, that's it", "but include 3 ninjas with the 3 bandits"): places as in FILES. The first runs behind the bandit on the middle line, the
- *  other two behind those at the sides, all three past them, so that six are seen. */
+ *  second behind the one to the south, the third between the middle and the northern one: right behind him he was hidden all the way (filmed). All three run past the bandits, so that six are seen. */
 const STORM_FILES: readonly { id: number; file: readonly [number, number, number, number] }[] = [
-  { id: 3283, file: [2.9, 0, 7.4, 0] }, { id: 3284, file: [4.9, 1.6, 6.6, 3.6] }, { id: 3285, file: [4.9, -1.6, 6.6, -3.6] },
+  { id: 3283, file: [2.9, 0, 7.4, 0.9] }, { id: 3284, file: [4.9, 1.6, 6.6, 3.6] }, { id: 3285, file: [4.9, -0.7, 7.2, -0.9] },
 ];
 /** WHO WAITS FOR THEM: sixteen may be up, and he, nine bows and six bandits already were. The three bows nearest the gate come a little later: one bow shoots at a time, so the six who stand there from the start keep the user's arrows as they were; the walk's
  *  three bandits stay, for they are the ones who press him within 4 to 5 s */
