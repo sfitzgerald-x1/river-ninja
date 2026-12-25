@@ -31,6 +31,16 @@ describe('MeterLog', () => {
     expect(heads.map((h) => h.slice(0, h.indexOf(']') + 1))).toEqual(['[running, size 2.00]', '[running, size 1.00]', '[other, size 2.00]']);
   });
 
+  it('keeps the even 30 apart, so that both stand side by side in one summary', () => {
+    const log = new MeterLog();
+    for (let i = 0; i < 40; i++) {
+      log.add(picture(33.3, { paced: true }));
+      log.add(picture(i % 2 ? 20 : 50));
+    }
+    const heads = log.text([]).split('\n').filter((l) => l.startsWith('['));
+    expect(heads.map((h) => h.slice(0, h.indexOf(']') + 1)).sort()).toEqual(['[running, size 2.00, pace 30]', '[running, size 2.00]']);
+  });
+
   it('forgets the time the game was not on the screen', () => {
     const log = new MeterLog();
     for (let i = 0; i < 40; i++) log.add(picture(16.7));

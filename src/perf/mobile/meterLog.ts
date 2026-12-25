@@ -24,6 +24,8 @@ export interface Picture {
   finger: boolean;
   /** dots per CSS pixel the 3D picture is drawn at */
   size: number;
+  /** drawn at an even 30 (paceOn.ts) */
+  paced?: boolean;
 }
 
 export const PARTS = ['steps', 'figures', 'world', 'effects', 'HUD', 'drawing'] as const;
@@ -53,7 +55,7 @@ class Group {
   readonly rates = [new Uint32Array(RATES.length), new Uint32Array(RATES.length)];
   gpu = 0;
   gpuN = 0;
-  constructor(readonly size: number, readonly running: boolean) {}
+  constructor(readonly size: number, readonly running: boolean, readonly paced: boolean) {}
 
   add(p: Picture, before: number): void {
     this.ms[this.n++ % KEEP] = p.ms;
@@ -75,7 +77,7 @@ class Group {
       return [...rates].map((c, i) => [RATES[i][0], Math.round((100 * c) / Math.max(1, all))] as const).filter(([, v]) => v > 0).map(([r, v]) => `${r}: ${v}%`).join(', ') || '-';
     };
     return [
-      `[${this.running ? 'running' : 'other'}, size ${this.size.toFixed(2)}] ${(this.time / 1000).toFixed(0)} s, picture ${quantile(s, 0.5).toFixed(1)}/${quantile(s, 0.95).toFixed(1)}/${this.worst.toFixed(0)} ms (median/95%/worst), jerks ${Math.round((100 * this.jerks) / n)}%`,
+      `[${this.running ? 'running' : 'other'}, size ${this.size.toFixed(2)}${this.paced ? ', pace 30' : ''}] ${(this.time / 1000).toFixed(0)} s, picture ${quantile(s, 0.5).toFixed(1)}/${quantile(s, 0.95).toFixed(1)}/${this.worst.toFixed(0)} ms (median/95%/worst), jerks ${Math.round((100 * this.jerks) / n)}%`,
       `  rate, finger moving ${share(this.rates[1])} | still ${share(this.rates[0])}`,
       `  work ${avg(this.work)} ms (${PARTS.map((name, i) => `${name} ${avg(this.parts[i])}`).join(', ')}, other ${avg(Math.max(0, other))}), ${(this.steps / n).toFixed(2)} steps, graphics chip ${this.gpuN ? `${(this.gpu / this.gpuN).toFixed(1)} ms` : 'not reported'}`,
     ];
@@ -96,7 +98,7 @@ export class MeterLog {
       return;
     }
     if (this.begun < 0) this.begun = p.at;
-    this.group(p.size, p.running).add(p, this.before);
+    this.group(p.size, p.running, !!p.paced).add(p, this.before);
     this.before = p.ms;
     const m = Math.floor((p.at - this.begun) / 60000), minute = (this.minutes[m] ??= { ms: 0, n: 0 });
     minute.ms += p.ms;
@@ -108,8 +110,8 @@ export class MeterLog {
   }
 
   /** What the graphics chip took for one picture, known a few pictures later. */
-  addGpu(ms: number, size: number, running: boolean): void {
-    const g = this.groups.get(this.key(size, running));
+  addGpu(ms: number, size: number, running: boolean, paced = false): void {
+    const g = this.groups.get(this.key(size, running, paced));
     if (!g) return;
     g.gpu += ms;
     g.gpuN++;
@@ -145,13 +147,13 @@ export class MeterLog {
     return [...about, ...groups.flatMap((g) => g.lines()), `mean picture (ms) by minute: ${minutes.join(', ') || '-'}`].join('\n');
   }
 
-  private key(size: number, running: boolean): string {
-    return `${size.toFixed(2)}${running ? 'r' : ''}`;
+  private key(size: number, running: boolean, paced: boolean): string {
+    return `${size.toFixed(2)}${running ? 'r' : ''}${paced ? 'p' : ''}`;
   }
-  private group(size: number, running: boolean): Group {
-    const k = this.key(size, running);
+  private group(size: number, running: boolean, paced: boolean): Group {
+    const k = this.key(size, running, paced);
     let g = this.groups.get(k);
-    if (!g) this.groups.set(k, (g = new Group(size, running)));
+    if (!g) this.groups.set(k, (g = new Group(size, running, paced)));
     return g;
   }
 }
