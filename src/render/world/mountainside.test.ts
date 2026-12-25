@@ -28,7 +28,7 @@ it('keeps the hillsides clear of the road and within one shared budget even wher
   const stands=mountainside(level,ground,paths);
   expect([level.solids.length,level.decor.length,level.zones.length]).toEqual(before);
   expect(new Set(stands.map(m=>m.material)).size).toBe(1);
-  let triangles=0,roots=0;
+  let triangles=0,roots=0,waterfall=0,upperMaples=0;
   const violations:string[]=[];
   const regions=new Set<string>();
   const trunks=level.solids.filter(s=>s.tag==='trunk');
@@ -58,6 +58,8 @@ it('keeps the hillsides clear of the road and within one shared budget even wher
       i+=5;
       roots++;
       const y=ground.height(x,z);
+      if(x>-119&&x<-76&&z>-92&&z<-28&&y>48)waterfall++;
+      if(x>125&&z>287&&z<383&&y>91)upperMaples++;
       regions.add(z<-320?'bamboo':z<0?'sakura':z<560?'autumn':'snow');
       for(const {bounds:{min,max}} of level.forts) {
         if(x>min.x-8&&x<max.x+8&&z>min.z-8&&z<max.z+8)violations.push(`fort ${x},${z}`);
@@ -74,7 +76,9 @@ it('keeps the hillsides clear of the road and within one shared budget even wher
   }
   expect(regions.size).toBe(4);
   expect(violations).toEqual([]);
-  expect(roots).toBeGreaterThan(0);
+  // Count the upper shoulders, not the much denser woods on the valley floor.
+  expect(waterfall).toBeGreaterThan(50);
+  expect(upperMaples).toBeGreaterThan(60);
   // The camera can be anywhere, facing any direction. Project expanded
   // bounds onto the valley axis: the maximum occurs where a stand enters.
   // No credit here for frustum, altitude, lateral distance or hidden hills.

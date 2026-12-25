@@ -144,7 +144,7 @@ export const hillsideCull=hillsideEnd+5;
 interface Reach {
   lo:number; hi:number; left:number; right:number; foot:number; crest:number;
   season:'cherry'|'bamboo'|'autumn'|'pine'|'snow';
-  seed?:number; spacing?:number;
+  seed?:number; spacing?:number; maxSlope?:number;
 }
 const reaches:Reach[]=[
   {lo:-266,hi:-163,left:-83,right:46,foot:16,crest:45,season:'cherry'},
@@ -157,6 +157,8 @@ const reaches:Reach[]=[
   {lo:-181,hi:-65,left:-141,right:-65,foot:26,crest:58,season:'cherry',seed:2538,spacing:4.25},
   {lo:-69,hi:43,left:-134,right:-36,foot:39,crest:66,season:'pine',seed:3457,spacing:4.2},
   {lo:-42,hi:70,left:11,right:86,foot:39,crest:65,season:'pine',seed:3588,spacing:4.2},
+  // Pines flank the break in the lip behind the waterfall.
+  {lo:-92,hi:-28,left:-119,right:-76,foot:48,crest:54,season:'pine',seed:3137,spacing:2.3},
   // Bamboo defile and approach to the cliffs.
   {lo:-330,hi:-206,left:68,right:125,foot:21,crest:48,season:'bamboo',seed:1190,spacing:4.15},
   {lo:-330,hi:-261,left:-12,right:46,foot:20,crest:47,season:'bamboo',seed:8730,spacing:4.65},
@@ -167,6 +169,9 @@ const reaches:Reach[]=[
   {lo:375,hi:438,left:-62,right:7,foot:66,crest:91,season:'autumn',seed:1608,spacing:3.75},
   {lo:428,hi:510,left:-50,right:33,foot:75,crest:99,season:'pine',seed:9158,spacing:3.8},
   {lo:508,hi:558,left:-53,right:106,foot:75,crest:95,season:'pine',seed:4741,spacing:4.3},
+  // The upper far bank is a much steeper face. Follow the creases
+  // above the maple trail; leave the rim broken against the sky.
+  {lo:287,hi:383,left:125,right:149,foot:91,crest:117,season:'autumn',seed:2350,spacing:2.05,maxSlope:78},
   // Lantern court.
   {lo:153,hi:279,left:-108,right:-38,foot:46,crest:72,season:'pine',seed:4337,spacing:4.1},
   {lo:144,hi:232,left:-8,right:97,foot:47,crest:73,season:'pine',seed:4487,spacing:4.3},
@@ -196,7 +201,8 @@ export function mountainside(level:Level,terrain:Heightfield,paths:WalkingPaths)
   const stands=new Map<string,Stand>();
   function stand(x:number,z:number) {
     // Offset the grid so that the narrow banks mostly occupy one tile across.
-    const key=`${Math.floor((x+4)/74)} ${Math.floor((z+20)/72)}`;
+    // Share the last six metres at the eastern map edge with the bank below.
+    const key=`${Math.min(1,Math.floor((x+4)/74))} ${Math.floor((z+20)/72)}`;
     let s=stands.get(key);if(!s)stands.set(key,s=new Stand(terrain));
     return s;
   }
@@ -230,7 +236,7 @@ export function mountainside(level:Level,terrain:Heightfield,paths:WalkingPaths)
   // trunk wins a spot, consume that tuft offstage so later trees don't move.
   const omitted=new Stand(terrain);
   const original=new Rng(60609),sin=Math.sin;
-  for(const {lo,hi,left,right,foot,crest,season,seed,spacing=2.9} of reaches) {
+  for(const {lo,hi,left,right,foot,crest,season,seed,spacing=2.9,maxSlope=season==='snow'?80:73} of reaches) {
     const r=seed?new Rng(seed):original;
     for(let row=lo;row<hi;row+=spacing)for(let col=left;col<right;col+=spacing) {
       const x=col+r.range(-1.22,1.22),z=row+r.range(-1.22,1.22),y=terrain.height(x,z);
@@ -238,7 +244,7 @@ export function mountainside(level:Level,terrain:Heightfield,paths:WalkingPaths)
       const slope=terrain.slopeDeg(x,z);
       // No lower benches. Leave room for a complete crown outside of
       // paths, climb faces, running walls and the top of the fort.
-      if(slope>(season==='snow'?80:73)||(slope<52&&y<crest-7)||nearPath(x,z)||!clear(x,y,z))continue;
+      if(slope>maxSlope||(slope<52&&y<crest-7)||nearPath(x,z)||!clear(x,y,z))continue;
       const ridge=y>crest-6 && slope<59;
       if(ridge&&slope<12&&r.chance(.82))continue;
       const run=.19*z+.085*x+.7*sin(.21*x),fold=sin(run)+.56*sin(.127*x-.086*z)+.38*sin(.38*z+.24*x);
