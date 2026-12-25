@@ -6,6 +6,7 @@ import type { Actor, Awareness, InputState, SimContext, Solid } from '../../core
 import type { Box3, Vec3 } from '../../core/math';
 import { boxCenter, clamp, forwardFromYaw, lerp } from '../../core/math';
 import { isOpenRail } from '../../core/physics';
+import { isBossActor, isEnemyActor } from './enemy';
 import { denseDepth, denseSpeed, denseTouched } from './growth';
 import { COMBAT, MOVE, NINJA, STEALTH } from './tuning';
 
@@ -202,8 +203,41 @@ export function detectionRate(s: Sighting, target: Actor, p: { detectTimeNear: n
 export function canHear(listenerPos: Vec3, source: Actor, hearing = 1): boolean {
   const r = stealthOf(source).noiseRadius * hearing;
   if (r <= 0) return false;
-  const c = boxCenter(source.bounds());
-  return Math.hypot(c.x - listenerPos.x, c.y - listenerPos.y - 1, c.z - listenerPos.z) <= r;
+  return hearsAt(listenerPos, boxCenter(source.bounds()), r);
+}
+function hearsAt(listener: Vec3, sound: Vec3, radius: number): boolean {
+  return Math.hypot(sound.x - listener.x, sound.y - listener.y - 1, sound.z - listener.z) <= radius;
+}
+
+// The exception to ordinary suspicious kills lasts one investigation, not a timer or an actor's lifetime.
+// One listener per simulation; neither an actor nor a reused id carries it into another awareness episode.
+const inquiries = new WeakMap<SimContext['events'], Set<number>>();
+const witnesses = new WeakMap<Actor, Set<number>>();
+export function investigatingAssassination(actor: Actor): boolean {
+  return witnesses.get(actor)?.has(actor.id) === true && actor.awareness() === 'suspicious';
+}
+
+/** A lethal assassination makes one small sound at the victim, not a report of the player's position.
+ *  Unlike footfalls a wall or a floor muffles it completely. No squad call and no change to a fight in progress. */
+export function assassinationNoise(ctx: SimContext, victim: Actor): void {
+  const sound = { ...victim.pos, y: victim.pos.y + 1 };
+  for (const a of ctx.actors) {
+    if (a === victim || !isEnemyActor(a) || !hearsAt(a.pos, sound, 5) || !a.alive() || isBossActor(a)) continue;
+    if (a.awareness() !== 'unaware' && !investigatingAssassination(a)) continue;
+    if (standsBy(ctx.physics, a) || edgeBetween(ctx, a, ctx.player && { id: ctx.player.id, pos: victim.pos })) continue;
+    if (!ctx.physics.lineOfSight({ ...a.pos, y: a.pos.y + 1 }, sound)) continue;
+    if (a.noticeAssassination) a.noticeAssassination(ctx, victim.pos);
+    else a.notice(ctx, victim.pos, 'noise');
+    if (a.awareness() !== 'suspicious') continue;
+    let ids = inquiries.get(ctx.events);
+    if (!ids) {
+      const active = new Set<number>();
+      ctx.events.on('awareness', ({ enemyId }) => active.delete(enemyId));
+      inquiries.set(ctx.events, ids = active);
+    }
+    ids.add(a.id);
+    witnesses.set(a, ids);
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -298,6 +332,7 @@ export function assassinationGeometry(attacker: Actor, target: Actor): Assassina
  */
 export function assassinationOpening(attacker: Actor, target: Actor): AssassinationKind | null {
   const kind = assassinationGeometry(attacker, target);
+  if (kind && investigatingAssassination(target) && !isPhased(attacker)) return null;
   // a PHASED attacker is silent and unseen whatever its gait: the sneak requirement is waived (grounded only)
   if (kind === 'behind' && !stealthOf(attacker).sneaking && !stealthOf(attacker).phased) return null;
   return kind;
