@@ -733,14 +733,16 @@ describe('public/sfx', () => {
     }
   });
 
-  it.skipIf(!made)('the credits name what is made with OpenAI, and never among the CC0 recordings', () => {
-    const text = readFileSync(new URL('../../public/sfx/CREDITS.txt', import.meta.url), 'utf8'), [cc0, rest] = text.split('Made with OpenAI');
+  it.skipIf(!made)('the credits name what is made with OpenAI, and never among the CC0 recordings, but for the warp: it is mixed of both, and that is said', () => {
+    const text = readFileSync(new URL('../../public/sfx/CREDITS.txt', import.meta.url), 'utf8'), [cc0, rest] = text.split('Made with OpenAI'), MIXED = ['phase-out/a', 'phase-in/a'];
     const theirs = SOUND_NAMES.filter((n) => SOUNDS[n].openai).flatMap((n) => VERSIONS.slice(0, SOUNDS[n].versions).map((v) => `${n}/${v}`));
     expect(theirs).toHaveLength(61);
     for (const key of theirs) {
-      expect(cc0.split(/[\s,]+/), key).not.toContain(key);
+      if (!MIXED.includes(key)) expect(cc0.split(/[\s,]+/), key).not.toContain(key);
       expect(rest.split(/[\s,]+/), key).toContain(key);
     }
+    for (const pack of ['"RPG Audio"', '"100 CC0 SFX"']) for (const key of MIXED) expect(cc0.split(pack)[1]?.split('\n\n')[0], pack).toContain(key);
+    expect(rest).toContain(`Only in part: ${MIXED.join(', ')}`);
   });
 
   it.skipIf(!made)('the credits name every real recording among the CC0 ones, and never with OpenAI’s', () => {

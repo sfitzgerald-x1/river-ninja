@@ -730,6 +730,58 @@ describe('what the engine does with it', () => {
     expect([first.stopped, ctx.sources[2].stopped], 'group 1: its own, which sounds').toEqual([true, false]);
   });
 
+  it('the Hollow Ronin’s feint, told portal by portal, is heard as one: all three, also right after a ghost has risen near by', async () => {
+    const { events, ctx, a, names } = await play({ class: 'wisp' });
+    events.emit('groundTell', { ownerId: 501, kind: 'wispRise', a: v3(1, 0, 3), radius: 1, duration: 1.2, startTime: 0, tellId: 8 } as never);
+    ctx.currentTime = 10.1;
+    const portal = (portalId: number, actorId = 700) => events.emit('teleport', { actorId, phase: 'appear', from: v3(), to: v3(portalId * 4 - 4, 0, 5), duration: 0.6, portalId });
+    for (const k of [0, 1, 2]) portal(k);
+    a.frame(camera(), false);
+    expect(names()).toEqual(['phase-in', 'phase-in', 'phase-in', 'phase-in']);
+    expect(new Set(ctx.sources.slice(1).map((s) => s.to!.gain.value)).size).toBe(1);
+    ctx.currentTime = 15;
+    portal(0);
+    portal(0, 701); // (another one's, in the same step: not part of it)
+    a.frame(camera(), false);
+    expect(names()).toHaveLength(6);
+  });
+
+  describe('one who is about to appear', () => {
+    const appears = async () => {
+      const it = await play({ class: 'phantom' });
+      it.events.emit('teleport', { actorId: 501, phase: 'appear', from: v3(), to: v3(2, 0, 4), duration: 0.5 });
+      return it;
+    };
+    const kill = (targetId: number): GameEvents['hit'] => ({ attackerId: ME, targetId, pos: v3(), damage: 9, kind: 'swipe', dir: up, killed: true, heavy: false });
+    it.each([
+      ['dies', 'hit', kill(501), false], ['is called back', 'teleportCancelled', { actorId: 501, pos: v3(), reason: 'hit' }, false],
+      ['begins his fight anew', 'battleReset', { groupId: 1, posts: [] }, false], ['has lost him to a new start', 'playerRespawn', { pos: v3() }, false],
+      ['sees another one die', 'hit', kill(777), true], ['sees another one called back', 'teleportCancelled', { actorId: 777, pos: v3(), reason: 'hit' }, true],
+      ['sees another group begin anew', 'battleReset', { groupId: 99, posts: [] }, true],
+    ] as const)('and %s in the same step', async (_, type, e, heard) => {
+      const { events, a, names } = await appears();
+      events.emit(type, e as never);
+      a.frame(camera(), false);
+      expect(names().includes('phase-in')).toBe(heard);
+    });
+    it.each([
+      ['is hit', 'hit', { ...kill(501), killed: false }], ['dies', 'hit', kill(501)], ['is called back', 'teleportCancelled', { actorId: 501, pos: v3(), reason: 'hit' }], ['begins his fight anew', 'battleReset', { groupId: 1, posts: [] }],
+    ] as const)('but who vanishes and %s in the same step is gone all the same: that is heard at once', async (_, type, e) => {
+      const { events, names } = await play({ class: 'phantom' });
+      events.emit('teleport', { actorId: 501, phase: 'vanish', from: v3(), to: v3(2, 0, 4), duration: 0.35 });
+      expect(names()).toEqual(['phase-out']);
+      events.emit(type, e as never);
+      expect(names().filter((n) => n === 'phase-out')).toHaveLength(1);
+    });
+    it('waits while the game stands still', async () => {
+      const { a, names } = await appears();
+      a.frame(camera(), true);
+      expect(names()).toEqual([]);
+      a.frame(camera(), false);
+      expect(names()).toEqual(['phase-in']);
+    });
+  });
+
   it('within two seconds after his shout his blow on the player is heard all the same, and nothing else generated of him; after them, from another one, or if he never shouted, that is too', async () => {
     const strike: GameEvents['hit'] = { attackerId: 501, targetId: ME, pos: v3(), damage: 1, kind: 'enemySlash', dir: up, killed: false, heavy: false };
     const alert: GameEvents['awareness'] = { enemyId: 501, pos: v3(3, 0, 4), level: 'alert' };
@@ -858,11 +910,32 @@ describe('his powers', () => {
   });
 
   it('nobody else’s', () => {
-    const all = hearsAll({ class: 'phantom' }).hear;
-    for (const p of ['vanish', 'appear'] as const) expect(all('teleport', step(p, 501)), `an enemy’s: `).toEqual([]);
     const hear = ears();
     for (const id of ['berserk', 'fire', 'phase'] as const) expect(hear('abilityUsed', used(id, { ownerId: 9 })), id).toBeNull();
-    for (const p of ['vanish', 'appear'] as const) expect(hear('teleport', step(p, 9)), p).toBeNull();
+  });
+
+  it.each(['phantom', 'sorcerer', 'sorceress', 'wisp'] as const)('%s: whoever warps is heard with the player’s own sound at both ends, where he vanishes and where he appears, and at once', (cls) => {
+    const { hear } = hearsAll({ class: cls });
+    const gone = hear('teleport', step('vanish', 501));
+    expect(gone).toHaveLength(1);
+    expect(gone[0]).toMatchObject({ name: 'phase-out', x: 1, z: 2, owner: 501, own: false, his: false, after: 0 });
+    expect(hear('teleport', { ...step('vanish', 501), duration: 0 }), 'gone and there in the same moment').toHaveLength(1);
+    const there = hear('teleport', step('appear', 501));
+    expect(there).toHaveLength(1);
+    expect(there[0]).toMatchObject({ name: 'phase-in', x: 7, z: 2, owner: 501, own: false, after: 0 });
+    // (under it, the user heard no warp: it begins with his warning. And no more than a little over it: a warning is steel, and is heard above 2 kHz)
+    for (const [n, c] of [['phase-out', gone[0]], ['phase-in', there[0]]] as const) {
+      const over = SOUNDS[n].level + 20 * Math.log10(c.gain) - SOUNDS['warn-light'].level;
+      expect(over, n).toBeGreaterThanOrEqual(0);
+      expect(over, n).toBeLessThanOrEqual(2.01);
+    }
+  });
+
+  it('a ghost that rises has it too, where its mark is; no other mark on the ground', () => {
+    const { hear } = hearsAll({ class: 'wisp' });
+    const mark = (kind: string): GameEvents['groundTell'] => ({ ownerId: 501, kind, a: v3(4, 0, 5), radius: 1, duration: 1.2, startTime: 0, tellId: 8, danger: false } as never);
+    expect(hear('groundTell', mark('wispRise'))).toMatchObject([{ name: 'phase-in', x: 4, z: 5, owner: 501, own: false }]);
+    expect(hear('groundTell', mark('lane'))).toEqual([]);
   });
 
   it('the burst, on a wall and on a body, louder with its level; a bolt without a level is silent', () => {
