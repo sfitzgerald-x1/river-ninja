@@ -59,13 +59,45 @@ test('world changes keep relevant own-folder tests, not outside imports, measure
 });
 
 test('a Sakura route edit selects its one named cross-folder proof, even though it builds Journey', () => {
-  assert.deepEqual(select('src/world/journey/sakuraScene.ts', 'src/world/ascent/journey.ts'), [
+  assert.deepEqual(select('src/world/journey/sakuraScene.ts'), [
     'src/game/sakuraFence.test.ts', 'src/world/journey/sakuraScene.test.ts',
   ]);
   assert.deepEqual(select('src/world/sakuraGround.ts'), ['src/game/sakuraFence.test.ts']);
   assert.deepEqual(select('src/world/sakuraBank.ts'), ['src/game/sakuraFence.test.ts']);
   assert.throws(() => selectAffectedFast(tests.filter((file) => file !== 'src/game/sakuraFence.test.ts'),
     ['src/world/journey/sakuraScene.ts'], files, (file) => modules[file]), /missing watched fast proof: src\/game\/sakuraFence\.test\.ts/);
+});
+
+test('exact Watch map inputs select the three real-Journey proofs and no other mechanics files', () => {
+  const watchProofs = [
+    'src/mechanics/phantom/loneguard.test.ts',
+    'src/mechanics/sorcerer/highFloor.test.ts',
+    'src/mechanics/sorcerer/watchGallery.test.ts',
+  ];
+  const fixture = { ...modules, ...Object.fromEntries(watchProofs.map((file) => [file, 'import "../../world/ascent/journey";'])) };
+  const paths = Object.keys(fixture);
+  const cases = paths.filter((file) => file.endsWith('.test.ts'));
+  const pick = (...changed) => selectAffectedFast(cases, changed, paths, (file) => fixture[file]).sort();
+  const watch = 'src/world/journey/watchV2On.ts';
+  assert.deepEqual(pick(watch, 'src/world/journey/watchV2.ts', 'src/world/journey/watchV2Fight.ts', 'src/world/relief.ts')
+    .filter((file) => file.startsWith('src/mechanics/')), watchProofs);
+  assert.deepEqual(pick('src/world/journey/sakuraScene.ts', 'src/world/ascent/journey.ts'), [
+    'src/game/sakuraFence.test.ts', ...watchProofs, 'src/world/journey/sakuraScene.test.ts',
+  ]);
+  for (const path of [watch, 'src/world/journey/watchV2.ts', 'src/world/journey/watchV2Fight.ts',
+    'src/world/journey/watchV2Woods.ts', 'src/world/watchCrags.ts', 'src/world/relief.ts',
+    'src/world/journey/leg4.ts', 'src/world/ascent/journey.ts']) {
+    assert.deepEqual(pick(path).filter((file) => watchProofs.includes(file)), watchProofs, path);
+  }
+  assert.deepEqual(pick('src/world/journey/leg3.ts').filter((file) => watchProofs.includes(file)), [watchProofs[0]]);
+  for (const path of ['src/mechanics/boss/master/master.ts', 'src/ui/hearts.ts', 'src/world/journey/watchV2.test.ts',
+    'src/world/journey/sakuraScene.ts', 'src/game/mapRosters/edition11.json']) {
+    assert.deepEqual(pick(path).filter((file) => watchProofs.includes(file)), [], path);
+  }
+  for (const proof of watchProofs) {
+    assert.throws(() => selectAffectedFast(cases.filter((file) => file !== proof), [watch], paths,
+      (file) => fixture[file]), { message: `missing watched fast proof: ${proof}` });
+  }
 });
 
 test('the five resume rig classes select only the watched cross-folder proof', () => {
