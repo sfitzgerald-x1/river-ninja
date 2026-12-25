@@ -671,6 +671,8 @@ export class Grove {
       else player=actor;
       break;
     }
+    // A position-only view needs all near strokes, even at the same eye.
+    const changedView=!!camera!==!!this.shot;
     if(camera!==this.shot) { this.bodyCover.reset(); this.shot=camera; }
     let warning=false;
     if(player) for(let i=0;i<actors.length;i++) {
@@ -702,7 +704,7 @@ export class Grove {
     if (camera) {
       camera.updateWorldMatrix(true, false);
       this.projection.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
-      const reuse=!moved && !bending && this.previous.equals(this.projection);
+      const reuse=!changedView && !moved && !bending && this.previous.equals(this.projection);
       if(!reuse) {
         this.previous.copy(this.projection);
         this.frustum.setFromProjectionMatrix(this.projection);
@@ -714,7 +716,7 @@ export class Grove {
         this.fade.updateFringe(eye,actors,visible);
       }
       if(reuse) return false;
-    } else if (!moved && !bending) return false;
+    } else if (!changedView && !moved && !bending) return false;
     if (moved) {
       this.eye.copy(eye);
       this.undergrowth.refresh(eye);

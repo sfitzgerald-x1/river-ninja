@@ -185,10 +185,15 @@ it('keeps every low species in the near pass across the chest ray, including dra
   const sight=new Sight(), grove=new Grove(level,undefined,undefined,undefined,undefined,sight);
   const c=new T.PerspectiveCamera(),player=actor(0,'player'); player.pos.y=0;player.height=.92;
   for(const z of [-6,-2,0]) {
-    c.position.set(0,.56,z); grove.update(c,.016,[player]); sight.update(c,.016,[player]);
+    c.position.set(0,.56,z);
+    // Aim down the chest ray, not Three's default -Z (away from the patch).
+    // At the player, turn back across the same clumps.
+    c.lookAt(0,player.height*.60,z===0?-2:0);
+    grove.update(c,.016,[player]); sight.update(c,.016,[player]);
     for(const kind of ['grass','cover','reeds','fern','sasa','bush','scrub']) {
-      const m=grove.meshes.find(m=>m.visible&&m.name.startsWith(kind+'-'))!;
-      expect(m.name).toMatch(/-near$/);expect(m.count).toBeGreaterThan(0);
+      // A shadow base alone is not evidence of the fine strokes.
+      const m=grove.meshes.find(m=>m.name.startsWith(kind+'-')&&m.name.endsWith('-near'))!;
+      expect(m.visible,kind).toBe(true);expect(m.count,kind).toBeGreaterThan(0);
       expect(m.geometry.attributes.bladeHeight.count).toBe(m.geometry.attributes.position.count);
       expect(m.userData.sightSlots).toBeUndefined();
     }

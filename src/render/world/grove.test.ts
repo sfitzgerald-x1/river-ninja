@@ -571,6 +571,12 @@ it('turns the fine fern strokes with the lens but keeps both shadow bases',()=>{
     eye.lookAt(0,0,z); grove.update(eye);
     expect([tips.count,base.count]).toEqual([1,2]);
     expect(tips.instanceMatrix.array[14]).toBe(z);
+    // Same position, first without a frustum, then with the very same matrix.
+    grove.update(eye.position);
+    expect([tips.count,base.count]).toEqual([2,2]);
+    grove.update(eye);
+    expect([tips.count,base.count]).toEqual([1,2]);
+    expect(tips.instanceMatrix.array[14]).toBe(z);
   }
   release(grove);
 });
