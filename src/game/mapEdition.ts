@@ -98,7 +98,7 @@ export const MAP_EDITIONS: readonly MapEdition[] = [
   },
   {
     edition: 12,
-    news: 'The walled village houses by the entrance and exit can now be climbed, and its cobblestone ring wall stands taller with clean flush corners.',
+    news: "You can climb the houses by the walled village's entrance and exit now.",
     // summer walled village squads (202 village squad, 205 rice camp, 206 berserker) refreshed with the climbable roofs
     changed: { groups: [202, 205, 206] },
   },
