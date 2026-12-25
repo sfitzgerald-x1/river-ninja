@@ -119,13 +119,19 @@ describe('1. outside a cast he is gone before anything lands', () => {
       }
     }));
 
-  it('who strikes him unseen still lands his blow, and assassinates him', () => {
+  it('an unseen star still lands, but a rear blade makes him warp instead of being assassinated', () => {
     const w = arena([spawn(301, at(0, 0, 10), 0)], at(0, 0, 0));
     expect(him(w).awareness()).toBe('unaware');
     expect(strike(w, 'shuriken')).toMatchObject({ applied: true, damage: 8 });
     expect(ports(w)).toHaveLength(0);
-    const v = arena([spawn(301, at(0, 0, 10), 0)], at(0, 0, 0));
-    expect(strike(v, 'assassination', 999)).toMatchObject({ applied: true, killed: true });
+    for (const kind of ['swipe', 'assassination'] as const) {
+      const v = arena([spawn(301, at(0, 0, 2), 0)], at(0, 0, 0));
+      const hp = him(v).health.hp;
+      expect(strike(v, kind, 999)).toMatchObject({ applied: false, evaded: true, killed: false });
+      expect(him(v).health.hp).toBe(hp);
+      expect(him(v).awareness()).toBe('alert');
+      expect(him(v).debug().warping).toBe(true);
+    }
   });
 });
 

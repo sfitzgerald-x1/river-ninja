@@ -35,12 +35,12 @@ import { JUMP_CLEARANCE, squadFor, Steering, type Squad, type SteerResult } from
 import { keepOnSide } from '../enemies/edge';
 import { navFor, supportAt } from '../enemies/nav';
 import { battleOf, closedGround, edgeBetween, heldGround, inArena, nearestInArena, onGround as inBoxes, standsBy, struckStandingBy, wrongSide } from '../shared/battle';
-import { deliverHit, Health, isThrownHit, makeHit, NO_HIT, scaledHp, type HitResultEx, type MechanicsHitInfo } from '../shared/damage';
+import { deliverHit, EVADED, Health, isThrownHit, makeHit, NO_HIT, scaledHp, type HitResultEx, type MechanicsHitInfo } from '../shared/damage';
 import { classVariance, hasCorpse, isEnemyActor, throwShuriken, type AlertReason, type EnemyActor, type EnemyDeps } from '../shared/enemy';
 import { facingWedge, HitOnce, hostileTo, swipePlaneNormal, targetsInCapsule, targetsInWedge, type Wedge } from '../shared/hitbox';
 import { applyGravity, arriveOnCap, isUnstandableTop, offTrunkTop, placeOnGround } from '../shared/kinematics';
 import { DENSE_FULL_DEPTH, denseDepth, denseSpeed, denseTouched, HUNT_GROWTH_TOP } from '../shared/growth';
-import { assassinationOpening, canSee, detectionRate, inPicture, isPhased, isUnawareForAssassination, stealthOf, walkerSpeed } from '../shared/perception';
+import { isStealthAttempt, canSee, detectionRate, inPicture, isPhased, stealthOf, walkerSpeed } from '../shared/perception';
 import { bodyNearby, memberAtRest } from '../shared/rest';
 import { applySeparation } from '../shared/separation';
 import { inShrineQuiet } from '../shared/shrineQuiet';
@@ -395,10 +395,10 @@ export class WandererActor implements EnemyActor {
   awareness(): Awareness {
     return this.aware;
   }
-  /** Only while he has not noticed the player, or has lost him and stood down. In a duel a PHASED strike from behind is an
-   *  ordinary blow on an unguarded back (the lead's ruling; the light classes die to it). */
-  canBeAssassinatedBy(attacker: Actor): boolean {
-    return this.alive() && isUnawareForAssassination(this.aware) && assassinationOpening(attacker, this) !== null;
+  /** Ronins cannot be assassinated (including while phased or from above) and show no prompt;
+   *  stealth attempts from behind or above are dodged in `onHit`. */
+  canBeAssassinatedBy(_attacker: Actor): boolean {
+    return false;
   }
   corpseExpired(): boolean {
     return this.dead && this.deadTime >= NINJA.corpseTime;
@@ -734,6 +734,19 @@ export class WandererActor implements EnemyActor {
       }
       hit = { ...hit, kind: 'swipe', heavy: false };
     }
+    if (byPlayer && p.alive() && isStealthAttempt(ctx, this, hit)) {
+      this.becomeAlert(ctx, 'hit', p.pos);
+      this.wantYaw = yawToward(this.pos, p.pos);
+      this.yaw = this.wantYaw;
+      this.stepped = false;
+      if (!this.startLeap(ctx, p.pos)) {
+        this.stepped = true;
+        if (this.noAnswer <= 0) this.decideIn = W.leap.thenMin + this.rng.next() * (W.leap.thenMax - W.leap.thenMin);
+        this.leapOff(ctx, p.pos, yawToward(p.pos, this.pos), 0);
+      }
+      this.refreshAnim();
+      return EVADED;
+    }
     // standing by, or facing a player he may not answer (a shrine's ground, a perch beside one), he is no target for thrown
     // things: he strikes them down, from any side, with or without room to step aside
     if (byPlayer && (this.standing || this.cover !== null || (this.aware === 'alert' && this.helpless(ctx, p.pos))) && (isThrownHit(hit) || hit.kind === 'fire') && !this.isOpen()) {
@@ -741,7 +754,7 @@ export class WandererActor implements EnemyActor {
       this.wantYaw = yawToward(this.pos, p.pos);
       return this.block(ctx, p, false);
     }
-    if (this.fury && byPlayer && p.alive() && hit.kind !== 'assassination' && !this.isOpen() && !this.striking() && !(this.telling() && this.committed())) return this.furyHit(ctx, hit, p);
+    if (this.fury && byPlayer && p.alive() && !this.isOpen() && !this.striking() && !(this.telling() && this.committed())) return this.furyHit(ctx, hit, p);
     const breaker = WandererActor.breaks(hit);
     const unseen = byPlayer && !isBurnTick(hit) && (isThrownHit(hit) ? this.ghostShots.has((hit as MechanicsHitInfo).sourceId ?? -1) : this.ghost > 0);
     if (unseen && W.unseen.rung === 2 && this.braced > 0 && this.aware === 'alert' && !this.isOpen()) {
@@ -759,9 +772,8 @@ export class WandererActor implements EnemyActor {
     if (guarded && !breaker && !legs && (hit.kind === 'swipe' || hit.kind === 'shuriken')) return this.block(ctx, p, hit.kind === 'swipe');
     if (guarded && W.guard.stopsFire && !unseen && hit.kind === 'fire') return isBurnTick(hit) ? NO_HIT : this.block(ctx, p, false);
 
-    const silent = hit.kind === 'assassination';
     const held = breaker && this.braced > 0 && byPlayer && this.fromFront(hit, p) && !this.isOpen() ? W.guard.bracedMul : 1;
-    const r = this.health.damage(silent ? Math.max(hit.damage, this.health.hp) : hit.damage * held);
+    const r = this.health.damage(hit.damage * held);
     this.respect.took(r.damage);
     if (byPlayer && r.damage > 0 && p.alive()) this.squad?.noteHurt(ctx.time);
     if (byPlayer && r.damage > 0 && !isBurnTick(hit)) this.stung = true;
@@ -770,7 +782,7 @@ export class WandererActor implements EnemyActor {
       this.decideIn = Math.min(this.decideIn, 0.4);
     }
     if (r.killed) {
-      this.die(silent, hit);
+      this.die(false, hit);
       return { applied: true, damage: r.damage, killed: true };
     }
     const done: HitResultEx = { applied: true, damage: r.damage, killed: false, ...(held < 1 ? { armoured: 'heavy' as const } : null) };

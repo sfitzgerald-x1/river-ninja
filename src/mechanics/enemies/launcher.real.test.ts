@@ -17,10 +17,10 @@ const HEAVY = 'heavy' as Action;
 const ALL_ON = { whiffCost: true, rhythm: true, riposte: true, footPlant: true, throwAuto: true };
 type Arena = ReturnType<typeof makeArena>;
 
-/** A real blade 1.6 m ahead of the player (−20, 0), facing away (unaware), with a deep HP pool for measuring. */
+/** A real blade 1.6 m ahead of the player (−20, 0), facing him, with a deep HP pool for measuring. */
 const withBlade = (setup?: (n: NinjaActor) => void) => {
   const w = makeArena(real, AT(-20, 0), 0);
-  const n = createNinja(spawn(970, AT(-20, 1.6), 0), w.sim.physics.level, { shuriken: w.kit.shuriken }) as NinjaActor;
+  const n = createNinja(spawn(970, AT(-20, 1.6), Math.PI), w.sim.physics.level, { shuriken: w.kit.shuriken }) as NinjaActor; // (he faces the player: a blow at his back is an assassination now)
   (n as unknown as { health: { hp: number } }).health.hp = 9999;
   w.sim.add(n);
   w.settle();

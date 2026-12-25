@@ -258,7 +258,10 @@ export function placeGardenGroups(level: Level): Battle {
   });
   level.spawns.enemies = [...E.filter((e) => !posted.includes(e.id)), ...keepers];
   // THE GATE waits for the four by name. THAT ALONE IS NOT ENOUGH IN WINTER, which ends when all seven are down: the game opens it as the battle is won
-  level.barredGates = level.barredGates!.map((g) => (g === gate ? { ...g, groups: [GARDEN_GROUP], only: first } : g));
+  // (its `court` is the old court's, x -26 and up, and stays: the Butcher, the whites and the sorcerer go by it. The seasons reach further west and south, and there the line of the
+  //  keepers has to stand as well: every season's own ground, ended at the bar like the court)
+  const ground = GROUPS.flatMap((g) => stage.grounds[g]).filter((b) => b.min.z < gate.court.max.z).map((b) => box3(b.min.x, b.min.y, b.min.z, b.max.x, b.max.y, Math.min(b.max.z, gate.court.max.z)));
+  level.barredGates = level.barredGates!.map((g) => (g === gate ? { ...g, groups: [GARDEN_GROUP], only: first, ground } : g));
   const W = springCrowd(level)!, M = summerCrowd(level)!, A = autumnCrowd(level)!, N = winterCrowd(level)!, bowsBack = [...W.refill.members.filter((m) => m.class === 'archer').map((m) => m.id), ...M.siege.bows, ...M.refill.bows];
   const far = GROUPS.flatMap((g): number[] => [...C[g].posted, ...(C[g].caster === undefined ? [] : [C[g].caster as number])]);
   // (the siege: a blow exchanged with the knight, wherever, or 5 s on the top)

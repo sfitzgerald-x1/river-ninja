@@ -657,23 +657,23 @@ describe('THE WAITING RONIN', () => {
     expect(f.won).toEqual([G]);
     expect(f.b.reports()[0].state).toBe('won');
   });
-  it('assassinated before it begins: he dies of it, his fall begins the battle, and the reds come', () => {
-    // (fails if he turned blows before the battle has begun, or if Battles.step did not take a fall for its beginning. The reds face him and
-    // the player behind him)
-    const f = build([sp(S, post.x, post.z, 'wanderer'), sp(7810, -3, 0, 'blade', { yaw: 0 }), sp(7811, 3, 0, 'blade', { yaw: 0 })], { standBy: [{ id: S, fallen: 1 }] }, P(0, 9.3)), r = f.r[0];
+  it('stealth attempt before it begins: he dodges it, alerts, and the reds come', () => {
+    // Ronin cannot be assassinated; a rear stealth attempt is dodged (evaded), alerts him, and begins the battle.
+    const f = build([sp(S, post.x, post.z, 'wanderer'), sp(7810, -3, 0, 'blade', { yaw: 0 }), sp(7811, 3, 0, 'blade', { yaw: 0 })], { standBy: [{ id: S, fallen: 1 }] }, P(0, 9.3)), r = f.r[0], hp = r.hp();
     expect(f.b.reports()[0].state).toBe('waiting');
-    expect(f.hit(r, 'assassination', { damage: 999 }).killed).toBe(true);
-    const fell = f.w.sim.time;
+    expect(r.canBeAssassinatedBy(f.w.player)).toBe(false);
+    expect(f.hit(r, 'swipe')).toMatchObject({ applied: false, damage: 0, killed: false, evaded: true });
+    expect(r.hp()).toBe(hp);
+    expect(r.awareness()).toBe('alert');
     f.step();
     expect(f.b.reports()[0].state).toBe('fighting');
     expect(f.run(3, () => f.reds.every((e) => e.awareness() === 'alert')), 'both reds are alert').toBe(true);
     expect(f.run(20, () => f.begun.length > 0), 'they fight').toBe(true);
-    expect(f.begun[0].t).toBeGreaterThanOrEqual(fell + 0.5 - 1e-6);
     expect(f.b.reports()[0].state).toBe('fighting');
   });
-  it('before the battle has begun a blow hurts him as ever, and he does not stand by in it', () => {
+  it('before the battle has begun a frontal blow hurts him as ever, and he does not stand by in it', () => {
     // (fails if anything here read Battle.standBy itself instead of asking standsBy)
-    const f = build([sp(S, 0, 8, 'wanderer', { yaw: 0 }), sp(7802, -4, 14, 'blade', { yaw: 0 }), sp(7803, 4, 14, 'blade', { yaw: 0 })], { standBy: [{ id: S, fallen: 1 }] }, P(0, -10)), r = f.r[0], hp = r.hp();
+    const f = build([sp(S, 0, 8, 'wanderer', { yaw: Math.PI }), sp(7802, -4, 14, 'blade', { yaw: 0 }), sp(7803, 4, 14, 'blade', { yaw: 0 })], { standBy: [{ id: S, fallen: 1 }] }, P(0, -10)), r = f.r[0], hp = r.hp();
     expect(f.b.reports()[0].state).toBe('waiting');
     expect(f.hit(r, 'swipe').applied).toBe(true);
     expect(r.hp()).toBeLessThan(hp);

@@ -535,6 +535,7 @@ export interface EnemySpawn {
   ambush?: {
     at: Vec3;
     radius: number;
+    keen?: true; // Waiting bandits watch the flanks as well as the road.
     /** ROAD-TRIGGER PREREQUISITES (a fortress court's second beat: "the white assassins rise once the squad is down").
      *  If present, every ambush-marked spawn of this `groupId` must specify the same nonempty set of other authored
      *  enemy `groupId`s; order does not matter. On the unpruned level, validation rejects unknown IDs,
@@ -897,6 +898,9 @@ export interface BarredGate {
    *  follow him and need not fall. Every id must be a counted spawn of one of `groups`. Absent = everyone in `groups`. An
    *  empty list is a level fault: the gate waits for nobody, is reported, and stays shut. */
   only?: number[];
+  /** (keepers) Where its court reaches beyond `court`, piece by piece: the temple's garden in its four seasons. Read ONLY by the screen's line and marks
+   *  (gateKeepers.ts) and by the level check (barredGateProblems). Whoever fights by a court goes by `court`. Absent = `court` is all of it. */
+  ground?: readonly Box3[];
   /** The court's name as it reads after "in" on the HUD's line ("the garden"): short, plain English. Absent = the line names no
    *  court. Not used with `keepers`. */
   courtName?: string;
@@ -2132,6 +2136,7 @@ export type ControlCue =
   | 'lockOn'
   | 'switchTarget'
   | 'assassinate'
+  | 'backstab'
   | 'plunge'
   | 'dropAttack'
   | 'cutArrow'

@@ -329,6 +329,7 @@ export const COMBAT = {
   throwLeadSpeedCap: 9, // m/s of the target's velocity that the throw leads (a sprinting target can out-run it)
   aimAssistAngle: 4 * D, // an enemy within this angle of the camera ray is aimed at directly (chest)
   // --- assassination (E, or attack, when the prompt shows) ---
+  backstabMul: 3, // times a first light swipe against a heavy, berserker or lieutenant
   assassinBehindRange: 2.2, // horizontal distance between the two feet positions
   assassinBehindHalfAngle: 70 * D, // attacker inside this cone around the target's BACK direction
   assassinLevelTolerance: 1.0, // |Δy| of the feet for 'behind'
@@ -1097,7 +1098,7 @@ export const KNOCKDOWN = {
 } as const;
 
 /**
- * AMBUSH on a major enemy (bosses, heavy samurai) — they cannot be assassinated (perception.isMajorEnemy). The
+ * AMBUSH on a heavy samurai or berserker (not bosses) — they cannot be assassinated. The
  * RECEIVER applies it: the first player hit (any kind but a shuriken, which has its own sneak multiplier) that lands
  * on an UNAWARE major from behind (attacker within behindDeg of its back) or from above (a drop attack) is an ambush.
  */

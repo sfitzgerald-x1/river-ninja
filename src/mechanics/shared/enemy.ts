@@ -19,6 +19,10 @@ export interface EnemyActor extends Actor {
   notice(ctx: SimContext, at: Vec3, reason: AlertReason): void;
   /** A nearby assassination is an individual noise even for one lying in wait. Default: notice(..., 'noise'). */
   noticeAssassination?(ctx: SimContext, at: Vec3): void;
+  /** State gate only for an incoming assassination. Never permission to strike beyond normal reach. */
+  openToApproach?(attacker: Actor): boolean;
+  /** Only for suspicion begun by footsteps behind. Seeing the runner shuts that rear window until calm. */
+  readonly rearInquiry?: 'heard' | 'seen';
   /**
    * Optional (the LAUNCHER, plan §11.10): can a launch hit throw this enemy into the air RIGHT NOW? True only when
    * it is a light class, grounded, has a body, and is outside its knockdown / launch immunity. Enemies that cannot

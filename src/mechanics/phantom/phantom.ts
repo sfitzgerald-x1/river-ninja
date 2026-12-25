@@ -38,7 +38,7 @@ import { classVariance, fortOf, isBossActor, isEnemyActor, type AlertReason, typ
 import { denseDepth } from '../shared/growth';
 import { clearPath, facingWedge, HitOnce, hostileTo, swipePlaneNormal, targetsInWedge, type Wedge } from '../shared/hitbox';
 import { applyGravity, placeOnGround, isUnstandableTop, offTrunkTop, onCapAt } from '../shared/kinematics';
-import { assassinationOpening, canHear, canSee, detectionRate, inPicture, isPhased, isUnawareForAssassination, type Sighting, stealthOf, type VisionParams } from '../shared/perception';
+import { assassinationOpening, canHear, canSee, detectionRate, inPicture, inRearArc, isPhased, isUnawareForAssassination, REAR_STARTLE, type Sighting, stealthOf, type VisionParams } from '../shared/perception';
 import { applySeparation } from '../shared/separation';
 import { chestOf, yawToward } from '../shared/targeting';
 import { ABILITY, KNOCKDOWN, LAUNCH, MOVE, NINJA, PHANTOM, STEALTH } from '../shared/tuning';
@@ -532,6 +532,9 @@ export class PhantomActor implements EnemyActor, Hunter {
   private lastKnownTime = -Infinity;
   private stim: Vec3 | null = null;
   private suspPause = 0;
+  private rearStartle = 0;
+  rearInquiry?: 'heard' | 'seen';
+  private ambushSprung = false;
   private suspTime = 0;
   private arrived = false;
   private lookT = 0;
@@ -769,7 +772,11 @@ export class PhantomActor implements EnemyActor, Hunter {
   /** Light enemy: unaware and not standing by, or the attacker is PHASED (it cannot perceive him) — with the assassination geometry.
    *  (One that lies in wait looks and listens: whoever it has noticed finds it risen or standing by.) */
   canBeAssassinatedBy(attacker: Actor): boolean {
-    return this.alive() && ((isUnawareForAssassination(this.awareness()) && !this.standsBy) || isPhased(attacker)) && assassinationOpening(attacker, this) !== null;
+    return this.openToApproach(attacker, true) && assassinationOpening(attacker, this) !== null;
+  }
+  openToApproach(attacker: Actor, contact = false): boolean {
+    if (!contact && this.ambush && this.aware === 'unaware') return false; // do not reveal a waiting group
+    return this.alive() && ((isUnawareForAssassination(this.awareness()) && !this.ambushSprung && !this.standsBy) || isPhased(attacker));
   }
   isDead(): boolean {
     return this.dead;
@@ -804,6 +811,7 @@ export class PhantomActor implements EnemyActor, Hunter {
   private setAwareness(ctx: SimContext, level: Awareness, reason: AlertReason): void {
     if (this.aware === level) return;
     this.aware = level;
+    if (level !== 'suspicious') this.rearInquiry = undefined;
     this.steer.resetEpisode();
     ctx.events.emit('awareness', { enemyId: this.id, pos: { ...this.pos }, level, reason });
   }
@@ -825,6 +833,7 @@ export class PhantomActor implements EnemyActor, Hunter {
   }
   private becomeAlert(ctx: SimContext, reason: AlertReason, at: Vec3 | null, vel: Vec3 | null = null, time = ctx.time): void {
     if (at) this.know(at, vel, time);
+    this.rearStartle = 0;
     this.meter = 1;
     this.sinceSeen = Math.min(this.sinceSeen, 0);
     if (this.aware === 'alert') return;
@@ -867,6 +876,8 @@ export class PhantomActor implements EnemyActor, Hunter {
   private becomeUnaware(ctx: SimContext): void {
     this.releaseSquad();
     this.meter = 0;
+    this.rearStartle = 0;
+    this.ambushSprung = false;
     this.stim = null;
     this.returning = true;
     this.routePause = 0;
@@ -1192,6 +1203,8 @@ export class PhantomActor implements EnemyActor, Hunter {
   /** A shrine resume: back to hidden at its post, its group's latch cleared — the ambush springs again with its tell.
    *  Dead members stay dead (a group of three with one dead re-springs with two). */
   private rehide(ctx: SimContext): void {
+    this.rearStartle = 0;
+    this.ambushSprung = false;
     if (this.areaAway && this.aware === 'unaware') this.areaHome();
     this.areaDue = this.findDue = false;
     this.holding = this.footReturn = false;
@@ -1897,6 +1910,7 @@ export class PhantomActor implements EnemyActor, Hunter {
   private springNow(ctx: SimContext, place = false): void {
     if (this.aware === 'alert') return;
     if (!place && this.heldDown(ctx)) return; // (`place`: a battle's `up` has a free one for it)
+    this.ambushSprung = true;
     if (this.bound(ctx)) this.fresh = true;
     const p = ctx.player && ctx.player.alive() ? ctx.player : null;
     const unseen = this.unseenNow;
@@ -2494,6 +2508,7 @@ export class PhantomActor implements EnemyActor, Hunter {
     // what it knows
     if (ctx) this.setAwareness(ctx, 'unaware', this.alertReason);
     this.aware = 'unaware';
+    this.rearInquiry = undefined;
     this.alertReason = 'sight';
     this.meter = 0;
     this.seen = this.heard = false;
@@ -2501,7 +2516,8 @@ export class PhantomActor implements EnemyActor, Hunter {
     this.lastKnown = this.stim = this.prevPlayerPos = null;
     this.lastKnownVel = { x: 0, y: 0, z: 0 };
     this.lastKnownTime = -Infinity;
-    this.suspPause = this.suspTime = this.searchT = this.flourish = this.lookT = 0;
+    this.suspPause = this.suspTime = this.searchT = this.flourish = this.lookT = this.rearStartle = 0;
+    this.ambushSprung = false;
     this.arrived = this.returning = this.respawned = this.rehideDue = false;
     this.shoutIn = null;
     this.routeIdx = this.routePause = 0;
@@ -2944,6 +2960,8 @@ export class PhantomActor implements EnemyActor, Hunter {
     }
     if (s.seen) {
       this.seen = true;
+      if (this.rearInquiry) this.rearInquiry = 'seen';
+      this.rearStartle = 0;
       this.meter = Math.min(1, this.meter + detectionRate(s, p, NINJA) * (loud ? PHANTOM_AI.noticeLoudMul : 1) * dt);
       this.sinceSeen = 0;
       this.know(p.pos, p.vel, ctx.time);
@@ -2956,9 +2974,14 @@ export class PhantomActor implements EnemyActor, Hunter {
       case 'unaware':
       case 'suspicious':
         if (this.meter >= 1) this.becomeAlert(ctx, 'sight', p.pos, p.vel);
-        else if (this.heardFor >= PHANTOM_AI.noticeHeard - 1e-9) this.becomeAlert(ctx, 'noise', p.pos);
+        else if (this.rearStartle <= 1e-9 && this.heardFor >= PHANTOM_AI.noticeHeard - 1e-9) this.becomeAlert(ctx, 'noise', p.pos);
         else if (s.seen && this.meter >= NINJA.suspiciousAt) this.becomeSuspicious(ctx, p.pos, 'sight');
-        else if (this.heard) this.becomeSuspicious(ctx, p.pos, 'noise');
+        else if (this.aware === 'unaware' && !s.seen && this.heard && inRearArc(this, p)) {
+          this.rearStartle = REAR_STARTLE;
+          this.rearInquiry = 'heard';
+          this.becomeSuspicious(ctx, p.pos, 'noise');
+          this.wantYaw = this.yaw;
+        } else if (this.heard) this.becomeSuspicious(ctx, p.pos, 'noise');
         break;
       case 'alert':
         if (!s.seen && this.heard) {
@@ -3068,6 +3091,11 @@ export class PhantomActor implements EnemyActor, Hunter {
 
   private investigate(ctx: SimContext): void {
     this.role = 'investigate';
+    if (this.rearStartle > 1e-9) {
+      this.rearStartle = Math.max(0, this.rearStartle - ctx.dt);
+      this.wantYaw = this.yaw;
+      return;
+    }
     const stim = this.stim ?? this.pos;
     if (this.suspPause > 0) {
       this.suspPause -= ctx.dt;

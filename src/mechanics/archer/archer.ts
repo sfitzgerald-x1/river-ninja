@@ -50,7 +50,7 @@ import { bodyNearby, memberAtRest } from '../shared/rest';
 import { bossHoldsAlliesAt, classVariance, isBossActor, isEnemyActor, throwShuriken, type AlertReason, type EnemyActor, type EnemyDeps } from '../shared/enemy';
 import { facingWedge, HitOnce, hostileTo, swipePlaneNormal, targetsInWedge, type Wedge } from '../shared/hitbox';
 import { applyGravity, isUnstandableTop, offTrunkTop, onCapAt, placeOnGround } from '../shared/kinematics';
-import { assassinationOpening, canHear, canSee, detectionRate, isPhased, isUnawareForAssassination, stealthOf, walkerSpeed, type Sighting } from '../shared/perception';
+import { assassinationOpening, canHear, canSee, detectionRate, isPhased, isUnawareForAssassination, REAR_STARTLE, inRearArc, stealthOf, walkerSpeed, type Sighting } from '../shared/perception';
 import { applySeparation, passesThroughBodies } from '../shared/separation';
 import { inShrineQuiet } from '../shared/shrineQuiet';
 import { clearStarGuard, makeStarGuard, onStarGuard, starEvadeView, type StarEvasion, type StarThrow } from '../shared/starGuard';
@@ -697,6 +697,9 @@ export class ArcherActor implements EnemyActor, PressureArcher {
   private chestOffset = BODY_SIZE.player.height * 0.6;
   private stim: Vec3 | null = null;
   private suspPause = 0;
+  /** C: hearing-only rear-step startle freeze (s); keeps 'suspicious' '?' active with no turn and no travel. */
+  private startleT = 0;
+  rearInquiry?: 'heard' | 'seen';
   private suspTime = 0;
   private arrived = false;
   private lookT = 0;
@@ -1203,7 +1206,10 @@ export class ArcherActor implements EnemyActor, PressureArcher {
   }
   canBeAssassinatedBy(attacker: Actor): boolean {
     // a light enemy: assassinable when unaware — or by a PHASED attacker it cannot perceive, whatever its awareness
-    return this.alive() && (isUnawareForAssassination(this.awareness()) || isPhased(attacker)) && assassinationOpening(attacker, this) !== null;
+    return this.openToApproach(attacker) && assassinationOpening(attacker, this) !== null;
+  }
+  openToApproach(attacker: Actor): boolean {
+    return this.alive() && (isUnawareForAssassination(this.awareness()) || isPhased(attacker));
   }
   isDead(): boolean {
     return this.dead;
@@ -1346,6 +1352,7 @@ export class ArcherActor implements EnemyActor, PressureArcher {
   private setAwareness(ctx: SimContext, level: Awareness, reason: AlertReason): void {
     if (this.aware === level) return;
     this.aware = level;
+    if (level !== 'suspicious') this.rearInquiry = undefined;
     this.steer.resetEpisode();
     if (level !== 'unaware' && this.sitting) {
       this.sitting = false;
@@ -1371,7 +1378,7 @@ export class ArcherActor implements EnemyActor, PressureArcher {
     if (this.aware === 'suspicious') this.becomeUnaware(ctx);
   }
   /** `impact`: the noise is a thrown projectile's landing (a distraction); footsteps / sprint / landings are not. */
-  private becomeSuspicious(ctx: SimContext, at: Vec3, reason: AlertReason, impact = false): void {
+  private becomeSuspicious(ctx: SimContext, at: Vec3, reason: AlertReason, impact = false, startle = false): void {
     // a POSTED lookout and a DISTRACTION (a thrown projectile's impact only): it turns and LOOKS at it for distractDwell,
     // without walking; a second one during the dwell restarts it at most once; then a full scan sweep before another.
     // Other noise (footsteps, a sprint, a landing) makes it suspicious the usual way: it looks toward the sound's source.
@@ -1395,7 +1402,14 @@ export class ArcherActor implements EnemyActor, PressureArcher {
         this.distractUntil = ctx.time + ARCHER.distractDwell;
       }
       this.stim = { ...at };
-      this.wantYaw = yawToward(this.pos, at);
+      if (!impact && startle && this.aware === 'unaware') {
+        this.startleT = REAR_STARTLE;
+        this.rearInquiry = 'heard';
+        this.distractUntil += REAR_STARTLE;
+        this.wantYaw = this.yaw;
+      } else {
+        this.wantYaw = yawToward(this.pos, at);
+      }
       this.returning = false;
       if (this.aware !== 'suspicious') this.setAwareness(ctx, 'suspicious', reason);
       return;
@@ -1404,15 +1418,18 @@ export class ArcherActor implements EnemyActor, PressureArcher {
     this.suspTime = 0;
     this.arrived = false;
     if (this.aware === 'suspicious') return;
+    this.startleT = startle ? REAR_STARTLE : 0;
+    if (startle) this.rearInquiry = 'heard';
     this.suspPause = ARCHER_AI.suspiciousPause;
     this.lookOnly = this.elevated(ctx);
-    this.wantYaw = yawToward(this.pos, at);
+    this.wantYaw = startle ? this.yaw : yawToward(this.pos, at);
     this.returning = false;
     this.setAwareness(ctx, 'suspicious', reason);
   }
   private becomeAlert(ctx: SimContext, reason: AlertReason, at: Vec3 | null, vel: Vec3 | null = null, time = ctx.time): void {
     if (at) this.know(at, vel, time);
     this.distractUntil = -Infinity;
+    this.startleT = 0;
     this.meter = 1;
     this.sinceSeen = Math.min(this.sinceSeen, 0);
     if (this.aware === 'alert') return;
@@ -1433,6 +1450,7 @@ export class ArcherActor implements EnemyActor, PressureArcher {
     this.fleeing = false;
     this.meter = 0.5;
     this.searchT = 0;
+    this.startleT = 0;
     this.arrived = false;
     this.setAwareness(ctx, 'searching', this.alertReason);
   }
@@ -1444,6 +1462,7 @@ export class ArcherActor implements EnemyActor, PressureArcher {
     this.returnStallT = 0;
   }
   private becomeUnaware(ctx: SimContext): void {
+    this.startleT = 0;
     this.thrownAt = false;
     this.harriedT = 0;
     this.releaseSquad();
@@ -2208,6 +2227,8 @@ export class ArcherActor implements EnemyActor, PressureArcher {
     }
     if (s.seen) {
       this.seen = true;
+      if (this.rearInquiry) this.rearInquiry = 'seen';
+      if (this.startleT > 0) { this.startleT = 0; this.stim = { ...p.pos }; this.wantYaw = yawToward(this.pos, p.pos); }
       this.meter = Math.min(1, this.meter + detectionRate(s, p, NINJA) * dt);
       this.sinceSeen = 0;
       this.know(p.pos, p.vel, ctx.time);
@@ -2229,7 +2250,7 @@ export class ArcherActor implements EnemyActor, PressureArcher {
       case 'suspicious':
         if (this.meter >= 1) this.becomeAlert(ctx, 'sight', p.pos, p.vel);
         else if (s.seen && this.meter >= NINJA.suspiciousAt) this.becomeSuspicious(ctx, p.pos, 'sight');
-        else if (this.heard) this.becomeSuspicious(ctx, p.pos, 'noise');
+        else if (this.heard) this.becomeSuspicious(ctx, p.pos, 'noise', false, this.aware === 'unaware' && !s.seen && inRearArc(this, p));
         break;
       case 'alert':
         if (!s.seen && this.heard) {
@@ -2451,6 +2472,12 @@ export class ArcherActor implements EnemyActor, PressureArcher {
 
   private investigate(ctx: SimContext): void {
     this.role = 'investigate';
+    if (this.startleT > 1e-9) {
+      this.startleT = Math.max(0, this.startleT - ctx.dt);
+      this.wantYaw = this.yaw;
+      this.wish = { x: 0, z: 0 };
+      return;
+    }
     const stim = this.stim ?? this.pos;
     if (this.distractUntil > -Infinity) {
       // a posted lookout's distraction dwell: it faces the spot, no sweep, no walking; then back to its scan where it was

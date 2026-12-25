@@ -12,7 +12,7 @@ import { squadFor } from '../enemies';
 import { teleportLockHolder } from '../phantom';
 import { deliverHit, makeHit } from '../shared/damage';
 import { fireField } from '../shared/fire';
-import { AMBUSH, MOVE, RONIN } from '../shared/tuning';
+import { MOVE, RONIN } from '../shared/tuning';
 import { aimedAt } from './bots';
 import { H, R, RONIN_AI, RONIN_HP, type HollowRonin } from './ronin';
 import { at, engage, exposeByStrike, graveyard, GROUP, RONIN_ID, roninSpawns, setup, setupReal, solid, type World } from './testkit';
@@ -359,15 +359,15 @@ describe('the squad: his phantoms share the teleport lock; every strike spaced',
 });
 
 describe('AMBUSH, leg sweep, sprint slash, a burst, BERSERK', () => {
-  it(`AMBUSH: the first hit from behind while he is dormant: × ${AMBUSH.damageMul} damage, × ${AMBUSH.bossPoiseMul} poise, it engages him (no evade); never assassinated`, () => {
+  it('immune to stealth ambush and assassination: first hit from behind while dormant deals ordinary damage and poise, engages him (no evade)', () => {
     const w = setup(roninSpawns(0, at(0, 0, 2), 0), at(0, 0, 0.5), graveyard(), 0); // he faces +Z, the player behind him
     w.run(0.05);
     const r = w.ronin;
     expect(r.canBeAssassinatedBy(w.player)).toBe(false);
     const res = hitRonin(w, r, { damage: 10, poise: 8 });
     expect(res.applied).toBe(true);
-    expect(res.damage).toBeCloseTo(10 * AMBUSH.damageMul, 9);
-    expect(r.poise).toBeCloseTo(RONIN.poise - 8 * AMBUSH.bossPoiseMul, 9);
+    expect(res.damage).toBeCloseTo(10, 9);
+    expect(r.poise).toBeCloseTo(RONIN.poise - 8, 9);
     expect(w.events('bossEngaged').length).toBe(1);
   });
   it('a leg sweep or a sprint slash on an exposed Ronin: damage and poise only (no knockdown, no push)', () => {

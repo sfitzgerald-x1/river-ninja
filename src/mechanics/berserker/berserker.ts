@@ -51,7 +51,7 @@ import { classVariance, hasCorpse, isEnemyActor, type AlertReason, type EnemyAct
 import { facingWedge, HitOnce, hostileTo, swipePlaneNormal, targetsInCapsule, targetsInRing, targetsInWedge, type Wedge } from '../shared/hitbox';
 import { denseDepth } from '../shared/growth';
 import { applyGravity, arriveOnCap, isUnstandableTop, offTrunkTop, placeOnGround } from '../shared/kinematics';
-import { assassinationOpening, canSee, detectionRate, inPlayerView, isPhased, isUnawareForAssassination, stealthOf, walkerSpeed, type PlayerCamera, type Sighting } from '../shared/perception';
+import { BACKSTAB_DAMAGE, canSee, detectionRate, inPlayerView, isBackstabHit, isPhased, stealthOf, walkerSpeed, type PlayerCamera, type Sighting } from '../shared/perception';
 import { bodyNearby, memberAtRest } from '../shared/rest';
 import { applySeparation } from '../shared/separation';
 import { inShrineQuiet, type ShrineQuiet } from '../shared/shrineQuiet';
@@ -334,8 +334,9 @@ export class BerserkerActor implements EnemyActor {
   awareness(): Awareness {
     return this.aware;
   }
-  canBeAssassinatedBy(attacker: Actor): boolean {
-    return !this.major && this.alive() && (isUnawareForAssassination(this.aware) || isPhased(attacker)) && assassinationOpening(attacker, this) !== null;
+  /** Never, from any side or from Phase: from behind he takes a backstab or an ambush instead (receiveHit). */
+  canBeAssassinatedBy(_attacker: Actor): boolean {
+    return false;
   }
   corpseExpired(): boolean {
     return this.dead && this.deadTime >= NINJA.corpseTime;
@@ -645,9 +646,10 @@ export class BerserkerActor implements EnemyActor {
     const silent = hit.kind === 'assassination';
     if (silent && this.major) return NO_HIT;
     const ambushed = !silent && this.aware === 'unaware' && isAmbushHit(ctx, this, hit);
-    const open = this.isOpen() || this.action === 'down' || this.action === 'getUp' || ambushed;
+    const backstab = !silent && isBackstabHit(ctx, this, hit);
+    const open = this.isOpen() || this.action === 'down' || this.action === 'getUp' || ambushed || backstab;
     const mul = (this.action === 'stun' ? B.stunDamageMul : open ? 1 : armourMul(hit, B.guardedTakenMul)) * (ambushed ? AMBUSH.damageMul : 1);
-    let amount = silent ? Math.max(hit.damage, this.health.hp) : hit.damage * mul;
+    let amount = silent ? Math.max(hit.damage, this.health.hp) : Math.max(hit.damage * mul, backstab ? BACKSTAB_DAMAGE * B.guardedTakenMul : 0);
     // THROWN FROM BEYOND HIS SIGHT: whether he sees the player is judged as it lands (`seen` is his last update's, and counts
     // a player he only feels); the distance is the throw's own, from his standing eye to the recorded release, against his
     // ALERTED range even while he is unaware or seated. A hit that names no release is an ordinary one. The player's death
@@ -683,17 +685,17 @@ export class BerserkerActor implements EnemyActor {
     if (telling && !(hit.heavy && this.action === 'tell' && this.actionT < B.commitFrac * this.actionLen - 1e-9)) return done;
     const legs = hit.kind === 'legSweep' && this.kdImmune <= 0;
     const push = Math.hypot(hit.knockback.x, hit.knockback.z) >= B.pushFlinch;
-    const strong = ambushed || hit.heavy || legs || push || hit.kind === 'drop';
+    const strong = ambushed || backstab || hit.heavy || legs || push || hit.kind === 'drop';
     if (!strong && (this.action === 'hurt' || this.flinchImmune > 0 || isThrownHit(hit))) return done;
     this.dropAttack();
     this.flourish = 0;
     if (legs) this.setAction('down', KNOCKDOWN.down);
-    else if (ambushed || hit.heavy) this.setAction('stagger', B.staggerTime);
+    else if (ambushed || backstab || hit.heavy) this.setAction('stagger', B.staggerTime);
     else this.setAction('hurt', B.flinchTime);
     this.vel.x = hit.knockback.x;
     this.vel.z = hit.knockback.z;
     this.pushing = true;
-    return { ...done, staggered: legs || hit.heavy || ambushed };
+    return { ...done, staggered: legs || hit.heavy || ambushed || backstab };
   }
   /** A hit rouses him: toward the player who dealt it if within hitRevealRange, else toward the place it struck. */
   private alertByHit(ctx: SimContext, hit: HitInfo): void {

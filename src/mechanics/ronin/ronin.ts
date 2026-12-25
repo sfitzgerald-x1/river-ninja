@@ -34,7 +34,6 @@ import type { Box3, Vec3 } from '../../core/math';
 import { angleDiff, clamp, distXZ, forwardFromYaw, Rng, wrapAngle } from '../../core/math';
 import { type Body } from '../../core/physics';
 import { hazardAt, Squad, squadFor, Steering } from '../enemies';
-import { isAmbushHit } from '../heavy/ambush';
 import { cancelInterval, claimTeleportLock, isPhantom, purgePredecessor, releaseClaimsOf, releaseTeleportLock, reserveInterval, teleportLockFree, wantTeleportLock } from '../phantom';
 import { WispCoven, type Escort, type WispHost } from '../wisp';
 import { blinkSpotOk, findEvadePoint, findPortal, gateSideOf, handoffGapFor, handoffPoint, portalCandidates, safePointNear, type Blinker, type PortalPass } from './blink';
@@ -46,7 +45,7 @@ import { applyGravity, isUnstandableTop, offTrunkTop, placeOnGround } from '../s
 import { canSee, stealthOf } from '../shared/perception';
 import { applySeparation } from '../shared/separation';
 import { yawToward } from '../shared/targeting';
-import { ABILITY, AMBUSH, COMBAT, MOVE, NINJA, RONIN } from '../shared/tuning';
+import { ABILITY, COMBAT, MOVE, NINJA, RONIN } from '../shared/tuning';
 import { BoundsMemo } from '../boss/shared/boundsmemo';
 
 export const R = RONIN.radius;
@@ -231,7 +230,6 @@ export class HollowRonin implements BossActor, WispHost {
   private presence = 1;
   private exposedT = 0;
   private poiseIdle = Infinity;
-  private ambushUsed = false;
   private defeatedSent = false;
   private deadTime = 0;
   private anim: AnimState = 'idle';
@@ -357,7 +355,7 @@ export class HollowRonin implements BossActor, WispHost {
     return this.engaged || this.state === 'waiting' ? ('alert' as const) : ('unaware' as const);
   }
   canBeAssassinatedBy(_attacker: Actor): boolean {
-    return false; // a major: an AMBUSH instead (receiveHit)
+    return false; // boss: immune to assassination and stealth ambush
   }
   bossInfo() {
     return { name: this.name, fortId: this.fortId(), engaged: this.engaged && this.alive(), phase: this.phase as 1 | 2 | 3, boss: 'hollowRonin' as const };
@@ -752,16 +750,13 @@ export class HollowRonin implements BossActor, WispHost {
     // poise and causes no evade — the dash follows its tell. Published as a GUARD deflect (`deflected`: deliverHit emits
     // `deflect` with guard: true, the player's swing bounces, a thrown weapon ricochets). Not a burning-ground tick.
     if (this.state === 'dashWindup' && !fireTick && this.poised()) return IAI_DEFLECT;
-    // AMBUSH: the first player hit (not a shuriken) on him while dormant, from behind or from above
-    const ambush = this.state === 'dormant' && !this.ambushUsed && isAmbushHit(ctx, this, hit);
-    if (ambush) this.ambushUsed = true;
     // the dormant opener from a thrower he cannot reach: the projectile guard arms at once ("every later one is cut")
     if (this.state === 'dormant' && isThrownHit(hit) && this.attackerUnreachable(ctx, hit)) {
       this.unreachable = true; // the guard arms now; the reset clock is NOT preloaded (it still resets at unreachableReset)
     }
     // POISED: any hit that would land (not a burning-ground tick) → he evades it, untouched — a thrown Fire's burst SPLASH
     // too (job 3.5b ruling): the evade is a teleport like any other, so Fire can FORCE one and open his exposed window
-    if (!ambush && !fireTick && this.poised()) {
+    if (!fireTick && this.poised()) {
       const src = ctx.actors.find((a) => a.id === hit.attackerId)?.pos ?? hit.pos;
       const avoid = hit.kind === 'fire' ? { at: hit.pos, radius: COMBAT_FIRE_BURST } : undefined;
       const to = this.findEvadePoint(ctx, src, avoid);
@@ -774,7 +769,7 @@ export class HollowRonin implements BossActor, WispHost {
     const asFinisher = hit.kind === 'assassination';
     const raw = asFinisher ? COMBAT.swipes[2].damage : hit.damage;
     const poiseHit = asFinisher ? COMBAT.swipes[2].poise : poiseOf(hit);
-    const mul = (this.state === 'recover' && this.cutMul !== null ? this.cutMul : this.exposed() ? RONIN.exposedDamageMul : 1) * (ambush ? AMBUSH.damageMul : 1);
+    const mul = this.state === 'recover' && this.cutMul !== null ? this.cutMul : this.exposed() ? RONIN.exposedDamageMul : 1;
     // THE BEAT CANNOT BE SKIPPED: in his first half a hit takes him at most to exactly half (the rest is lost)
     const half = RONIN_AI.beat.at * this.health.max;
     const toHalf = RONIN_REWORK2.beat && this.phase === 1 && this.health.hp > half ? this.health.hp - half : Infinity;
@@ -795,7 +790,7 @@ export class HollowRonin implements BossActor, WispHost {
       // (R2, the Lead's ruling on Berserk at double rate) a hit the player lands during his BERSERK builds no poise: the
       // doubled rate bought a stagger a fight and a third to a half of the Berserk damage landed inside it
       const berserkHit = !HollowRonin.r2Off && !!ctx.player && hit.attackerId === ctx.player.id && berserkLive(ctx.player);
-      this.poise -= (berserkHit ? 0 : poiseHit) * (ambush ? AMBUSH.bossPoiseMul : 1);
+      this.poise -= berserkHit ? 0 : poiseHit;
       if (this.poise <= 0) {
         this.poise = 0;
         this.cancelAttack(ctx, 'hit');
