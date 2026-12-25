@@ -75,14 +75,15 @@ describe('Lady of the Leaves — pagoda upper room (Captain 216bac90, Lead c9db3
         if (act === 'cast' && !wasCast) castSpots.push({ ...s.pos });
         wasCast = act === 'cast';
       }
-      const maxRays = (s.stats as unknown as { indoorRaysPerStepMax?: number }).indoorRaysPerStepMax ?? 0;
+      const maxRays = s.stats.indoorRaysPerStepMax;
+      const maxSearchMs = s.stats.indoorSearchMsMax;
       let rotated = false;
       for (let i = 1; i < castSpots.length; i++) if (distXZ(castSpots[i], castSpots[i - 1]) >= 1.5) rotated = true;
-      console.log(`[indoorRoom] 1. P=(${P.x},${P.z}): firstWarn=${firstWarn.toFixed(2)}s, casts=${castSpots.length}, rotated=${rotated}, wallCasts=${castThroughWall}, maxRays/step=${maxRays}, worstStep=${worstMs.toFixed(2)}ms`);
+      console.log(`[indoorRoom] 1. P=(${P.x},${P.z}): firstWarn=${firstWarn.toFixed(2)}s, casts=${castSpots.length}, rotated=${rotated}, wallCasts=${castThroughWall}, maxRays/step=${maxRays}, searchMax=${maxSearchMs.toFixed(3)}ms, stepMax=${worstMs.toFixed(2)}ms`);
       expect(firstWarn, `warning opens promptly for (${P.x},${P.z})`).toBeGreaterThan(0);
       expect(firstWarn).toBeLessThanOrEqual(8.5);
       expect(castThroughWall, 'never casts through a wall').toBe(0);
-      expect(maxRays, 'search stays <= 24 rays/step').toBeLessThanOrEqual(24);
+      expect(maxRays, 'search stays <= 8 rays/step').toBeLessThanOrEqual(8);
       expect(castSpots.length, 'at least 2 casts in 28 s').toBeGreaterThanOrEqual(2);
       expect(rotated, 'rotates between clear spots after each cast').toBe(true);
     }
@@ -123,22 +124,61 @@ describe('Lady of the Leaves — pagoda upper room (Captain 216bac90, Lead c9db3
     expect(warnAfterOut).toBeLessThanOrEqual(4.0);
   });
 
-  it('3. non-garden sorceress (no sorceressCastsUp): bit-for-bit identical to unmodified origin/main (da56476b2)', () => {
-    const run = () => {
-      const d = duel(at(0, 0, 0), at(14, 0, 0), { level: flat(), id: 3090, hearts: 5000, extra: { groupId: 530 } });
-      squadFor(d.w.sim.physics, 530).turn = new SharedTurn({ gap: 0.4 });
-      const s = d.she;
+  it('3. non-garden sorceress (no sorceressCastsUp): bit-for-bit identical to unmodified origin/main da56476b2 (recorded darwin/arm64)', () => {
+    const d = duel(at(0, 0, 0), at(14, 0, 0), { level: flat(), id: 3090, hearts: 5000, extra: { groupId: 530 } });
+    squadFor(d.w.sim.physics, 530).turn = new SharedTurn({ gap: 0.4 });
+    const s = d.she;
+    d.step();
+    s.notice(d.w.sim.context(scriptedInput(), FIXED_DT), at(0, 0, 0), 'group');
+    const trace: string[] = [];
+    for (let k = 0; k < Math.round(15 / FIXED_DT); k++) {
       d.step();
-      s.notice(d.w.sim.context(scriptedInput(), FIXED_DT), at(0, 0, 0), 'group');
-      const trace: string[] = [];
-      for (let k = 0; k < Math.round(15 / FIXED_DT); k++) {
-        d.step();
-        if (k % 30 === 0) trace.push(`${s.pos.x.toFixed(3)},${s.pos.y.toFixed(3)},${s.pos.z.toFixed(3)},${s.debug().act}`);
-      }
-      return trace.join('|');
-    };
-    const t = run();
-    expect(t).toBe(run());
-    console.log('NON_GARDEN_FLAT=' + t);
+      if (k % 30 === 0) trace.push(`${s.pos.x.toFixed(3)},${s.pos.y.toFixed(3)},${s.pos.z.toFixed(3)},${s.debug().act}`);
+    }
+    expect(trace.join('|')).toBe('13.988,0.233,-0.005,none|11.840,3.000,-0.894,none|9.822,3.000,-1.212,none|9.860,3.000,-0.245,charge|9.860,3.000,-0.245,charge|9.860,3.000,-0.245,charge|9.860,3.000,-0.245,cast|9.860,3.000,-0.245,cast|9.860,3.000,-0.245,cast|9.860,3.000,-0.245,none|9.860,3.000,-0.245,none|9.860,3.000,-0.245,none|9.857,3.000,0.395,none|9.741,3.000,1.589,none|9.576,3.000,2.412,charge|9.576,3.000,2.412,charge|9.576,3.000,2.412,cast|9.576,3.000,2.412,cast|9.576,3.000,2.412,cast|9.576,3.000,2.412,cast|9.576,3.000,2.412,none|9.576,3.000,2.412,none|9.576,3.000,2.412,none|9.354,3.000,3.180,none|8.908,3.000,4.294,none|8.674,3.000,4.758,wave|8.674,3.000,4.758,wave|8.674,3.000,4.758,wave|8.674,3.000,4.758,wave|8.490,3.000,4.835,none');
+  });
+
+  it('4. leaving the room and hiding outside: she loses him after the usual time (Lead 1f6fd6c4 #3)', () => {
+    const d = duel(at(1, ROOM_Y, 0), at(7, ROOM_Y, 0), {
+      level: pagodaLevel(true),
+      id: 3084,
+      hearts: 5000,
+      extra: { groupId: 530, sorceressSeason: 'autumn', fightAt: at(14, 0, 12) },
+    });
+    squadFor(d.w.sim.physics, 530).turn = new SharedTurn({ gap: 0.4 });
+    const s = d.she;
+    d.step();
+    const c0 = d.w.sim.context(scriptedInput(), FIXED_DT);
+    s.enter(c0, at(7, ROOM_Y, 0), at(14, 0, 12));
+    s.skipEnter(c0);
+    s.notice(c0, at(1, ROOM_Y, 0), 'group');
+    for (let k = 0; k < Math.round(3 / FIXED_DT); k++) { Object.assign(d.w.player.pos, at(1, ROOM_Y, 0)); d.step(); }
+    expect(s.view().awareness).toBe('alert');
+    for (let k = 0; k < Math.round(18 / FIXED_DT); k++) { Object.assign(d.w.player.pos, at(-12, 0, 0)); d.step(); }
+    console.log(`[indoorRoom] 4. left room & hid behind west wall: awareness=${s.view().awareness}`);
+    expect(s.view().awareness, 'loses him outside the room as usual').not.toBe('alert');
+  });
+
+  it('5. per-1m-cell cache hit on revisit spends 0 new rays (Lead 1f6fd6c4 #1)', () => {
+    const pA = at(1.0, ROOM_Y, 0.0), pB = at(2.5, ROOM_Y, 0.8);
+    const d = duel(pA, at(7, ROOM_Y, 0), {
+      level: pagodaLevel(true),
+      id: 3084,
+      hearts: 5000,
+      extra: { groupId: 530, sorceressSeason: 'autumn', fightAt: at(14, 0, 12) },
+    });
+    squadFor(d.w.sim.physics, 530).turn = new SharedTurn({ gap: 0.4 });
+    const s = d.she;
+    d.step();
+    const c0 = d.w.sim.context(scriptedInput(), FIXED_DT);
+    s.enter(c0, at(7, ROOM_Y, 0), at(14, 0, 12));
+    s.skipEnter(c0);
+    s.notice(c0, pA, 'group');
+    for (let k = 0; k < Math.round(4 / FIXED_DT); k++) { Object.assign(d.w.player.pos, pA); d.step(); }
+    for (let k = 0; k < Math.round(4 / FIXED_DT); k++) { Object.assign(d.w.player.pos, pB); d.step(); }
+    s.stats.indoorRaysPerStepMax = 0;
+    for (let k = 0; k < Math.round(3 / FIXED_DT); k++) { Object.assign(d.w.player.pos, pA); d.step(); }
+    console.log(`[indoorRoom] 5. revisit cached cell pA: maxRays/step=${s.stats.indoorRaysPerStepMax}`);
+    expect(s.stats.indoorRaysPerStepMax, 'cached 1m cell spends 0 rays on revisit').toBe(0);
   });
 });
