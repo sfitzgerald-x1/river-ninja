@@ -31,8 +31,9 @@ describe('canopies, built-floor rings everywhere, and widened stall clocks (Lead
   });
 
   it('2. wide built floor (terrace/bridge, deckY === null): casts a ring on the floor with reach > 1.5 m and counts floorRings', () => {
-    const level = flat({ solids: [solid(box3(-4, 0, -4, 4, 2.0, 4), { tag: 'terrace' })] });
-    const w = arena([spawn(3106, at(13, 0, 0), -Math.PI / 2)], at(0, 2.0, 0), { level, maxHp: 5000 });
+    const G = 78;
+    const level = flat({ solids: [solid(box3(-4, 0, -4, 4, 2.0, 4), { tag: 'terrace' })], extra: { battles: [{ groupId: G, gap: 0.4, acts: [{ ground: [box3(-30, -5, -30, 30, 20, 30)] }] }] } });
+    const w = arena([spawn(3106, at(13, 0, 0), -Math.PI / 2, { groupId: G })], at(0, 2.0, 0), { level, maxHp: 5000 });
     const s = w.sorcerers[0];
     w.step();
     w.alertAll();
@@ -54,8 +55,9 @@ describe('canopies, built-floor rings everywhere, and widened stall clocks (Lead
   });
 
   it('3. narrow 1.5 m tower foothold (Summer seed 13/15 repro, deckY === null, player looking away): skips ring, warps into view within 5 s and casts', () => {
-    const level = flat({ solids: [solid(box3(-0.75, 0, -1.25, 0.75, 5.0, 1.25), { tag: 'foothold' })] });
-    const w = arena([spawn(3107, at(11, 0, 0), -Math.PI / 2)], at(0, 5.0, 0), { level, maxHp: 5000 });
+    const G = 79;
+    const level = flat({ solids: [solid(box3(-0.75, 0, -1.25, 0.75, 5.0, 1.25), { tag: 'foothold' })], extra: { battles: [{ groupId: G, gap: 0.4, acts: [{ ground: [box3(-30, -5, -30, 30, 20, 30)] }] }] } });
+    const w = arena([spawn(3107, at(11, 0, 0), -Math.PI / 2, { groupId: G })], at(0, 5.0, 0), { level, maxHp: 5000 });
     const s = w.sorcerers[0];
     w.step();
     w.alertAll();
@@ -86,5 +88,18 @@ describe('canopies, built-floor rings everywhere, and widened stall clocks (Lead
     expect(st.safetyWarps).toBe(0);
     expect(st.safetyCastWarps).toBe(0);
     expect(s.stats.casts.fan + s.stats.casts.ring).toBeGreaterThanOrEqual(3);
+  });
+
+  it('5. outside a battle with acts: neither built-floor rings nor widened stall-warp fires on the same terrace/foothold', () => {
+    const level = flat({ solids: [solid(box3(-4, 0, -4, 4, 2.0, 4), { tag: 'terrace' })] });
+    const w = arena([spawn(3109, at(13, 0, 0), -Math.PI / 2)], at(0, 2.0, 0), { level, maxHp: 5000 });
+    const s = w.sorcerers[0];
+    w.step();
+    w.alertAll();
+    w.run(8, () => scriptedInput([], [], [], -Math.PI / 2));
+    const st = s.stats as unknown as { stallWarps: number; floorRings: number };
+    console.log(`[canopy] 5. non-acts terrace: floorRings=${st.floorRings}, stallWarps=${st.stallWarps}`);
+    expect(st.floorRings, 'no built-floor rings outside acts').toBe(0);
+    expect(st.stallWarps, 'no widened stall-warp outside acts').toBe(0);
   });
 });

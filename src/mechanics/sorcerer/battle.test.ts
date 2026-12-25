@@ -124,7 +124,7 @@ function fair(o: ReturnType<typeof watch>, members: number): void {
 describe('the sorcerer and the shared turn', () => {
   it('without a battle no function of the turn is ever called; in one they are', () => {
     const proto = SharedTurn.prototype as unknown as Record<string, () => void>;
-    const spies = Object.getOwnPropertyNames(proto).filter((n) => n !== 'constructor').map((n) => vi.spyOn(proto, n));
+    const spies = Object.getOwnPropertyNames(proto).filter((n) => n !== 'constructor' && typeof Object.getOwnPropertyDescriptor(proto, n)?.value === 'function').map((n) => vi.spyOn(proto, n));
     const calls = () => spies.reduce((n, s) => n + s.mock.calls.length, 0);
     const plain = build([one(7801, 0, 0)], null);
     plain.run(20);
