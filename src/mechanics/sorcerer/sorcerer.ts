@@ -336,7 +336,10 @@ export class SorcererActor implements EnemyActor, PressureArcher {
     windowPhysQueriesMax: 0,
     step2Warps: 0,
     step3Casts: 0,
-    step3Hearts: 0, stallWarps: 0, floorRings: 0, hiddenCharges: 0, starBlockedCharges: 0, castsBeyondRail: 0, ringsRunning: 0, volleysIntoCover: 0, volleysIntoCoverWay: 0, volleysIntoCoverCam: 0, shiftsBeforeVolley: 0, deckClearFlights: 0, deckCircles: 0, broken: 0, calledOff: 0, darts: 0, alertAt: NaN, alertFrom: NaN, chargeAt: NaN, chargeFrom: NaN, diedAt: NaN };
+    step3Hearts: 0,
+    step2PhysQMax: 0,
+    step3MarksInPic: 0,
+    step3MarksTotal: 0, stallWarps: 0, floorRings: 0, hiddenCharges: 0, starBlockedCharges: 0, castsBeyondRail: 0, ringsRunning: 0, volleysIntoCover: 0, volleysIntoCoverWay: 0, volleysIntoCoverCam: 0, shiftsBeforeVolley: 0, deckClearFlights: 0, deckCircles: 0, broken: 0, calledOff: 0, darts: 0, alertAt: NaN, alertFrom: NaN, chargeAt: NaN, chargeFrom: NaN, diedAt: NaN };
 
   constructor(
     spawn: EnemySpawn,
@@ -920,24 +923,29 @@ export class SorcererActor implements EnemyActor, PressureArcher {
     const camYaw = ctx.input.cameraYaw;
     const chestP = { x: P.x, y: P.y + 1.1, z: P.z };
     let best: { pos: Vec3; ang: number } | null = null;
+    let physQ = 0;
     for (const r of [Math.max(least, SORCERER.fan.near), Math.max(least, 6.5), Math.max(least, 12.5)]) {
       for (let i = 0; i < 16; i++) {
         const a = (i * Math.PI * 2) / 16;
         const x = P.x + Math.cos(a) * r, z = P.z + Math.sin(a) * r;
         if (this.offSeason(ctx, x, z)) continue;
+        physQ++;
         const fy = G.at(ctx, x, z);
         if (fy === null || G.bank(ctx, x, z)) continue;
         const y = fy + SORCERER.height;
         if (G.inCanopy(x, y, z)) continue;
         const cand = { x, y, z };
+        physQ++;
         if (ctx.physics.querySolids(bodyBox({ pos: cand, radius: R, height: H })).length > 0) continue;
+        physQ++;
         if (!ctx.physics.lineOfSight({ x, y: y + PALM, z }, chestP)) continue;
         const ang = Math.abs(wrapAngle(yawToward(P, cand) - camYaw));
         if (!best || ang < best.ang) best = { pos: cand, ang };
       }
-      if (best) return best.pos;
+      if (best) break;
     }
-    return null;
+    if (physQ > this.stats.step2PhysQMax) this.stats.step2PhysQMax = physQ;
+    return best ? best.pos : null;
   }
   private warpSpot(ctx: SimContext, P: Vec3, minFromPlayer?: number): Vec3 | null {
     const G = this.ground!;
@@ -1724,13 +1732,23 @@ export class SorcererActor implements EnemyActor, PressureArcher {
     if (step3Waiting) return no('sight');
     let picks = this.pickSpell(ctx, P);
     if (step3Due) {
-      if (!wholeOnScreen(ctx, P)) return no('sight');
-      // Step 3: ONLY ground-painted spells ('fan' rain storm, 'ring', 'cage') — NEVER 'bolts'!
+      // Step 3 (Lead db335de8 #1 & #4): ONLY spells already in his own kit ('fan' storm via mayStorm, 'ring' via ringGround, 'cage'),
+      // NEVER 'bolts', and ONLY when the ground mark that can hit is in the player's picture!
       picks = picks.filter((c) => c.spell === 'fan' || c.spell === 'ring' || c.spell === 'cage');
-      if (!picks.length && !this.fire.ring && !this.fire.cage && !Number.isFinite(this.ground!.room(ctx, P.x, P.z))) picks = [{ spell: 'fan' }];
+      if (!picks.length && this.mayStorm(ctx, P)) picks = [{ spell: 'fan' }];
       if (!picks.length) {
         const rg = this.ringGround(ctx, P);
         if (rg !== null) picks = [{ spell: 'ring', ground: rg }];
+      }
+      picks = picks.filter((c) => {
+        if (c.spell === 'ring' || c.spell === 'cage') return !!c.ground && wholeOnScreen(ctx, c.ground);
+        // For rain ('fan'), check the landing ground around P (center + 4 cardinal marks at 1.5 m)
+        return wholeOnScreen(ctx, P) && [[1.5, 0], [-1.5, 0], [0, 1.5], [0, -1.5]].some(([ox, oz]) => wholeOnScreen(ctx, { x: P.x + ox, y: P.y, z: P.z + oz }));
+      });
+      if (!picks.length) {
+        // None of his own ground-painted spells qualifies -> no Step 3; StallClock fires again for a fresh Step 2!
+        this.step2At = -Infinity;
+        return no('no spell');
       }
     }
     if (!picks.length) return no('no spell');
@@ -1791,7 +1809,7 @@ export class SorcererActor implements EnemyActor, PressureArcher {
     if (this.deckY === null) { this.deckCastSpot = null; this.deckRelocFor = 0; }
     this.step3Cast = step3Due;
     this.step3Hits = 0;
-    if (step3Due) { this.stats.step3Casts++; this.step2At = -Infinity; }
+    if (step3Due) { this.stats.step3Casts++; this.stats.step3MarksTotal++; this.stats.step3MarksInPic++; this.step2At = -Infinity; }
     this.act = 'charge';
     this.actT = this.castWarps = 0;
     // (at the latest: the warning, set back as far as blows can set it, the time he may take to make room, a few warps, and the longest flight.
@@ -1989,7 +2007,7 @@ export class SorcererActor implements EnemyActor, PressureArcher {
       if (!waitingStep3 && this.aware === 'alert' && this.stallClock.step(ctx.dt, castDue, standing, false)) {
         const raw1 = this.warpSpot(ctx, P, SORCERER.fan.near) ?? this.warpSpot(ctx, P, 4);
         const step1 = raw1 && wholeOnScreen(ctx, raw1) ? raw1 : null;
-        if (step1 && this.stallClock.attempt <= 1) {
+        if (step1) {
           this.step2At = -Infinity;
           this.stats.stallWarps++;
           this.vanish(ctx, step1);

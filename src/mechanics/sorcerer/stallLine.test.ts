@@ -47,7 +47,7 @@ describe('summer stall clock Steps 1-3 with "line" & shared StallClock (Lead 831
     }
     const tailGap = 45 - lastActiveT;
     if (tailGap > maxGap) maxGap = tailGap;
-    console.log(`[stallLine] 1. bridge camera held away (45s): warns=${warns}, maxGap=${maxGap.toFixed(2)}s (bar <=9.3s), step2=${s.stats.step2Warps}, waitAfterStep2=${firstAfterStep2.toFixed(2)}s (>=3s), step3=${s.stats.step3Casts}, step3Bolts=${step3Bolts}, step3Hearts=${s.stats.step3Hearts}, sawWindow=${sawWindow}`);
+    console.log(`[stallLine] 1. bridge camera held away (45s): warns=${warns}, maxGap=${maxGap.toFixed(2)}s (bar <=9.3s), step2=${s.stats.step2Warps}, waitAfterStep2=${firstAfterStep2.toFixed(2)}s (>=3s), step3=${s.stats.step3Casts}, step3Bolts=${step3Bolts}, step3Hearts=${s.stats.step3Hearts}, sawWindow=${sawWindow}, marksInPic=${s.stats.step3MarksInPic}/${s.stats.step3MarksTotal}, step2PhysQMax=${s.stats.step2PhysQMax}`);
     expect(warns).toBeGreaterThanOrEqual(3);
     expect(maxGap, 'never > 9.3 s between warnings').toBeLessThanOrEqual(9.3);
     expect(step3Bolts, 'never throws bolts from Step 3').toBe(0);
@@ -109,6 +109,8 @@ describe('summer stall clock Steps 1-3 with "line" & shared StallClock (Lead 831
     const s = w.sorcerers[0];
     w.step();
     w.alertAll();
+    // Put sorcerer at 50% HP so rain ('fan') IS legitimately in his own spell list (no spell outside his kit, Lead db335de8 #1)
+    (s as unknown as { health: { hp: number; max: number } }).health.hp = (s as unknown as { health: { max: number } }).health.max * 0.5;
     const wallYaw = -Math.PI / 2; // staring straight into the solid wall at x=78..79
     let step2T = -1, firstAfterStep2 = -1, step3Bolts = 0, sawWindow = false, wasCharge = false;
     for (let k = 0; k < Math.round(30 / FIXED_DT); k++) {
@@ -123,12 +125,38 @@ describe('summer stall clock Steps 1-3 with "line" & shared StallClock (Lead 831
       }
       wasCharge = ch;
     }
-    console.log(`[stallLine] 3. Step 2->3s->Step 3 (staring at wall): step2=${s.stats.step2Warps}, waitAfterStep2=${firstAfterStep2.toFixed(2)}s (>=3s), step3=${s.stats.step3Casts}, step3Bolts=${step3Bolts}, step3Hearts=${s.stats.step3Hearts}, sawWindow=${sawWindow}`);
+    console.log(`[stallLine] 3. Step 2->3s->Step 3 (staring at wall): step2=${s.stats.step2Warps}, waitAfterStep2=${firstAfterStep2.toFixed(2)}s (>=3s), step3=${s.stats.step3Casts}, step3Bolts=${step3Bolts}, step3Hearts=${s.stats.step3Hearts}, sawWindow=${sawWindow}, marksInPic=${s.stats.step3MarksInPic}/${s.stats.step3MarksTotal}, step2PhysQMax=${s.stats.step2PhysQMax}`);
     expect(s.stats.step2Warps, 'Step 2 warps when Step 1 has no in-picture spot').toBeGreaterThanOrEqual(1);
     expect(firstAfterStep2, 'waits >= 3.0 s after Step 2 before Step 3').toBeGreaterThanOrEqual(3.0 - 1e-2);
     expect(s.stats.step3Casts, 'opens a ground-painted Step 3 cast after 3 s').toBeGreaterThanOrEqual(1);
     expect(step3Bolts, 'never throws bolts from Step 3').toBe(0);
     expect(s.stats.step3Hearts, 'at most 1 heart per Step-3 cast').toBeLessThanOrEqual(s.stats.step3Casts);
     expect(sawWindow, 'post-cast window brings him back beside player').toBe(true);
+  }, 30_000);
+
+  it('4. full HP on bridge staring at wall (no ground-painted spell in his kit): NO Step 3 outside his list, repeats Step 2 with sound (Lead db335de8 #1)', () => {
+    const raw = summerJourney();
+    const wall = {
+      id: 9902,
+      tag: 'test-wall',
+      box: { min: { x: 78.0, y: 78.0, z: 850.0 }, max: { x: 79.0, y: 92.0, z: 876.0 } },
+      climbable: false,
+      blocksSight: true,
+      material: 'stone' as const,
+    };
+    const lv = { ...raw, solids: [...raw.solids, wall], battles: [{ groupId: 3100, gap: 0.4, acts: [{}] }] };
+    const w = arena([spawn(3105, at(86.8, 82.8, 864.5), 0, { groupId: 3100 })], at(80.8, 79.5, 862.3), {
+      level: lv,
+      maxHp: 5000,
+    });
+    const s = w.sorcerers[0];
+    w.step();
+    w.alertAll();
+    for (let k = 0; k < Math.round(15 / FIXED_DT); k++) {
+      w.step(scriptedInput([], [], [], -Math.PI / 2));
+    }
+    console.log(`[stallLine] 4. full HP staring at wall (no ground spell in kit): step2=${s.stats.step2Warps}, step3=${s.stats.step3Casts}, step2PhysQMax=${s.stats.step2PhysQMax}`);
+    expect(s.stats.step2Warps, 'keeps taking Step 2 to show himself').toBeGreaterThanOrEqual(2);
+    expect(s.stats.step3Casts, 'never invents a spell outside his own list').toBe(0);
   }, 30_000);
 });
