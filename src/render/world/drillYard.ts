@@ -1,6 +1,7 @@
 import * as T from 'three';
 import type { Solid } from '../../core/contract';
 import type { Heightfield } from '../../core/terrain';
+import { openAtlas } from './atlas';
 
 // The seven brushes of the approved range, baked once rather than repainting
 // the cloth, snow and plank grain during level load. Last corner is solid white.
@@ -198,17 +199,14 @@ export function drillYard(solids: readonly Solid[], field: Heightfield) {
   const material = new T.MeshBasicMaterial({ vertexColors: true, alphaTest: .42, side: T.DoubleSide, visible: false });
   const mesh = new T.Mesh(range.geometry(), material);
   mesh.name = 'Drill yard';
-  const ready = new Promise<void>(resolve => {
-    const url = new URL('./drillYard.webp', import.meta.url);
-    const atlas = new T.TextureLoader().load(url.href, () => { material.visible = true; resolve(); }, undefined, () => {
-      if (lamps) lamps.w = 0; // No light pools if the fittings never appear.
-      console.warn('Drill yard atlas unavailable; keeping the original posts and dais');
-      resolve();
-    });
-    atlas.colorSpace = T.SRGBColorSpace;
-    atlas.anisotropy = 4;
-    material.map = atlas;
-    material.addEventListener('dispose', () => atlas.dispose());
+  const atlas = openAtlas(new URL('./drillYard.webp', import.meta.url).href);
+  atlas.map.colorSpace = T.SRGBColorSpace;
+  atlas.map.anisotropy = 4;
+  material.map = atlas.map;
+  material.addEventListener('dispose', () => atlas.map.dispose());
+  const ready = atlas.ready.then(() => { material.visible = true; }, () => {
+    if (lamps) lamps.w = 0; // No light pools if the fittings never appear.
+    console.warn('Drill yard atlas unavailable; keeping the original posts and dais');
   });
   return { mesh, ready, lamps };
 }

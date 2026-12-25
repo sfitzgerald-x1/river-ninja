@@ -2,6 +2,7 @@ import * as T from 'three';
 import type { Solid } from '../../core/contract';
 import { LooseSpans, looseProp } from './looseCover';
 import { Rng, type Box3 } from '../../core/math';
+import { loadAtlas } from './atlas';
 
 const buildings = new Set(['stable-long', 'stable-barn', 'stable-shed']);
 const props = new Set(['stable-crates', 'stable-cart', 'stable-trough', 'stable-hay', 'stable-rail', 'stable-fence', 'stable-lookout']);
@@ -503,7 +504,7 @@ export function drawStables(pieces: ReadonlySet<Solid>, ground: T.BufferGeometry
     material.map?.dispose();
   });
   const url = new URL('./stables.webp', import.meta.url);
-  const ready = new T.TextureLoader().loadAsync(url.href).then(
+  const ready = loadAtlas(url.href).then(
     (map) => {
       if (disposed) {
         map.dispose();
