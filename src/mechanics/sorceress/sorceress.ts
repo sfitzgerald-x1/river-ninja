@@ -168,6 +168,7 @@ export class SorceressActor implements EnemyActor, PressureArcher {
   private indoorStuckAt: Vec3 | null = null;
   private indoorDetour: { x: number; z: number } | null = null;
   private indoorDetourUntil = -Infinity;
+  private indoorDetourSide = 1;
   /** In-flight incremental search (<= 24 rays/step); always finishes & applies before a new search may start. */
   private indoorJob: {
     p: Vec3;
@@ -1762,15 +1763,10 @@ export class SorceressActor implements EnemyActor, PressureArcher {
     } else {
       this.indoorStuckFor += ctx.dt;
       if (this.indoorStuckFor >= 1.2) {
+        this.indoorDetourSide = -this.indoorDetourSide;
+        this.indoorDetour = null;
+        this.indoorDetourUntil = -Infinity;
         if (this.indoorSpots.length > 1) this.indoorSpotIdx = (this.indoorSpotIdx + 1) % this.indoorSpots.length;
-        else {
-          const ox = this.pos.x - P.x, oz = this.pos.z - P.z, ol = Math.hypot(ox, oz) || 1;
-          const out = { x: ox / ol, z: oz / ol };
-          if (this.ground!.reach(ctx, this.pos, out, 2.5) >= 1.2) {
-            this.go(out, SORCERER.fly);
-            return;
-          }
-        }
         this.indoorStuckFor = 0;
         this.indoorStuckAt = { ...this.pos };
       }
@@ -1792,7 +1788,8 @@ export class SorceressActor implements EnemyActor, PressureArcher {
         const dir = { x: Math.cos(base + off), z: Math.sin(base + off) };
         const reach = this.ground!.reach(ctx, this.pos, dir, 6.0);
         if (reach < 0.35) continue;
-        const sc = reach * 2.0 + Math.cos(off) * 1.5;
+        const sameSide = (off * this.indoorDetourSide) > 0 ? 1.5 : 0;
+        const sc = reach * 2.0 + Math.cos(off) * 1.5 + sameSide;
         if (sc > bestScore) { bestScore = sc; bestDir = dir; }
       }
       this.indoorDetour = bestDir;
