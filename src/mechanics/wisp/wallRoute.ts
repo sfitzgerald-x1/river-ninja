@@ -19,12 +19,15 @@ const BACKOFF = 2.0; // s: cooldown after timeout / 'none' / 'unproven'
 const REPLAN_PLAYER_MOVE = 3.0; // m: drop cached route if player moves this far from route's goal
 const WAYPOINT_REACH = 0.35; // m: reach corner/gate waypoint before turning (matches WISP.radius)
 
-/** Shared per-PhysicsWorld gentle foot planner + ticket: at most ONE ghost asks `wayOnFoot` every 3 steps (leaves reds unstarved). */
-const SHARED_PLANNER = new WeakMap<PhysicsWorld, WayPlanner>();
+/** Shared per-PhysicsWorld ghost ticket: at most ONE ghost asks `wayOnFoot` every 3 ticks (leaves reds unstarved).
+ *  Each ghost keeps its own `footPlanner(phys)` instance (lazy, created only when blocked) so 7 simultaneous ghosts
+ *  never evict each other from `GRID.openSlots` (3), while still sharing the same `PhysicsWorld` cell cache & gentle budget. */
 const LAST_ASK_TIME = new WeakMap<PhysicsWorld, number>();
 const GHOST_ASK_GAP = 0.05; // s (3 ticks at 60 Hz): leaves 2 of 3 steps completely free for reds
 
 export class GhostWallRouter {
+  private planner: WayPlanner | null = null;
+  private plannerPhys: PhysicsWorld | null = null;
   private held: { from: Vec3; to: Vec3; since: number; asker: WayAsker } | null = null;
   private route: Vec3[] | null = null;
   private idx = 0;
@@ -74,15 +77,14 @@ export class GhostWallRouter {
     if (last !== undefined && ctx.time - last < GHOST_ASK_GAP - 1e-9) return null;
     LAST_ASK_TIME.set(ctx.physics, ctx.time);
 
-    let planner = SHARED_PLANNER.get(ctx.physics);
-    if (!planner) {
-      planner = footPlanner(ctx.physics);
-      SHARED_PLANNER.set(ctx.physics, planner);
+    if (this.plannerPhys !== ctx.physics || !this.planner) {
+      this.plannerPhys = ctx.physics;
+      this.planner = footPlanner(ctx.physics);
     }
 
     const h = (this.held ??= { from: { ...pos }, to: { ...target }, since: ctx.time, asker: newWayAsker() });
     this.asks++;
-    let r = wayOnFoot(h.asker, planner, h.from, h.to, ctx.time, GRID.stairRise + 0.1);
+    let r = wayOnFoot(h.asker, this.planner, h.from, h.to, ctx.time, GRID.stairRise + 0.1);
     if (r === 'unknown') {
       if (ctx.time - h.since < ASK_MAX) return null;
       r = 'unproven';
