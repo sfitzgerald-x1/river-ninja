@@ -6,15 +6,15 @@ import { terrainFromFn } from '../core/terrain';
 import { makeTestLevel } from '../core/testLevel';
 import { camera } from './fakeAudio.testkit';
 import { GLIDE, LASTING, Places, fade, type Heard } from './lasting';
-import { SOUNDS, type LastingName } from './sounds';
+import { SOUNDS, dB, type LastingName } from './sounds';
 
 /** An empty plain at height 0, 160 m each way. */
 function plain(more: Partial<Level> = {}, height: (x: number, z: number) => number = () => 0): Level {
   return { ...makeTestLevel(), solids: [], zones: [], rivers: [], falls: [], decor: [], terrain: terrainFromFn(-160, -160, 2, 161, 161, height), ...more };
 }
 const places = (level: Level): Places => new Places(level, new PhysicsWorld(level));
-const at = (p: Places, x: number, y: number, z: number, me?: Heard, fires?: FireZoneView[]): Places => {
-  p.ask(camera(x, y, z), 0, me, fires);
+const at = (p: Places, x: number, y: number, z: number, me?: Heard, fires?: FireZoneView[], now = 0): Places => {
+  p.ask(camera(x, y, z), now, me, fires);
   return p;
 };
 const river = (width: number, flow = 1.5): River => ({ points: [{ x: -100, y: 0 }, { x: 100, y: 0 }], widths: [width, width], surfaceY: [0, 0], flow });
@@ -24,7 +24,7 @@ const trees = (kind: Level['decor'][number]['kind'], n: number, x = 0, z = 0): L
 const fire = (x: number, more: Partial<FireZoneView> = {}): FireZoneView => ({ id: 1, pos: v3(x, 0, 0), radius: 1, age: 1, duration: 4, faction: 'enemy', ...more });
 
 it('every lasting sound of the table is asked for once and has its glide', () => {
-  expect(new Set(LASTING).size).toBe(14);
+  expect(new Set(LASTING).size).toBe(16);
   expect(Object.keys(GLIDE).sort()).toEqual([...LASTING].sort());
   for (const n of LASTING) expect(SOUNDS[n], n).toBeDefined();
   expect(Object.keys(places(plain()).loud).sort()).toEqual([...LASTING].sort());
@@ -216,9 +216,29 @@ describe('his powers', () => {
     const me = (more: Partial<Heard>) => at(p, 0, 0, 0, { pos: v3(), ...more } as Heard).loud;
     expect(me({ berserk: true })).toMatchObject({ 'berserk-on': 1, 'phase-on': 0, 'breath-charge': 0 });
     expect(me({ phased: true })).toMatchObject({ 'berserk-on': 0, 'phase-on': 1, 'breath-charge': 0 });
-    expect(me({ fireCharge: { level: 1, progress: 0, holding: true } })).toMatchObject({ 'berserk-on': 0, 'phase-on': 0, 'breath-charge': 1 });
+    expect(me({ fireCharge: { level: 1, progress: 0, holding: true } })).toMatchObject({ 'berserk-on': 0, 'phase-on': 0, 'breath-charge': 0.7, 'breath-charge-2': 0, 'breath-charge-3': 0 });
     expect(me({ fireCharge: { level: 1, progress: 0, holding: false } })['breath-charge']).toBe(0);
+    expect(me({ fireCharge: { level: 2, progress: 0.5, holding: true } })).toMatchObject({ 'breath-charge': 0, 'breath-charge-2': 0.85, 'breath-charge-3': 0 });
+    me({}); // (he lets go: from one charge to the next it would take its time)
+    expect(me({ fireCharge: { level: 3, progress: 1, holding: true } })).toMatchObject({ 'breath-charge': 0, 'breath-charge-2': 0, 'breath-charge-3': 1 });
     expect(at(p, 0, 0, 0).loud).toMatchObject({ 'berserk-on': 0, 'phase-on': 0, 'breath-charge': 0 });
+  });
+
+  it('the held breath grows in one line: no charge begins with a jump or a gap, and one takes over from the other little by little', () => {
+    const p = places(plain());
+    const names = ['breath-charge', 'breath-charge-2', 'breath-charge-3'] as const;
+    let last = 0;
+    let both = 0;
+    for (let i = 0; i < 60; i++) {
+      const charge = 1 + Math.floor(i / 20), progress = (i % 20) / 20; // (a second for each)
+      const { loud } = at(p, 0, 0, 0, { pos: v3(), fireCharge: { level: charge, progress, holding: true } } as Heard, undefined, 100 + i / 20);
+      const power = names.reduce((s, n) => s + (loud[n] * dB(SOUNDS[n].level)) ** 2, 0);
+      if (names.filter((n) => loud[n] > 0.1).length === 2) both++;
+      if (last) expect([power > last * 0.95, power < last * 1.12], `step ${i}: ${power / last}`).toEqual([true, true]);
+      last = power;
+    }
+    expect(both, 'two of 0.3 s').toBeGreaterThanOrEqual(8);
+    expect(at(p, 0, 0, 0, { pos: v3() } as Heard, undefined, 103.05).loud, 'and gone at once').toMatchObject({ 'breath-charge': 0, 'breath-charge-2': 0, 'breath-charge-3': 0 });
   });
 });
 

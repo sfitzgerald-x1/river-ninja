@@ -25,7 +25,7 @@ const build = (on: boolean, seed: number): Level => {
 };
 /** the blades on each seed when the exemption was agreed: corners of the cliff, mostly at its ends */
 const BLADES = [7, 7, 7, 8, 8, 7, 7, 7, 7, 7, 7, 8];
-afterEach(() => void (FALLS_HILL_ON.on = false));
+afterEach(() => void (FALLS_HILL_ON.on = true));
 /** a level saved on main (its JSON), or null */
 const saved = async (seed: number): Promise<string | null> => {
   if (!env.HILL_BASE || seed > 12) return null;
@@ -117,7 +117,7 @@ function climb(level: Level, up: number, reach = 40, start: [number, number] = [
 }
 
 describe('the hillside by the falls camp', () => {
-  it('is off by default', () => expect(FALLS_HILL_ON.on).toBe(false));
+  it('is on by default (switched on in #861, map edition 9)', () => expect(FALLS_HILL_ON.on).toBe(true));
 
   for (const seed of SEEDS)
     it(`seed ${seed}: off, the level as it was; on, only its own cells; nobody reaches the high ground`, async () => {

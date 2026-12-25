@@ -7,6 +7,80 @@ All recordings are CC0 1.0 (https://creativecommons.org/publicdomain/zero/1.0/);
   Licence: CC0 1.0
   Used in: blade-on-blade/a
 
+The voices of real men (cut and levelled, nothing else)
+"MaleAttacks_Medium"
+  Author:  BaggoNotes
+  Address: https://freesound.org/people/BaggoNotes/sounds/719511/
+  Licence: CC0 1.0
+  Used in: berserker-roar/a, heavy-roar/a
+
+Real blades and armour (cut and levelled, nothing else)
+"Nakiri Knife sharpening 01"
+  Author:  Sadiquecat
+  Address: https://freesound.org/people/Sadiquecat/sounds/816681/
+  Licence: CC0 1.0
+  Used in: warn-light/a
+
+"Sharpen Knife.wav"
+  Author:  3bagbrew
+  Address: https://freesound.org/people/3bagbrew/sounds/575945/
+  Licence: CC0 1.0
+  Used in: warn-heavy/a
+
+"Whoosh - 60cm ish stick Best-of - Multitake Stereo 2"
+  Author:  Sadiquecat
+  Address: https://freesound.org/people/Sadiquecat/sounds/855839/
+  Licence: CC0 1.0
+  Used in: foe-swing/a
+
+"Katana sword.wav"
+  Author:  see the address
+  Address: https://freesound.org/s/403235/
+  Licence: CC0 1.0
+  Used in: foe-swing-long/a
+
+"Whoosh - 60cm ish stick Best-of - Multitake Stereo"
+  Author:  Sadiquecat
+  Address: https://freesound.org/people/Sadiquecat/sounds/855840/
+  Licence: CC0 1.0
+  Used in: foe-swing-heavy/a, foe-overhead/a
+
+"Knight Left Footstep on Gravel 5 (With Chainmail)"
+  Author:  Ali_6868
+  Address: https://freesound.org/people/Ali_6868/sounds/384884/
+  Licence: CC0 1.0
+  Used in: heavy-step-earth/a
+
+"Knight Right Footstep on Gravel 1 (With Chainmail)"
+  Author:  Ali_6868
+  Address: https://freesound.org/people/Ali_6868/sounds/384887/
+  Licence: CC0 1.0
+  Used in: heavy-step-earth/a
+
+"Knight Left Footstep on Gravel 4 (With Chainmail)"
+  Author:  Ali_6868
+  Address: https://freesound.org/people/Ali_6868/sounds/384885/
+  Licence: CC0 1.0
+  Used in: heavy-step-earth/a
+
+"Knight Right Footstep on Gravel 2 (With Chainmail)"
+  Author:  Ali_6868
+  Address: https://freesound.org/people/Ali_6868/sounds/384886/
+  Licence: CC0 1.0
+  Used in: heavy-step-earth/a
+
+"Footsteps Knight team - Walk & run, castle hall"
+  Author:  Vrymaa
+  Address: https://freesound.org/people/Vrymaa/sounds/770083/
+  Licence: CC0 1.0
+  Used in: heavy-step-stone/a
+
+"Footsteps on wood floor"
+  Author:  IENBA
+  Address: https://freesound.org/people/IENBA/sounds/485421/
+  Licence: CC0 1.0
+  Used in: heavy-step-wood/a
+
 Synthesised by the script
   Wholly:  none
   In part: none
@@ -15,4 +89,4 @@ Made with OpenAI
   AI-generated sound effects using OpenAI Sound via Codex, 2026-12-24 UTC: cloth-wrapped footfalls; fabric, straw, rope and paper; shallow water and drops; the air of blades, fans, cuffs and puffs; leaves and stalks; blades, whetstones, bows and arrows; flames, embers, kindling, petals, paper, glass and silk; pressed and rolling cloth; darts on wood and steel points on stone; stream, river, waterfalls, wind in bamboo, leaves and snow, and camp fire. Cut, layered, filtered and level-matched for River Ninja.
   Licence: NOT CC0. No licence for further use is granted here.
   Terms:   https://openai.com/policies/terms-of-use/ and https://openai.com/policies/service-terms/
-  Used in: step-earth/a, step-wood/a, step-stone/a, step-snow/a, step-water/a, step-skim/a, sneak-earth/a, sneak-wood/a, sneak-stone/a, sneak-snow/a, rustle-sneak/a, rustle/a, sword-swish/a, sword-swish-heavy/a, hit-body/a, hit-body-heavy/a, shuriken-throw/a, shuriken-wood/a, shuriken-stone/a, jump/a, land-soft/a, land-hard/a, roll/a, ronin-draw/a, bow-draw/a, bow-release/a, arrow-pass/a, cast-charge/a, cast-light/a, fireball/a, fire-rain/a, fire-ring/a, light-throw/a, petal-swell/a, petal-wave/a, breath-out/a, phase-out/a, phase-in/a, phase-still/a, bar-lift/a, gate-swing/a, gate-shut/a, gate-open/a, berserk-start/a, breath-burst/a, shrine/a, cry-player/a, cry-king/a, berserk-on/a, phase-on/a, breath-charge/a, stream/a, river/a, waterfall-near/a, waterfall-far/a, wind-bamboo/a, wind-leaves/a, wind-snow/a, campfire/a
+  Used in: step-earth/a, step-wood/a, step-stone/a, step-snow/a, step-water/a, step-skim/a, sneak-earth/a, sneak-wood/a, sneak-stone/a, sneak-snow/a, rustle-sneak/a, rustle/a, sword-swish/a, sword-swish-heavy/a, hit-body/a, hit-body-heavy/a, shuriken-throw/a, shuriken-wood/a, shuriken-stone/a, jump/a, land-soft/a, land-hard/a, roll/a, ronin-draw/a, bow-draw/a, bow-release/a, arrow-pass/a, cast-charge/a, cast-light/a, fireball/a, fire-rain/a, fire-ring/a, light-throw/a, petal-swell/a, petal-wave/a, breath-out/a, phase-out/a, phase-in/a, phase-still/a, bar-lift/a, gate-swing/a, gate-shut/a, gate-open/a, berserk-start/a, breath-burst/a, shrine/a, cry-player/a, cry-king/a, berserk-on/a, phase-on/a, breath-charge/a, breath-charge-2/a, breath-charge-3/a, stream/a, river/a, waterfall-near/a, waterfall-far/a, wind-bamboo/a, wind-leaves/a, wind-snow/a, campfire/a

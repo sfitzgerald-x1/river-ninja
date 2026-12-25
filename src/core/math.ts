@@ -19,7 +19,6 @@ export interface Box3 {
 // ---------------------------------------------------------------------------- scalars
 export const clamp = (v: number, lo: number, hi: number): number => (v < lo ? lo : v > hi ? hi : v);
 export const lerp = (a: number, b: number, t: number): number => a + (b - a) * t;
-export const sign = (v: number): -1 | 0 | 1 => (v > 0 ? 1 : v < 0 ? -1 : 0);
 /** Frame-rate independent exponential approach of `a` toward `b` with rate `k` per second. */
 export const damp = (a: number, b: number, k: number, dt: number): number => b + (a - b) * Math.exp(-k * dt);
 /** Move `a` toward `b` by at most `step`. */
@@ -40,12 +39,6 @@ export const angleDiff = (a: number, b: number): number => wrapAngle(b - a);
 export const dampAngle = (a: number, b: number, k: number, dt: number): number => a + angleDiff(a, b) * (1 - Math.exp(-k * dt));
 
 // ---------------------------------------------------------------------------- Vec2 (used for x/z ground-plane math too)
-export const v2 = (x = 0, y = 0): Vec2 => ({ x, y });
-export const len2 = (a: Vec2): number => Math.hypot(a.x, a.y);
-export const norm2 = (a: Vec2): Vec2 => {
-  const l = Math.hypot(a.x, a.y);
-  return l > 1e-9 ? { x: a.x / l, y: a.y / l } : { x: 0, y: 0 };
-};
 
 // ---------------------------------------------------------------------------- Vec3
 export const v3 = (x = 0, y = 0, z = 0): Vec3 => ({ x, y, z });
@@ -93,7 +86,6 @@ export const boxContains = (b: Box3, p: Vec3): boolean =>
   p.x >= b.min.x && p.x <= b.max.x && p.y >= b.min.y && p.y <= b.max.y && p.z >= b.min.z && p.z <= b.max.z;
 export const boxContainsXZ = (b: Box3, x: number, z: number): boolean => x >= b.min.x && x <= b.max.x && z >= b.min.z && z <= b.max.z;
 export const boxCenter = (b: Box3): Vec3 => ({ x: (b.min.x + b.max.x) / 2, y: (b.min.y + b.max.y) / 2, z: (b.min.z + b.max.z) / 2 });
-export const boxSize = (b: Box3): Vec3 => ({ x: b.max.x - b.min.x, y: b.max.y - b.min.y, z: b.max.z - b.min.z });
 export const inflateBox = (b: Box3, d: number): Box3 => box3(b.min.x - d, b.min.y - d, b.min.z - d, b.max.x + d, b.max.y + d, b.max.z + d);
 /** Closest point on/in a box to p. */
 export const closestPointOnBox = (b: Box3, p: Vec3): Vec3 => ({
