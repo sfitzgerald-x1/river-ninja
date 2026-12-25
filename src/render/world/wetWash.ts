@@ -169,6 +169,13 @@ export function wetWash(terrain:Heightfield, b:Backdrop, field:T.Texture) {
         float alpha=mix(colour.a,1.,white);
         vec3 rgb=mix(colour.rgb,vec3(1.,.982,.922),white/max(.001,alpha));
         ${morning()?`if(reedLight) rgb=mix(rgb,mix(vec3(.35,.142,.105),vec3(1.,.804,.58),white/max(.001,alpha)),daylight.x*.7);`:''}
+        ${morning()?`if(reedLight) {
+          float light=white/max(.001,alpha);
+          vec3 cotton=mix(vec3(.61,.796,.97),vec3(1.),light);
+          vec3 copper=mix(vec3(.49,.18,.152),vec3(1.,.714,.328),light);
+          rgb+=(cotton-rgb)*daylight.y+(copper-rgb)*daylight.z;
+          alpha*=1.-.21*daylight.y;
+        }`:''}
         float coverage=alpha*wash.z*edge;
         coverage+=(1.-coverage)*glare*smoothstep(.34,.83,coverage)*.86;
         gl_FragColor=vec4(rgb,coverage*safe);
