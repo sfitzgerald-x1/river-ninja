@@ -264,6 +264,18 @@ export class FlashWindows {
   }
 }
 
+/** One upload record: three empties an attribute's `updateRanges` once they are sent, but never changes the records in it. */
+export interface UploadRange { start: number; count: number }
+/** Mark the first `count` numbers of `a` for upload, with its own `range` put back in the list: nothing is made. */
+export function sendFirst(a: T.BufferAttribute, range: UploadRange, count: number) {
+  range.start = 0; range.count = count;
+  a.updateRanges.length = 0; a.updateRanges.push(range); a.needsUpdate = true;
+}
+
+/** The core pass keeps only pigment of at least .93, and no pigment is stronger than its stroke's own alpha: below this
+ *  (a margin under .93 for the GPU's rounding) a stroke has no core at all. */
+export const CORE_ALPHA = 0.92;
+
 export class Batch {
   readonly mesh: T.InstancedMesh<T.BufferGeometry, T.ShaderMaterial | T.ShaderMaterial[]>;
   private params: T.InstancedBufferAttribute;
@@ -274,7 +286,12 @@ export class Batch {
   // Decals borrow the air stamps' atlas. Only the batch that painted it owns its lifetime.
   private attack?: T.InstancedBufferAttribute;
   playerAttack = false;
-  constructor(scene: T.Scene, readonly capacity: number, kind: Kind, stamps?: Batch, windows?: FlashWindows) {
+  /** Volumes only: the pass of solid pigment, and the strongest alpha given to it this frame. */
+  private readonly core?: T.ShaderMaterial;
+  private peak = 0;
+  private readonly streams: T.InstancedBufferAttribute[] = [];
+  private readonly ranges: UploadRange[] = [];
+  constructor(scene: T.Scene, readonly capacity: number, kind: Kind, stamps?: Batch, private readonly windows?: FlashWindows) {
     const ribbon = kind === 'ribbons', drop = kind === 'drops';
     if (ribbon) this.texture = pull();
     else if (kind === 'stamps') this.texture = atlas();
@@ -453,7 +470,8 @@ export class Batch {
       const count = geometry.index!.count;
       geometry.addGroup(0, count, 0); geometry.addGroup(0, count, 1);
     }
-    this.mesh = new T.InstancedMesh(geometry, volume ? [makePass(true), makePass(false)] : makePass(false), capacity);
+    if (volume) this.core = makePass(true);
+    this.mesh = new T.InstancedMesh(geometry, this.core ? [this.core, makePass(false)] : makePass(false), capacity);
     if (ribbon && windows) windows.ribbons = this.mesh;
     this.mesh.instanceMatrix.setUsage(T.DynamicDrawUsage);
     this.mesh.setColorAt(0, new T.Color());
@@ -464,6 +482,10 @@ export class Batch {
     this.mesh.renderOrder = kind === 'decals' ? 5 : ribbon ? 6 : drop ? 7 : 8;
     this.mesh.name = `Ink ${kind}`;
     scene.add(this.mesh);
+    this.streams.push(this.mesh.instanceMatrix, this.mesh.instanceColor!, this.params);
+    if (this.clip) this.streams.push(this.clip);
+    if (this.attack) this.streams.push(this.attack);
+    for (let i = 0; i < this.streams.length; i++) this.ranges.push({ start: 0, count: 0 });
   }
 
   /** Places kept free for something that is drawn later in the frame and must not be left out. */
@@ -472,6 +494,7 @@ export class Batch {
   add(m: T.Matrix4, color: T.Color, alpha: number, a: number, b = 0, c = 0) {
     if (this.mesh.count >= this.capacity - this.held - this.reserved || alpha <= 0) return -1;
     const i = this.mesh.count++;
+    this.peak = i ? Math.max(this.peak, alpha) : alpha;
     this.mesh.setMatrixAt(i, m); this.mesh.setColorAt(i, color);
     this.params.setXYZW(i, alpha, a, b, c);
     this.attack?.setX(i, +this.playerAttack);
@@ -491,14 +514,20 @@ export class Batch {
     }
     return i;
   }
+  /** Drop every stroke at once (a wipe, outside a frame). Both passes are ready again, as a warm-up draw expects them. */
+  empty() {
+    this.mesh.count = 0;
+    if (this.core) this.core.visible = true;
+  }
   flush() {
-    this.mesh.visible = this.mesh.count > 0;
-    if (!this.mesh.visible) return;
+    const n = this.mesh.count;
+    // Every fragment of a faded batch's core would be discarded: don't draw it. Under a flash it must stay, for its
+    // onBeforeRender takes the depth that both passes read. An empty batch keeps it, so that a warm-up compiles both.
+    if (this.core) this.core.visible = !n || !(this.peak < CORE_ALPHA) || !!this.windows?.count.value;
+    this.mesh.visible = n > 0;
+    if (!n) return;
     // Only the strokes in use are sent to the GPU, so a roomy buffer costs nothing on an ordinary frame.
-    for (const a of [this.mesh.instanceMatrix, this.mesh.instanceColor!, this.params, this.clip, this.attack]) {
-      if (!a || !this.mesh.count) continue;
-      a.clearUpdateRanges(); a.addUpdateRange(0, this.mesh.count * a.itemSize); a.needsUpdate = true;
-    }
+    for (let i = 0; i < this.streams.length; i++) sendFirst(this.streams[i], this.ranges[i], n * this.streams[i].itemSize);
   }
   dispose() {
     this.mesh.removeFromParent(); this.mesh.dispose();

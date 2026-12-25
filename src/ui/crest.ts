@@ -1,5 +1,5 @@
 import { PALETTE as P } from '../core/palette';
-import { crescent, streak } from '../render/vfx/brush';
+import { crescent, streak } from './still';
 
 type Ctx = CanvasRenderingContext2D;
 export const dye = ['#efac65', '#ff6336', '#83dcff', '#f6ce6f'];

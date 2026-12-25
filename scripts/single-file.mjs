@@ -5,7 +5,7 @@
 // worker to `new Worker(...)` by file name, so the game code runs unchanged.
 //
 // Usage: node scripts/single-file.mjs [out.html] [--param key=value ...]   (default dist-single/river-ninja.html)
-//   --param adds default URL parameters the page applies when they are absent (e.g. --param level=ascent --param debug),
+//   --param adds default URL parameters the page applies when they are absent (e.g. --param level=ascent),
 //   for hosts where the viewer cannot edit the query string. Parameters in the real URL always win.
 // The output is a build artifact: it is git-ignored and never committed.
 import { build } from 'vite';
@@ -39,9 +39,9 @@ await build({
 const read = (p) => readFileSync(join(tmp, p));
 let html = read('game.html').toString('utf8');
 
-// Images and video do not go through the fetch shim. Only embed the four landscape posters.
+// Images and video do not go through the fetch shim. Only embed the landscape posters.
 const posters = {};
-for (const id of ['sakura', 'ridge', 'maple', 'winter']) {
+for (const id of ['sakura', 'ridge', 'maple', 'bamboo', 'winter']) {
   posters[id] = `data:image/webp;base64,${read(`loading/${id}.webp`).toString('base64')}`;
 }
 const marker = 'var offline = null;';

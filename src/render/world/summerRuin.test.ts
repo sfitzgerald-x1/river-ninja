@@ -9,6 +9,7 @@ import { gardenEdge } from '../../world/journey/palace/gardenEdge';
 import { gardenTower } from '../../world/journey/palace/gardenTower';
 import { PalaceBuilder } from '../../world/journey/palace/kit';
 import { Waymarks } from './waymarks';
+import * as gardenArt from './gardenBundle';
 
 function scene() {
   const level=makeTestLevel();
@@ -21,7 +22,7 @@ function scene() {
   const lift=12,forms=new Waymarks(true);
   const gate={...b.added[0],tag:'temple-gatehouse',box:box3(-9,67,895,-5,79,900)};
   for(const {box} of b.added) { box.min.y+=lift;box.max.y+=lift; }
-  forms.dressTempleCourt([gate,...b.added],lift);
+  forms.dressTempleCourt([gate,...b.added],gardenArt,lift);
   return {forms,parts:b.added,lift};
 }
 

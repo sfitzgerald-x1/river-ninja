@@ -3,7 +3,6 @@
 // Swapping a stub for the real thing is a small change here.
 import { gatedSearch } from './debugGate';
 import { rejectWispSpawns } from './wispGuard';
-import { levelOf } from './runSave';
 import type { BossId, CharacterRenderer, EnemySpawn, Hud, HudView, Level, NinjaClass, PostProcessor, VfxSystem, WorldRenderer } from '../core/contract';
 import type { Sim } from '../core/sim';
 import { InkCharacterRenderer } from '../render/characters';
@@ -28,8 +27,6 @@ import { buildHudView, byClass, spawnEnemies, type EnemyFactory } from '../mecha
 import { InkPost } from '../render/ink';
 import { InkVfx } from '../render/vfx';
 import { InkWorldRenderer } from '../render/world';
-import { buildAscent, buildJourney } from '../world';
-import { makeTestLevel } from '../core/testLevel';
 import { InkHud } from '../ui';
 
 const landed: Record<string, boolean> = {
@@ -45,13 +42,26 @@ const landed: Record<string, boolean> = {
 
 /** Which level the game loads, from the page's query string: THE JOURNEY (`buildJourney`; launch day, the user: "Launch
  *  the journey as far as it is ready" — the user's "more forest and villages between the boss battles"; arenas not yet
- *  live stand closed and end the run as a chapter at their door). `?level=ascent` the previous ascent (`buildAscent`);
- *  `?seed=N` another seed; `?test` the greybox test range. Any other `?level=…` loads the journey. */
-export function chooseLevel(q: URLSearchParams): Level {
-  if (q.has('test')) return makeTestLevel();
+ *  live stand closed and end the run as a chapter at their door). `?seed=N` another seed; `?test` the greybox test range.
+ *  Any `?level=…` (an old link to the ascent or the valley) loads the journey too (runSave.ts levelOf).
+ *  The builders are LATE imports, on purpose: the public page reads its level from a file (prebuiltLevel.ts) and needs them only
+ *  when it has none, so they stay out of what every visit downloads (levelImports.test.ts checks). */
+export async function chooseLevel(q: URLSearchParams): Promise<Level> {
+  if (q.has('test')) {
+    const { makeTestLevel } = await import('../core/testLevel').catch(builderNotLoaded);
+    return makeTestLevel();
+  }
   const seed = Math.floor(Number(q.get('seed') ?? 1));
   const s = Number.isFinite(seed) && seed > 0 ? seed : 1;
-  return levelOf(q) === 'journey' ? buildJourney(s) : buildAscent(s);
+  const { buildJourney } = await import('../world').catch(builderNotLoaded);
+  return buildJourney(s);
+}
+
+/** The level builder did not arrive (offline, a dropped connection, a new release under an open page). The game cannot start without a
+ *  level: this message goes up through main.ts to game.html, which shows it on the loading screen with a Reload link. */
+function builderNotLoaded(cause: unknown): never {
+  console.error('[level] the level builder did not load', cause);
+  throw new Error('The valley could not be downloaded. Check your connection, then reload the page.', { cause });
 }
 
 /** Test builds: `?bosshp=N` (N ≥ 1) starts every boss with N hit points, so a tester can finish a fight in one blow and
@@ -127,9 +137,9 @@ function enemyFactories(): { ninja: EnemyFactory; shogun: EnemyFactory } {
 let kit = createCombatKit();
 
 export const components = {
-  // The ascent (bamboo road → four bosses up the mountain); ?seed=N another ascent seed, ?test=1 the greybox test range
+  // The journey (bamboo road → four bosses up the mountain); ?seed=N another seed, ?test=1 the greybox test range
   // (handy for checking a single mechanic).
-  buildLevel: (): Level => chooseLevel(new URLSearchParams(gatedSearch())),
+  buildLevel: (): Promise<Level> => chooseLevel(new URLSearchParams(gatedSearch())),
   createPlayer(sim: Sim, level: Level): PlayerActor {
     kit = createCombatKit();
     // autoRespawn off: the run is one life; a dead player stays down through the death beat (main.ts FALL_BEAT)

@@ -10,7 +10,6 @@
 //     shrines, timer keeps running"), counts a death and asks the game to resume after the death beat; the clock never
 //     stops. Kills count each spawn id at most once (a respawned escort re-killed adds nothing).
 import type { EventBus } from '../core/events';
-import { levelOf } from './runSave';
 import type { GameEvents, RunResult, RunView } from '../core/contract';
 import { BOSS_NAMES, BOSS_ORDER } from '../core/contract';
 
@@ -296,8 +295,8 @@ export class EndClock {
 }
 
 /** The game link a scored run shares: `base` with only the parameter that chooses the level a reader must play to
- *  "beat my time": the ascent's `seed` when above 1. Any stale `level` / `seed` in the base is replaced (the game has one
- *  level, the ascent). Set on the base's query (before any fragment); unrelated base parameters are kept. Practice /
+ *  "beat my time": the journey's `seed` when above 1. Any stale `level` / `seed` in the base is removed (the game has one
+ *  level, the journey). Set on the base's query (before any fragment); unrelated base parameters are kept. Practice /
  *  debug parameters (`at`, `yaw`, `test`, …) are never copied from the page. */
 export function levelLink(base: string, q: URLSearchParams): string {
   let url: URL;
@@ -308,8 +307,6 @@ export function levelLink(base: string, q: URLSearchParams): string {
   }
   url.searchParams.delete('level');
   url.searchParams.delete('seed');
-  // (the reader plays the same level: the journey is the default, so only an ascent run's link names its level)
-  if (levelOf(q) === 'ascent') url.searchParams.set('level', 'ascent');
   const seed = Math.floor(Number(q.get('seed') ?? 1));
   if (Number.isFinite(seed) && seed > 1) url.searchParams.set('seed', String(seed));
   return url.toString();

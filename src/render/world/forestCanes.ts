@@ -1,4 +1,5 @@
 import * as T from 'three';
+import { lightWash } from '../look/wash';
 import { bodySight, chaseSight } from '../ink/sight';
 import { playerView } from './looseCover';
 import type { CharacterView, Level } from '../../core/contract';
@@ -267,6 +268,7 @@ export function forestCanes(level:Level, hunt:ForestFloor, roots:Float32Array,
     geo.boundingSphere=bounds.getBoundingSphere(new T.Sphere());
     const mat=new T.ShaderMaterial({defines:leaf?{LEAF:1}:{}, uniforms:{hunters,visibleHunters,groveStrength,shelf:{value:shelf},chest:{value:chest},silk:{value:silk},spray:{value:leaf?spray():null}},
       vertexShader:vertex, fragmentShader:fragment, side:T.DoubleSide, depthWrite:true, blending:T.NoBlending});
+    lightWash(mat,'canes');
     const mesh=new T.Mesh(geo,mat); mesh.name=leaf?'Cane sprays':'Cane shafts';
     mesh.renderOrder=leaf?1:-1; group.add(mesh);
   }

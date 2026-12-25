@@ -5,7 +5,7 @@ import { clamp } from '../core/math';
 import { PALETTE as P } from '../core/palette';
 import { silentAt } from '../render/vfx/whiteAmbush';
 import { LockMark } from './lockMark';
-import { crescent, streak } from '../render/vfx/brush';
+import { crescent, streak } from './still';
 import { PortalWarnings } from '../render/vfx/portals';
 import { KeeperMarks } from './keepers';
 import { CueQueue } from './cues';
@@ -243,7 +243,8 @@ export class InkHud implements Hud {
   private keepers = new KeeperMarks();
   private lineAt = 0;
   private hideLine = false;
-  private clearLine() { this.keepers.clear(); this.hideLine = true; }
+  /** In the garden the line also stays away until the next update; everywhere else it is only cleared. */
+  private clearLine() { this.keepers.clear(); this.hideLine = this.keepers.garden; }
   private bossActor = -1;
   private phase = 1;
   private phaseTime = 0;
@@ -335,7 +336,7 @@ export class InkHud implements Hud {
     this.detach(); this.danger.clear(); this.run.clear(); this.rewards.clear(); this.hearts.clear(); this.gateCue.clear();
     this.bossActor = -1; this.phaseTime = 0; this.beatTime = 0; this.clearFight();
     this.view = null; this.flash = this.pair = this.focus = this.conceal = 0;
-    this.lineAt = performance.now(); this.deathBeat = false;
+    this.lineAt = performance.now(); this.deathBeat = this.hideLine = this.keepers.garden = false;
     this.off = [
       ...this.cues.attach(bus),
       ...this.card.attach(bus), ...this.phaseHint.attach(bus), bus.on('awareness', e => this.keepers.notice(e)),
@@ -385,9 +386,10 @@ export class InkHud implements Hud {
         this.run.clear(); this.rewards.clear(); this.danger.clear(); this.flash = this.pair = this.focus = this.conceal = 0;
       }),
       bus.on('runEnd', () => { this.endAllFights(); this.portals.clear(); this.clearLine(); this.lockTarget = null; }),
-      // The garden build emits this before the first shot, including the opening without a title view.
-      bus.on('bossEntrance' as keyof GameEvents, () => this.clearLine()),
-      bus.on('playerDied', () => { this.endAllFights(); this.deathBeat = true; this.clearLine(); }),
+      // The garden build emits this before the first shot, including the opening without a title view. Nothing else does:
+      // from here on the line follows the garden's rules (KeeperMarks.garden); without it, the HUD is as it was.
+      bus.on('bossEntrance', () => { this.keepers.garden = true; this.clearLine(); }),
+      bus.on('playerDied', () => { this.endAllFights(); this.deathBeat = true; if (this.keepers.garden) this.clearLine(); }),
       bus.on('playerDamaged', e => {
         this.danger.damaged();
         this.pair = e.amount === 2 && e.hp > 0 ? 1 : 0;
@@ -437,10 +439,12 @@ export class InkHud implements Hud {
     else this.crack = Infinity;
     this.stage = stage;
     this.danger.update(dt, hud);
-    // frameDt is real but capped by the loop. Don't stretch a brief caption over stalls or stopped steps.
-    const now = performance.now(), lineDt = Math.max(dt, (now - this.lineAt) / 1000);
+    if (hud.bossEntrance) this.keepers.garden = true;
+    const garden = this.keepers.garden;
+    // frameDt is real but capped by the loop. In the garden, don't stretch a brief caption over stalls or stopped steps.
+    const now = performance.now(), lineDt = garden ? Math.max(dt, (now - this.lineAt) / 1000) : dt;
     this.lineAt = now;
-    this.hideLine = this.deathBeat || hud.dead || ('bossEntrance' in hud && !!hud.bossEntrance);
+    this.hideLine = garden && (this.deathBeat || hud.dead || !!hud.bossEntrance);
     if (this.hideLine) this.keepers.clear();
     else if (!hud.paused) {
       this.keepers.update(lineDt, hud.keepers, hud.battleReturn);

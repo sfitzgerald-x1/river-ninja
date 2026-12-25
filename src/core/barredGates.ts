@@ -76,8 +76,6 @@ export const AWAY_MAX_S = 90;
 export const FALLEN_M = 3;
 /** Seconds after an attack or a hit in which a member is fighting, and is never let go for being out of reach. */
 export const FIGHT_S = 10;
-/** The same clock under its first name (src/mechanics/phantom reads it). */
-export const EMBEDDED_S = OUT_S;
 /** Seconds the player is alive in the court without progress before its members are alerted to him. */
 export const STALL_ALERT_S = 90;
 /** Further seconds without progress, an attack or a hit before the gate opens. */
@@ -193,6 +191,25 @@ interface Gate {
   holders: readonly Actor[] | null;
   /** Those of `holders` who are not in its court (`inCourt`). Always empty for a gate with keepers: they stand anywhere. */
   outsiders: ReadonlySet<number>;
+  /** What has been asked about each member's place (see `place`). */
+  places: WeakMap<Actor, Place>;
+}
+/** A member's place, and the answers that depend on it alone. They stand while his position, his body's feet and head, the moving
+ *  solids (`dynamicVersion`) and the number of solids are exactly these; the terrain never changes in play. */
+interface Place {
+  x: number;
+  y: number;
+  z: number;
+  lo: number;
+  hi: number;
+  moved: number;
+  solids: number;
+  /** `openToCourt`; no solid round his mid-body; on the court's floor or its ways. Undefined: not asked yet. */
+  open: boolean | undefined;
+  free: boolean | undefined;
+  footing: boolean | undefined;
+  /** The ways `footing` was asked of, if it came to them: they are made anew once a way in has turned. */
+  ways: CourtFloor | undefined;
 }
 const NOBODY: ReadonlySet<number> = new Set();
 /** What the game's HUD side reads of a gate. `ids`: all its members, those who fell before a reload included. `open`: lifted for
@@ -435,6 +452,12 @@ export class BarredGates {
   private walks?: WalkAreas;
   private grounds: Box3[] = [];
   private joined = new Joined(0);
+  /** The gates that wait for this id: `Gate.ids` turned round, once. */
+  private readonly waiting = new Map<number, Gate[]>();
+  /** Each closed gate's own among the figures, for this step alone (see `own`). Null: not gone through yet, or they may have changed. */
+  private mustered: Map<Gate, Actor[]> | null = null;
+  /** Off only in barredGatesStill.test.ts: every question about a place is then asked on every step. */
+  private remember = true;
 
   constructor(
     private readonly sim: Sim,
@@ -442,7 +465,11 @@ export class BarredGates {
   ) {
     const saved = new Set(opts.opened ?? []);
     let solidId = FIRST_SOLID_ID;
-    this.warn = opts.warn ?? ((m) => console.warn(m));
+    const warn = opts.warn ?? ((m: string) => console.warn(m));
+    this.warn = (m) => {
+      warn(m);
+      this.mustered = null; // (whoever listens may have changed the figures; so may `putBack`, which a warning always follows)
+    };
     this.putBack = opts.putBack ?? (() => false);
     this.last = sim.time;
     this.gates = (sim.level.barredGates ?? []).map((def) => ({
@@ -476,12 +503,18 @@ export class BarredGates {
       released: new Set(),
       holders: null,
       outsiders: NOBODY,
+      places: new WeakMap(),
     }));
     for (const g of this.gates) {
       g.shut = startsShut(g);
       // (keepers count by a rule of their own: their gate never lifts with one that lets its members go)
       const court = this.gates.filter((q) => sameCourt(q.def, g.def) && !q.def.keepers === !g.def.keepers);
       if (court.length > 1 || g.def.shutsBehind) g.mates = court;
+      for (const id of g.ids) {
+        const others = this.waiting.get(id);
+        if (others) others.push(g);
+        else this.waiting.set(id, [g]);
+      }
     }
     // until composeWith(): the bars are the whole dynamic list (a resume pose is validated against them at boot)
     this.recompose = () => sim.physics.setDynamicSolids(this.bars.slice());
@@ -606,6 +639,7 @@ export class BarredGates {
     const dt = Math.max(0, now - this.last);
     this.last = now;
     if (!this.bars.length && this.gates.every((g) => g.open)) return;
+    this.mustered = null; // (a listener that threw may have left the last step's)
     // (every way in first: the gates of one court then judge the same bars)
     for (const g of this.gates) {
       if (g.open || !g.def.shutsBehind) continue;
@@ -621,7 +655,7 @@ export class BarredGates {
     };
     for (const g of this.gates) {
       if (g.open || g.def.only?.length === 0) continue; // (an empty list is a fault, reported at load: it stays shut)
-      const holders = g.def.keepers ? this.keepers(g) : this.counted(g);
+      const holders = g.def.keepers ? this.keepers(g, this.own(g)) : this.counted(g, this.own(g));
       g.holders = holders;
       const out = g.def.keepers ? [] : holders.filter((a) => !this.inCourt(g, a));
       g.outsiders = out.length ? new Set(out.map((a) => a.id)) : NOBODY;
@@ -638,6 +672,20 @@ export class BarredGates {
       }
     }
     for (const g of due) if (!g.open) this.lift(g);
+    this.mustered = null;
+  }
+
+  /** Its members among the figures, in their order, dead ones too. Only for the gates' own turns in `step`: the figures are gone
+   *  through once for all of them, and once more after anything that may have changed them (a warning, a lift, an alert). */
+  private own(g: Gate): readonly Actor[] {
+    if (!this.mustered) {
+      this.mustered = new Map<Gate, Actor[]>(this.gates.filter((q) => !q.open).map((q) => [q, []]));
+      for (const a of this.sim.actors) {
+        const its = this.waiting.get(a.id);
+        if (its) for (const q of its) this.mustered.get(q)?.push(a);
+      }
+    }
+    return this.mustered.get(g)!;
   }
 
   /** A way in that is not solid (contract: `shutsBehind`): it waits, swings, and turns solid. */
@@ -704,8 +752,8 @@ export class BarredGates {
     return b.max.y - b.min.y > CROUCH_HEIGHT + 0.05 || holders.some((a) => a.awareness() !== 'unaware');
   }
 
-  private counted(g: Gate): Actor[] {
-    return this.sim.actors.filter((a) => {
+  private counted(g: Gate, among: readonly Actor[] = this.sim.actors): Actor[] {
+    return among.filter((a) => {
       if (!g.ids.has(a.id) || !(a.hp() > 0)) return false;
       const why = this.lost(g, a);
       if (!why) return true;
@@ -743,13 +791,45 @@ export class BarredGates {
     else if (!inside) {
       if (!fighting && cutOff) why = 'outside the court';
       need = AWAY_S;
-    } else if (!fighting && !this.sim.physics.isFree(midBody(a))) why = 'stuck inside a wall';
-    else if (!fighting && inBox(a.pos, g.def.court) && !g.floor(a.pos).size && !this.ways(g)(a.pos).size) why = 'off the reachable floor';
+    } else if (!fighting) {
+      const at = this.place(g, a);
+      if (!this.free(a, at)) why = 'stuck inside a wall';
+      else if (inBox(a.pos, g.def.court) && !this.footing(g, a, at)) why = 'off the reachable floor';
+    }
     if (!why) {
       g.lost.delete(a.id);
       return null;
     }
     return this.lostFor(g, a, why, need);
+  }
+
+  /** His place as it is now: the one remembered, or a new one of which nothing has been asked. Whatever depends on the time, the
+   *  fight or the player does not belong in it. */
+  private place(g: Gate, a: Actor): Place {
+    const { x, y, z } = a.pos;
+    const b = a.bounds();
+    const lo = b.min.y;
+    const hi = b.max.y;
+    const moved = this.sim.physics.dynamicVersion();
+    const solids = this.sim.level.solids.length;
+    const was = this.remember ? g.places.get(a) : undefined;
+    if (was && was.x === x && was.y === y && was.z === z && was.lo === lo && was.hi === hi && was.moved === moved && was.solids === solids) return was;
+    const now: Place = { x, y, z, lo, hi, moved, solids, open: undefined, free: undefined, footing: undefined, ways: undefined };
+    g.places.set(a, now);
+    return now;
+  }
+
+  private free(a: Actor, at: Place): boolean {
+    return (at.free ??= this.sim.physics.isFree(midBody(a)));
+  }
+
+  /** (The ways only for one off the court's floor, as the first question makes them.) */
+  private footing(g: Gate, a: Actor, at: Place): boolean {
+    if (at.footing === undefined || (at.ways && at.ways !== g.ways)) {
+      at.footing = g.floor(a.pos).size > 0;
+      if (!at.footing) at.footing = (at.ways = this.ways(g))(a.pos).size > 0;
+    }
+    return at.footing;
   }
 
   /** `why`, once it has held for `need` seconds without a break; null until then. */
@@ -767,9 +847,9 @@ export class BarredGates {
 
   /** The keepers who hold their gate: every one who lives, wherever he is. One who is lost is put back on his post, and let go
    *  only when that has failed PUT_BACK_TRIES times running. */
-  private keepers(g: Gate): Actor[] {
+  private keepers(g: Gate, among: readonly Actor[] = this.sim.actors): Actor[] {
     const now = this.sim.time;
-    const held = this.sim.actors.filter((a) => g.ids.has(a.id) && a.hp() > 0 && !g.released.has(a.id));
+    const held = among.filter((a) => g.ids.has(a.id) && a.hp() > 0 && !g.released.has(a.id));
     return held.filter((a) => {
       const why = this.keeperLost(g, a);
       const b = g.back.get(a.id) ?? { tries: 0, at: -Infinity, ok: true, from: a.pos };
@@ -798,7 +878,7 @@ export class BarredGates {
     const { x, y, z } = a.pos;
     const fought = Math.max(this.struck.get(a.id) ?? -Infinity, this.attacked.get(a.id) ?? -Infinity);
     if (!Number.isFinite(x + y + z) || y < this.sim.physics.terrainHeight(x, z) - FALLEN_M) return this.lostFor(g, a, 'fallen out of the world', OUT_S);
-    if (this.sim.time - fought >= FIGHT_S - EPS && !this.sim.physics.isFree(midBody(a))) return this.lostFor(g, a, 'stuck inside a wall', OUT_S);
+    if (this.sim.time - fought >= FIGHT_S - EPS && !this.free(a, this.place(g, a))) return this.lostFor(g, a, 'stuck inside a wall', OUT_S);
     g.lost.delete(a.id);
     return this.stranded(g, a, fought) ? `off his post for ${STRANDED_S} s with no way back on foot` : null;
   }
@@ -847,19 +927,20 @@ export class BarredGates {
   /** Is there nothing solid (a wall, the gate's own bars) between this body and the nearest edge of its court? One free line, at
    *  the middle of the body or at its head, is enough: a battlement he looks over is no wall. */
   private openToCourt(g: Gate, a: Actor): boolean {
+    const at = this.place(g, a);
+    if (at.open !== undefined) return at.open;
     const { min, max } = g.def.court;
-    const b = a.bounds();
     const { x, z } = a.pos;
     const edge = { x: Math.min(Math.max(x, min.x), max.x), z: Math.min(Math.max(z, min.z), max.z) };
-    return [(b.min.y + b.max.y) / 2, b.max.y - 0.1].some((y) => this.sim.physics.lineOfSight({ x, y, z }, { x: edge.x, y, z: edge.z }));
+    return (at.open = [(at.lo + at.hi) / 2, at.hi - 0.1].some((y) => this.sim.physics.lineOfSight({ x, y, z }, { x: edge.x, y, z: edge.z })));
   }
 
   /** Advance the stalled clocks (alerting the court when the first runs out); true when the gate must open. */
   private stalled(g: Gate, dt: number, holders: readonly Actor[]): boolean {
     let hp = 0;
     let living = 0;
-    for (const a of this.sim.actors)
-      if (g.ids.has(a.id) && a.hp() > 0) {
+    for (const a of this.own(g)) // (asked again: a warning of `counted` may have changed them)
+      if (a.hp() > 0) {
         hp += a.hp();
         living++;
       }
@@ -892,6 +973,7 @@ export class BarredGates {
         (a as Alertable).notice?.(ctx, { ...p.pos }, 'group');
         if (!this.inCourt(g, a) && !g.calledAt.has(a.id) && this.wayIn(g, a) === null) g.calledAt.set(a.id, this.sim.time);
       }
+      this.mustered = null; // (an alert is heard by others)
     }
     if (g.idle < STALL_OPEN_S - EPS && g.called < STALL_MAX_S - EPS) return false;
     // (up on a prop: wait until he is back on the floor)
@@ -923,7 +1005,7 @@ export class BarredGates {
    *  null = nobody knows: he is beyond the ground searched for the courts (a keeper's post far off has its own, which needn't
    *  reach here). */
   private wayIn(g: Gate, a: Actor): boolean | null {
-    if (!this.walks || !this.sim.physics.isFree(midBody(a))) return false; // (stuck in a wall)
+    if (!this.walks || !this.free(a, this.place(g, a))) return false; // (stuck in a wall)
     if (this.hovers(a)) return true;
     if (!this.walks.covers(a.pos) || !this.grounds.some((b) => inXZ(a.pos, b))) return null;
     return this.connected(this.walks.at(a.pos), g.home);
@@ -1001,6 +1083,7 @@ export class BarredGates {
 
   private emit(g: Gate, restored: boolean): void {
     this.sim.events.emit('barredGate', { gateId: g.def.id, pos: { ...g.pos }, liftIn: g.def.liftTime ?? LIFT_TIME_S, ...(restored ? { restored } : {}), ...(!restored && g.released.size ? { released: [...g.released].sort((a, b) => a - b) } : {}) });
+    this.mustered = null; // (whoever listens may have changed the figures)
   }
 
   private emitShut(g: Gate, e: Pick<GameEvents['barredGateShut'], 'state' | 'shutIn' | 'restored'>): void {

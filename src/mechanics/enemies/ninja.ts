@@ -3396,7 +3396,7 @@ export class NinjaActor implements EnemyActor {
 
   /** Not climbing now (covering, or between two attempts), it does not stand in a take-off that another holds. */
   private leaveTakeoff(ctx: SimContext, aim: Vec3): boolean {
-    if (!this.grounded) return false;
+    if (!this.grounded || !this.squad!.hasTakeoffs()) return false;
     const mine = this.mySurface(ctx);
     const link = this.squad!.takeoffHeldNear(this.id, this.pos, mine, ctx.time);
     if (!link || surfaceAt(ctx.physics, aim) === mine || !this.backOff(ctx, link)) return false;

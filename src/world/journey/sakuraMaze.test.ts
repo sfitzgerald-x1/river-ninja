@@ -54,7 +54,7 @@ describe('the sakura maze', () => {
   it('the second flight to the watchtower’s roof moves no tree and no plant: with it stands the same wood, less what is too near to it', () => {
     // (one refused tree used to shift the dice for every tree after it, and the user likes the wood as it is)
     const steps = SAKURA_STEPS_ON.on, of = (flight: boolean) => { SAKURA_STEPS_ON.on = flight; try { return buildJourney(1); } finally { SAKURA_STEPS_ON.on = steps; } };
-    const without = of(false), with_ = of(true), flight = with_.solids.filter((s) => s.tag === 'camp-watch-steps');
+    const without = of(false), with_ = steps ? on : of(true), flight = with_.solids.filter((s) => s.tag === 'camp-watch-steps');
     expect(flight.length).toBeGreaterThan(5);
     const plants = (l: Level) => l.decor.map((d) => ({ d, key: JSON.stringify({ ...d, id: 0 }) })), kept = new Set(plants(with_).map((q) => q.key)), had = new Set(plants(without).map((q) => q.key));
     const gone = plants(without).filter((q) => !kept.has(q.key)).map((q) => q.d), come = plants(with_).filter((q) => !had.has(q.key)).map((q) => q.d);

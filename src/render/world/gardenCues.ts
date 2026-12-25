@@ -1,7 +1,7 @@
 import * as T from 'three';
 import type { Solid } from '../../core/contract';
 import { gateDrift } from './gateDrifts';
-import { DOOR_PARTS, doorPlaces, stoneRolled, type GardenGroup } from '../../world/journey/palace/gardenDoors';
+import { DOOR_PARTS, doorPlaces, stoneRolled, type GardenGroup } from '../../world/journey/palace/gardenDoorsData';
 import { GARDEN_PLAN as plan } from '../../world/journey/palace/gardenPlan';
 import { rollingSeal } from './rollingSeal';
 import { sealIce } from './sealIce';
@@ -9,7 +9,7 @@ import { gardenLeaf, leafGroup } from './gardenLeaves';
 import type { Sight } from '../ink/sight';
 import type { Forms } from './forms';
 import { PanelSight } from './gate';
-import { PAGODA } from '../../world/journey/palace/courtPagoda';
+import { PAGODA } from '../../world/journey/palace/courtData';
 import { pagodaScreens } from './pagodaScreens';
 
 interface Door {

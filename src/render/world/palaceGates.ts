@@ -1,4 +1,5 @@
 import * as T from 'three';
+import { lightWash } from '../look/wash';
 import type { BarredGate, GameEvents } from '../../core/contract';
 import type { EventBus } from '../../core/events';
 import type { Box3 } from '../../core/math';
@@ -9,6 +10,9 @@ const timber=0, spike=1, stud=2, badge=3, chain=4;
 const ink='#211c25', steel='#48515b', iron='#30323e', cedar='#863b28',
   red='#c0311d', gold='#d49344', umber='#512924', wood='#ab6640';
 const sides=[-1,1];
+// The garden's great portcullis. With the garden off no gate matches, and
+// the batch keeps the plain shader source and takes no notice of a shutting.
+const greatGrille=(g:BarredGate)=>g.look==='portcullis' && !!g.keepers && g.only?.length===3;
 
 export function barFrame({min,max}:Box3, court:Box3) {
   const dx=max.x-min.x, dz=max.z-min.z, x=(max.x+min.x)/2, z=(max.z+min.z)/2;
@@ -176,7 +180,7 @@ class Bars {
         case 'doors': this.doors('heal' in gate && !!gate.heal); break;
         case 'drawbridge': this.bridge(); break;
         case 'barricade': this.stakes(); break;
-        default: this.grille(gate.look==='portcullis' && !!gate.keepers && gate.only?.length===3);
+        default: this.grille(greatGrille(gate));
       }
       const size=Math.min(w*.61,h*.53,2.17)*(keeper?.88:1);
       for(const s of sides) {
@@ -186,7 +190,7 @@ class Bars {
     }
   }
 
-  mesh(clock:T.InstancedBufferAttribute, field:T.Texture) {
+  mesh(clock:T.InstancedBufferAttribute, field:T.Texture, falls:boolean) {
     const g=new T.InstancedBufferGeometry(), cube=new T.BoxGeometry();
     g.setIndex(cube.index);
     g.setAttribute('position',cube.attributes.position);
@@ -201,7 +205,7 @@ class Bars {
     g.setAttribute('clock',clock);
     g.boundingBox=this.bounds;
     g.boundingSphere=this.bounds.getBoundingSphere(new T.Sphere());
-    const mesh=new T.Mesh(g,barMaterial(field));
+    const mesh=new T.Mesh(g,barMaterial(field,falls));
     mesh.name='Court bars';
     return mesh;
   }
@@ -221,7 +225,8 @@ export class CourtBars {
     // (0,0) locked; (simStart,duration) lifting; (0,-1) standing open;
     // (frameStart,-1-duration) falling during a shot with frozen sim time.
     const clock=new T.InstancedBufferAttribute(new Float32Array(2*kit.count),2).setUsage(T.DynamicDrawUsage);
-    this.mesh=kit.mesh(clock,field);
+    const falls=gates.some(greatGrille);
+    this.mesh=kit.mesh(clock,field,falls);
     if(!events) return;
     // The garden replaces G5's drawbridge with the temple portcullis. Only
     // its opening shot delays the hardware until the camera leaves the stairs.
@@ -247,15 +252,15 @@ export class CourtBars {
     const offLift=events.on('barredGate',({gateId,liftIn,restored})=>{
       setClock(gateId,!restored&&liftIn>0?liftIn:-1);
     });
-    const offShut=events.on('barredGateShut',({gateId,state,shutIn=0,restored})=>{
+    const offShut=falls?events.on('barredGateShut',({gateId,state,shutIn=0,restored})=>{
       if(state==='open') setClock(gateId,-1);
       else if(state==='shutting'&&!restored&&shutIn>0) setClock(gateId,-1-shutIn);
       else setClock(gateId,0);
-    });
+    }):undefined;
     const offReset=events.on('worldReset',({shut})=>{
       for(const id of shut) setClock(id,0);
     });
-    this.unbind=()=>{ offLift(); offShut(); offReset(); };
+    this.unbind=()=>{ offLift(); offShut?.(); offReset(); };
   }
   update(time:number,dt=0) {
     const {now,frameTime}=this.mesh.material.uniforms;
@@ -268,13 +273,14 @@ export class CourtBars {
 
 // A single opaque pass, including both faces of the seal and the brush flames.
 // No new program, transparent replay or shadow variant when a gate opens.
-function barMaterial(field:T.Texture) {
-  return new T.ShaderMaterial({
+function barMaterial(field:T.Texture,falls:boolean) {
+  const great=(source:string)=>falls?source:'';
+  const material=new T.ShaderMaterial({
     name:'Court bars',side:T.DoubleSide, fog:true,
     uniforms:{...T.UniformsUtils.clone(T.UniformsLib.fog),now:{value:0},frameTime:{value:0},field:{value:field}},
     vertexShader:`
       #include <fog_pars_vertex>
-      uniform float now,frameTime;
+      uniform float now${great(`,frameTime`)};
       attribute vec4 part, frame, anchor, fit;
       attribute vec3 wash;
       attribute vec2 clock;
@@ -283,11 +289,11 @@ function barMaterial(field:T.Texture) {
       varying float margin;
       varying vec2 grain;
       void main() {
-        // A fall can finish without a second event. At the sill it must
+        ${great(`// A fall can finish without a second event. At the sill it must
         // already look locked, never like a cleared court's green seal.
         bool falling=clock.y< -1.;
-        float t=falling?1.-smoothstep(0.,-1.-clock.y,frameTime-clock.x):
-          clock.y<0.?1.:(clock.y>0.?smoothstep(0.,clock.y,now-clock.x):0.);
+        `)}float t=${great(`falling?1.-smoothstep(0.,-1.-clock.y,frameTime-clock.x):
+          `)}clock.y<0.?1.:(clock.y>0.?smoothstep(0.,clock.y,now-clock.x):0.);
         float w=frame.x,h=frame.y,d=frame.z;
         vec2 axis=abs(frame.w)>1.5?vec2(0.,sign(frame.w)):vec2(sign(frame.w),0.);
         vec3 p=position*fit.xyz;
@@ -303,8 +309,8 @@ function barMaterial(field:T.Texture) {
         dye=wash*(part.w==6.?.83+.6*position.y:.8+dot(rot*normal.xy,vec2(.18,.32)));
         grain=(part.w==4.?p.yx:p.xy)*vec2(.78,.18)+.37*p.z;
         mark=vec4(0.);
-        margin=1.;
-        if(anchor.w==4.) mark=vec4(position.x*fit.x,-1.,position.y,0.);
+        margin=1.;${great(`
+        if(anchor.w==4.) mark=vec4(position.x*fit.x,-1.,position.y,0.);`)}
         if(part.w==1.) {
           // Lift into a slot, never up through the wall-walk floor.
           p.y+=h*t;
@@ -338,7 +344,7 @@ function barMaterial(field:T.Texture) {
           // Leave the cleared seal by the header, not on the moving leaf.
           mark=vec4(p.x,p.y-part.y,sign(p.z),fit.x);
           mark.xy*=2./mark.w;
-          if(clock.y!=0. && !falling) mark.w=-mark.w;
+          if(clock.y!=0.${great(` && !falling`)}) mark.w=-mark.w;
           float rise=min(1.,t*1.7);
           p.x*=1.-.32*rise;
           p.y=mix(p.y,h-.44+(mark.y-1.)*abs(mark.w)*.34,rise);
@@ -346,10 +352,10 @@ function barMaterial(field:T.Texture) {
           // clears its leading edge, then drift back to the header.
           if(fit.z==2. && p.z>0.) p.z+=h*.74*sin(t*3.14159265);
           // Opaque ink dissolves into the paper over half a second.
-          if(clock.y<0. && !falling) margin=0.;
+          if(clock.y<0.${great(` && !falling`)}) margin=0.;
           else if(clock.y>0.) margin=1.-smoothstep(0.,.5,now-clock.x-clock.y);
-        }
-        if(falling && t>0. && (anchor.w==4. || part.w==7.)) margin=0.;
+        }${great(`
+        if(falling && t>0. && (anchor.w==4. || part.w==7.)) margin=0.;`)}
         vec3 world=anchor.xyz+vec3(dot(p.xz,axis.yx),p.y,dot(p.xz,axis*vec2(-1.,1.)));
         vec4 mvPosition=modelViewMatrix*vec4(world,1.);
         gl_Position=projectionMatrix*mvPosition;
@@ -394,7 +400,7 @@ function barMaterial(field:T.Texture) {
           if((mark.z>0.)!=gl_FrontFacing) discard;
           if(margin<1. && pigment.g>margin) discard;
           rgb=seal(vec2(mark.x*mark.z,mark.y),mark.w<0.);
-        } else if(mark.y<0.) {
+        }${great(` else if(mark.y<0.) {
           // Alternating face-on and edge-on lacquered links in the existing
           // opaque draw. A narrow bronze shoulder catches the stair light.
           vec2 p=vec2(fract(mark.x/.48+.5)-.5,mark.z);
@@ -402,7 +408,7 @@ function barMaterial(field:T.Texture) {
           bool bar=abs(p.x)>.25 && abs(p.y)<.14;
           if(!bar && (ring>.307 || ring<.128)) discard;
           rgb=bar?vec3(.29,.029,.008):mix(vec3(.7,.026,.006),vec3(1.,.48,.08),smoothstep(.22,.46,p.y));
-        } else if(mark.y>0.) {
+        }`)} else if(mark.y>0.) {
           // Campfire's curling bristles and hot cores, cut by the field's
           // dry grain rather than replaying a second transparent pass.
           float t=mark.y;
@@ -417,4 +423,6 @@ function barMaterial(field:T.Texture) {
         #include <fog_fragment>
       }`,
   });
+  lightWash(material,'gate');
+  return material;
 }

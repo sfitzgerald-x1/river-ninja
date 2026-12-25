@@ -1,5 +1,5 @@
 import { ABILITY_ORDER, type AbilityView, type CharacterView } from '../../core/contract';
-import { CombatHints, type TouchHud } from './hints';
+import { CombatHints, swordHint, type TouchHud } from './hints';
 import { touchDisplay } from './fullscreen';
 import { drinkButton } from './drink';
 import { ringOffset, throwPips, unavailable } from './abilities';
@@ -23,7 +23,7 @@ const breath = "Dragon's Breath";
 const labels: Record<Button, string> = {
   ability1: 'Berserk — invincible for 5 seconds', ability2: `${breath} — tap for a blast`,
   ability3: 'Phase — move to phase jump, stand still to vanish',
-  jump: 'Jump', dodge: 'Dodge', throw: 'Throw shuriken', sneak: 'Sneak', lock: 'Lock on', heavy: 'Heavy strike',
+  jump: 'Jump', dodge: 'Dodge', throw: 'Throw shuriken', sneak: 'Sneak', lock: 'Lock on', heavy: swordHint,
 };
 
 // Quantize arcs to one percent. No fresh strings or DOM writes on unchanged frames.
@@ -50,7 +50,7 @@ export function createTouchControls(input: Input, canvas: HTMLCanvasElement, opt
   const gestures = new Gestures(input, opts.sensitivity ?? 2);
   const layer = document.createElement('div');
   layer.className = 'rn-touch';
-  layer.innerHTML = `<div class="stick"><svg viewBox="0 0 64 64">${ring}</svg><div class="knob"></div></div>
+  layer.innerHTML = `<div class="stick"><svg viewBox="0 0 64 64">${ring}</svg><div class="knob"></div><span>Move</span></div>
     <div class="cluster">${buttons.map((b, i) =>
       `<button type="button" tabindex="-1" data-action="${b}" aria-label="${labels[b]}">${seal(b, i * 109)}</button>`
     ).join('')}<button type="button" tabindex="-1" data-action="drink" aria-label="Tap to drink">${seal('drink', buttons.length * 109)}</button></div>`;
@@ -59,16 +59,18 @@ export function createTouchControls(input: Input, canvas: HTMLCanvasElement, opt
   stick.style.width = stick.style.height = `${RADIUS * 2}px`;
   const keys = {} as Record<Button, HTMLButtonElement>;
   for (const b of buttons) keys[b] = layer.querySelector(`[data-action="${b}"]`)!;
-  const hints = new CombatHints(keys.throw);
+  const hints = new CombatHints(keys.throw, keys.heavy);
   const myKeys = abilityButtons.map((b) => keys[b]);
   deniedKeys = myKeys; deniedLayer = layer;
   const clearDenied = () => { for (const k of myKeys) k.classList.remove('denied'); };
   for (const k of myKeys) k.addEventListener('animationend', (e) => { if (e.animationName === 'rn-denied') k.classList.remove('denied'); }, { signal });
   const whyTimers = new Map<HTMLElement, number>();
   const tellLocked = (button: HTMLElement) => {
-    // The note sits to the button's left: its whole panel (padding included) wraps within the room there, keeping a
-    // gutter from the screen's edge.
-    button.style.setProperty('--room', `${Math.max(96, Math.min(240, button.getBoundingClientRect().left - 8 - 10))}px`); // 8 px gap, 10 px gutter
+    // All three locked seals share the space beside the first, never over another power.
+    for (const key of myKeys) key.classList.remove('why-on');
+    const left = keys.ability1.getBoundingClientRect().left;
+    button.style.setProperty('--gap', `${button.getBoundingClientRect().left - left + 6}px`);
+    button.style.setProperty('--room', `${Math.max(92, Math.min(210, left - 14))}px`);
     button.classList.add('why-on');
     clearTimeout(whyTimers.get(button));
     whyTimers.set(button, window.setTimeout(() => button.classList.remove('why-on'), 1500));
@@ -151,8 +153,8 @@ export function createTouchControls(input: Input, canvas: HTMLCanvasElement, opt
   }, { signal, passive: false });
   pause.addEventListener('click', () => gestures.pause(), { signal });
   document.body.append(layer, pause);
-  const updateDisplay = coarse.matches ? touchDisplay(canvas, layer, signal) : undefined;
   let paused = false, entrance = false;
+  const updateDisplay = coarse.matches ? touchDisplay(canvas, layer, signal, () => entrance) : undefined;
 
   function activate() {
     if (active) return;
@@ -173,9 +175,13 @@ export function createTouchControls(input: Input, canvas: HTMLCanvasElement, opt
       stick.style.transform = `translate(${s.x - RADIUS}px, ${s.y - RADIUS}px)`;
       paintStick();
     }
-    for (const b of buttons) keys[b].classList.toggle('held', !!down[b]);
+    for (const b of buttons) keys[b].classList.toggle('held', b === 'heavy' ? gestures.swordHeld : !!down[b]);
     keys.sneak.setAttribute('aria-pressed', String(!!down.sneak));
   }
+  const clearTouchSneak = () => {
+    if (gestures.clearSneak()) paint();
+  };
+  input.onClearTouchSneak = clearTouchSneak;
   function reset() {
     gestures.reset();
     drink.reset();
@@ -193,7 +199,7 @@ export function createTouchControls(input: Input, canvas: HTMLCanvasElement, opt
       for (let i = 0; i < changed.length; i++) {
         const t = changed[i];
         const cancelled = e.type === 'touchcancel';
-        gestures.end(t.identifier, t.clientX, t.clientY, cancelled);
+        gestures.end(t.identifier, t.clientX, t.clientY, cancelled, e.timeStamp);
         drink.end(t.identifier, cancelled);
       }
       gestures.reconcile(e.touches);
@@ -229,7 +235,7 @@ export function createTouchControls(input: Input, canvas: HTMLCanvasElement, opt
         if (button?.getAttribute('aria-disabled') === 'true' && !button.classList.contains('ability')) continue;
         const role = button?.dataset.action as Button | undefined;
         if (role === 'throw' || role === 'heavy') hints.used(role);
-        gestures.start(id, x, y, role ?? (x < window.innerWidth / 2 ? 'stick' : 'look'));
+        gestures.start(id, x, y, role ?? (x < window.innerWidth / 2 ? 'stick' : 'look'), e.timeStamp);
       } else {
         gestures.drag(id, x, y, e.timeStamp);
         if (!recovered && id === gestures.stick.id) paintStick();
@@ -285,6 +291,7 @@ export function createTouchControls(input: Input, canvas: HTMLCanvasElement, opt
       if (layer.hidden) return;
       for (const update of abilities) update(hud.abilities);
       hints.update(hud, views);
+      gestures.contextReady = hints.contextual;
       // A throw would land: the shuriken and Fire buttons carry a red pip, like the mark on the foe, each only while
       // that action is ready.
       const pips = throwPips(hud);
@@ -298,6 +305,7 @@ export function createTouchControls(input: Input, canvas: HTMLCanvasElement, opt
     takeDrinkTap: drink.takeDrinkTap,
     dispose() {
       if (deniedKeys === myKeys) { deniedKeys = null; deniedLayer = null; }
+      if (input.onClearTouchSneak === clearTouchSneak) input.onClearTouchSneak = undefined;
       events.abort();
       gestures.reset();
       drink.reset();

@@ -9,14 +9,14 @@ import { arena } from '../../../mechanics/archer/testkit';
 import { deliverHit, makeHit } from '../../../mechanics/shared/damage';
 import { ARCHER } from '../../../mechanics/shared/tuning';
 import { buildJourney } from '../../ascent/journey';
-import { placeGarrison } from './garrison';
 import { fortGraph, palaceLift } from './graph';
 
 const T = { timeout: 1_800_000 };
 
+let L: Level, ph: PhysicsWorld;
+beforeAll(() => { L = buildJourney(1); ph = new PhysicsWorld(L); }, T.timeout);
+
 describe("the palace's archers (seed 1)", () => {
-  let L: Level, ph: PhysicsWorld;
-  beforeAll(() => { L = buildJourney(1); placeGarrison(L); ph = new PhysicsWorld(L); }, T.timeout);
   /** `from`: a height as the palace is built, before the valley's lift */
   const at = (id: number, x: number, z: number, from: number) => {
     const w = arena([structuredClone(L.spawns.enemies.find((e) => e.id === id)!)], { x, y: ph.groundHeight(x, z, from + palaceLift(L)).y, z }, { level: L });
@@ -71,7 +71,7 @@ describe("the palace's archers (seed 1)", () => {
 // NEVER A HEAVY UNDER AN ARCHER (the Mechanics Lead). `archerFields.test.ts` counts 3014's points in the whole circle in which the hall's heavy wakes, 19 m wide: it reaches over the garden 3014 guards and into the stair hall
 // behind the open drawbridge door. THIS asks for the ground the heavy holds, as far as the wall across the hall: whatever window the archer has, nobody who fights the heavy there stands in it
 it('the pagoda’s archer (3014) has no line from anywhere on his ring to anywhere on the ground of the hall’s heavy (3020)', () => {
-  const L = buildJourney(1), ph = new PhysicsWorld(L), A = L.spawns.enemies.find((e) => e.id === 3014)!, G = L.spawns.enemies.find((e) => e.id === 3020)!.ambush!.leash!;
+  const A = L.spawns.enemies.find((e) => e.id === 3014)!, G = L.spawns.enemies.find((e) => e.id === 3020)!.ambush!.leash!;
   const ring: { x: number; y: number; z: number }[] = [];
   for (let x = A.pos.x - 9; x <= A.pos.x + 9; x += 0.75) for (let z = A.pos.z - 13; z <= A.pos.z + 5; z += 0.75) { const y = ph.groundHeight(x, z, A.pos.y + 0.5).y; if (Math.abs(y - A.pos.y) <= 0.2) ring.push({ x, y: y + 1.5, z }); }
   expect(ring.length).toBeGreaterThan(40);
@@ -89,9 +89,7 @@ it('the pagoda’s archer (3014) has no line from anywhere on his ring to anywhe
 // ... AND WHERE THE HEAVY CAN BE DRAWN OUT TO: struck from beyond his leash he comes twice as far for 6 s (#830), as far as the stair hall behind the open drawbridge door. There the archer does have a line. HE NEVER USES IT:
 // he stands inside the white assassins' own box (group 507's leash), and nobody draws from in there at a player outside it
 it('at a player in the stair hall behind the drawbridge door, where the heavy can follow him, the pagoda’s archer (3014) draws nowhere in 30 s, though he sees him', () => {
-  const L = buildJourney(1);
-  placeGarrison(L);
-  const ph = new PhysicsWorld(L), A = L.spawns.enemies.find((e) => e.id === 3014)!, floor = L.spawns.enemies.find((e) => e.id === 3020)!.pos.y;
+  const A = L.spawns.enemies.find((e) => e.id === 3014)!, floor = L.spawns.enemies.find((e) => e.id === 3020)!.pos.y;
   const ring: { x: number; y: number; z: number }[] = [];
   for (let dx = -2.5; dx <= 2.5; dx += 0.5) for (let dz = -2.5; dz <= 2.5; dz += 0.5) { const y = ph.groundHeight(A.pos.x + dx, A.pos.z + dz, A.pos.y + 0.5).y; if (Math.hypot(dx, dz) <= 2.5 && Math.abs(y - A.pos.y) <= 0.2) ring.push({ x: A.pos.x + dx, y: y + 1.5, z: A.pos.z + dz }); }
   const seen: { x: number; y: number; z: number; by: number }[] = [];

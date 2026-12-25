@@ -16,12 +16,12 @@
 //  - the south wall is the lane's (`ARROW_WALK.gardenWall`), whole but for gate 3; from its east end on it is built here, over the stream's shut grille;
 //  - behind the openings of the four seasons' gates (`gateOpenings`) lie closed rooms, outside the garden's bounds; round autumn's the south wall steps forward into the garden, from x 7 to the way in;
 //  - what still stands of the storehouses and alleys north of the inner wall is closed ground: it gives him back (`COURT.pockets`).
-import type { Decor, Level, Solid } from '../../../core/contract';
+import type { Level, Solid } from '../../../core/contract';
 import { FORECOURT } from './forecourt';
 import { box3, yawOf, type Box3, type Vec3 } from '../../../core/math';
 import { PhysicsWorld } from '../../../core/physics';
 import { SLIDE_TOP_MAX_WIDTH } from '../../slideTop';
-import { STRETCH_OF } from '../../stretch';
+import { STRETCH_OF } from '../../stretchRecord';
 import { ARROW_WALK } from './arrowWalk';
 import { copeWalls, COPING, COPINGS_OF, POCKET } from './copings';
 import { pagoda } from './courtPagoda';
@@ -178,13 +178,8 @@ export interface TempleCourtBuilt {
 }
 export const TEMPLE_COURT_OF = new WeakMap<Level, TempleCourtBuilt>();
 
-/** THE DRAWN RECORDS THAT MOVE, as main has them (`LEG4.lake.sakura`, `LEG4.pagoda` and the garden's lanterns in leg4.ts, which cannot be imported here:
- *  it imports the palace), where they stand on main. Of the garden's six lanterns this is the one beside the pagoda. */
-export const MAINS: Record<'cherry' | 'pagoda' | 'lantern', Omit<Decor, 'id' | 'leg'>> = {
-  cherry: { kind: 'blossom', pos: { x: -7, y: 69, z: 877.3 }, yaw: 0.6, scale: 1.35, seed: 11, tag: 'snow-sakura' },
-  pagoda: { kind: 'pagoda', pos: { x: -17, y: 68, z: 848.5 }, yaw: 0, scale: 1.6, seed: 55034, tag: 'landmark' },
-  lantern: { kind: 'stoneLantern', pos: { x: -7, y: 68, z: 850 }, yaw: 0, scale: 1, seed: 91317, tag: 'garden' },
-};
+import { courtStands, MAINS } from './courtData';
+export { courtStands, MAINS };
 
 export const r3 = (v: number) => Math.round(v * 1000) / 1000;
 export const mid = (b: Box3) => ({ x: (b.min.x + b.max.x) / 2, z: (b.min.z + b.max.z) / 2 });
@@ -646,5 +641,4 @@ export function buildTempleCourt(level: Level): TempleCourtBuilt {
   return built;
 }
 
-/** Is the court built in this level? By the gatehouse's own tag. */
-export const courtStands = (level: Level): boolean => level.solids.some((s) => s.tag === 'temple-gatehouse');
+

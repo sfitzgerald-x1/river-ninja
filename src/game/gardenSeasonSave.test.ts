@@ -3,7 +3,6 @@ import { describe, expect, it } from 'vitest';
 import type { GameEvents } from '../core/contract';
 import { forwardFromYaw } from '../core/math';
 import { PLAYER } from '../mechanics/shared/tuning';
-import { GARDEN_COMPANY } from '../world/journey/palace/gardenGroups';
 import { GARDEN_PLAN } from '../world/journey/palace/gardenPlan';
 import { GARDEN_OPENING_ID } from './gardenOpening';
 import {
@@ -11,6 +10,16 @@ import {
 } from './gardenSeasonSave';
 import { enterWithHearts, HeartTracker } from './hearts';
 import { parseSave, serializeSave, type RunSave } from './runSave';
+
+// The battle's people (world/journey/palace/gardenGroups.ts) land in another piece: until the file is here made-up ids stand in for them, then its own are used.
+type Company = { keepers: readonly number[]; door: readonly number[]; wall: readonly number[]; posted: readonly number[]; caster?: number; ghost?: number };
+const groups = Object.values(import.meta.glob('../world/journey/palace/gardenGroups.ts', { eager: true }))[0] as { GARDEN_COMPANY: Readonly<Record<GardenSeason, Company>> } | undefined;
+const GARDEN_COMPANY: Readonly<Record<GardenSeason, Company>> = groups?.GARDEN_COMPANY ?? {
+  1: { keepers: [101], door: [102, 103], wall: [104], posted: [] },
+  2: { keepers: [201], door: [202], wall: [], posted: [203] },
+  3: { keepers: [301], door: [302], wall: [303], posted: [], caster: 304 },
+  4: { keepers: [401, 402], door: [403], wall: [], posted: [], ghost: 404 },
+};
 
 const KEY = { level: 'journey', seed: 1 };
 /** The garden's floor on the lifted level. */

@@ -277,12 +277,14 @@ export class OffscreenTells {
       // its own. A change of spell never reclassifies a bolt already in flight.
       const old = volley.flying.length;
       if (volley.ids.length > old) {
-        const caster = views.find(v => v.id === owner);
+        let caster: CharacterView | undefined;
+        for (const v of views) if (v.id === owner) { caster = v; break; }
         if (caster?.ninjaClass !== 'sorcerer' || caster.castPattern === 'fan' || elsewhere(caster, me?.id)) volley.ids.length = old;
       }
       let count = 0;
       if (me && shots) for (const id of volley.ids) {
-        const q = shots.find(s => s.id === id);
+        let q: ProjectileView | undefined;
+        for (const s of shots) if (s.id === id) { q = s; break; }
         if (!q || q.stuck || q.owner !== 'enemy' || q.kind !== 'fireBolt') continue;
         const { pos, vel } = q, chest = me.pos.y + (me.height ?? BODY_SIZE.player.height) / 2;
         const closing = (me.pos.x-pos.x)*vel.x + (chest-pos.y)*vel.y + (me.pos.z-pos.z)*vel.z;
@@ -298,6 +300,11 @@ export class OffscreenTells {
     }
   }
 
+  /** From his middle to a ball, squared (m²). */
+  private distance(q: ProjectileView, player: CharacterView) {
+    const v = this.v.copy(q.pos).sub(player.pos); v.y -= (player.height ?? BODY_SIZE.player.height)/2;
+    return v.lengthSq();
+  }
   private lapse = 0;
   /** Decide this frame's marks (no drawing). `dt`: s since the last frame's (by itself: the sim time gone by). */
   layout(w: number, h: number, camera: T.Camera, player: CharacterView | undefined, dt = this.lapse) {
@@ -307,23 +314,25 @@ export class OffscreenTells {
     // Visibility belongs to this camera, not the simulation update. A visible
     // ball must not hide another coming from behind.
     for (const { marks, flying } of this.balls.values()) {
-      const distance = (q: ProjectileView) => {
-        v.copy(q.pos).sub(player.pos); v.y -= (player.height ?? BODY_SIZE.player.height)/2;
-        return v.lengthSq();
-      };
-      flying.sort((a,b) => distance(a)-distance(b));
+      // Nearest first, equals in the order they were thrown: a volley is a handful, and nearly in order already.
+      for (let i = 1; i < flying.length; i++) {
+        const q = flying[i], d = this.distance(q, player); let j = i;
+        for (; j > 0 && this.distance(flying[j - 1], player) > d; j--) flying[j] = flying[j - 1];
+        flying[j] = q;
+      }
       let n = 0;
       for (const q of flying) {
         v.copy(q.pos).project(camera);
         const over = v.z >= -1 && v.z < 1 && Math.abs(v.x) <= 1 && Math.abs(v.y) <= 1;
         if (!over) {
           const bearing = Math.atan2(q.pos.x-player.pos.x, q.pos.z-player.pos.z);
-          if (marks.some((m,i) => i < n && !m.over && Math.abs(round(bearing,Math.atan2(m.x-player.pos.x,m.z-player.pos.z))) <= FIRE_GAP)) continue;
+          let near = false;
+          for (let i = 0; i < n && !near; i++) { const m = marks[i]; near = !m.over && Math.abs(round(bearing,Math.atan2(m.x-player.pos.x,m.z-player.pos.z))) <= FIRE_GAP; }
+          if (near) continue;
         }
         // Keep the overlap with its projectile when distance order changes.
-        let old = marks.findIndex((m,i) => i >= n && m.shot === q.id);
-        if (old < 0) {
-          old = marks.length;
+        let old = n; while (old < marks.length && marks[old].shot !== q.id) old++;
+        if (old === marks.length) {
           const t = this.tells.find(s => !s.live) ?? newTell();
           if (!this.tells.includes(t)) this.tells.push(t);
           marks.push(Object.assign(t, newTell(), { id: VOLLEY, kind: 'fire', live: true, checked: true, age: 1, duration: 1 }));
@@ -332,7 +341,7 @@ export class OffscreenTells {
         marks[old] = marks[n];
         marks[n++] = t;
         t.over = over; t.sx = (v.x + 1) / 2 * w; t.sy = (1 - v.y) / 2 * h;
-        t.at = NaN; t.shot = q.id; t.eta = Math.sqrt(distance(q)) / Math.hypot(q.vel.x,q.vel.y,q.vel.z);
+        t.at = NaN; t.shot = q.id; t.eta = Math.sqrt(this.distance(q, player)) / Math.hypot(q.vel.x,q.vel.y,q.vel.z);
         t.x = q.pos.x; t.y = q.pos.y - CHEST; t.z = q.pos.z;
       }
       while (marks.length > n) marks.pop()!.live = false;

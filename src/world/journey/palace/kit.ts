@@ -1,3 +1,4 @@
+import { PALACE_WALK_DECK } from './courtData';
 // THE PALACE's KIT (fortress v2): pieces built straight into the stretched level by the palace's post-stretch job. New solids take
 // fresh ids past the last one; a built piece is changed IN PLACE (its id kept). Every record added or changed is listed in the
 // stretch's `replaced` by "the palace".
@@ -5,7 +6,7 @@ import type { Decor, Level, Solid } from '../../../core/contract';
 import type { Box3 } from '../../../core/math';
 import { box3 } from '../../../core/math';
 import { PhysicsWorld } from '../../../core/physics';
-import { STRETCH_OF } from '../../stretch';
+import { STRETCH_OF } from '../../stretchRecord';
 
 /** The palace job's name in the stretch's `replaced` record. */
 export const PALACE_BY = 'the palace';
@@ -14,7 +15,7 @@ export const PALACE_BY = 'the palace';
 export const LADDER = {
   floor: 68,
   /** wall-walk decks, and the highest any top a court's walk carries may stand (parapet) */
-  deck: 70.5,
+  deck: PALACE_WALK_DECK,
   parapet: 1.2,
   /** the court-to-court barriers: 80 / 81 near the pagoda, 86.2 within reach of the gorge's spine, 89.2 by his court */
   barrier: 80,

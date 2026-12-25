@@ -683,6 +683,7 @@ export class Player implements PlayerActor {
     m.gateNudge = nudge && this.alive() ? nudge : null;
     const before = { ...m.pos };
     if (ctx.level.crossings) this.crossing.before(m);
+    m.enemiesAlerted = this.hasAlertedEnemy(ctx);
     const res = m.step(ctx, ctx.input, d);
     if (m.gateNudge && this.alive()) m.nudgeDisplace(ctx, before);
     m.gateNudge = null;
@@ -803,7 +804,7 @@ export class Player implements PlayerActor {
     // dense growth: how far off he is seen, by his gait (anything faster than a walk, or off the ground at speed, is a run)
     const D = STEALTH.dense;
     this.creeping = m.sneaking && !this.phased && !this.vanish && !this.berserk && !(dd.anim && !dd.quiet && !d.quiet);
-    this.hiddenRange = !this.inDense ? undefined : this.creeping ? D.seenSneak : rolling || m.speedXZ() > MOVE.walkSpeed + 0.25 ? D.seenRun : D.seenWalk;
+    this.hiddenRange = !this.inDense ? undefined : this.creeping ? D.seenSneak : m.crouchSprinting ? D.seenWalk : rolling || m.speedXZ() > MOVE.walkSpeed + 0.25 ? D.seenRun : D.seenWalk;
     const revealed = revealing || ((this.inThicket || this.inDense) && this.revealT > 0);
     this.hidden = cover !== null && !revealed;
     // MotorDirective.quiet (assassinations): the motor's own noise is 0; only the directive's noise counts
@@ -1446,13 +1447,33 @@ export class Player implements PlayerActor {
     this.die(ctx);
   }
 
+  /** True iff any living opposing actor is actively hunting/fighting the player ('alert' within 35 m, or an engaged boss).
+   *  Suspicious / searching enemies and distant fights do NOT count as actively alerted. */
+  private hasAlertedEnemy(ctx: SimContext): boolean {
+    const R2 = 35 * 35;
+    for (const a of ctx.actors) {
+      if (a === this || a.faction === this.faction || !a.alive()) continue;
+      const bi = (a as { bossInfo?: () => { engaged?: boolean } }).bossInfo;
+      if (typeof bi === 'function') {
+        if (bi.call(a)?.engaged) return true;
+        continue;
+      }
+      const dx = a.pos.x - this.pos.x, dz = a.pos.z - this.pos.z;
+      if (dx * dx + dz * dz > R2) continue;
+      const aw = (a as { awareness?: () => string }).awareness;
+      if (typeof aw === 'function' && aw.call(a) === 'alert') return true;
+    }
+    return false;
+  }
+
   private moveNoise(landImpact: number): number {
     const m = this.body;
     let n = 0;
     const sp = m.speedXZ();
     if (m.skimming) n = STEALTH.noiseSprint;
-    else if (m.mode === 'ground' && m.grounded && sp >= 0.5 && (!m.sneaking || m.wading)) {
-      if (m.crouched && sp > MOVE.sneakSpeed + 0.5) n = this.inDense ? STEALTH.dense.noiseRun : STEALTH.noiseRun; // crouch-braking out of a slide
+    else if (m.mode === 'ground' && m.grounded && sp >= 0.5 && (!m.sneaking || m.wading || m.crouchSprinting)) {
+      if (m.crouchSprinting) n = STEALTH.noiseWalk; // fast crouched run: louder than sneak (0 m), quieter than run (7 m)
+      else if (m.crouched && sp > MOVE.sneakSpeed + 0.5) n = this.inDense ? STEALTH.dense.noiseRun : STEALTH.noiseRun; // crouch-braking out of a slide
       else if (m.crouched) n = STEALTH.noiseWalk; // (a wading sneak)
       else {
         // shared bands (plan §9.1): a held sprint counts as sprinting from just under run speed; thickets rustle louder
@@ -1460,6 +1481,8 @@ export class Player implements PlayerActor {
         n = movementNoise(band, false, this.inThicket, MOVE.runSpeed, MOVE.walkSpeed, this.inDense);
       }
       if (m.wading) n *= MOVE.waterNoiseMul; // shallow water is loud, sneaking or not
+    } else if (m.mode === 'dodge' && m.stealthRoll) {
+      n = m.wading ? STEALTH.noiseWalk * MOVE.waterNoiseMul : STEALTH.noiseSneak; // stealth roll: as quiet as sneaking
     } else if (m.mode === 'slide' || m.mode === 'wallRun' || m.mode === 'dodge') n = (m.mode === 'dodge' && this.rollDense) || (m.mode === 'slide' && this.inDense) ? STEALTH.dense.noiseRun : STEALTH.noiseRun;
     else if (m.mode === 'swim' && sp >= 0.5) n = STEALTH.noiseWalk;
     else if (m.steepSliding && m.mode === 'air' && sp > STEEP.noiseSpeed) n = this.inDense ? STEALTH.dense.noiseRun : STEALTH.noiseRun; // sliding scree is audible

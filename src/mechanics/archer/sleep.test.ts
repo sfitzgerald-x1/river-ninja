@@ -96,7 +96,7 @@ describe('A-SLEEP: an archer at rest sleeps, and nothing about it can be noticed
 });
 
 describe('A-SLEEP: never while skipping could be noticed', () => {
-  it('a LOOKOUT (watch points) and a PATROL never sleep, the player 130 m away for 30 s', () => {
+  it('a PATROL never sleeps, and a LOOKOUT (watch points) is only ever held, for her watch goes on: the player 130 m away for 30 s', () => {
     const w = world(
       [
         archerSpawn(1311, at(0, 0, 0), 0, { watch: [at(0, 0, 20), at(15, 0, 10)] } as Partial<EnemySpawn>),
@@ -105,13 +105,16 @@ describe('A-SLEEP: never while skipping could be noticed', () => {
       at(0, 0, 130),
       true,
     );
-    let any = 0;
+    let any = 0, slept = 0;
+    const [lookout, patrol] = w.archers;
     for (let i = 0; i < Math.round(30 / dt); i++) {
-      for (const a of w.archers) if (a.canSleep(w.ctx())) any++;
+      if (patrol.canSleep(w.ctx())) any++;
+      if (lookout.canSleep(w.ctx()) === true) slept++;
       w.step();
     }
-    expect(e(w.archers[1]).route).not.toBeNull();
+    expect(e(patrol).route).not.toBeNull();
     expect(any).toBe(0);
+    expect(slept).toBe(0);
   });
 
   it('an event flips it on the very next evaluation: a hit; a squad-mate stirred; a shuriken stuck in a wall beside it', () => {

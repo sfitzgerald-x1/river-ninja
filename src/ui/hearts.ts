@@ -7,7 +7,7 @@ import type { EventBus } from '../core/events';
 import type { GameEvents } from '../core/contract';
 import { clamp } from '../core/math';
 import { PALETTE as P } from '../core/palette';
-import { streak } from '../render/vfx/brush';
+import { streak } from './still';
 
 type Ctx = CanvasRenderingContext2D;
 

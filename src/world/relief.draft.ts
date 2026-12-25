@@ -116,8 +116,6 @@ export const LEG4_TEMPLE = {
   flankEast: [[11, 62, 205], [11, 72, 221]] as P3[],
   a4Floor: [[0, 72, 221], [0, 72, 240], [0, 72, 262]] as P3[],
 };
-/** The river's width (m) south of this z (the valley's river: 5 m); north of it the layout's width. */
-export const VALLEY_RIVER_FROM_Z = -150;
 /** The A1 wading reach's cascade: its foot, 1.5 m downstream of the lip (19, 6, −105) toward (21.5, 3.4, −122). */
 export const A1_CASCADE_FOOT: P3 = [19.22, 3.4, -106.48];
 

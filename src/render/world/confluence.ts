@@ -16,8 +16,8 @@ export function moatStrip(pond:River, side:keyof typeof BANDIT_MOAT_STRIPS) {
   const strip=BANDIT_MOAT_STRIPS[side];
   return pond.points.length===strip.length && strip.every(([x,z],i)=>pond.points[i].x===x && pond.points[i].y===z);
 }
-function fanMap(river:River) {
-  const n=160,data=new Uint8Array(n*n*4),way:number[][]=[];
+export function fanMap(river:River) {
+  const n=160,data=new Uint8Array(n*n*2),way:number[][]=[];
   for(let k=1;k<river.points.length;k++) {
     const a=river.points[k-1],b=river.points[k],dx=b.x-a.x,dz=b.y-a.y,len=Math.hypot(dx,dz),steps=Math.ceil(len);
     for(let i=0;i<steps;i++) {
@@ -26,18 +26,26 @@ function fanMap(river:River) {
       way.push([x,z,dx/steps,dz/steps,.5*T.MathUtils.lerp(river.widths[k-1],river.widths[k],t)]);
     }
   }
+  const away=new Float64Array(way.length);
   for(let j=0;j<n;j++) for(let i=0;i<n;i++) {
     const x=FAN.x0+(i+.5)/n*(FAN.x1-FAN.x0),z=FAN.z0+(j+.5)/n*(FAN.z1-FAN.z0);
     let into=-99,vx=0,vz=0;
-    for(const [px,pz,dx,dz,half] of way) {
-      const d=Math.hypot(x-px,z-pz),near=Math.exp(-d*d/40);
-      into=Math.max(into,half-d); vx+=near*dx; vz+=near*dz;
+    for(let k=0;k<way.length;k++) {
+      const u=x-way[k][0],v=z-way[k][1],d=away[k]=Math.sqrt(u*u+v*v);
+      into=Math.max(into,way[k][4]-d);
+    }
+    // Out here the arm's own heading has the whole say: no bend to weigh.
+    const turn=T.MathUtils.smoothstep(into,-9,2.5);
+    if(turn>0) for(let k=0;k<way.length;k++) {
+      const d=away[k],near=Math.exp(-d*d/40);
+      vx+=near*way[k][2]; vz+=near*way[k][3];
     }
     const bend=vx||vz ? Math.atan2(vz,vx)*Math.sign(river.flow||1) : 0;
-    const angle=T.MathUtils.lerp(-.14,bend,T.MathUtils.smoothstep(into,-9,2.5));
-    data.set([255*T.MathUtils.smoothstep(into,-12,-.4),255*T.MathUtils.clamp(angle/Math.PI+1,0,1),0,255],4*(j*n+i));
+    const angle=T.MathUtils.lerp(-.14,bend,turn),at=2*(j*n+i);
+    data[at]=255*T.MathUtils.smoothstep(into,-12,-.4);
+    data[at+1]=255*T.MathUtils.clamp(angle/Math.PI+1,0,1);
   }
-  const map=new T.DataTexture(data,n,n);
+  const map=new T.DataTexture(data,n,n,T.RGFormat); // (the shader reads .rg only)
   map.magFilter=map.minFilter=T.LinearFilter; map.needsUpdate=true;
   return {fanMap:{value:map},fanUV:{value:new T.Vector4(FAN.x0,FAN.z0,1/(FAN.x1-FAN.x0),1/(FAN.z1-FAN.z0))}};
 }

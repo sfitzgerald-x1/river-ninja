@@ -7,6 +7,7 @@ import { makeTestLevel } from '../../core/testLevel';
 import { rakedGravel } from '../../world/journey/palace/gardenLayouts';
 import { gravelAt, gravelBed, gravelCurb } from './gardenGravel';
 import { dressGarden } from './keepersWash';
+import * as gardenArt from './gardenBundle';
 import { SnowTracks } from './snowTracks';
 
 const {outline,rocks}=rakedGravel();
@@ -80,7 +81,7 @@ it('shares one ring for gravel soles, furrows and untouched snow without crossin
   const l=makeTestLevel();l.rivers=[];l.drawn=[];
   l.terrain=terrainFromFn(x-40,z-50,1,90,80,()=>68);l.backdrop.snow={line:48,full:62};
   l.solids=[{id:1,tag:'garden-set-rock',material:'rock',box:box3(cx-.5,67.4,cz-.5,cx+.5,69,cz+.5)}];
-  const scene=new T.Scene(),tracks=new SnowTracks(l,scene),g=tracks.mesh.geometry;
+  const scene=new T.Scene(),tracks=new SnowTracks(l,scene,undefined,undefined,[],[],undefined,gardenArt),g=tracks.mesh.geometry;
   const eye={x,y:70,z}, step=(id:number,v:number,anim='walk')=>{
     const pos={x,y:68,z:v};
     scene.userData.snowContacts=new Map([[id,[{...pos,yaw:0,side:1}]]]);
@@ -91,8 +92,10 @@ it('shares one ring for gravel soles, furrows and untouched snow without crossin
   expect(Array.from({length:5},(_,i)=>g.attributes.pressure.getW(i))).toEqual([2,2,3,3,0]);
   scene.userData.gravelReset=1;
   tracks.update(eye,7,1/60,[]);
-  expect(g.attributes.pressure.getZ(0)).toBe(0);
-  expect(g.attributes.pressure.getZ(4)).not.toBe(0);
+  // (the four in the gravel are gone, and the ring has closed up: what is left is the print in the snow)
+  expect(g.instanceCount).toBe(1);
+  expect(g.attributes.pressure.getW(0)).toBe(0);
+  expect(g.attributes.pressure.getZ(0)).not.toBe(0);
   tracks.update(eye,60,1/60,[]);
   expect(tracks.mesh.visible).toBe(false);
 });
@@ -103,7 +106,7 @@ it('suppresses snow stamps on gravel only with live set rocks; stone caps still 
   const ground=new T.ShaderMaterial(),forms=new T.ShaderMaterial();
   dressGarden(l,ground,forms);
   expect(ground.uniforms.rakeBed).toBeUndefined();ground.uniforms.gardenPaving.value.dispose();
-  const tracks=()=>new SnowTracks(l,new T.Scene());
+  const tracks=()=>new SnowTracks(l,new T.Scene(),undefined,undefined,[],[],undefined,gardenArt);
   const before=tracks();expect(before.snowOnSurface(x,68,z-1)).toBe(true);
   l.solids.push({id:1,tag:'garden-set-rock',material:'rock',box:box3(cx-.5,67.4,cz-.5,cx+.5,69,cz+.5)});
   dressGarden(l,ground,forms);

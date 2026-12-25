@@ -1803,11 +1803,6 @@ export function terrainMetrics(level: Level, sites: readonly Site[], only?: (x: 
   return { vertices: total, bands: counts.map((k) => k / Math.max(1, total)), flat: square(plain), flatBare: square(plainBare) };
 }
 
-/** Largest flat empty meadow (m, side of a square) outside the sites. */
-export function largestFlat(level: Level, sites: readonly Site[]): FlatPatch {
-  return terrainMetrics(level, sites).flat;
-}
-
 /** Stable hash of a level's terrain heights and solids (determinism checks). */
 export function levelHash(level: Level): number {
   let h = 0x811c9dc5;
@@ -1827,9 +1822,6 @@ export function levelHash(level: Level): number {
   }
   return h >>> 0;
 }
-
-/** Hash noise re-export for tests (seeded, no Math.random). */
-export const _hash2 = hash2;
 
 // ---------------------------------------------------------------------------------------------- escape analysis
 /** Rise (m) a player gets onto terrain with a jump + double jump (ENVELOPE.safeDoubleStep 3.2, with margin). */

@@ -5,6 +5,7 @@ import { box3 } from '../../core/math';
 import type { Solid } from '../../core/contract';
 import { borderFall, fallenBole, springRock } from './gardenBorder';
 import { waterfall } from './falls';
+import * as gardenArt from './gardenBundle';
 import { makeTestLevel } from '../../core/testLevel';
 import { terrainFromFn } from '../../core/terrain';
 import { PalaceBuilder } from '../../world/journey/palace/kit';
@@ -18,7 +19,7 @@ it('stays within 15 cm of the actual solids and leaves both ends of the bridge o
   gardenBorder({level,b,changed:[],removed:[],stairs:[],coped:new Set()});
   const gate:Solid={id:-1,tag:'temple-gatehouse',material:'stone',box:box3(-9,67,895,-5,79,900)};
   const kit=new Waymarks(true);
-  kit.dressTempleCourt([gate,...b.added],0);
+  kit.dressTempleCourt([gate,...b.added],gardenArt);
   for(const s of b.added) kit.solid(s);
   const g=kit.geometry(),pos=g.attributes.position;
   let worst=0;
