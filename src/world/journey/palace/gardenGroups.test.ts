@@ -68,7 +68,8 @@ describe('the four groups of the garden', () => {
     for (const id of B.acts![1].later!.flatMap((l) => l.ids)) siege[classOfGroups(id)!] = (siege[classOfGroups(id)!] ?? 0) + 1;
     expect(siege, 'the user: "2 more archers, and 2 white ninjas"').toEqual({ blade: 12, archer: 2, phantom: 2, sorcerer: 1 });
     expect(B.acts![1].later!.every((l) => l.when.kind === 'engagedOn' && l.when.id === 3110), 'as the knight is engaged').toBe(true);
-    expect(count(3)).toEqual({ sorceress: 1, phantom: 2, blade: 2, archer: 4 });
+    // (behind her wave, the Mechanics Lead's table; with her wisps, four at most, they are sixteen, the most who may live at once; the second white comes as the first has fallen)
+    expect(count(3)).toEqual({ sorceress: 1, phantom: 1, blade: 6, archer: 4 });
     expect(count(4)).toEqual({ wanderer: 2, phantom: 4, wisp: 1 });
     const ids = B.acts!.flatMap((a, i) => [...(a.keeper === undefined ? [] : [a.keeper]), ...a.company!, ...B.waves![i].ids, ...(a.later ?? []).flatMap((q) => q.ids)]);
     expect(new Set(ids).size).toBe(ids.length);
@@ -241,7 +242,7 @@ describe('the four groups of the garden', () => {
     // (spring's small archers, and nobody else, ask for friends along the arrow's own arc: the Mechanics Lead, after six starts with it and without)
     expect([...S.arrivals[1], ...S.returns[1]!].filter((c) => !!c.tightFriendArc !== (c.class === 'archer')).map((c) => c.id)).toEqual([]);
     expect(B.hides!.map((h) => h.id).filter((id) => id.startsWith('spring'))).toEqual(R.from);
-    expect(B.hides!.map((h) => h.id).filter((id) => !id.startsWith('spring')), 'the others are the siege’s').toEqual(B.acts![1].later![0].from);
+    expect(B.hides!.map((h) => h.id).filter((id) => id.startsWith('summer')), 'summer’s are the siege’s').toEqual(B.acts![1].later![0].from);
   });
 
   it('summer’s act: the siege comes as the knight is engaged, wherever, or after 5 s on his top; he holds his two platforms with his guards, and the sorcerer is silent while he lives', () => {
@@ -253,6 +254,28 @@ describe('the four groups of the garden', () => {
     for (const l of B.acts![1].later!) { const w = l.when; if (w.kind !== 'engagedOn') throw new Error('not engagedOn'); expect(w.fallbackBox).toEqual(K.top); for (const g of S.grounds[2]) expect([w.box.min.x < g.min.x, w.box.max.x > g.max.x, w.box.min.z < g.min.z, w.box.max.z > g.max.z, w.box.min.y < g.min.y, w.box.max.y > g.max.y], 'a blow anywhere').toEqual(Array(6).fill(true)); }
     expect(B.standBy!.map((q) => [q.id, q.on!.length])).toEqual([[3110, 1], [3222, 2], [3223, 2]]);
     expect([whites, reds, bows].every((l) => l.from!.length > 1) && caster.from === undefined, 'all out of hiding places but him').toBe(true);
+  });
+  it('autumn’s act: six reds and two whites behind the gate as it opens; the second wave through it as the pagoda’s archers are down, or 60 s after the last red; and the pagoda is ordinary ground', () => {
+    const A = B.acts![2], cls = (id: number) => S.classOf(id), bows: number[] = [...C[3].posted], reds = A.company!.filter((id) => cls(id) === 'blade');
+    expect([A.keeper, A.mains, A.maxAlive, A.refill, B.waves![2].ids]).toEqual([3084, [3084], 12, undefined, []]);
+    expect(A.later![0]).toEqual({ ids: [3107], from: ['autumn-door'], when: { kind: 'allFallen', ids: [3106] } });
+    expect(A.later!.slice(1).map((q) => [q.ids.map(cls), q.from])).toEqual([[['blade', 'blade', 'blade'], ['autumn-door']], [['blade', 'blade', 'blade'], ['autumn-door']], ...Array(4).fill([['phantom'], ['autumn-door']])]);
+    for (const q of A.later!.slice(1)) expect(q.when).toEqual({ kind: 'fallenCount', ids: bows, count: 4, orAll: { ids: reds, afterSec: 60 } });
+    // they wait in the room behind its leaves, a body's width apart, the two in the middle first
+    const row = S.arrivals[3].filter((c) => !bows.includes(c.id));
+    expect(row.map((c) => c.fodder)).toEqual(Array(7).fill(true));
+    for (const a of row) for (const b of row) if (a.id < b.id) expect(Math.hypot(a.from.x - b.from.x, a.from.z - b.from.z), `${a.id} and ${b.id}`).toBeGreaterThan(0.95);
+    expect(row.filter((c) => c.after === 0).map((c) => Math.abs(c.from.x - S.doors[3].out.x) < 0.6)).toEqual([true, true]);
+    // THE PAGODA: no passage and no closed part any more; inside and on its balcony he is on autumn's ground
+    expect([B.passage, B.groundWhileAlive, B.indoors, B.sorceressCastsUp]).toEqual([undefined, undefined, true, true]);
+    // (its two rooms: each tread of the stair lies in exactly one of them, the balcony and the ground under it in none)
+    const inRooms = (x: number, y: number, z: number) => B.indoorRooms!.filter(({ min: a, max: b }) => x >= a.x && x <= b.x && y >= a.y && y < b.y && z >= a.z && z <= b.z).length;
+    const treads = L.solids.filter((s) => s.tag === 'pagoda-stair').map((s) => s.box).sort((p, q) => p.max.y - q.max.y), ground = treads[0].min.y + 0.6, upper = treads[treads.length - 1].max.y;
+    expect(treads.length).toBe(17);
+    expect(treads.map((b) => inRooms(b.max.x - 0.2, b.max.y, (b.min.z + b.max.z) / 2)).filter((n) => n !== 1)).toEqual([]);
+    expect([[1.5, ground, 850.5], [1, upper, 851], [-4, upper, 848]].map(([x, y, z]) => inRooms(x, y, z))).toEqual([1, 1, 1]);
+    expect([[8.2, upper, 852], [0, upper, 857], [-8, upper, 850], [8, ground, 852], [0, ground, 857]].map(([x, y, z]) => inRooms(x, y, z))).toEqual([0, 0, 0, 0, 0]);
+    for (const { min, max } of S.pagoda.places) for (const x of [min.x + 0.1, (min.x + max.x) / 2, max.x - 0.1]) for (const z of [min.z + 0.1, (min.z + max.z) / 2, max.z - 0.1]) expect(on(S.grounds[3], { x, y: (min.y + max.y) / 2, z }), `(${x.toFixed(1)}, ${z.toFixed(1)}) in the pagoda`).toBe(true);
   });
   it('the runner takes the battle as it stands: its own check of the level finds nothing', () => {
     expect(gardenProblems(B)).toEqual([]);

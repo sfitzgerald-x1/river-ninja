@@ -129,3 +129,30 @@ export function summerCrowd(level: Level): SiegeCrowd | null {
     anywhere: { min: { x: P.bounds.x0 - 8, y: P.floor + up - 4, z: P.bounds.z0 - 8 }, max: { x: P.bounds.x1 + 8, y: top.top + up + 20, z: P.bounds.z1 + 20 } },
   };
 }
+
+/** AUTUMN: HER WAVE, AND WHO COMES OUT FROM BEHIND IT (the user, 24 Dec: the Sorceress comes from behind the gate, rises and casts a wave of leaves, and her fighters "pour out from behind" it; the table is the Mechanics Lead's). `reds` and
+ *  `whites` wait behind the gate from the start; `next`, the second white, comes as the first has fallen: only one is up at a time, and the other would stand about in view. `second`: six reds in two groups and four whites, through the same gate, as the pagoda's four archers are down, or `afterSec` after the last red of the first wave: whoever never climbs
+ *  the pagoda gets them too. Her wisps are the only refill (the game's `GardenWisps`). All but the four archers are fodder */
+export const AUTUMN_IDS = {
+  reds: [3108, 3109, ...run(3256, 4)], whites: [3106], next: 3107,
+  second: { reds: [run(3260, 3), run(3263, 3)], whites: run(3266, 4), afterSec: 60 },
+} as const;
+/** beside the gate's middle line: where each stands in the room, in which of the two rows it has place for (`back`: m behind the middle), where he passes the opening, and [beside, before the face] where he stops, clear of the maple to the
+ *  east. The two in the middle of the front row run first: they are seen in the first crack */
+const AUTUMN_ROOM: readonly { u: number; back: number; through: number; to: P2 }[] = [
+  { u: -0.55, back: -0.5, through: -0.55, to: [-1.2, 5.2] }, { u: 0.55, back: -0.5, through: 0.55, to: [1.2, 5.2] }, { u: -1.65, back: -0.5, through: -1.5, to: [-3, 4.4] }, { u: 1.65, back: -0.5, through: 1.5, to: [2.3, 2.6] },
+  { u: -0.55, back: 0.5, through: -0.55, to: [-4.6, 3.2] }, { u: 0.55, back: 0.5, through: 0.55, to: [4.6, 1.4] }, { u: -1.65, back: 0.5, through: -1.5, to: [-6, 2.2] },
+];
+export interface AutumnCrowd { row: { id: number; u: number; back: number; through: number; to: P2; after: number }[]; reds: number[]; whites: number[]; next: number; second: { reds: number[][]; whites: number[]; afterSec: number }; hides: CrowdHide[]; maxAlive: number }
+/** Autumn's crowd on the finished level, or null if the garden is not built. */
+export function autumnCrowd(level: Level): AutumnCrowd | null {
+  if (!level.solids.some((s) => s.tag === doorTag(3))) return null;
+  const y = P.floor + palaceLift(level), D = doorPlaces().find((q) => q.group === 3)!, I = AUTUMN_IDS, ids = [...I.reds, ...I.whites];
+  return {
+    row: ids.map((id, i) => ({ id, ...AUTUMN_ROOM[i], after: i < 2 ? 0 : i < 4 ? 0.3 : i < 6 ? 0.6 : 1.2 })), reds: [...I.reds], whites: [...I.whites], next: I.next,
+    second: { reds: I.second.reds.map((g) => [...g]), whites: [...I.second.whites], afterSec: I.second.afterSec },
+    hides: [{ id: 'autumn-door', at: { x: D.mid, y, z: (D.inside.z0 + D.inside.z1) / 2 }, exit: { x: D.mid, y, z: D.face + 4 }, maxAtOnce: 3, sign: 'door' }],
+    // (sixteen at once with her wisps, four of them at most: the runner does not count those, the game brings them)
+    maxAlive: 12,
+  };
+}
