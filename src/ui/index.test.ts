@@ -76,6 +76,10 @@ it('dismisses only the engaged boss title on first attack, not the ability cerem
   const blink = (actorId: number) => bus.emit('teleport', { actorId, phase: 'vanish', from: pos, to: pos, duration: 0.4 });
   engage(); blink(5); expect(labels()).not.toContain('The Hollow Ronin'); // 3 → click, before first draw
   engage(); blink(1); expect(labels()).toContain('The Hollow Ronin');
+  for (const phase of ['vanish', 'appear'] as const) {
+    bus.emit('teleport', { actorId: 5, phase, from: pos, to: pos, duration: 0.6, entrance: 'seatedShogun' });
+    expect(labels()).toContain('The Hollow Ronin'); // scene events are not a first attack
+  }
   bus.emit('enemyTelegraph', { enemyId: 5, kind: 'fire', duration: 1, pos });
   expect(labels()).not.toContain('The Hollow Ronin');
   engage(); bus.emit('abilityUsed', { ownerId: 5, id: 'fire', pos, dir: pos });
@@ -353,4 +357,23 @@ it('draws two bars for a two-stage boss: the armour drains, then cracks as the s
   view.boss = { name: 'The Bandit King', hp: 50, maxHp: 100, id: 'banditKing' }; draw(0.016);
   expect(fillRect).toHaveBeenCalledWith(0, -6, span, 13);
   expect(fillRect).not.toHaveBeenCalledWith(seg + 14, -6, seg, 13);
+});
+
+it('balances the HUD canvas while the opening fades into Spring, before the away warning', () => {
+  const hud = new InkHud(), stack: number[] = [];
+  const view = { bossEntrance: { progress: .3, skippable: false }, hp: 5, maxHp: 5 } as HudView;
+  const c = {
+    globalAlpha: 1,
+    save() { stack.push(this.globalAlpha); },
+    restore() { this.globalAlpha = stack.pop()!; },
+  };
+  for (let i = 1; i <= 15; i++) {
+    hud.update(1 / 60, view);
+    // The shell wraps only the partially faded frames. beginOverlay resets transforms, not alpha.
+    if (i < 15) { c.save(); c.globalAlpha *= i / 15; }
+    hud.draw(c as unknown as CanvasRenderingContext2D, 1440, 810, 0, vi.fn());
+    if (i < 15) c.restore();
+    expect(c.globalAlpha).toBe(1);
+    expect(stack).toHaveLength(0);
+  }
 });
