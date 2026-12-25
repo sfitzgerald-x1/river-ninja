@@ -128,12 +128,13 @@ describe('wall Space favors climbing a valid ledge above over kicking off backwa
       r.step(inp({ yaw: 0, down, pressed: pr }));
       const m = r.p.motor.mode;
       if (m === 'wallRun' || m === 'wallSlide') {
-        const cues = r.p.hud().affordances;
+        const cues = r.p.hud().affordances ?? [];
         if (cues.includes('mantle')) sawMantle = true;
         if (cues.includes('wallJump')) sawWallJumpInto = true;
-        // Check holding away ('back') on the same wall still advertises 'wallJump'
-        r.step(inp({ yaw: 0, down: ['back'] }));
-        if (r.p.hud().affordances.includes('wallJump')) sawWallJumpAway = true;
+        // Check holding away ('back') on the same wall tick still advertises 'wallJump'
+        const awayCues = (r.p.motor as unknown as { affordances: (i: ReturnType<typeof inp>, ctx: unknown) => string[] })
+          .affordances(inp({ yaw: 0, down: ['back'] }), { physics: r.sim.physics });
+        if (awayCues.includes('wallJump')) sawWallJumpAway = true;
         break;
       }
     }
@@ -180,7 +181,7 @@ describe('wall Space favors climbing a valid ledge above over kicking off backwa
         const origQ = ph.querySolids.bind(ph);
         let q = 0;
         ph.querySolids = ((box) => { q++; return origQ(box); }) as typeof ph.querySolids;
-        rQ.p.motor.affordances(inp({ yaw: 0, down: ['forward'] }), { physics: ph } as never);
+        (rQ.p.motor as unknown as { affordances: (i: ReturnType<typeof inp>, ctx: unknown) => unknown }).affordances(inp({ yaw: 0, down: ['forward'] }), { physics: ph });
         ph.querySolids = origQ;
         queriesPerCall = q;
         break;
