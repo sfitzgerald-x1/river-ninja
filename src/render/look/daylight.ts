@@ -7,7 +7,7 @@ import type { Level } from '../../core/contract';
 // front at their feet; the whole sky uses the weights at the eye.
 export class Daylight {
   readonly weights = {value:new Vector4(0,0,0,1)};
-  readonly road = {value:new Vector4()};
+  readonly road = {value:new Vector4(0,0,0,0)}; // (a bare Vector4 ends in 1)
   readonly bend={value:0};
   readonly autumn: number;
   private readonly snow: Level['backdrop']['snow'];
