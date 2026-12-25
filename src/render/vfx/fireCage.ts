@@ -59,6 +59,7 @@ class Ring {
   deckY?: number;
   dirty = false;
   readonly center = new T.Vector3();
+  private readonly bounds = new T.Sphere();
   readonly mesh: T.Mesh<T.BufferGeometry, T.ShaderMaterial>;
 
   constructor(scene: T.Scene) {
@@ -77,7 +78,8 @@ class Ring {
       uniforms: { clock: { value: 0 }, lit: { value: 0 }, height: { value: 0 }, edge: { value: f.edge }, body: { value: f.body }, heart: { value: f.heart } },
       transparent: true, depthWrite: false, side: T.DoubleSide, forceSinglePass: true }));
     this.mesh.name = 'Fire cage'; this.mesh.visible = false; this.mesh.renderOrder = 2;
-    this.mesh.frustumCulled = false; scene.add(this.mesh);
+    // The shader lifts its upper edge, so the bounds are ours to give (see `draw`): out of the picture it costs no draw.
+    geometry.boundingSphere = this.bounds; scene.add(this.mesh);
   }
 
   move(a: Vec3) { this.center.set(a.x, a.y, a.z); this.dirty = true; }
@@ -87,7 +89,7 @@ class Ring {
     if (this.dirty) {
       const deck = deckAt?.(this.center, this.radius + this.halfWidth, this.deckY);
       const geometry = this.mesh.geometry, p = geometry.getAttribute('position'), indices = geometry.index!;
-      let count = 0;
+      let count = 0, low = Infinity, high = -Infinity;
       for (let layer = 0; layer < 2; layer++) {
         let previousOpen = false;
         // Stagger the feet across the band instead of drawing two parallel fences.
@@ -99,6 +101,7 @@ class Ring {
           const floor = deck ? deck.height(x,z) : ground(x, z, this.center.y);
           // Omit the span rather than stretch a skin down a cliff or across a post.
           const open = Number.isFinite(floor), y = open ? floor : this.center.y;
+          low = Math.min(low, y); high = Math.max(high, y);
           if (previousOpen && open && (!deck || Number.isFinite(deck.height((x + p.getX(j-2)) / 2, (z + p.getZ(j-2)) / 2)))) {
             indices.setXYZ(count, j-2, j-1, j); indices.setXYZ(count + 3, j, j-1, j+1); count += 6;
           }
@@ -107,6 +110,10 @@ class Ring {
         }
       }
       geometry.setDrawRange(0, count); indices.needsUpdate = true;
+      // Round all it can reach at its full height, lit or not (the feet stand off by at most .62 of the half width).
+      high += this.height;
+      this.bounds.center.set(this.center.x, (low + high) / 2, this.center.z);
+      this.bounds.radius = Math.hypot(this.radius + .62 * this.halfWidth, (high - low) / 2) + .05;
       p.needsUpdate = true; this.dirty = false;
     }
     this.mesh.visible = true;
