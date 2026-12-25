@@ -325,6 +325,7 @@ export function placeGardenGroups(level: Level): Battle {
     })),
     waves: GROUPS.map((g) => ({ ids: [...C[g].wall] })),
   };
+  Object.assign(battle, { classes: CLASS }); // (enemies/aheadOfBattle.ts: most of them are called in and stand in no list of the level until then)
   level.battles = [...(level.battles ?? []).filter((b) => b.groupId !== GARDEN_GROUP), battle];
   return battle;
 }

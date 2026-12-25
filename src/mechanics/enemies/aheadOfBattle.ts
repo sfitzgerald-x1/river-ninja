@@ -97,7 +97,9 @@ export class AheadOfBattle {
     let job = this.jobs.get(name);
     if (!job) {
       const { strip = 0 } = spec as GardenBattleV2;
-      const who = new Set(ids.map((id) => this.classes.get(id)));
+      // (whoever is called in only as his act opens is in no level's list: the battle says what he is)
+      const called = (spec as { classes?: ReadonlyMap<number, NinjaClass> }).classes;
+      const who = new Set(ids.map((id) => this.classes.get(id) ?? called?.get(id)));
       const shapes = new Set((Object.keys(SHAPES_OF) as NinjaClass[]).flatMap((c) => (who.has(c) ? SHAPES_OF[c]! : [])));
       const boxes = ground.map(({ min, max }) => ({ x0: min.x - strip, z0: min.z - strip, x1: max.x + strip, z1: max.z + strip }));
       this.jobs.set(name, (job = { ground: { name, boxes, shapes: [...shapes] }, version: -1, solids: -1 }));

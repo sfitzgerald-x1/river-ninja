@@ -43,7 +43,8 @@ function asked(level: Level, won: number): AheadGround[] {
     b.prepare(sim.context(emptyInput(), FIXED_DT));
     if (!work.calls.length) return found;
     expect(work.calls).toHaveLength(1);
-    found.push(work.calls[0]);
+    // (the first call for a ground leaves it unfinished, the second finishes it: noted once)
+    if (!work.ready.has(work.calls[0].name)) found.push(work.calls[0]);
     work.ready.add(work.calls[0].name);
   }
   throw Error('it never ends');
@@ -51,10 +52,11 @@ function asked(level: Level, won: number): AheadGround[] {
 
 describe("the ways prepared before a season's first enemy may act (seed 1)", () => {
   it('spring: its bandits, the Butcher, its lieutenant, in this order; summer, autumn and winter: not one call', () => {
-    // RED IF: a class of the other seasons comes into aheadOfBattle.ts's table, a bandit, a berserker or a lieutenant is put into one of them, or Garden.comesNext() mixes the acts up.
+    // RED IF: those who are only called in as the season opens (all its bandits) are not known by their class, a class of the other seasons comes into aheadOfBattle.ts's table, a bandit, a berserker or a lieutenant is put into one of them, or Garden.comesNext() mixes the acts up.
     const level = garden(true);
     const spring = asked(level, 0);
-    expect(spring.map((g) => g.shapes)).toEqual([[AHEAD_SHAPES.banditTwo, AHEAD_SHAPES.berserkerTwo, AHEAD_SHAPES.lieutenantTwo]]);
+    expect(spring.map((g) => g.name), 'spring, and nothing beside it').toEqual([`battle ${G}, act 1`]);
+    expect(spring[0].shapes).toEqual([AHEAD_SHAPES.banditTwo, AHEAD_SHAPES.berserkerTwo, AHEAD_SHAPES.lieutenantTwo]);
     expect(spring[0].boxes.length).toBe((level.battles!.find((q) => q.groupId === G) as unknown as { acts: { ground: unknown[] }[] }).acts[0].ground.length);
     for (const won of [1, 2, 3]) {
       work.ready.clear();
