@@ -15,11 +15,11 @@ import { Sim } from '../../core/sim';
 import { createPlayer } from '../../mechanics/player';
 import { inp } from '../../mechanics/player/testkit';
 import { LINE_TOP_MARGIN, lipContain } from '../airReach';
-import { longForm } from '../journey/mode';
-import { arenasOf, GATE_CLOSE_TIME, type FortWithLeaves } from './arenas';
-import { AIR_REACH_MAX, beyondSeal, reachClosure } from './closure';
-import { buildJourney } from './journey';
-import { gateLeafProblems } from './validate';
+import { longForm } from './mode';
+import { arenasOf, GATE_CLOSE_TIME, type FortWithLeaves } from '../ascent/arenas';
+import { AIR_REACH_MAX, beyondSeal, reachClosure } from '../ascent/closure';
+import { buildJourney } from '../ascent/journey';
+import { gateLeafProblems } from '../ascent/validate';
 
 const T = { timeout: 1_200_000 };
 // (seed 1 is the seed the game ships; 2 and 3 in the long form, JOURNEY_LONG=1)
