@@ -39,6 +39,142 @@ function harness() {
 }
 afterEach(() => vi.unstubAllGlobals());
 
+describe('seasonal entrance wind on a frozen sim clock', () => {
+  it('draws full garden batches in the existing warm pass and reuses every mesh across two takes', () => {
+    const { scene, camera, vfx, bus } = harness(), [tips] = vfx.warmVariants();
+    const slide = () => scene.getObjectByName('slide entrance wind');
+    tips.apply(); expect(slide()).toBeUndefined(); tips.restore();
+    const solids = [83.5,87,90.5].map(y => ({ tag:'summer-tower', box:{min:v3(-6,80,-6),max:v3(6,y,6)} } as Solid));
+    vfx.setLevel({ backdrop: {} as Level['backdrop'], solids });
+    vfx.setGardenSeasons({ texture: new T.DataTexture(), bounds: new T.Vector4() });
+    camera.userData.cinematic = true;
+    tips.apply();
+    const rack = slide()!.parent!, meshes = [...rack.children] as T.Mesh<T.InstancedBufferGeometry, T.Material>[];
+    const arcs = meshes.filter(m => m.material instanceof T.MeshBasicMaterial);
+    expect(arcs).toHaveLength(3);
+    for (const m of arcs) expect([m.material.side, m.material.transparent, m.geometry.index!.count]).toEqual([T.DoubleSide, true, 1440]);
+    expect(meshes.filter(m => !arcs.includes(m)).map(m => m.geometry.instanceCount)).toEqual([540,2600,480,480]);
+    const released = vi.fn();
+    for (const m of meshes) m.material.addEventListener('dispose', released);
+    tips.restore(); tips.restore(); expect(slide()).toBeUndefined();
+    for (let take = 0; take < 2; take++) {
+      bus.emit('bossEntrance', { id:'garden-ronin', keeperId:3080, camPos:pos, lookAt:v3(), duration:3.2 });
+      bus.emit('bossEntranceCue', { id:'garden-samurai', cue:'swipe', pos });
+      bus.emit('bossEntranceCue', { id:'garden-sorceress', cue:'wave', pos, seconds:1.5 });
+      for (let i=0; i<2; i++) bus.emit('bossEntranceCue', { id:'garden-ronin', cue:'swipe', pos });
+      vfx.update(.01, [3080,3115].map(id => ({ ...windup(), id, yaw:0, winterEntranceS: take ? 0 : .5 })), 0);
+      for (const m of meshes) expect(m.parent).toBe(scene);
+      if (take) expect((slide() as T.Mesh).geometry.getAttribute('origin').getW(1)).toBe(10);
+      vfx.update(2, [], 0);
+      for (const m of meshes) expect(m.parent).toBe(rack);
+    }
+    expect(released).not.toHaveBeenCalled();
+    vfx.dispose(); expect(released).toHaveBeenCalledTimes(7);
+  });
+  it('takes the lifted tower rims top first, outside every combat batch, and stops on skip', () => {
+    const { scene, camera, vfx, bus, stamps, ribbons, drops } = harness();
+    camera.userData.cinematic = true;
+    const solids = [83.5,87,90.5].map((y,id) => ({ id, tag:'summer-tower', material:'stone', box:{min:v3(-6,80,-6),max:v3(6,y,6)} } as Solid));
+    vfx.setLevel({ backdrop: {} as Level['backdrop'], solids });
+    const id = 'garden-samurai';
+    bus.emit('bossEntranceCue',{id,cue:'swipe',pos});
+    vfx.update(.25,[],0);
+    const wind = scene.getObjectByName(id+' entrance wind') as T.Mesh<T.InstancedBufferGeometry,T.ShaderMaterial>;
+    const origin = wind.geometry.getAttribute('origin');
+    expect(wind.geometry.instanceCount).toBe(540);
+    for (let i=0; i<3; i++) {
+      expect(origin.getY(i*180)).toBeCloseTo(90.54-i*3.5);
+      expect(origin.getW(i*180)).toBeCloseTo(.12*i);
+    }
+    expect(wind.material.uniforms.age.value).toBe(.25);
+    expect([stamps.count,ribbons.count,drops.count]).toEqual([0,0,0]);
+    bus.emit('bossEntranceCue',{id,cue:'skipped',pos});
+    expect(wind.parent).toBeNull();
+  });
+  it('snow follows both sliders independently and never comes back from a skipped pose', () => {
+    const { scene,camera,vfx,bus } = harness(); camera.userData.cinematic = true;
+    const actors = [3080,3115].map((id,i) => ({...windup(),id,yaw:Math.PI/2,pos:v3(-50,80,872+i*2),winterEntranceS:.1}));
+    const sprays = () => scene.children.filter(c => c.name === 'slide entrance wind');
+    vfx.update(.02,actors,0); expect(sprays()).toHaveLength(2);
+    for (const [i,m] of sprays().entries()) {
+      const g = (m as T.Mesh).geometry;
+      expect(g.getAttribute('origin').getZ(0)).toBeCloseTo(actors[i].pos.z-.32);
+      expect(g.getAttribute('pigment').getZ(0)).toBeGreaterThan(.8);
+    }
+    bus.emit('bossEntranceCue',{id:'garden-ronin',cue:'skipped',pos});
+    expect(sprays()).toHaveLength(0); vfx.update(.02,actors,0); expect(sprays()).toHaveLength(0);
+  });
+  it('the second crossing blade cuts higher; both leave the warning batches untouched', () => {
+    const { scene,camera,vfx,bus,stamps,ribbons,drops } = harness(); camera.userData.cinematic = true;
+    const id = 'garden-ronin';
+    const cut = () => {
+      const before = scene.children.length;
+      bus.emit('bossEntranceCue',{id,cue:'swipe',pos,seconds:.35});
+      const blade = scene.children[before] as T.Mesh<T.BufferGeometry>;
+      blade.geometry.computeBoundingBox();
+      return blade;
+    };
+    const low = cut(), high = cut();
+    vfx.update(.14,[],0);
+    expect(high.geometry.boundingBox!.max.y + high.position.y).toBeGreaterThan(low.geometry.boundingBox!.max.y + low.position.y);
+    for (const blade of [low,high]) expect(blade.geometry.drawRange.count).toBe(blade.geometry.index!.count);
+    expect([stamps.count,ribbons.count,drops.count]).toEqual([0,0,0]);
+    bus.emit('bossEntranceCue',{id,cue:'skipped',pos});
+    expect([low.parent,high.parent]).toEqual([null,null]);
+  });
+  it('requires an explicit cinematic flag to start or keep a wave', () => {
+    const { scene, camera, vfx, bus } = harness();
+    const wave = () => scene.getObjectByName('garden-sorceress entrance wind');
+    const cue = () => bus.emit('bossEntranceCue', { id: 'garden-sorceress', cue: 'wave', pos });
+    cue(); expect(wave()).toBeUndefined();
+    camera.userData.cinematic = true;
+    cue(); expect(wave()).toBeDefined();
+    camera.userData.cinematic = undefined;
+    vfx.update(0, [], 0); expect(wave()).toBeUndefined();
+  });
+  it('binds the second cut to the other ronin when both are in the timing window', () => {
+    const { scene, camera, vfx, bus } = harness();
+    camera.userData.cinematic = true;
+    const cut = () => {
+      const n = scene.children.length;
+      bus.emit('bossEntranceCue', { id: 'garden-ronin', cue: 'swipe', pos });
+      return scene.children[n];
+    };
+    const a = { ...windup(), id: 3080, yaw: 1, winterEntranceS: .4 };
+    const b = { ...windup(), id: 3115, yaw: -1, winterEntranceS: .4 };
+    const low = cut(); vfx.update(.1, [a], 0);
+    a.winterEntranceS = .5;
+    const high = cut(); vfx.update(.01, [a, b], 0);
+    expect([low.rotation.y, high.rotation.y]).toEqual([1, -1]);
+    a.pos = v3(pos.x + 1, pos.y, pos.z); b.pos = v3(pos.x - 1, pos.y, pos.z);
+    vfx.update(.01, [b, a], 0);
+    expect([low.position.x, high.position.x]).toEqual([a.pos.x, b.pos.x]);
+  });
+  it('ages snow out once even while the last slide pose is held', () => {
+    const { scene, camera, vfx, bus } = harness();
+    camera.userData.cinematic = true;
+    bus.emit('bossEntranceCue', { id: 'garden-ronin', cue: 'slide', pos });
+    const actors = [{ ...windup(), yaw: 0, winterEntranceS: .95 }];
+    const snow = () => scene.getObjectByName('slide entrance wind');
+    vfx.update(1/60, actors, 0); expect(snow()).toBeDefined();
+    for (let i = 0; i < 36; i++) vfx.update(1/60, actors, 0);
+    expect(snow()).toBeUndefined();
+    vfx.update(1/60, actors, 0); expect(snow()).toBeUndefined();
+  });
+  it('autumn rolls without warnings, expires on frame time or ends at control return', () => {
+    const { scene,camera,vfx,bus,stamps,ribbons } = harness();
+    const id = 'garden-sorceress', wave = () => scene.getObjectByName(id+' entrance wind');
+    for (const early of [false,true]) {
+      camera.userData.cinematic = true;
+      bus.emit('bossEntranceCue',{id,cue:'wave',pos,seconds:1.4});
+      vfx.update(.7,[],0); expect(wave()).toBeDefined();
+      expect([stamps.count,ribbons.count,vfx.offscreen.shown]).toEqual([0,0,0]);
+      camera.userData.cinematic = !early;
+      vfx.update(early ? 0 : .71,[],0); expect(wave()).toBeUndefined();
+    }
+  });
+});
+
 it('garden warp sinks seated, rises standing and skips without combat cues on a stopped sim clock', () => {
   const { bus, vfx, stamps, ribbons, drops, scene, ctx } = harness();
   const warp = { actorId: 2, from: v3(1, 0, -8), to: v3(-1, 0, -9), duration: 0.6, entrance: 'seatedShogun' } as const;

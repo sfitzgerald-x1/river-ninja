@@ -2,7 +2,7 @@
 // "the spring platform feels like it should have a ton of enemies", "bandits and archers on the walk - a mix of both 50/50", "I want the fodder enemies to restore basically when one of the main
 // enemies falls"; the rules: the Mechanics Lead's garden-battle.md, section 0). WHO MAY ATTACK, AND WHEN, is the runner's. Read by nobody yet: the runner for waves comes next, and spring is first.
 import type { Level } from '../../../core/contract';
-import type { Vec3 } from '../../../core/math';
+import type { Box3, Vec3 } from '../../../core/math';
 import { PhysicsWorld } from '../../../core/physics';
 import { doorPlaces, doorTag } from './gardenDoors';
 import { GARDEN_PLAN as P, type P2 } from './gardenPlan';
@@ -73,5 +73,59 @@ export function springCrowd(level: Level): GardenCrowd | null {
     butcher: { count: 12, afterSec: 40 },
     hides: [{ id: 'spring-door', at: { ...door.inside }, exit: { ...door.out }, maxAtOnce: 4, sign: 'door' }],
     maxAlive: 16, batch: 3,
+  };
+}
+
+/** SUMMER: TAKE THE TOWER, AND BE BESIEGED ON IT (the user: "the summer tower should be defended and then seiged when the enemies are cleared from the tower by enemies hiding in the woods"; "Seige starts after the blue knight
+ *  is engaged at the top. Includes 2 more archers, and 2 white ninjas"). `guards`: the two reds beside the knight on the top. `siege`: who comes out of the wood and the bamboo, wherever the runner says (so nobody has a place of
+ *  his own behind them), and the two whites, who rise by themselves; the sorcerer comes with them. `refill`: once, as the first of the knight and the sorcerer falls: each for one of the siege (`for`). `top`: feet on the
+ *  tower's top; the terraces lie under its corners, so its floor counts. `hold`: the knight and his guards keep the tower until the player's feet are in it (the Mechanics Lead: 40 m* about the tower, in the west only 30: the
+ *  ground before summer's door stays outside, or whoever watches the entrance there would wake him). `leaps`: the knight's three, up and down, and no others; he comes in over them, from the foot to `stand`: he stays where he lands on the top, at its edge toward the seal, in sight from there */
+/** `terrace`: the platform below the top; the two are the knight's while he holds his tower. `anywhere`: he is engaged wherever a blow falls, and the sorcerer is silent wherever the player is while the knight lives */
+export interface SiegeCrowd { mains: number[]; caster: number; guards: CrowdPost[]; siege: { reds: number[]; bows: number[]; whites: number[] }; refill: { reds: number[]; bows: number[]; whites: number[]; ids: number[]; for: number[]; from: string[] }; hides: CrowdHide[]; bowsFrom: string[]; leaps: { low: Vec3; high: Vec3 }[]; stand: Vec3; top: Box3; terrace: Box3; anywhere: Box3; hold: Box3; maxAlive: number; batch: number }
+export interface CrowdPost { id: number; from: Vec3; post: Vec3; yaw: number }
+const run = (a: number, n: number): number[] => Array.from({ length: n }, (_, i) => a + i);
+export const SIEGE_IDS = {
+  guards: run(3222, 2), reds: run(3224, 12), whites: run(3236, 2), bows: run(3238, 2),
+  back: { reds: run(3240, 12), whites: run(3252, 2), bows: run(3254, 2) },
+} as const;
+/** THE SIX HIDING PLACES, on every side of the tower but the south, where it stands too near to the wall. SEARCHED on the built level: level, dry, room for three abreast there and all the 3 m out toward the tower, off the paths; of
+ *  those the ones with the most trunks and canes round them, on each side */
+const SIEGE_HIDES: readonly { id: string; at: P2; sign: 'wood' | 'bamboo' }[] = [
+  { id: 'summer-west', at: [65.5, 844], sign: 'bamboo' }, { id: 'summer-southwest', at: [80.5, 836], sign: 'bamboo' }, { id: 'summer-north', at: [82, 858.5], sign: 'bamboo' },
+  { id: 'summer-southeast', at: [99.75, 836.5], sign: 'wood' }, { id: 'summer-east', at: [106.5, 844], sign: 'wood' }, { id: 'summer-northeast', at: [104.25, 856.5], sign: 'wood' },
+];
+
+/** WHERE THE SIEGE's TWO ARCHERS COME FROM: nobody shoots him on the top from below while he cannot see them (the Mechanics Lead). At a player's chest there one sees of the top 8 % from the west, 3 % from the north, 1 % from the
+ *  north-east, and nothing measurable from these two. The refill has one list for everybody, archers too, so it comes from the tower's east side alone */
+const BOWS_FROM = ['summer-southeast', 'summer-east'], BACK_FROM = [...BOWS_FROM, 'summer-northeast'];
+
+/** Summer's crowd on the finished level, or null if the garden is not built. */
+export function summerCrowd(level: Level): SiegeCrowd | null {
+  if (!level.solids.some((s) => s.tag === doorTag(2))) return null;
+  const up = palaceLift(level), ph = new PhysicsWorld(level), I = SIEGE_IDS, [TX, TZ] = P.tower.at, top = P.tower.platforms[2], [cx, cz] = top.at;
+  const ground = (x: number, z: number): Vec3 => ({ x, y: ph.groundHeight(x, z, P.floor + up + 1.2).y, z });
+  const hides = SIEGE_HIDES.map(({ id, at: [x, z], sign }): CrowdHide => {
+    const d = Math.hypot(TX - x, TZ - z);
+    return { id, at: ground(x, z), exit: ground(x + ((TX - x) / d) * 3, z + ((TZ - z) / d) * 3), maxAtOnce: 3, sign };
+  });
+  // (where they land beside him in the entrance; a step in from there they stand guard)
+  const guards = P.tower.leaps[2].reds.map(([x, z], i): CrowdPost => {
+    const d = Math.hypot(cx - x, cz - z), y = top.top + up, post = { x: x + ((cx - x) / d) * 0.8, y, z: z + ((cz - z) / d) * 0.8 };
+    return { id: I.guards[i], from: { x, y, z }, post, yaw: Math.atan2((P.mark.x0 + P.mark.x1) / 2 - post.x, (P.mark.z0 + P.mark.z1) / 2 - post.z) };
+  });
+  /** a platform, for feet on it: its floor counts, a leap over it too, the one below it not */
+  const on = (k: 1 | 2): Box3 => { const { at: [x, z], r, top: y } = P.tower.platforms[k]; return { min: { x: x - r, y: y + up - 0.5, z: z - r }, max: { x: x + r, y: y + up + 3, z: z + r } }; };
+  const siege = { reds: [...I.reds], bows: [...I.bows], whites: [...I.whites] }, back = { reds: [...I.back.reds], bows: [...I.back.bows], whites: [...I.back.whites] };
+  const leaps = P.tower.leaps.map(({ from, to }, i) => ({ low: { x: from[0], y: (i ? P.tower.platforms[i - 1].top : P.floor) + up, z: from[1] }, high: { x: to[0], y: P.tower.platforms[i].top + up, z: to[1] } }));
+  return {
+    mains: [3110, 3105], caster: 3105, guards, siege, hides, bowsFrom: [...BOWS_FROM], maxAlive: 16, batch: 3,
+    refill: { ...back, ids: [...back.reds, ...back.bows, ...back.whites], for: [...siege.reds, ...siege.bows, ...siege.whites], from: [...BACK_FROM] },
+    leaps,
+    stand: { ...leaps[2].high },
+    hold: { min: { x: TX - 30, y: P.floor + up - 1, z: TZ - 40 }, max: { x: TX + 40, y: top.top + up + 10, z: TZ + 40 } },
+    top: on(2), terrace: on(1),
+    // (everywhere he can be in summer, the strip round its ground, the entrance's landing and a leap over the tower's top among it)
+    anywhere: { min: { x: P.bounds.x0 - 8, y: P.floor + up - 4, z: P.bounds.z0 - 8 }, max: { x: P.bounds.x1 + 8, y: top.top + up + 20, z: P.bounds.z1 + 20 } },
   };
 }

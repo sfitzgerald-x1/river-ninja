@@ -2,6 +2,7 @@
 // `gardenGroups.test.ts` asks for them: WHAT ONLY THE OLD ORDER OF THE FIGHT NEEDS IS SKIPPED HERE (the acts, the berserker's company).
 // What stays holds for the garden itself or for a list the game still reads: the berserker's leap out of his niche, the entrance shrine's peace, the pagoda as a passage, the ronin's bridge, the
 // sorceress's way down from the balcony, the places at the lake, and real reds who stand on the garden's walls as their sign and land where the plan says.
+import { PAGODA } from './courtPagoda';
 import { DOOR_PARTS } from './gardenDoors';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { barredGateProblems } from '../../../core/barredGates';
@@ -35,7 +36,8 @@ const body = (p: Vec3, r: number = MAN.radius, h: number = MAN.height) => box3(p
 describe("the garden's battle on the finished level (seed 1)", () => {
   let built: Level, up: number;
   const fought = (acts: GardenActs): Level => {
-    const L: Level = { ...built, spawns: { ...built.spawns, enemies: [...built.spawns.enemies] } };
+    // (THE PAGODA OPEN, as in autumn: this battle knows nothing of its door and shutters)
+    const L: Level = { ...built, solids: built.solids.filter((s) => s.tag !== PAGODA.door.tag && s.tag !== PAGODA.shutter.tag), spawns: { ...built.spawns, enemies: [...built.spawns.enemies] } };
     placeGardenBattle(L, acts);
     return L;
   };

@@ -71,7 +71,6 @@ class Carving {
     for(let i=0;i<22;i++) this.moss(r.range(-4,4),6.38,.109,.34,r.range(.12,.22),30);
     for(const side of [-1,1]) {
       for(const [x,y] of [[3.94,4.42],[4.02,2.4],[3.74,.43],[4.03,1.08]]) this.moss(side*x,y,.109,.34,.41,58);
-      for(let i=0;i<6;i++) this.moss(side*r.range(4.9,6.04),4.12,.08,.31,.195,37);
       for(let i=0;i<7;i++) {
         const root=side*r.range(3.44,4.22),n=r.int(8,26),start=r.range(4.26,5.78);
         for(let j=0;j<n;j++) {

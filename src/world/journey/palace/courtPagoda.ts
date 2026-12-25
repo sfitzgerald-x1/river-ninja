@@ -21,13 +21,18 @@ export const PAGODA = {
   free: 3,
   /** THE WAY UP: door and stair lie in one line, from `z0` to the upper room's north wall, so that the camera behind him follows without a turn */
   stair: { x0: -3.3, x1: 3.5, z0: 1.4, steps: 17 },
-  door: { head: 71.4 },
+  door: { head: 71.4, /** ITS TWO SHUT LEAVES, the only solids with this tag, flush with the wall's outer face and as thick as it: shut in the level as it is built, and shut in spring, summer and winter
+   *  (the captain, 24 Dec: nobody of those seasons follows him in, and the battle began again while he stood in there). Whoever opens the door for autumn takes them out, and puts them back when the player is out */ tag: 'pagoda-door' },
   upperDoor: { z0: -3.6, z1: -1, head: 75.765 },
   /** along the stairwell's south edge, over the stair only: from the stair's foot to the east wall he may drop or jump through */
   wellRail: { high: 0.9, thick: 0.15 },
   /** LOW: the archers shoot over it (their bow is at 1.35; at 0.95 it cost them a tenth of the way), and the camera looks over it from his shoulder, 1.5 m over
    *  his feet: with the handrail at 1.5 to 1.65 the lens jumped to his back wherever he stood beside it */
   rail: { thick: 0.2, sill: 0.3, hand: [0.6, 0.7] as [number, number] },
+  /** THE SHUTTERS ROUND THE BALCONY (the captain, 24 Dec: from outside he got up there, and its height alone is no hindrance), the only solids with this tag: one on each side close outside the railing, from the underside of
+   *  its floor up to the height of the eave, and A LID of four boards from their tops in under main's eave, which ends 1.9 m short of the balcony's edge. So shut they leave no sill, and their top lies 9.4 m over the garden, where
+   *  nobody gets to. They go all together with the door, and then the balcony is open to the sky over its railing as before; the Sorceress waits behind them */
+  shutter: { tag: 'pagoda-shutter', thick: 0.2, under: 0.2 },
 } as const;
 
 /** `PAGODA`'s places as they stand in the level */
@@ -72,8 +77,14 @@ export function pagoda(S: Site): void {
   const W = above[0].box;
   reshape(S, above[0], box3(r3(W.min.x - c), W.min.y, r3(W.min.z - c), r3(W.max.x + c), W.max.y, r3(W.max.z + c)));
 
+  const y0 = r3(ring.box.min.y);
   rooms(S, ground, ring, upper);
   railing(S, ring.box.max.y);
+  const { thick: q, under: u } = PAGODA.shutter, e = second.box, y1 = e.min.y, board = (x0: number, a: number, z0: number, x1: number, z1: number) => wood(S, x0, a, z0, x1, y1, z1, PAGODA.shutter.tag);
+  for (const [x0, z0, x1, z1] of [[B.x0 - q, B.z0 - q, B.x0, B.z1 + q], [B.x1, B.z0 - q, B.x1 + q, B.z1 + q], [B.x0, B.z0 - q, B.x1, B.z0], [B.x0, B.z1, B.x1, B.z1 + q]]) board(x0, y0, z0, x1, z1);
+  // (the lid, `u` m in under the eave)
+  const lid = { x0: e.min.x + u, z0: e.min.z + u, x1: e.max.x - u, z1: e.max.z - u };
+  for (const [x0, z0, x1, z1] of [[B.x0, B.z0, lid.x0, B.z1], [lid.x1, B.z0, B.x1, B.z1], [lid.x0, B.z0, lid.x1, lid.z0], [lid.x0, lid.z1, lid.x1, B.z1]]) board(x0, y1 - q, z0, x1, z1);
   moveDecor(S, 'pagoda', to(MAINS.pagoda.pos));
 }
 
@@ -107,6 +118,9 @@ function rooms(S: Site, ground: Solid, ring: Solid, upper: Solid): void {
   wood(S, g.x1, foot, g.z0, gx1, under, T.z0, 'pagoda-wall');
   wood(S, g.x1, foot, north, gx1, under, g.z1, 'pagoda-wall');
   wood(S, g.x1, P.door.head, T.z0, gx1, under, north, 'pagoda-wall');
+  const seam = r3((T.z0 + north) / 2);
+  wood(S, g.x1, foot, T.z0, gx1, P.door.head, seam, P.door.tag);
+  wood(S, g.x1, foot, seam, gx1, P.door.head, north, P.door.tag);
   // (solid behind the stair's head, and between the stair and the north wall, where a slot of 0.6 m would stay)
   wood(S, g.x0, foot, T.z0, T.x0, under, north, 'pagoda-wall');
   // THE WALL NORTH OF THE STAIR runs from the foot to the upper room's top in ONE piece, and the one east of the stairwell from under the floor: a floor's edge

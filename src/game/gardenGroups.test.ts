@@ -353,9 +353,11 @@ describe("the garden's four seasons in the game (seed 1)", () => {
     q.go(pos, seal.yaw);
     q.until(() => q.garden.entrance.active, 0.5, 'summer opens');
     expect(q.garden.entrance.current?.keeperId).toBe(SAMURAI);
-    expect([q.told, q.leaves(2)]).toEqual([[[2, true]], 0]);
+    // Summer's door stays shut through Shots 1–3 and bursts open in Shot 4 (3.15 s) as the reds charge out.
+    expect([q.told, q.leaves(2)]).toEqual([[], q.setup.doorSolids[2].length]);
     expect(q.living(EVERYBODY), 'nobody of spring').toEqual([]);
     q.until(() => !q.garden.entrance.active, 12, 'his entrance ends');
+    expect(q.told, 'summer door opened during Shot 4').toContainEqual([2, true]);
 
     // A DEATH in summer: all doors are shut, spring stays won, and summer opens once more
     for (let n = 0; n < 60; n++) q.step();
@@ -509,6 +511,7 @@ describe("the garden's four seasons in the game (seed 1)", () => {
     expect(cues).toEqual([
       { id: LEAP, cue: 'leap', seconds: 1.3 },
       { id: LEAP, cue: 'land' },
+      { id: LEAP, cue: 'roar', seconds: 0.75 },
       { id: LEAP, cue: 'scrape', seconds: 0.9 },
     ]);
     // Reset/rewind is completely silent
@@ -529,6 +532,7 @@ describe("the garden's four seasons in the game (seed 1)", () => {
     expect(cues).toEqual([
       { id: LEAP, cue: 'leap', seconds: 1.3 },
       { id: LEAP, cue: 'land' },
+      { id: LEAP, cue: 'roar', seconds: 0.75 },
       { id: LEAP, cue: 'scrape', seconds: 0.9 },
     ]);
   }, T);
@@ -678,5 +682,51 @@ describe("the garden's four seasons in the game (seed 1)", () => {
     // Still zero warnings while en route; reaches post cleanly
     expect(p.warned.slice(warnedBefore).filter((id) => id === archer.id), 'does not shoot before reaching post').toEqual([]);
     p.until(() => off(man.pos, archer.to) < 0.25, 8, 'reaches her post');
+  }, T);
+
+  it('winter second ronin (3115) receives gardenLeader winterAsh and hpMul 1.5 from GardenCome (Garrison c5af6431)', () => {
+    const p = page({ v: 1, level: 'journey', seed: 1, shrine: null, shrines: [], pose: null, time: 10, kills: 0, deaths: 0, bosses: 0, beaten: [], rung: [], abilities: [], killed: [], counted: [], spent: [], savedAt: 0, gardenSeasons: 3 });
+    p.go(p.foot);
+    p.until(() => !!p.enemy(3115), 2, 'second ronin 3115 arrives in winter');
+    const r2 = p.enemy(3115)!;
+    expect(r2.view().gardenLeader).toBe('winterAsh');
+    expect(r2.maxHp()).toBeGreaterThanOrEqual(Math.round(p.enemy(3080)!.maxHp() * 0.9));
+  }, T);
+
+  it('the summer tower is no resting place during spring: battles.away() within 1.5 s, fight resets by 10.5 s, no heal (Lead)', () => {
+    const [tx, tz] = P.tower.platforms[2].at, BANDITS = C[1].door.filter((id) => id !== LIEUTENANT), p = page(), { sim, player, garden, battles } = p;
+    p.go(p.foot); p.until(() => garden.entrance.active, 0.5, 'begins'); p.until(() => !garden.entrance.active, 12, 'ends');
+    p.go({ x: 31, y: sim.physics.groundHeight(31, 870, 82).y, z: 870 }); for (let n = 0; n < 3 / FIXED_DT; n++) p.step();
+    const fallen = BANDITS.slice(0, 3); p.until(() => { for (const id of p.living(fallen)) p.strike(id); return !p.living(fallen).length; }, 30, 'they fall');
+    player.health.hp = Math.floor(player.maxHp() / 2); const before = player.hp();
+    p.go({ x: tx, y: sim.physics.groundHeight(tx, tz, 95).y + 0.02, z: tz }); const t0 = sim.time; let sign = -1, over = -1;
+    while (sim.time < t0 + 12) { p.step(); const t = sim.time - t0; if (sign < 0 && battles.away()) sign = t; if (over < 0 && p.state() !== 'fighting') over = t; }
+    p.go({ x: 31, y: sim.physics.groundHeight(31, 857, 82).y, z: 857 }); for (let n = 0; n < 6 / FIXED_DT; n++) p.step();
+    expect(sign, 'away sign within 1.5 s').toBeGreaterThanOrEqual(0);
+    expect(sign, 'away sign within 1.5 s').toBeLessThan(1.5);
+    expect(over, 'fight resets by 10.5 s').toBeGreaterThanOrEqual(0);
+    expect(over, 'fight resets by 10.5 s').toBeLessThan(10.5);
+    expect(player.hp(), 'not healed by leaving').toBeLessThanOrEqual(before);
+  }, T);
+
+  it('spring won with archers alive: none warns after victory and none is left 15 s later (Lead)', () => {
+    const p = page(), { garden } = p;
+    const ARCHERS: readonly number[] = C[1].posted;
+    p.go(p.foot); p.until(() => garden.entrance.active, 0.5, 'begins'); p.until(() => !garden.entrance.active, 12, 'ends');
+    // Call Butcher with a star hit (1 dmg) so all posted archers stay alive, then fell Butcher + Lieutenant to win Spring
+    for (let n = 0; n < 2 / FIXED_DT; n++) p.step();
+    p.strike(BERSERKER, 1);
+    p.until(() => garden.entrance.active, 2, 'Butcher called by hit');
+    p.until(() => !garden.entrance.active, 6, 'Butcher leap ends');
+    p.fell([BERSERKER]);
+    p.until(() => !!p.enemy(LIEUTENANT), 8, 'Lieutenant arrives');
+    p.fell([LIEUTENANT]);
+    p.until(() => garden.wonSeasons >= 1, 3, 'Spring won');
+    expect(p.living(ARCHERS).length, 'archers still alive at victory').toBeGreaterThan(0);
+    const warnedAtWin = p.warned.length;
+    for (let n = 0; n < 15 / FIXED_DT; n++) p.step();
+    const archerWarns = p.warned.slice(warnedAtWin).filter((w) => ARCHERS.includes(w));
+    expect(archerWarns, 'no archer warns after Spring is won').toEqual([]);
+    expect(p.living(ARCHERS), 'no archer left 15 s after victory').toEqual([]);
   }, T);
 });

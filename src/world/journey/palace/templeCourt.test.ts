@@ -107,10 +107,10 @@ describe("the temple's garden, its walls (seed 1)", () => {
     const mine = [...C.added, ...C.changed], bad: string[] = [];
     const flight = new Map(C.stairs.flatMap((f) => f.steps.map((s) => [s.id, f.name] as const)));
     const over = (a: Solid, b: Solid, k: 'x' | 'y' | 'z') => Math.min(a.box.max[k], b.box.max[k]) - Math.max(a.box.min[k], b.box.min[k]);
-    /** is `q` only in a corner of the round `c`'s box, or, at summer's tower, less than 0.25 m in its stone, as its footholds are? */
+    /** is `q` only in a corner of the round `c`'s box, or, at summer's tower, less than 0.25 m in its stone? Its footholds may be 0.6 m in: they are 2.5 m wide and flat, the drum is round, and at their ends no gap may be left between the two */
     const beside = (c: Solid, q: Solid) => {
       if (c.shape !== 'cylinder') return false;
-      const x = (c.box.min.x + c.box.max.x) / 2, z = (c.box.min.z + c.box.max.z) / 2, deep = c.tag === TOWER_PARTS.platform ? 0.25 : 0.02;
+      const x = (c.box.min.x + c.box.max.x) / 2, z = (c.box.min.z + c.box.max.z) / 2, deep = c.tag !== TOWER_PARTS.platform ? 0.02 : q.tag === SCENE_PARTS.edge.tag ? 0.6 : 0.25;
       return Math.hypot(Math.max(q.box.min.x - x, 0, x - q.box.max.x), Math.max(q.box.min.z - z, 0, z - q.box.max.z)) > (c.box.max.x - c.box.min.x) / 2 - deep;
     };
     const tags = (a: Solid, b: Solid, p: string, q: string) => (a.tag === p && b.tag === q) || (a.tag === q && b.tag === p);
@@ -244,7 +244,7 @@ describe("the temple's garden, its walls (seed 1)", () => {
 
   it('nothing to stand on in the garden over 68.3 but what the plan has there to be stood on, and that no higher than planned', () => {
     // (the pagoda with its two blocks, the way in, spring's walk, summer's tower, the river's rocks and bridge, and at the gates the edges he catches, the cherries' trunks and winter's stone)
-    const MAY = new Set(['pagoda', 'terrace', "spring's walk", "summer's tower", 'river', 'doors', 'scenes', ...C.stairs.map((f) => f.name)]);
+    const MAY = new Set(['pagoda', 'terrace', "spring's walk", "summer's tower", 'river', 'doors', ...C.stairs.map((f) => f.name)]);
     const TAGS = new Set(['garden-set-rock']);
     // (the arched bridge, up to its crown; gate 3's gatehouse stands into the garden with a top nobody reaches)
     const A: Rect & { crown: number } = GARDEN_PLAN.bridge;
@@ -267,9 +267,9 @@ describe("the temple's garden, its walls (seed 1)", () => {
     // (each of them inside the garden's walls no higher than the plan says)
     const inIt = ({ box: { min, max } }: Solid) => max.x > P.x0 + EPS && min.x < P.x1 - EPS && max.z > P.z0 + EPS && min.z < P.z1 - EPS;
     const high = (part: string) => Math.max(...C.added.filter((s) => C.partOf.get(s.id) === part && !s.slideTop && inIt(s)).map((s) => s.box.max.y));
-    const { doors: D, tower, tiers, border, pagodaSteps, floor } = GARDEN_PLAN, stone = D.stone.axle + D.stone.r;
+    const { doors: D, tower, tiers, border, floor } = GARDEN_PLAN, stone = D.stone.axle + D.stone.r;
     const most: Record<string, number> = {
-      terrace: TERRACE.top, 'way in, down': TERRACE.top, "spring's walk": tiers.high, "summer's tower": tower.platforms[tower.platforms.length - 1].top, scenes: floor + pagodaSteps.high,
+      terrace: TERRACE.top, 'way in, down': TERRACE.top, "spring's walk": tiers.high, "summer's tower": tower.platforms[tower.platforms.length - 1].top,
       river: floor + Math.max(border.bridge.crown, border.cascade.high * BORDER_PARTS.cascade.sides.z0.beside.high), doors: floor + Math.max(D.trunks.high, stone, SCENE_PARTS.edge.up),
     };
     for (const [part, top] of Object.entries(most)) expect(high(part), part).toBeCloseTo(top, 2);

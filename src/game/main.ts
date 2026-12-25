@@ -87,13 +87,26 @@ const chapter = chapterEnd(level);
 const params = gatedParams(location.search);
 // &opening=1 (debug builds only): a practice start for the Shogun's opening scene in the temple's garden. Without an ?at= he starts at the foot of the steps, where it begins
 // &spring=1 (debug builds only): the same place, but the scene counts as seen, so the garden's first season opens at once
+// &summer=1 (debug builds only): spring won, starts at the seal facing summer's gate so summer opens at once
+// &autumn=1 (debug builds only): spring+summer won, starts at the seal facing autumn's gate so autumn opens at once
+// &winter=1 (debug builds only): spring+summer+autumn won, starts at the seal facing winter's gate so winter opens at once
 const springFirst = debugAllowed() && params.get('spring') === '1';
-if (debugAllowed() && (params.get('opening') === '1' || springFirst) && !params.has('at')) {
+const summerFirst = debugAllowed() && params.get('summer') === '1';
+const autumnFirst = debugAllowed() && params.get('autumn') === '1';
+const winterFirst = debugAllowed() && params.get('winter') === '1';
+if (debugAllowed() && (params.get('opening') === '1' || springFirst || summerFirst || autumnFirst || winterFirst) && !params.has('at')) {
   if (level.barredGates?.some((g) => g.id === COURT_GATE.id)) {
-    const { x, y, z } = boxCenter(openingFromPlan(level).trigger);
-    params.set('at', `${x},${y},${z}`);
-    if (!params.has('yaw')) params.set('yaw', '0'); // (toward the seal)
-  } else console.warn('[debug start] &opening=1 / &spring=1: this level has no temple court gate (TEMPLE_COURT_ON); starting normally');
+    if (summerFirst || autumnFirst || winterFirst) {
+      const { y } = openingFromPlan(level).seal;
+      const pose = gardenResumePose(winterFirst ? 3 : autumnFirst ? 2 : 1, y);
+      params.set('at', `${pose.pos.x},${pose.pos.y},${pose.pos.z}`);
+      if (!params.has('yaw')) params.set('yaw', String(pose.yaw));
+    } else {
+      const { x, y, z } = boxCenter(openingFromPlan(level).trigger);
+      params.set('at', `${x},${y},${z}`);
+      if (!params.has('yaw')) params.set('yaw', '0'); // (toward the seal)
+    }
+  } else console.warn('[debug start] &opening=1 / &spring=1 / &summer=1 / &autumn=1 / &winter=1: this level has no temple court gate (TEMPLE_COURT_ON); starting normally');
 }
 const PRACTICE = isPractice(params);
 // the battle in the temple's garden (gardenBattle.ts), where the level has the garden's people. Its switch is off: then nothing here is touched and `garden` stays null.
@@ -104,7 +117,7 @@ const noWave = gardenAct === '2' || gardenAct === '3' || gardenAct === '4';
 if (/[?&]walk=1\b/.test(location.search)) level.spawns.enemies = level.spawns.enemies.filter((e) => !(e.pos.x > -66 && e.pos.x < 120 && e.pos.z > 833 && e.pos.z < 897)); // NEVER MERGE: &walk=1, the garden without anybody
 // In four seasons (gardenGroups.ts) it has a switch of its own, off as well: then that battle takes the place of the first one, and all four doors' leaves leave the level.
 const inSeasons = GARDEN_GROUPS_ON.on && level.spawns.enemies.some((e) => e.groupId === GARDEN_BATTLE_GROUP);
-if (springFirst && !inSeasons) console.warn('[debug start] &spring=1: the garden is not fought in seasons here (GARDEN_GROUPS_ON); no season opens');
+if ((springFirst || summerFirst) && !inSeasons) console.warn('[debug start] &spring=1 / &summer=1: the garden is not fought in seasons here (GARDEN_GROUPS_ON); no season opens');
 if (inSeasons) placeGardenGroups(level);
 else if (GARDEN_BATTLE_ON.acts && level.spawns.enemies.some((e) => e.groupId === GARDEN_BATTLE_GROUP)) placeGardenBattle(level, GARDEN_BATTLE_ON.acts, noWave);
 const seasonsSetup = inSeasons ? prepareGardenGroupDoors(level) : null;
@@ -189,7 +202,7 @@ const battles = new HeartBattles(level, saved, {
   onRewind: () => garden?.rewind(),
 });
 /** Seasons of the garden's battle won in this run. Only the battle in seasons raises it (`onSeasonWon`); with the first one it is carried as it was loaded. */
-let gardenSeasons = (saved?.gardenSeasons ?? 0) as 0 | GardenSeason;
+let gardenSeasons = (winterFirst ? 3 : autumnFirst ? 2 : summerFirst ? 1 : (saved?.gardenSeasons ?? 0)) as 0 | GardenSeason;
 /** Is this resume point beyond the temple's gate? */
 function pastGarden(id: number | null): boolean {
   const order = resumePointsOf(level).map((c) => c.id), first = order.indexOf(COURT_HEAD_SHRINE.id);
@@ -375,7 +388,7 @@ if (seasonsSetup) {
 // while time stands still, and the battle opens its first act in the step after them. He is a picture (GardenIntroShogun): no actor of the sim, no bar, no target.
 const courtGate = level.barredGates?.find((g) => g.id === COURT_GATE.id);
 const openingPlaces = courtGate ? openingFromPlan(level) : null;
-const openingPast = springFirst || gardenOpeningSeenBySave(saved) || battles.held.won.has(GARDEN_BATTLE_GROUP) || !!saved?.opened?.includes(COURT_GATE.id) || pastGarden(shrineTracker.last);
+const openingPast = springFirst || summerFirst || autumnFirst || winterFirst || gardenOpeningSeenBySave(saved) || battles.held.won.has(GARDEN_BATTLE_GROUP) || !!saved?.opened?.includes(COURT_GATE.id) || pastGarden(shrineTracker.last);
 const introShogun = openingPlaces && !openingPast
   ? new GardenIntroShogun({ seal: openingPlaces.seal, gate: openingPlaces.gate, walk: openingShogunWalk(openingPlaces.gate), times: { endAt: OPENING_TIMES.d } })
   : null;
@@ -385,8 +398,6 @@ const sceneEntrance = garden?.entrance ?? (openingPlaces ? new SceneOnlyEntrance
 function tellCourtGate(e: Pick<GameEvents['barredGateShut'], 'state' | 'shutIn' | 'restored'>): void {
   if (courtGate) sim.events.emit('barredGateShut', { gateId: courtGate.id, pos: boxCenter(courtGate.bar[0]), ...e });
 }
-if (/[?&]open=1\b/.test(location.search)) for (const g of [1, 2, 3, 4] as const) world.setGardenDoorOpen?.(g, true); // NEVER MERGE: a look behind the garden's four doors
-let warpTo = new URLSearchParams(location.search).get('warpto')?.split(',').map(Number) ?? null, warpDue = false; // NEVER MERGE: &warpto=x,y,z,yaw sets him there once an entrance of the battle is over
 const gardenOpening = sceneEntrance && openingPlaces
   ? createGardenOpening(sceneEntrance, {
       trigger: openingPlaces.trigger,
@@ -1001,14 +1012,12 @@ const loop = new Loop({
       }
       if (ended) {
         entranceReturnHold = true;
-        if (warpTo && !opening) warpDue = true; // NEVER MERGE
         sceneEntrance.applyCamera(cam, sim.physics, level.bounds); // (his own camera is back before he aims with it)
         saveDue = true; // (seen: written at the end of the next step)
       }
       if (still) return;
     }
     entranceReturnHold = false;
-    if (warpDue && warpTo) { const [x, y, z, w] = warpTo; warpTo = null; (player as unknown as { teleport(p: Vec3, c: SimContext, yaw: number): void }).teleport({ x, y, z }, sim.context(i, FIXED_DT), w); cam.snap(player.pos, w); } // NEVER MERGE
     keysNow = i.move;
     yawNow = i.cameraYaw;
     if (swing?.holding) { // (the keys he holds through a swing keep his direction)

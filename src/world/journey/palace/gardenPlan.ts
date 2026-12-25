@@ -128,8 +128,8 @@ export const GARDEN_PLAN = {
       { group: 4, at: [-57, 873], into: '+x', leaf: 0.9, room: 6 },
     ] as readonly { group: 2 | 3 | 4; at: P2; into: '+z' | '+x'; leaf: number; room: number; back?: number; forward?: { x0: number; x1: number } }[],
     /** THE EDGES HE CATCHES beside the gates, one on either side: where each begins along the wall. Clear of leaves, trunks and the stone's whole way: winter's southern one lies against the pier behind the place
-     *  where the stone comes to rest. Autumn's lie right beside the opening: the western one as far from the pagoda's balcony as it can (2.9 m), the eastern one clear of the descent A2 */
-    ledges: { 1: [], 2: [49.2, 57.6], 3: [11.3, 18.5], 4: [859.8, 876.6] } as Record<1 | 2 | 3 | 4, readonly number[]>, // (spring's has none: they led to the niche, which is shut, and nobody pressed him on them. Mechanics Lead, 24 Dec)
+     *  where the stone comes to rest. Only winter has them still */
+    ledges: { 1: [], 2: [], 3: [], 4: [859.8, 876.6] } as Record<1 | 2 | 3 | 4, readonly number[]>, // (autumn's went too: from both of them he leapt onto the pagoda's balcony, flown 24 Dec. Spring's and summer's have none, the Mechanics Lead, 24 Dec: a place he can reach is a place to fight or it is not there. On spring's nobody pressed him, on summer's not the knight once he was alone)
     /** s from the start until a door's way is free: until then its leaves stay where they are and nobody walks through them */
     opens: { 1: 0.85, 2: 1.25, 3: 1, 4: 2.4 } as Record<1 | 2 | 3 | 4, number>,
     /** WINTER's STONE rolls aside along the wall's face, from its gate's middle to z `to`: `r` its radius, `thick`, its `axle` over the floor (what lies below the floor runs in a channel that is only drawn), `gap` behind it.
@@ -138,8 +138,6 @@ export const GARDEN_PLAN = {
     /** SPRING's GATE, bound by cherry roots: a round trunk on either side of it, close before the wall, `r` thick, `high` over the floor */
     trunks: { at: [[110.9, 874.3], [110.9, 885.7]] as readonly P2[], r: 0.8, high: 4.5 },
   },
-  /** two blocks flush with the edge of the pagoda's balcony, for in a gap of 0.6 m he was held (its floor is 4.77 m up): west of it and at its south-east corner */
-  pagodaSteps: { high: 2.6, at: [{ x0: -10.6, z0: 853, x1: -9.4, z1: 854.4 }, { x0: 9.4, z0: 843.4, x1: 10.6, z1: 844.8 }] as readonly Rect[] },
   /** SPRING's RAISED PATH among the cherry crowns, a zigzag of level planks, a closed loop: `top` its floor, `thick` its planks. Neighbours share 3 m or more, so that
    *  everybody gets round. `door`: nothing joins it there any more. HOW NEAR IT MAY COME TO THE TEMPLE's WALL IS FLOWN, not reckoned */
   walk: {
@@ -182,12 +180,13 @@ export const GARDEN_PLAN = {
    *  nothing at the back, which stays bare. NO STAIR AND NO ARM: he and they leap, a chain of equal steps of 3.5 m. `at` and `ring`: the foot. How near the outer walls it may stand is flown, not reckoned */
   tower: { at: [90, 845.5] as P2, ring: 9,
     platforms: [{ at: [90, 845.5], r: 9, top: 71.5 }, { at: [91.35, 845.74], r: 7.625, top: 75 }, { at: [92.24, 844.69], r: 6.25, top: 78.5 }] as readonly { at: P2; r: number; top: number }[],
-    /** a foothold at half height of every platform, on its deep side, strong stones: whoever finds the leap too high steps there. 1.2 m deep, 1.75 m high (flown, 24 Dec: at 0.8 m he missed 2 or 3 of 12, right up against the face) */
-    footholds: [{ rect: { x0: 80, z0: 846.4, x1: 81.2, z1: 847.6 }, top: 69.75 }, { rect: { x0: 82.8, z0: 843.64, x1: 84, z1: 844.84 }, top: 73.25 }, { rect: { x0: 90.14, z0: 850.65, x1: 91.34, z1: 851.85 }, top: 76.75 }] as readonly { rect: Rect; top: number }[], hold: 0.35,
+    /** a foothold under the rim of every platform, on its deep side, strong stones: whoever finds the leap too high steps there. 1.2 m deep before the face (flown, 24 Dec: at 0.8 m he missed 2 or 3 of 12, right up against it), and 2.5 m wide along it: at 1.2 m whoever came at a sprint and a little off line ran past its side. They keep clear of the archers' posts and of the knight's take-offs. ITS TOP IS 1.3 m OVER THE FLOOR BELOW,
+     *  no higher: the knight strikes 1.4 m over his feet, so whoever stays on it can be fought there (the Mechanics Lead; at 1.75 m, half the step, nothing of his landed and it was a place to rest). The rest of the step, 2.2 m, is a jump and a catch */
+    footholds: [{ rect: { x0: 80, z0: 845.75, x1: 81.5, z1: 848.25 }, top: 69.3 }, { rect: { x0: 82.8, z0: 843.3, x1: 84.3, z1: 845.8 }, top: 72.8 }, { rect: { x0: 89.9, z0: 850.4, x1: 92.4, z1: 851.85 }, top: 76.3 }] as readonly { rect: Rect; top: number }[], hold: 0.35,
     /** the top's low broken battlement, at its outermost rim, so that 12 m of floor stay clear: `thick`, it sheds him. It stands between these bearings (0 east, 90 north), open toward the river, where they land, and in the breach */
     battlement: { high: 0.7, thick: 0.17, walls: [[62, 84], [150, 176], [188, 214], [226, 262], [274, 312], [326, 380]] as readonly (readonly [number, number])[] },
-    /** the great tree in the breach: only this trunk is solid, from the foot's floor to a step under the open top. Its roots lie outside the clear floor; branches and leaves are drawn */
-    trunk: { at: [97.23, 849.68] as P2, r: 0.9, top: 78.25 },
+    /** the great tree in the breach: only this trunk is solid, from the foot's floor to 2.1 m over the open top, a column to go round (24 Dec: a quarter of a metre under the rim it was a step, and a red ran on the spot there for 11 s); it sheds him. Its roots lie outside the clear floor; branches and leaves are drawn */
+    trunk: { at: [97.23, 849.68] as P2, r: 0.9, top: 80.6 },
     /** its three archers (the Mechanics Lead): one on the lower terrace, two on the middle one, none on the top */
     archers: [{ at: [83, 842.25], top: 71.5 }, { at: [84.75, 844.6], top: 75 }, { at: [93.1, 852.2], top: 75 }] as readonly { at: P2; top: number }[],
     /** THE KNIGHT's THREE LEAPS, up and down, in the entrance and in the fight, and no others (the Mechanics Lead): `from`, the lower place, and `to`, the one a platform higher, 1.3 m in from the rim. `reds`: where his
@@ -198,10 +197,10 @@ export const GARDEN_PLAN = {
       { from: [88.57, 851.06], to: [89.77, 848.98], reds: [[91.38, 849.56], [88.45, 847.87]] },
     ] as readonly { from: P2; to: P2; reds: readonly P2[] }[],
     /** THE CAMERA IN SUMMER's ENTRANCE (the user: "show the doors open and them climbing the tower in the cutscene"), as built, `until` in s: first the guardian's door, then without a cut the knight's climb from the foot to
-     *  the top. The last `back` s bring it behind the player again, looking at the tower: he knows where to go */
+     *  the top. WHAT IT LOOKS AT LIES IN FRONT OF THE WALLS, where he is, never in the stone: the game draws a camera toward that point past everything between, and would put it into the tower. The last `back` s bring it behind the player again, looking at the tower: he knows where to go */
     climb: { seconds: 3, back: 0.5, shots: [
-      { until: 0.8, camPos: [[62, 70.2, 846], [63.5, 70.2, 848]], lookAt: [[54, 70, 834], [55.5, 69.8, 838]] },
-      { until: 2.5, camPos: [[73.5, 70.6, 854.5], [74.5, 73.5, 856], [76, 77.5, 857]], lookAt: [[82.5, 70.5, 848.9], [85.5, 74, 850.4], [89.5, 79.5, 849.2]] },
+      { until: 0.8, camPos: [[52.9, 70.9, 845.6], [53.3, 70.6, 843.4]], lookAt: [[54, 70.2, 834], [54, 70.2, 834]] },
+      { until: 2.5, camPos: [[73.5, 70.6, 854.5], [74.5, 73.5, 856], [76, 77.5, 857]], lookAt: [[81, 69.6, 850], [84.3, 73.6, 851.6], [88.8, 79.8, 850.2]] },
     ] as readonly { until: number; camPos: readonly (readonly [number, number, number])[]; lookAt: readonly (readonly [number, number, number])[] }[] },
   },
   /** THE BORDER BETWEEN SPRING AND SUMMER: the river's second arm, from a mossy `cascade` at the east wall to a `pool` near the seal, shallow like the `stream`, which flows into it. A small arched `bridge` along z, `crown`

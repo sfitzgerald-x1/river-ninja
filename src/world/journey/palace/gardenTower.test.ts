@@ -54,7 +54,14 @@ describe("summer's tower", () => {
     expect(deep(0)).toBeGreaterThan(2.7);
     expect(deep(1)).toBeGreaterThan(2.7);
     const top = T.platforms[2], clear = (r: number) => [0, 1.5, 3, 4.5, r - PLAYER.r - 0.02].flatMap((d) => round(top.at, d, 48)).every((q) => stands(q, top.top, PLAYER));
-    expect(clear(6)).toBe(true);
+    // (12 m of floor: nothing on the rim, stone or tree, comes nearer to the middle than 6 m)
+    const near = (s: Solid) => s.shape === 'cylinder' ? apart([(s.box.min.x + s.box.max.x) / 2, (s.box.min.z + s.box.max.z) / 2], top.at) - (s.box.max.x - s.box.min.x) / 2
+      : Math.hypot(Math.max(s.box.min.x - top.at[0], 0, top.at[0] - s.box.max.x), Math.max(s.box.min.z - top.at[1], 0, top.at[1] - s.box.max.z));
+    const rim = mine.filter((s) => s.box.max.y > top.top + 0.05);
+    expect(rim.length).toBe(battlementStones().length + 1);
+    expect(Math.min(...rim.map(near))).toBeGreaterThanOrEqual(6);
+    // (and he can stand there: his body is a square, its corners reach 0.5 m out from his middle)
+    expect(clear(5.85)).toBe(true);
     expect(clear(6.5), 'the control: at 6.5 m is the edge').toBe(false);
   });
 
@@ -76,14 +83,16 @@ describe("summer's tower", () => {
     expect(wall.every((s) => s.slideTop && Math.abs(s.box.max.y - top.top - T.battlement.high) < 1e-6)).toBe(true);
     const blocked = (deg: number) => { const a = (deg * Math.PI) / 180, d = top.r - 0.13, x = top.at[0] + d * Math.cos(a), z = top.at[1] + d * Math.sin(a); return !ph.isFree(box3(x - 0.05, top.top + 0.2, z - 0.05, x + 0.05, top.top + 0.4, z + 0.05)); };
     expect([90, 100, 110, 120, 130, 140, 146].map(blocked), 'toward the river').toEqual(Array(7).fill(false));
-    expect(blocked(45), 'the breach: the trunk, no stone').toBe(false);
+    expect(blocked(45), 'the breach: the great tree fills it').toBe(true);
+    const bearing = (s: Solid) => (Math.atan2((s.box.min.z + s.box.max.z) / 2 - top.at[1], (s.box.min.x + s.box.max.x) / 2 - top.at[0]) * 180) / Math.PI;
+    expect(wall.filter((s) => bearing(s) > 28 && bearing(s) < 60).length, 'no stone there').toBe(0);
     expect([70, 160, 200, 240, 290, 340].map(blocked), 'the control: elsewhere it stands').toEqual(Array(6).fill(true));
   });
 
   it('the player gets up by himself, platform by platform, over the footholds', () => {
     const climb = (level: Level, i: number) => {
       const { rect: q } = T.footholds[i], below = i ? tops[i - 1] : F, c: P2 = [(q.x0 + q.x1) / 2, (q.z0 + q.z1) / 2], into: P2 = T.platforms[i].at, away = i === 2 ? [0, 1] : [-1, 0];
-      const from: Vec3 = { x: c[0] + away[0] * 1, y: below + 0.03, z: c[1] + away[1] * 1 }, yaw = yawOf({ x: into[0] - from.x, y: 0, z: into[1] - from.z });
+      const from: Vec3 = { x: c[0] + away[0] * 1.5, y: below + 0.03, z: c[1] + away[1] * 1.5 }, yaw = yawOf({ x: into[0] - from.x, y: 0, z: into[1] - from.z });
       const sim = new Sim({ ...level, spawns: { player: from, playerYaw: yaw, enemies: [] } }), p = createPlayer({ spawn: from, yaw });
       sim.add(p);
       // (he holds forward and jumps whenever he stands on something)
