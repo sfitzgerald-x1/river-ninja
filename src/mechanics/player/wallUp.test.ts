@@ -143,53 +143,51 @@ describe('wall Space favors climbing a valid ledge above over kicking off backwa
     expect(sawWallJumpAway, 'HUD still shows wallJump when holding away from the wall').toBe(true);
   });
 
-  it('calling affordances() on every step changes nothing (bit-for-bit identical pos/mode) and stays fast per call for Mobile', () => {
-    const wall: Solid = { id: 9110, box: box3(-4, 0, 5, 4, 4.0, 8), material: 'stone', tag: 'wall' };
-    const run = (askHud: boolean) => {
-      const r = rig({ x: 0, y: 0, z: 3.6 }, { yaw: 0, level: flatLevel([wall]) });
+  it('calling affordances() on every step changes nothing (>= 30 wall ticks across pull-up and kick runs) and bounds physics queries per call', () => {
+    const runScenario = (wallH: number, holdAwayAtSpace: boolean, askHud: boolean) => {
+      const wall: Solid = { id: 9110, box: box3(-4, 0, 5, 4, wallH, 8), material: 'stone', tag: 'wall' };
+      const r = rig({ x: 0, y: wallH - 0.8, z: 4.55 }, { yaw: 0, level: flatLevel([wall]), settle: 0 });
       const trace: string[] = [];
-      let hintCalls = 0;
+      let wallCalls = 0;
       let hintMs = 0;
-      for (let k = 0; k < 90; k++) {
-        const pr: ('jump')[] = k === 2 || k === 18 ? ['jump'] : [];
-        const down: ('forward' | 'jump')[] = (k >= 2 && k < 12) || (k >= 18 && k < 28) ? ['forward', 'jump'] : ['forward'];
-        const i = inp({ yaw: 0, down, pressed: pr });
+      let maxQueries = 0;
+      const ph = r.sim.physics;
+      const origQ = ph.querySolids.bind(ph);
+      for (let k = 0; k < 80; k++) {
+        const pressSpace = k === 25;
+        const down: ('forward' | 'back' | 'jump')[] = pressSpace && holdAwayAtSpace ? ['back', 'jump'] : pressSpace ? ['forward', 'jump'] : ['forward'];
+        const i = inp({ yaw: 0, down, pressed: pressSpace ? ['jump'] : [] });
         r.step(i);
         if (askHud) {
           const onWall = r.p.motor.mode === 'wallRun' || r.p.motor.mode === 'wallSlide';
-          const t0 = performance.now();
+          if (onWall) {
+            let q = 0;
+            ph.querySolids = ((box) => { q++; return origQ(box); }) as typeof ph.querySolids;
+            const t0 = performance.now();
+            (r.p.motor as unknown as { affordances: (i2: ReturnType<typeof inp>, ctx: unknown) => unknown }).affordances(i, { physics: ph });
+            hintMs += performance.now() - t0;
+            ph.querySolids = origQ;
+            if (q > maxQueries) maxQueries = q;
+            wallCalls++;
+          }
           r.p.hud();
-          if (onWall) { hintMs += performance.now() - t0; hintCalls++; }
         }
         trace.push(`${r.p.motor.mode}:${r.p.pos.x.toFixed(6)},${r.p.pos.y.toFixed(6)},${r.p.pos.z.toFixed(6)}`);
       }
-      return { trace, hintCalls, hintMs };
+      return { trace, wallCalls, hintMs, maxQueries };
     };
-    const a = run(false);
-    const b = run(true);
-    expect(b.trace, 'affordances() every step is bit-for-bit identical to never calling it').toEqual(a.trace);
-    const perCallMs = b.hintCalls > 0 ? b.hintMs / b.hintCalls : 0;
-    // Measure deterministic physics-query count per affordances() call on a wall (no wall-clock assertion)
-    const rQ = rig({ x: 0, y: 0, z: 3.6 }, { yaw: 0, level: flatLevel([wall]) });
-    let queriesPerCall = 0;
-    for (let k = 0; k < 45; k++) {
-      const pr: ('jump')[] = k === 2 ? ['jump'] : [];
-      const down: ('forward' | 'jump')[] = k >= 2 && k < 14 ? ['forward', 'jump'] : ['forward'];
-      rQ.step(inp({ yaw: 0, down, pressed: pr }));
-      if (rQ.p.motor.mode === 'wallRun' || rQ.p.motor.mode === 'wallSlide') {
-        const ph = rQ.sim.physics;
-        const origQ = ph.querySolids.bind(ph);
-        let q = 0;
-        ph.querySolids = ((box) => { q++; return origQ(box); }) as typeof ph.querySolids;
-        (rQ.p.motor as unknown as { affordances: (i: ReturnType<typeof inp>, ctx: unknown) => unknown }).affordances(inp({ yaw: 0, down: ['forward'] }), { physics: ph });
-        ph.querySolids = origQ;
-        queriesPerCall = q;
-        break;
-      }
-    }
-    console.log(`WALL_HINT_COST: wallCalls=${b.hintCalls}, totalMs=${b.hintMs.toFixed(3)}, perCallMs=${perCallMs.toFixed(4)}, queriesPerCall=${queriesPerCall}`);
-    expect(b.hintCalls).toBeGreaterThan(0);
-    expect(queriesPerCall, 'bounded physics queries per wall affordances() call').toBeGreaterThan(0);
-    expect(queriesPerCall).toBeLessThanOrEqual(25);
+    const upNoHud = runScenario(4.0, false, false);
+    const upHud = runScenario(4.0, false, true);
+    const kickNoHud = runScenario(7.0, true, false);
+    const kickHud = runScenario(7.0, true, true);
+    expect(upHud.trace, 'pull-up run: affordances() every step is bit-for-bit identical').toEqual(upNoHud.trace);
+    expect(kickHud.trace, 'kick run: affordances() every step is bit-for-bit identical').toEqual(kickNoHud.trace);
+    const totalWallCalls = upHud.wallCalls + kickHud.wallCalls;
+    const maxQueries = Math.max(upHud.maxQueries, kickHud.maxQueries);
+    const perCallMs = totalWallCalls > 0 ? (upHud.hintMs + kickHud.hintMs) / totalWallCalls : 0;
+    console.log(`WALL_HINT_COST: wallCalls=${totalWallCalls} (up=${upHud.wallCalls}, kick=${kickHud.wallCalls}), perCallMs=${perCallMs.toFixed(4)}, maxQueries=${maxQueries}`);
+    expect(totalWallCalls, 'at least 30 steps on a wall across pull-up and kick runs').toBeGreaterThanOrEqual(30);
+    expect(maxQueries, 'bounded physics queries per wall affordances() call').toBeGreaterThan(0);
+    expect(maxQueries).toBeLessThanOrEqual(25);
   });
 });
