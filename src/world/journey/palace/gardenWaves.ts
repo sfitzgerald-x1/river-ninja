@@ -102,6 +102,14 @@ const SIEGE_HIDES: readonly { id: string; at: P2; sign: 'wood' | 'bamboo' }[] = 
  *  north-east, and nothing measurable from these two. The refill has one list for everybody, archers too, so it comes from the tower's east side alone */
 const BOWS_FROM = ['summer-southeast', 'summer-east'], BACK_FROM = [...BOWS_FROM, 'summer-northeast'];
 
+/** SUMMER's FIRST WAVE, THE EIGHT OUT OF ITS GATE (the user, 25 Dec, of the entrance's film with four: "Even more of them", "yes this is it, but have it be 8 ninjas out the gate"). As in autumn's room (AUTUMN_ROOM): `u` beside the
+ *  gate's middle line, `back` m behind the room's middle, `through` where he passes the opening, `to` [beside, before the face] where he stops, `after` s from the opening. The four added to the first four are crowd (`fodder`) */
+export const SUMMER_ROW: readonly { id: number; u: number; back: number; through: number; to: P2; after: number; fodder?: true }[] = [
+  { id: 3092, u: -0.55, back: -0.5, through: -0.55, to: [-1, 6.6], after: 0.55 }, { id: 3093, u: 0.55, back: -0.5, through: 0.55, to: [1, 6.6], after: 0.65 },
+  { id: 3279, u: -0.55, back: 0.5, through: -0.55, to: [-2.6, 5.2], after: 0.85, fodder: true }, { id: 3280, u: 0.55, back: 0.5, through: 0.55, to: [2.6, 5.2], after: 0.95, fodder: true },
+  { id: 3090, u: -1.65, back: -0.5, through: -1.5, to: [-4, 3.9], after: 1.15 }, { id: 3091, u: 1.65, back: -0.5, through: 1.5, to: [4, 3.9], after: 1.25 },
+  { id: 3281, u: -1.65, back: 0.5, through: -1.5, to: [-5.4, 2.7], after: 1.45, fodder: true }, { id: 3282, u: 1.65, back: 0.5, through: 1.5, to: [5.4, 2.7], after: 1.55, fodder: true },
+];
 /** Summer's crowd on the finished level, or null if the garden is not built. */
 export function summerCrowd(level: Level): SiegeCrowd | null {
   if (!level.solids.some((s) => s.tag === doorTag(2))) return null;

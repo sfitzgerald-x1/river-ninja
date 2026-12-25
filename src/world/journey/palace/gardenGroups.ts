@@ -13,7 +13,7 @@ import { COURT_GATE, COURT_POSTS } from './courtKeepers';
 import { PAGODA, pagodaAt } from './courtPagoda';
 import { DOOR_PARTS, doorPlaces, doorTag, stoneRolled, type GardenGroup } from './gardenDoors';
 import { GARDEN_PLAN as P, type P2, type Rect } from './gardenPlan';
-import { SPRING_REDS, springCrowd, type CrowdHide, type CrowdMember, SIEGE_IDS, summerCrowd, AUTUMN_IDS, autumnCrowd } from './gardenWaves';
+import { SPRING_REDS, SUMMER_ROW, springCrowd, type CrowdHide, type CrowdMember, SIEGE_IDS, summerCrowd, AUTUMN_IDS, autumnCrowd } from './gardenWaves';
 import { palaceLift } from './graph';
 import { gardenDescents, type GardenDescent } from './templeCourt';
 
@@ -29,7 +29,7 @@ export const GARDEN_COMPANY = {
   // (spring's crowd, `gardenWaves.ts`: the lieutenant, nine bandits and nine bows; who comes back for them in the refill: 3132 to 3140 bows, 3141 to 3149 bandits)
   1: { keepers: [3081], door: [3098, 3120, 3121, 3094, 3095, 3096, 3097, 3122, 3123, 3124], wall: [], posted: [3088, 3089, 3130, 3131, 3125, 3126, 3127, 3128, 3129], caster: undefined, ghost: undefined },
   // (summer's crowd, `gardenWaves.ts`: 3222 and 3223 stand guard beside the knight on the tower; the siege and who comes back for it: SIEGE_IDS. The sorcerer comes with the siege)
-  2: { keepers: [3110], door: [3090, 3091, 3092, 3093, 3222, 3223], wall: [], posted: [3111, 3112, 3113], caster: 3105, ghost: undefined },
+  2: { keepers: [3110], door: [...SUMMER_ROW.map((m) => m.id), 3222, 3223], wall: [], posted: [3111, 3112, 3113], caster: 3105, ghost: undefined },
   3: { keepers: [3084], door: [...AUTUMN_IDS.reds, ...AUTUMN_IDS.whites], wall: [], posted: [3085, 3086, 3087, 3114], caster: undefined, ghost: undefined },
   4: { keepers: [3080, 3115], door: [3103, 3104], wall: [3116, 3117], posted: [], caster: undefined, ghost: 3118 },
 } as const;
@@ -38,7 +38,7 @@ const CLASS: ReadonlyMap<number, Class> = new Map<number, Class>([
   [3081, 'berserker'], [3110, 'heavy'], [3084, 'sorceress'], [3080, 'wanderer'], [3115, 'wanderer'], [3098, 'lieutenant'], [3105, 'sorcerer'], [3118, 'wisp'],
   ...[3094, 3095, 3096, 3097, 3120, 3121, 3122, 3123, 3124, 3141, 3142, 3143, 3144, 3145, 3146, 3147, 3148, 3149].map((id): [number, Class] => [id, 'bandit']),
   ...[3132, 3133, 3134, 3135, 3136, 3137, 3138, 3139, 3140].map((id): [number, Class] => [id, 'archer']),
-  ...[3090, 3091, 3092, 3093, ...AUTUMN_IDS.reds, ...AUTUMN_IDS.second.reds.flat(), ...SIEGE_IDS.guards, ...SIEGE_IDS.reds, ...SIEGE_IDS.back.reds, ...SPRING_REDS.gate, ...SPRING_REDS.wall, ...SPRING_REDS.half, ...SPRING_REDS.fall.flat(), ...SPRING_REDS.last.flat()].map((id): [number, Class] => [id, 'blade']),
+  ...[...SUMMER_ROW.map((m) => m.id), ...AUTUMN_IDS.reds, ...AUTUMN_IDS.second.reds.flat(), ...SIEGE_IDS.guards, ...SIEGE_IDS.reds, ...SIEGE_IDS.back.reds, ...SPRING_REDS.gate, ...SPRING_REDS.wall, ...SPRING_REDS.half, ...SPRING_REDS.fall.flat(), ...SPRING_REDS.last.flat()].map((id): [number, Class] => [id, 'blade']),
   ...[...SIEGE_IDS.whites, ...SIEGE_IDS.back.whites].map((id): [number, Class] => [id, 'phantom']),
   ...[...SIEGE_IDS.bows, ...SIEGE_IDS.back.bows].map((id): [number, Class] => [id, 'archer']),
   ...[3103, 3104, ...AUTUMN_IDS.whites, AUTUMN_IDS.next, ...AUTUMN_IDS.second.whites, 3116, 3117].map((id): [number, Class] => [id, 'phantom']),
@@ -189,9 +189,8 @@ export function groupStage(level: Level): GardenGroups | null {
         come(3098, at([G.x + 2.5, G.z]), at([G.x - 4.4, G.z]), WEST),
       ],
       2: [
-        come(3090, behind(2, -1.7, ROW), by(2, -2.6, 3.4), NORTH, 0.8, { by: [by(2, -1.7, CLEAR)] }), come(3091, behind(2, 1.7, ROW), by(2, 2.6, 3.4), NORTH, 0.8, { by: [by(2, 1.7, CLEAR)] }),
-        // (four abreast, so that a group is seen to come in (the user, 25 Dec: "we should show the fodder entering"); the two in the middle run out in front)
-        come(3092, behind(2, -0.57, ROW), by(2, -1, 5.4), NORTH, 0.6, { by: [by(2, -0.57, CLEAR)] }), come(3093, behind(2, 0.57, ROW), by(2, 1, 5.4), NORTH, 0.6, { by: [by(2, 0.57, CLEAR)] }),
+        // (eight, in two rows behind the leaves, out in a stream: the two in the middle first)
+        ...SUMMER_ROW.map((m) => come(m.id, behind(2, m.u, ROW + m.back), by(2, ...m.to), NORTH, m.after, { ...(m.fodder ? { fodder: true } : {}), by: [by(2, m.through, CLEAR)] })),
         ...C[2].posted.map((id, i) => come(id, tower[i].from, tower[i].to, WEST, 0.4 + i * 0.3, { by: tower[i].by })),
         ...siege.guards.map((g) => come(g.id, g.from, g.post, g.yaw, 0, { fodder: true })),
       ],

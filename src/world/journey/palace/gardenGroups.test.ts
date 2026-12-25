@@ -62,8 +62,10 @@ describe('the four groups of the garden', () => {
     };
     // (the crowd, half bandits and half bows, the user on 24 Dec: "a ton of enemies"; and "more red ninjas should come in as reinforcements")
     expect(count(1)).toEqual({ berserker: 1, bandit: 9, lieutenant: 1, archer: 9, blade: 25 });
-    // (two of the six reds stand guard on the tower's top; the sorcerer comes with the siege)
-    expect(count(2)).toEqual({ heavy: 1, blade: 6, archer: 3 });
+    // (two of the ten reds stand guard on the tower's top, EIGHT run out of the gate: "Even more of them", "have it be 8 ninjas out the gate", the user, 25 Dec; the sorcerer comes with the siege)
+    expect(count(2)).toEqual({ heavy: 1, blade: 10, archer: 3 });
+    const eight = S.arrivals[2].filter((c) => c.class === 'blade' && c.id !== 3222 && c.id !== 3223), after = eight.map((c) => c.after).sort((a, b) => a - b);
+    expect([eight.length, after.every((t, i) => !i || t - after[i - 1] >= 0.09), after[7] - after[0] <= 1.01], 'in a stream, not in a clump').toEqual([8, true, true]);
     const siege: Record<string, number> = {};
     for (const id of B.acts![1].later!.flatMap((l) => l.ids)) siege[classOfGroups(id)!] = (siege[classOfGroups(id)!] ?? 0) + 1;
     expect(siege, 'the user: "2 more archers, and 2 white ninjas"').toEqual({ blade: 12, archer: 2, phantom: 2, sorcerer: 1 });
