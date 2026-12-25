@@ -61,6 +61,8 @@ const SPRING_OPENING: { id: string; duration: number; floor: number; shots: read
 const ABREAST = 1.6;
 /** The season in which the wisps rise. */
 const WISPS_ACT = 3;
+/** s after the cut back to him before the first of autumn's ghosts rise: the scene ends on the seven and the archers (the captain, 25 Dec) */
+const WISPS_AFTER_S = 3;
 /** One who is led to his post: m/s, and the most s it takes him. (The runner keeps a place for him for 10 s.) */
 const LEAD = { speed: 4.5, most: 8 } as const;
 /** m/s from which he is drawn running. */
@@ -235,7 +237,7 @@ export function createGardenGroupsBattle(opts: GardenGroupsOptions): GardenGroup
     for (const id of [...(keeper === undefined ? [] : [keeper]), ...company, ...(refill?.ids ?? []), ...laterOf(g), ...(battle.waves?.[g - 1]?.ids ?? [])]) seasonOf.set(id, g);
   }
   /** Autumn's wisps, made as autumn opens. `wispsDue`: its entrance is over, and they rise in the next step of the fight. */
-  let wisps: GardenWisps | null = null;
+  let wisps: GardenWisps | null = null, wispsFrom = 0;
   let wispsDue = false;
   let shown: Shown | null = null;
   /** Has spring's opening been shown in this attempt? */
@@ -734,6 +736,7 @@ export function createGardenGroupsBattle(opts: GardenGroupsOptions): GardenGroup
 
   /** Once per step of the fight, with the step's own context: they ask what is in his picture. (`step` ends them by itself as the Sorceress falls or he dies.) */
   function stepWisps(ctx: SimContext): void {
+    if (wispsDue && ctx.time < wispsFrom - 1e-9) return;
     if (wispsDue) {
       const { door, wall } = GARDEN_COMPANY[WISPS_ACT];
       wisps ??= new GardenWisps(sim.level, { groupId, spots: stage.wisps, members: [...door, ...wall], keeper: stage.entrances[WISPS_ACT][0].id });
@@ -875,7 +878,7 @@ export function createGardenGroupsBattle(opts: GardenGroupsOptions): GardenGroup
       shutterWanted = true;
       stepShutter(0);
     }
-    if (act === WISPS_ACT) wispsDue = true;
+    if (act === WISPS_ACT) [wispsDue, wispsFrom] = [true, sim.time + WISPS_AFTER_S];
   }
   const entrance = new BossEntrance({
     seen: opts.seen,
@@ -1468,6 +1471,7 @@ export function createGardenGroupsBattle(opts: GardenGroupsOptions): GardenGroup
     atGate = [];
     springOpened = wonSeasons >= 1;
     lampsCame = false;
+    wispsDue = false;
     wisps?.reset(context()); // (it ends them first)
     remove(new Set(sim.actors.filter((a) => a.faction === 'enemy' && (latecomers.has(a.id) || (isWisp(a) && a.groupId === groupId)))));
     settle();
