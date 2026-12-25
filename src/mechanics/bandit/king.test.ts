@@ -1,4 +1,4 @@
-// THE BANDIT KING: identity / major rules, ambush, armour and poise, every attack (tell, damage, answer window with the
+// THE BANDIT KING: identity / major rules, no backstab, armour and poise, every attack (tell, damage, answer window with the
 // real player, line of sight), the wall stun (palisade, crate, ledge, closed gate, thin cover), henchmen (start, waves,
 // cap, entry points), enrage, engage / disengage / reset / defeat events, a phased player, determinism and cost.
 import { describe, expect, it, vi, beforeEach, afterEach } from 'vitest';
@@ -8,9 +8,9 @@ import { emptyInput, scriptedInput } from '../../core/input';
 import { box3, boxContains, distXZ } from '../../core/math';
 import { deliverHit, makeHit } from '../shared/damage';
 import { isBossActor } from '../shared/enemy';
-import { findAssassinationTarget, isMajorEnemy, type StealthProfile } from '../shared/perception';
+import { findAssassinationTarget, findBackstabTarget, isMajorEnemy, type StealthProfile } from '../shared/perception';
 import { StubPlayer } from '../shared/testing/stubs';
-import { AMBUSH, BANDIT_KING } from '../shared/tuning';
+import { BANDIT_KING } from '../shared/tuning';
 import { CAMP, campLevel, kingSpawn } from './arena';
 import { KING_AI, type BanditKing, KING_TEST } from './king';
 import { at, flatLevel, setup, setupReal, solid, zone, type World } from './kingkit';
@@ -67,32 +67,41 @@ describe('the Bandit King: identity', () => {
     expect(findAssassinationTarget(w.ctx(), s)).toBeNull();
   });
 
-  it(`AMBUSH: the first hit from behind on the unaware King deals × ${AMBUSH.damageMul} (after × ${K.damageTakenMul}) and × ${AMBUSH.bossPoiseMul} poise; later hits are normal`, () => {
+  it('IMMUNE to a backstab (the user: "bosses are completely immune and do not have the prompt at all"): unaware, from behind, in front or above, a blow does what it does to him alert', () => {
     // a SNEAKING player inside his arena, behind him: entering sneaking does not engage him (his senses would)
     class Sneaky extends StubPlayer {
       stealth(): StealthProfile {
         return { sneaking: true, hidden: false, noiseRadius: 0 };
       }
     }
-    const w = setup([KSPAWN(0, 0, 0)], at(0, 0, -1.6), flatLevel(), 0, { henchmen: false });
-    const sn = new Sneaky({ spawn: at(0, 0, -1.6), yaw: 0 });
-    w.sim.actors[0] = sn;
-    w.sim.player = sn;
-    w.run(0.5);
-    const k = w.king();
-    expect(k.engaged).toBe(false);
-    const r = hitKing(w, k, 'swipe', 10, 8, sn);
-    expect(r.damage).toBeCloseTo(10 * K.damageTakenMul * AMBUSH.damageMul, 6);
-    expect(k.poise).toBeCloseTo(K.poise - 8 * AMBUSH.bossPoiseMul, 6);
-    expect(k.engaged).toBe(true);
-    const r2 = hitKing(w, k, 'swipe', 10, 8, sn);
-    expect(r2.damage).toBeCloseTo(10 * K.damageTakenMul * K.guardedTakenMul, 6); // engaged now, not in an opening
-    // from the FRONT: no ambush
-    const w2 = setup([KSPAWN(0, 0, Math.PI)], at(0, 0, -1.6), flatLevel(), 0, { henchmen: false });
-    const sn2 = new Sneaky({ spawn: at(0, 0, -1.6), yaw: 0 });
-    w2.sim.actors[0] = sn2;
-    w2.sim.player = sn2;
-    expect(hitKing(w2, w2.king(), 'swipe', 10, 8, sn2).damage).toBeCloseTo(10 * K.damageTakenMul * K.guardedTakenMul, 6);
+    const strike = (kind: HitKind, damage: number, poise: number, yaw = 0) => {
+      const w = setup([KSPAWN(0, 0, yaw)], at(0, 0, -1.6), flatLevel(), 0, { henchmen: false });
+      const sn = new Sneaky({ spawn: at(0, 0, -1.6), yaw: 0 });
+      w.sim.actors[0] = sn;
+      w.sim.player = sn;
+      if (!yaw) w.run(0.5); // (facing him he would see him within a step: there the blow comes first)
+      const k = w.king();
+      expect(k.engaged).toBe(false);
+      expect(findAssassinationTarget(w.ctx(), sn)).toBeNull();
+      expect(findBackstabTarget(w.ctx(), sn)).toBeNull();
+      const first = { damage: hitKing(w, k, kind, damage, poise, sn).damage, poise: K.poise - k.poise };
+      expect(k.engaged).toBe(true); // (any blow engages him, as ever)
+      const before = k.poise;
+      return { first, second: { damage: hitKing(w, k, kind, damage, poise, sn).damage, poise: before - k.poise } };
+    };
+    // a light blow: guarded, and no poise through his hyper-armour
+    const light = { damage: 10 * K.damageTakenMul * K.guardedTakenMul, poise: 0 };
+    for (const yaw of [0, Math.PI]) {
+      const r = strike('swipe', 10, 8, yaw);
+      expect(r.first.damage).toBeCloseTo(light.damage, 6);
+      expect(r.first.poise).toBe(0);
+      expect(r.second).toEqual(r.first);
+    }
+    // a drop: in full, as always, and no more than that
+    const drop = strike('drop', 20, 30);
+    expect(drop.first.damage).toBeCloseTo(20 * K.damageTakenMul, 6);
+    expect(drop.first.poise).toBeCloseTo(30, 6);
+    expect(drop.second).toEqual(drop.first);
   });
 
   it(`armour: × ${K.damageTakenMul}, × ${K.guardedTakenMul} outside his openings; light hits never interrupt a tell and take no poise there (hyper-armour); a poise break (${K.poise}) staggers him ${K.staggerTime} s`, () => {

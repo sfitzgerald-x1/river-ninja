@@ -153,7 +153,8 @@
 .rn-touch [data-action="heavy"] { --x: 61; --y: 154; --size: 90; color: #a42617; }
 .rn-touch [data-action="heavy"] .progress { stroke: #ffda88; }
 .rn-touch [data-face="heavy"] .mark { transform: rotate(86deg); transform-origin: 32px 32px; }
-.rn-touch [data-face="assassinate"] text { font-size: 9px; }
+.rn-touch [data-face="assassinate"] text,
+.rn-touch [data-face="backstab"] text { font-size: 9px; }
 .rn-touch [data-face="spin"] .progress { stroke: #fff0aa; stroke-width: 4; }
 .rn-touch .stick span {
   position: absolute; left: 50%; bottom: 10%; translate: -50%; color: #fff9e8;

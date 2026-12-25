@@ -535,6 +535,7 @@ export interface EnemySpawn {
   ambush?: {
     at: Vec3;
     radius: number;
+    keen?: true; // Waiting bandits watch the flanks as well as the road.
     /** ROAD-TRIGGER PREREQUISITES (a fortress court's second beat: "the white assassins rise once the squad is down").
      *  If present, every ambush-marked spawn of this `groupId` must specify the same nonempty set of other authored
      *  enemy `groupId`s; order does not matter. On the unpruned level, validation rejects unknown IDs,
@@ -2135,6 +2136,7 @@ export type ControlCue =
   | 'lockOn'
   | 'switchTarget'
   | 'assassinate'
+  | 'backstab'
   | 'plunge'
   | 'dropAttack'
   | 'cutArrow'

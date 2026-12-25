@@ -188,6 +188,28 @@ it('recognises a completed plunge after the prompt vanishes, and charge release 
   expect(JSON.parse(written.at(-1)!)).toEqual({ plunge: 1, charge: 1 });
 });
 
+it.each([false, true])('shows Backstab on Attack only during the live opportunity (mouse locked: %s)', locked => {
+  const { q, view, tick } = setup();
+  view.mouseLocked = locked;
+  const fillText = vi.fn();
+  const c = new Proxy({ fillText, globalAlpha: 1 }, {
+    get(target, key) { return Reflect.get(target, key) ?? (() => {}); },
+  }) as unknown as CanvasRenderingContext2D;
+  const words = (frames: number) => {
+    tick(frames); fillText.mockClear(); drawCues(c, 1280, 720, q, view);
+    return fillText.mock.calls.map(([text]) => text);
+  };
+  view.affordances = ['backstab'];
+  expect(words(1).slice(0, 2)).toEqual(['Left click', 'Backstab']);
+  view.affordances = ['attack', 'dropAttack', 'backstab'];
+  view.prompt = 'Backstab';
+  const held = words(330);
+  expect(held.slice(0, 2)).toEqual(['Left click', 'Backstab']);
+  expect(held.filter(text => text === 'Backstab')).toHaveLength(1);
+  view.affordances = ['attack'];
+  expect(words(1)).not.toContain('Backstab');
+});
+
 it.each([0, 3])('keeps the attack prompt after lesson timeout with %i saved assassinations', uses => {
   vi.stubGlobal('localStorage', { getItem: () => JSON.stringify({ assassinate: uses }) });
   const { q, view, tick } = setup();

@@ -475,14 +475,20 @@ describe('mobility safety, squad, events, stealth rules', () => {
     expect(violations).toBe(0);
   });
 
-  it('engage / reset / defeat events; never assassinated (a major); an unaware hit from behind is an AMBUSH (× 2)', () => {
+  it('engage / reset / defeat events; boss immune to assassination and stealth AMBUSH (ordinary hit damage from behind & above)', () => {
     const w = court({ heavies: false, playerAt: { x: 0, y: 0, z: 10.5 } }); // behind her (she faces −z)
     w.run(0.2);
     expect(w.empress.debug().engaged).toBe(false);
     expect(isMajorEnemy(w.empress)).toBe(true);
     expect(w.empress.canBeAssassinatedBy(w.player)).toBe(false);
     deliverHit(w.ctx(), w.empress, makeHit(w.player, w.empress, { kind: 'swipe', damage: 10, knockback: 1 }));
-    expect(EMPRESS.hp - w.empress.hp()).toBe(20);
+    expect(EMPRESS.hp - w.empress.hp()).toBe(10); // ordinary damage (no AMBUSH ×2)
+    // Also verify unaware drop attack from above gets no AMBUSH ×2 multiplier
+    const wDrop = court({ heavies: false, playerAt: { x: 0, y: 4, z: 8 } });
+    wDrop.run(0.2);
+    expect(wDrop.empress.canBeAssassinatedBy(wDrop.player)).toBe(false);
+    deliverHit(wDrop.ctx(), wDrop.empress, makeHit(wDrop.player, wDrop.empress, { kind: 'drop', damage: 10, knockback: 1 }));
+    expect(EMPRESS.hp - wDrop.empress.hp()).toBe(10);
     expect(w.events('bossEngaged').length).toBe(1);
     expect(w.events('bossEngaged')[0].p.boss).toBe('dragonEmpress');
     // leash: the player walks out of reach → full reset (healed, fire cleared, bossDisengaged)

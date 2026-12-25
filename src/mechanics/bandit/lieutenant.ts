@@ -39,6 +39,7 @@ import { Health, isThrownHit, type HitResultEx, type MechanicsHitInfo } from '..
 import type { EnemyDeps } from '../shared/enemy';
 import { boxInWedge, clearPath, facingWedge, type Wedge } from '../shared/hitbox';
 import { applyGravity } from '../shared/kinematics';
+import { BACKSTAB_DAMAGE, isBackstabHit, isStealthAttempt } from '../shared/perception';
 import { yawToward } from '../shared/targeting';
 import { onStarGuard, SWORD, underStarRule, type StarEvasion, type StarThrow } from '../shared/starGuard';
 import { BANDIT, BANDIT_KING, MOVE, NINJA, STAR } from '../shared/tuning';
@@ -758,6 +759,12 @@ export class LieutenantActor extends BanditActor implements SquadLeader {
   /** NOBODY IS KILLED BY SHURIKENS ALONE (the user; the Mechanics Lead's limit, in the captain's strict form): one who backs away and throws just as his
    *  guard comes down would wear him down for nothing. LIEUTENANT.stars.most in a row, then only a cut of the player's sword that lands frees the next. */
   override receiveHit(hit: HitInfo, ctx: SimContext): HitResultEx {
+    // BACKSTAB (the user: sneaking up on him "does 3x a normal attack's damage"): a light blow into his back staggers him as a heavy one does; a
+    // drop onto him unaware does no less than that. (asked first: what follows wakes him)
+    if (this.alive()) {
+      if (isBackstabHit(ctx, this, hit)) hit = { ...hit, damage: BACKSTAB_DAMAGE, heavy: true };
+      else if (hit.kind === 'drop' && hit.heavy && isStealthAttempt(ctx, this, hit)) hit = { ...hit, damage: Math.max(hit.damage, BACKSTAB_DAMAGE) }; // (heavy: the blow under the blade, not its shockwave)
+    }
     const before = this.health.hp;
     const r = this.starLimit(hit, ctx);
     this.respect.took(before - this.health.hp); // (measured here, once: he loses health in more than one place)

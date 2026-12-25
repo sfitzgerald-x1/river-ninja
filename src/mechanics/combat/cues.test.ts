@@ -114,10 +114,15 @@ describe('control cues (combat.hud().affordances)', () => {
     expect(cues(w)).not.toContain('switchTarget');
   });
 
-  it('assassinate exactly when the behind prompt is up; plunge above an unaware enemy', () => {
+  it('assassinate exactly when the behind prompt is up (standing or sneaking, never alert); plunge above an unaware enemy', () => {
+    const a = makeArena(stub, AT(-20, 0), 0, [dummy(50, AT(-20, 1.8), { awareness: 'alert', yaw: 0 })]);
+    a.settle();
+    expect(cues(a)).not.toContain('assassinate');
     const w = makeArena(stub, AT(-20, 0), 0, [dummy(50, AT(-20, 1.8), { awareness: 'unaware', yaw: 0 })]);
     w.settle();
-    expect(cues(w)).not.toContain('assassinate');
+    expect(w.kit.combat.hud().prompt).toBe('Assassinate');
+    expect(cues(w)).toContain('assassinate');
+    expect(cues(w)).not.toContain('plunge');
     w.step(w.input(['sneak']), 10);
     expect(w.kit.combat.hud().prompt).toBe('Assassinate');
     expect(cues(w)).toContain('assassinate');

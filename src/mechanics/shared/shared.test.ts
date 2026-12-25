@@ -496,7 +496,7 @@ describe('perception', () => {
     expect(findAssassinationTarget(ctx(), p)).toBeNull();
     sim.physics.setDynamicSolids([]);
   });
-  it('assassination: behind needs sneaking, above does not, never from the front or when alert', () => {
+  it('assassination: behind works on foot and above in the air, never from the front or when alert', () => {
     const { sim, ctx } = world();
     const p = new StubPlayer({ spawn: AT(-15, 8.5) });
     const d = new TrainingDummy({ id: 50, pos: AT(-15, 10), yaw: 0, awareness: 'unaware' }); // faces +Z: the player is behind it
@@ -508,12 +508,14 @@ describe('perception', () => {
     const sneak = () => {
       for (let i = 0; i < 30; i++) sim.step(scriptedInput(['sneak']), FIXED_DT);
     };
-    // standing behind: geometry fits, but no sneak → refused
+    // Standing behind is enough. At the same height a falling player still has no rear opening.
     stand();
     expect(assassinationGeometry(p, d)).toBe('behind');
+    expect(assassinationOpening(p, d)).toBe('behind');
+    expect(d.canBeAssassinatedBy(p)).toBe(true);
+    expect(findAssassinationTarget(ctx(), p)).toMatchObject({ target: d, kind: 'behind' });
+    p.grounded = false;
     expect(assassinationOpening(p, d)).toBeNull();
-    expect(d.canBeAssassinatedBy(p)).toBe(false);
-    expect(findAssassinationTarget(ctx(), p)).toBeNull();
     // sneaking behind → allowed, and the snap puts the attacker right behind, facing the target's back
     sneak();
     expect(p.stealth().sneaking).toBe(true);

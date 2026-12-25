@@ -33,7 +33,7 @@ import { applyGravity, arriveOnCap, isUnstandableTop, offTrunkTop, onCap, placeO
 import { dropNumbers, DROP_HIT_KIND } from '../combat/drop';
 import { canSee, stealthOf } from '../shared/perception';
 import { chestOf, yawToward } from '../shared/targeting';
-import { ABILITY, AMBUSH, DROP, EMPRESS, FIRE, MOVE, NINJA, REWARD } from '../shared/tuning';
+import { ABILITY, DROP, EMPRESS, FIRE, MOVE, NINJA, REWARD } from '../shared/tuning';
 
 export const R = EMPRESS.radius;
 export const H = EMPRESS.height;
@@ -320,7 +320,7 @@ export class EmpressActor implements BossActor {
   readonly kind = 'shogun' as const;
   readonly faction = 'enemy' as const;
   readonly groupId: number;
-  /** A major enemy: never assassinated (perception.isMajorEnemy); the first unaware hit is an AMBUSH. */
+  /** Boss: completely immune to assassination, backstab and stealth ambush multipliers (no prompt). */
   readonly major = true;
   readonly health = new Health(TUNE.hp);
   pos: Vec3;
@@ -397,7 +397,6 @@ export class EmpressActor implements BossActor {
   private shurikenHits = 0;
   private cutsLeft = 0;
   private cutOnce = new HitOnce();
-  private ambushUsed = false;
   private lastChoice: EmpressDebug['lastChoice'] = null;
   private lastGrid: EmpressDebug['grid'] = null;
   private dashAfterCut = false;
@@ -932,24 +931,9 @@ export class EmpressActor implements BossActor {
       }
       this.unreachHitTaken = true;
     }
-    // AMBUSH: the first player hit (not a shuriken) on her while unaware, from behind or from above (a drop attack)
-    let mul = 1;
-    let poiseMul = 1;
-    if (!this.engaged && !this.ambushUsed && hit.kind !== 'shuriken' && p && hit.attackerId === p.id) {
-      const f = forwardFromYaw(this.yaw);
-      const dx = p.pos.x - this.pos.x;
-      const dz = p.pos.z - this.pos.z;
-      const l = Math.hypot(dx, dz) || 1;
-      const behind = -(dx * f.x + dz * f.z) / l >= Math.cos(deg(AMBUSH.behindDeg));
-      if (behind || hit.kind === 'drop') {
-        this.ambushUsed = true;
-        mul = AMBUSH.damageMul;
-        poiseMul = AMBUSH.bossPoiseMul;
-      }
-    }
     const open = this.act === 'stagger' || this.act === 'drop' ? TUNE.openMul : 1; // a poise break or a broken cast opens her up
     const legSweep = (hit.kind as string) === 'legSweep';
-    const r = this.health.damage(hit.damage * TUNE.damageTakenMul * mul * open);
+    const r = this.health.damage(hit.damage * TUNE.damageTakenMul * open);
     this.syncBeads();
     if (p && hit.attackerId === p.id) this.lastKnown = { ...p.pos };
     if (!this.engaged) this.engage(ctx);
@@ -975,7 +959,7 @@ export class EmpressActor implements BossActor {
     }
     // poise (knockdown rules: a boss takes poise only)
     if (this.act !== 'stagger' && this.act !== 'drop' && !this.staggerOnLanding) {
-      this.poise -= poiseOf(hit) * poiseMul * (legSweep ? 1 : 1);
+      this.poise -= poiseOf(hit) * (legSweep ? 1 : 1);
       if (this.poise <= 0) {
         this.poise = 0;
         this.stats.staggers++;

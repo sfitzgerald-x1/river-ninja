@@ -1,5 +1,17 @@
 import { describe, expect, it } from 'vitest';
 import { encounter, swordFace } from './hints';
+import { faces } from './ink';
+
+it('labels a backstab on the ground or from above without stealing a charged release', () => {
+  expect(faces.backstab.label).toBe('Backstab');
+  expect(swordFace({ prompt: null, affordances: ['backstab'] })).toBe('backstab');
+  for (const drop of ['plunge', 'dropAttack'] as const) {
+    expect(swordFace({ prompt: null, affordances: [drop, 'backstab'] })).toBe('backstab');
+  }
+  for (const chargeStage of ['heavy', 'spin'] as const) {
+    expect(swordFace({ prompt: null, affordances: ['backstab'], chargeStage })).toBe(chargeStage);
+  }
+});
 
 it('shows the live action, including plunge over the generic assassination prompt', () => {
   expect(swordFace({ prompt: 'Assassinate' })).toBe('assassinate');
