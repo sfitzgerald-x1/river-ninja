@@ -7,6 +7,80 @@ All recordings are CC0 1.0 (https://creativecommons.org/publicdomain/zero/1.0/);
   Licence: CC0 1.0
   Used in: blade-on-blade/a
 
+The voices of real men (cut and levelled, nothing else)
+"MaleAttacks_Medium"
+  Author:  BaggoNotes
+  Address: https://freesound.org/people/BaggoNotes/sounds/719511/
+  Licence: CC0 1.0
+  Used in: berserker-roar/a, heavy-roar/a
+
+Real blades and armour (cut and levelled, nothing else)
+"Nakiri Knife sharpening 01"
+  Author:  Sadiquecat
+  Address: https://freesound.org/people/Sadiquecat/sounds/816681/
+  Licence: CC0 1.0
+  Used in: warn-light/a
+
+"Sharpen Knife.wav"
+  Author:  3bagbrew
+  Address: https://freesound.org/people/3bagbrew/sounds/575945/
+  Licence: CC0 1.0
+  Used in: warn-heavy/a
+
+"Whoosh - 60cm ish stick Best-of - Multitake Stereo 2"
+  Author:  Sadiquecat
+  Address: https://freesound.org/people/Sadiquecat/sounds/855839/
+  Licence: CC0 1.0
+  Used in: foe-swing/a
+
+"Katana sword.wav"
+  Author:  see the address
+  Address: https://freesound.org/s/403235/
+  Licence: CC0 1.0
+  Used in: foe-swing-long/a
+
+"Whoosh - 60cm ish stick Best-of - Multitake Stereo"
+  Author:  Sadiquecat
+  Address: https://freesound.org/people/Sadiquecat/sounds/855840/
+  Licence: CC0 1.0
+  Used in: foe-swing-heavy/a, foe-overhead/a
+
+"Knight Left Footstep on Gravel 5 (With Chainmail)"
+  Author:  Ali_6868
+  Address: https://freesound.org/people/Ali_6868/sounds/384884/
+  Licence: CC0 1.0
+  Used in: heavy-step-earth/a
+
+"Knight Right Footstep on Gravel 1 (With Chainmail)"
+  Author:  Ali_6868
+  Address: https://freesound.org/people/Ali_6868/sounds/384887/
+  Licence: CC0 1.0
+  Used in: heavy-step-earth/a
+
+"Knight Left Footstep on Gravel 4 (With Chainmail)"
+  Author:  Ali_6868
+  Address: https://freesound.org/people/Ali_6868/sounds/384885/
+  Licence: CC0 1.0
+  Used in: heavy-step-earth/a
+
+"Knight Right Footstep on Gravel 2 (With Chainmail)"
+  Author:  Ali_6868
+  Address: https://freesound.org/people/Ali_6868/sounds/384886/
+  Licence: CC0 1.0
+  Used in: heavy-step-earth/a
+
+"Footsteps Knight team - Walk & run, castle hall"
+  Author:  Vrymaa
+  Address: https://freesound.org/people/Vrymaa/sounds/770083/
+  Licence: CC0 1.0
+  Used in: heavy-step-stone/a
+
+"Footsteps on wood floor"
+  Author:  IENBA
+  Address: https://freesound.org/people/IENBA/sounds/485421/
+  Licence: CC0 1.0
+  Used in: heavy-step-wood/a
+
 Synthesised by the script
   Wholly:  none
   In part: none

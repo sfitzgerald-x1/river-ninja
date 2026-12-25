@@ -38,7 +38,7 @@ describe('the warnings', () => {
     phantom: { leap: 'warn-light' },
     bandit: { slash: 'warn-light' },
     lieutenant: { slash: 'warn-light', sweep: 'warn-light' },
-    berserker: { rush: 'cry-berserker', slam: 'warn-light', slash: 'warn-light' },
+    berserker: { rush: 'warn-light', slam: 'warn-light', slash: 'warn-light' },
     wanderer: { rush: 'ronin-draw', slash: 'ronin-draw', throw: 'warn-light' },
     sorcerer: { fire: 'cast-charge' },
     sorceress: { fire: 'cast-light' }, // her wave: below
@@ -81,7 +81,7 @@ describe('the warnings', () => {
     expect(last({ class: 'sorceress' }, 'fire', 1.2)).toEqual(['cast-light', 1.2, 0]);
     expect(last({ class: 'sorceress' }, 'fire', 1)).toEqual(['petal-swell', 1, 0]);
     expect(last({ class: 'archer' }, 'shoot', 0.9)).toEqual(['bow-draw', undefined, 0]);
-    expect(last({ class: 'berserker' }, 'rush', 0.65)).toEqual(['cry-berserker', undefined, 0]);
+    expect(last({ class: 'berserker' }, 'rush', 0.65)).toEqual(['warn-light', undefined, 0]);
     expect(last({ class: 'blade' }, 'slash', 0.42)).toEqual(['warn-light', undefined, 0]);
   });
 
@@ -246,20 +246,6 @@ describe('the cries', () => {
     expect(names(hear('abilityUsed', { ...berserk(ME), id: 'phase' }))).toEqual(['phase-still']);
   });
 
-  it('a berserker’s is the warning of his rush; his other blows have the general one', () => {
-    const { hear } = hearsAll({ class: 'berserker' });
-    const cries = hear('enemyTelegraph', tell('rush', 0.65));
-    expect(names(cries)).toEqual(['cry-berserker']);
-    expect(cries[0]).toMatchObject({ x: 3, z: 4, owner: 501, own: false, after: 0 });
-    for (const k of ['slam', 'slash'] as const) expect(names(hear('enemyTelegraph', tell(k, 0.65))), k).toEqual(['warn-light']);
-    expect(hear('enemyTelegraph', tell('rush', 0)), 'called off').toEqual([]);
-  });
-
-  it('nobody else who rushes cries', () => {
-    const others: (Partial<EnemySpawn> | null)[] = [{ class: 'wanderer' }, { class: 'wisp' }, {}, null, { kind: 'shogun' }, { kind: 'shogun', boss: 'banditKing' }, { kind: 'shogun', boss: 'hollowRonin' }];
-    for (const who of others) expect(names(hearsAll(who).hear('enemyTelegraph', tell('rush', 0.65))), JSON.stringify(who)).not.toContain('cry-berserker');
-  });
-
   const KING: Partial<EnemySpawn> = { kind: 'shogun', boss: 'banditKing', pos: v3(20, 1, 30) };
   const phase = (p: 1 | 2 | 3, boss: BossId | undefined = 'banditKing', enemyId = 501): GameEvents['bossPhase'] => ({ enemyId, fortId: 1, phase: p, ...(boss ? { boss } : {}) });
   const blow = (targetId: number, pos: Vec3): GameEvents['hit'] => ({ ...killed(targetId, false), pos });
@@ -292,6 +278,124 @@ describe('the cries', () => {
 
   it('a King nobody knows the place of is silent', () => {
     expect(hearsAll(null).hear('bossPhase', phase(2))).toEqual([]);
+  });
+});
+
+describe('the roars', () => {
+  const man = (id: number, cls: NinjaClass, groupId = 1): EnemySpawn => ({ id, kind: 'ninja', class: cls, pos: v3(), yaw: 0, groupId });
+  const alert = (enemyId = 501, level: GameEvents['awareness']['level'] = 'alert'): GameEvents['awareness'] => ({ enemyId, pos: v3(3, 0, 4), level });
+  const names = (list: Cue[]) => list.map((c) => c.name);
+  const among = (...enemies: EnemySpawn[]) => hearsAll(null, { spawns: { ...makeTestLevel().spawns, enemies } }).hear;
+
+  it('a berserker’s and a knight’s, from where he stands, as he goes for the player; nobody else has one', () => {
+    for (const [cls, name] of [['berserker', 'berserker-roar'], ['heavy', 'heavy-roar']] as const)
+      expect(among(man(501, cls))('awareness', alert()), cls).toEqual([expect.objectContaining({ name, x: 3, z: 4, owner: 501, own: false, gain: 1, after: 0 })]);
+    for (const cls of ['blade', 'archer', 'phantom', 'bandit', 'lieutenant', 'wanderer', 'sorcerer', 'sorceress', 'wisp'] as const) expect(among(man(501, cls))('awareness', alert()), cls).toEqual([]);
+    for (const who of [null, { kind: 'shogun' }, { kind: 'shogun', boss: 'banditKing' }] as (Partial<EnemySpawn> | null)[]) expect(hearsAll(who).hear('awareness', alert()), JSON.stringify(who)).toEqual([]);
+  });
+
+  it('nobody shouts where the page asks for quiet, and he does as soon as it does not', () => {
+    let quiet = true;
+    const l = createListener({ level: { ...makeTestLevel(), spawns: { ...makeTestLevel().spawns, enemies: [man(501, 'heavy')] } }, physics: { raycast: () => null }, playerId: () => ME, quiet: () => quiet });
+    expect(l.hear('awareness', alert())).toBeNull();
+    quiet = false;
+    expect(l.hear('awareness', alert())?.name).toBe('heavy-roar');
+  });
+
+  it('not while he only suspects something, nor as he gives up; and that does not use up his roar', () => {
+    const hear = among(man(501, 'berserker'));
+    for (const level of ['suspicious', 'unaware'] as const) expect(hear('awareness', alert(501, level)), level).toEqual([]);
+    expect(names(hear('awareness', alert()))).toEqual(['berserker-roar']);
+  });
+
+  it('once each, however often he loses and finds the player', () => {
+    const hear = among(man(501, 'heavy'), man(502, 'heavy'));
+    expect(names(hear('awareness', alert()))).toEqual(['heavy-roar']);
+    hear('awareness', alert(501, 'unaware'));
+    expect(hear('awareness', alert())).toEqual([]);
+    expect(names(hear('awareness', alert(502))), 'the other one still has his').toEqual(['heavy-roar']);
+  });
+
+  it('again after his own group’s battle has been set back, not after another’s; and everybody after the player has died', () => {
+    const hear = among(man(501, 'heavy', 1), man(502, 'berserker', 2));
+    const roar = () => [501, 502].flatMap((id) => names(hear('awareness', alert(id))));
+    expect(roar()).toEqual(['heavy-roar', 'berserker-roar']);
+    expect(roar()).toEqual([]);
+    expect(hear('battleReset', { groupId: 1, posts: [] })).toEqual([]);
+    expect(roar()).toEqual(['heavy-roar']);
+    hear('battleReset', { groupId: 2, posts: [] });
+    expect(roar()).toEqual(['berserker-roar']);
+    hear('battleReset', { groupId: 7, posts: [] });
+    expect(roar()).toEqual([]);
+    expect(hear('playerRespawn', { pos: v3() })).toEqual([]);
+    expect(roar()).toEqual(['heavy-roar', 'berserker-roar']);
+  });
+
+  it('his death is told apart from a warning that is replaced or called off', () => {
+    const l = createListener({ level: { ...makeTestLevel(), spawns: { ...makeTestLevel().spawns, enemies: [man(501, 'berserker')] } }, physics: { raycast: () => null }, playerId: () => ME });
+    const after = <K extends Listened>(type: K, e: GameEvents[K]) => { l.hear(type, e); return [l.over(), l.dies()]; };
+    expect(after('enemyTelegraph', tell('rush', 0.65))).toEqual([501, false]);
+    expect(after('hit', killed(501, false))).toEqual([null, false]);
+    expect(after('hit', killed(501))).toEqual([501, true]);
+    expect(after('enemyTelegraph', tell('rush', 0)), 'only of the last event').toEqual([501, false]);
+  });
+});
+
+describe('the knight’s blow from above', () => {
+  /** A knight 501 and a second one 502, drawn as `drawn` says; nobody else is. */
+  function watched() {
+    const drawn = new Map<number, Pick<CharacterView, 'pos' | 'anim'>>();
+    const enemies = ([[501, 'heavy'], [502, 'heavy'], [503, 'berserker']] as const).map(([id, cls]): EnemySpawn => ({ id, kind: 'ninja', class: cls, pos: v3(), yaw: 0, groupId: 1 }));
+    const l = createListener({ level: { ...makeTestLevel(), spawns: { ...makeTestLevel().spawns, enemies } }, physics: { raycast: () => null }, playerId: () => ME, seen: (id) => drawn.get(id) });
+    const frame = (): Cue[] => { const list: Cue[] = []; for (let c = l.strike(); c; c = l.strike()) list.push({ ...c }); return list; };
+    const draw = (anim: CharacterView['anim'], id = 501): Cue[] => { drawn.set(id, { pos: v3(id - 498, 0, 4), anim }); return frame(); };
+    return { l, drawn, frame, draw };
+  }
+
+  it('is heard in the frame in which he is seen to strike, once, its thud with the blade', () => {
+    const { l, draw } = watched();
+    expect(draw('slam'), 'nothing was announced').toEqual([]);
+    l.hear('enemyTelegraph', tell('slam', 0.8));
+    expect(l.next(), 'nothing goes with the warning').toBeNull();
+    for (let i = 0; i < 48; i++) expect(draw('windup'), `frame ${i}`).toEqual([]);
+    expect(draw('slam')).toEqual([expect.objectContaining({ name: 'foe-overhead', x: 3, z: 4, owner: 501, own: false, his: false, falls: 0.08, after: 0 })]);
+    for (const anim of ['slam', 'recover', 'windup', 'slam'] as const) expect(draw(anim), anim).toEqual([]);
+    expect(l.hear('jump', { id: ME, pos: v3(), kind: 'ground' })!.falls, 'the next sound knows nothing of it').toBeUndefined();
+  });
+
+  it('is silent for good when he is stopped, dies, is gone, calls it off or announces another', () => {
+    const ends: [string, (w: ReturnType<typeof watched>) => Cue[]][] = [
+      ['stopped', (w) => w.draw('stagger')],
+      ['back to nothing', (w) => w.draw('idle')],
+      ['dead', (w) => w.draw('dead')],
+      ['killed as he strikes', (w) => { w.l.hear('hit', killed(501)); return w.draw('slam'); }],
+      ['gone', (w) => { w.drawn.delete(501); return w.frame(); }],
+      ['called off', (w) => { w.l.hear('enemyTelegraph', tell('slam', 0)); return []; }],
+      ['another blow', (w) => { w.l.hear('enemyTelegraph', tell('sweep', 0.7)); return []; }],
+    ];
+    for (const [name, end] of ends) {
+      const w = watched();
+      w.l.hear('enemyTelegraph', tell('slam', 0.8));
+      expect(w.draw('windup'), name).toEqual([]);
+      expect([...end(w), ...w.draw('windup'), ...w.draw('slam')], name).toEqual([]);
+    }
+  });
+
+  it('is his alone: no other blow of his has it, and nobody else’s slam', () => {
+    for (const [kind, id] of [['sweep', 501], ['thrust', 501], ['slash', 501], ['slam', 503], ['slam', 777]] as const) {
+      const { l, draw } = watched();
+      l.hear('enemyTelegraph', tell(kind, 0.8, id));
+      expect([...draw('windup', id), ...draw('slam', id)], `${kind} ${id}`).toEqual([]);
+    }
+  });
+
+  it('two at once are two', () => {
+    const { l, drawn, frame, draw } = watched();
+    for (const id of [501, 502]) l.hear('enemyTelegraph', tell('slam', 0.8, id));
+    for (const id of [501, 502]) drawn.set(id, { pos: v3(id, 0, 0), anim: 'windup' });
+    expect(frame()).toEqual([]);
+    expect(draw('slam', 502).map((c) => c.owner)).toEqual([502]);
+    expect(draw('slam').map((c) => c.owner)).toEqual([501]);
   });
 });
 
@@ -400,11 +504,11 @@ describe('what the engine does with it', () => {
     audio = null;
     vi.unstubAllGlobals();
   });
-  async function play(who: Partial<EnemySpawn>, more: Partial<Level> = {}) {
+  async function play(who: Partial<EnemySpawn>, more: Partial<Level> = {}, seen?: (id: number) => Pick<CharacterView, 'pos' | 'anim'> | undefined) {
     fakeBrowser((n, v) => vi.stubGlobal(n, v), SOUND_NAMES);
     const level = { ...makeTestLevel(), ...among(who), ...more };
     const events = new EventBus<GameEvents>();
-    const a = (audio = createAudio({ events, level, physics: new PhysicsWorld(level), playerId: () => ME }));
+    const a = (audio = createAudio({ events, level, physics: new PhysicsWorld(level), playerId: () => ME, seen }));
     a.frame(camera(), false);
     a.load();
     window.dispatchEvent(new Event('click'));
@@ -529,14 +633,122 @@ describe('what the engine does with it', () => {
     }
   });
 
-  // (this one and the shrine's wait for their files)
-  it.skipIf(!SOUNDS['cry-berserker'].made).each(ends)('%s: a berserker’s cry breaks off', async (_, end) => {
+  it('a berserker’s own rush turns his roar down and does not end it, nor does calling it off; his death does', async () => {
     const { events, names, ctx, src } = await play({ class: 'berserker' });
+    events.emit('awareness', { enemyId: 501, pos: v3(3, 0, 4), level: 'alert' });
+    ctx.currentTime = 11;
     events.emit('enemyTelegraph', tell('rush', 0.65));
-    expect(names()).toEqual(['cry-berserker']);
-    ctx.currentTime = 10.3;
-    end(events);
-    faded(src('cry-berserker'), 10.3);
+    expect(names()).toEqual(['berserker-roar', 'warn-light']);
+    const roar = src('berserker-roar');
+    expect(roar.to!.gain.calls.at(-1)).toMatchObject({ how: 'target', at: 11 });
+    ctx.currentTime = 11.2;
+    events.emit('enemyTelegraph', tell('rush', 0));
+    expect(roar.stopped).toBe(false);
+    ctx.currentTime = 11.4;
+    events.emit('hit', killed(501));
+    faded(roar, 11.4);
+  });
+
+  it('the knight’s blow from above begins inside its take, so that the thud comes 0.08 s after he is seen to strike; never while paused', async () => {
+    let anim: CharacterView['anim'] = 'windup';
+    const { events, a, names, ctx, src } = await play({ class: 'heavy' }, {}, (id) => (id === 501 ? { pos: v3(3, 0, 4), anim } : undefined));
+    events.emit('enemyTelegraph', tell('slam', 0.8));
+    a.frame(camera(), false);
+    ctx.currentTime = 10.8;
+    anim = 'slam';
+    a.frame(camera(), true);
+    expect(names(), 'paused').toEqual(['warn-heavy']);
+    a.frame(camera(), false);
+    expect(names()).toEqual(['warn-heavy', 'foe-overhead']);
+    const s = src('foe-overhead');
+    expect([s.when, s.playbackRate.value]).toEqual([0, 1]);
+    expect(s.offset).toBeCloseTo(SOUNDS['foe-overhead'].thud! - 0.08);
+  });
+
+  // WHAT WAS HEARD AS AN ANIMAL: a generated sound right after a man's voice
+  it.each([['berserker', 'berserker-roar'], ['heavy', 'heavy-roar']] as const)('%s: for 2 s after his shout nothing generated is heard from him but steps, jumps and landings', async (cls, shout) => {
+    const at = v3(3, 0, 4), dir = v3(0, 0, 1), id = 501;
+    const blade = { ownerId: id, pos: at, dir, planeNormal: up, radius: 2, arc: 1, comboIndex: 0, air: false } as GameEvents['swipe'];
+    const blow = (heavy: boolean): GameEvents['hit'] => ({ attackerId: id, targetId: ME, pos: at, damage: 1, kind: 'enemySlash', dir, killed: false, heavy });
+    let anim: CharacterView['anim'] = 'windup';
+    /** All he can say, and what else is heard of him. */
+    const his: ((e: EventBus<GameEvents>, a: GameAudio) => void)[] = [
+      (e) => e.emit('footstep', { id, pos: at, run: true, surface: 'terrain' }),
+      (_, a) => a.frame(camera(), false, undefined, undefined, undefined, undefined, new Map([[id, [{ landing: false }]]])),
+      (e) => e.emit('jump', { id, pos: at, kind: 'ground' }),
+      (e) => e.emit('land', { id, pos: at, impact: 8 }),
+      (e) => e.emit('land', { id, pos: at, impact: 14 }),
+      (e) => e.emit('dodge', { id, pos: at, dir, air: false } as GameEvents['dodge']),
+      ...(['slash', 'rush', 'slam', 'sweep', 'thrust'] as const).map((kind) => (e: EventBus<GameEvents>) => e.emit('enemyTelegraph', tell(kind, 0.6))),
+      (e, a) => { anim = 'windup'; e.emit('enemyTelegraph', tell('slam', 0.8)); a.frame(camera(), false); anim = 'slam'; a.frame(camera(), false); },
+      (e) => e.emit('swipe', blade),
+      (e) => e.emit('hit', blow(false)),
+      (e) => e.emit('hit', blow(true)),
+      (e) => e.emit('deflect', { attackerId: id, targetId: ME, pos: at, dir, kind: 'enemySlash', guard: true } as unknown as GameEvents['deflect']),
+    ];
+    const heard = new Set<SoundName>();
+    for (const say of his) for (const after of [0.01, 1, 1.99]) {
+      const { events, a, ctx, names } = await play({ class: cls }, {}, (n) => (n === id ? { pos: at, anim } : undefined));
+      events.emit('awareness', { enemyId: id, pos: at, level: 'alert' });
+      expect(names()).toEqual([shout]);
+      ctx.currentTime = 10 + after;
+      say(events, a);
+      for (const n of names().slice(1)) heard.add(n);
+      a.dispose();
+    }
+    expect([...heard].filter((n) => SOUNDS[n].openai && !/^(step-|land-|jump$|hit-body)/.test(n))).toEqual([]);
+    for (const n of ['warn-light', 'foe-swing-heavy', 'jump', 'land-soft', 'land-hard', cls === 'heavy' ? 'heavy-step-earth' : 'step-earth'] as const) expect([...heard], 'and the rest is').toContain(n);
+  });
+
+  it.each(['battleReset', 'playerRespawn'] as const)('%s: a shout that sounds or waits ends with the fight', async (type) => {
+    const { events, ctx, names } = await play({ class: 'berserker' });
+    events.emit('awareness', { enemyId: 501, pos: v3(3, 0, 4), level: 'alert' });
+    expect(names()).toEqual(['berserker-roar']);
+    const shout = ctx.sources.at(-1)!;
+    if (type === 'battleReset') events.emit('battleReset', { groupId: 1 } as never);
+    else events.emit('playerRespawn', { pos: v3() } as never);
+    expect(shout.stopped).toBe(true);
+  });
+
+  it('one group starts over: only its own shouts are taken back, and the next one keeps its distance from the last that was heard', async () => {
+    const enemies = [1, 2, 3].map((g): EnemySpawn => ({ id: 500 + g, kind: 'ninja', class: 'berserker', pos: v3(g, 0, 4), yaw: 0, groupId: g }));
+    const { events, ctx } = await play({}, { spawns: { ...makeTestLevel().spawns, enemies } });
+    const alert = (enemyId: number) => events.emit('awareness', { enemyId, pos: v3(3, 0, 4), level: 'alert' });
+    alert(501); // at 10 s
+    ctx.currentTime = 10.2;
+    events.emit('battleReset', { groupId: 3, posts: [] });
+    alert(502);
+    const [first, second] = ctx.sources;
+    expect(first.stopped, 'group 3 has nothing to do with it').toBe(false);
+    expect(second.when, '1.5 s after the first').toBeCloseTo(11.5);
+    ctx.currentTime = 10.4;
+    events.emit('battleReset', { groupId: 2, posts: [] });
+    expect([first.stopped, second.stopped], 'group 2: its own, which still waited').toEqual([false, true]);
+    alert(503);
+    expect(ctx.sources[2].when, 'the place is free again, the distance stays').toBeCloseTo(11.5);
+    events.emit('battleReset', { groupId: 1, posts: [] });
+    expect([first.stopped, ctx.sources[2].stopped], 'group 1: its own, which sounds').toEqual([true, false]);
+  });
+
+  it('within two seconds after his shout his blow on the player is heard all the same, and nothing else generated of him; after them, from another one, or if he never shouted, that is too', async () => {
+    const strike: GameEvents['hit'] = { attackerId: 501, targetId: ME, pos: v3(), damage: 1, kind: 'enemySlash', dir: up, killed: false, heavy: false };
+    const alert: GameEvents['awareness'] = { enemyId: 501, pos: v3(3, 0, 4), level: 'alert' };
+    const { events, ctx, names } = await play({ class: 'berserker' });
+    events.emit('awareness', alert);
+    events.emit('hit', strike);
+    expect(names(), 'he must hear that he was hit').toEqual(['berserker-roar', 'hit-body']);
+    events.emit('enemyTelegraph', tell('fire', 0.5, 501)); // ('cast-charge' is generated)
+    expect(names()).toEqual(['berserker-roar', 'hit-body']);
+    events.emit('enemyTelegraph', tell('fire', 0.5, 777));
+    expect(names()).toEqual(['berserker-roar', 'hit-body', 'cast-charge']);
+    ctx.currentTime = 12.01;
+    events.emit('enemyTelegraph', tell('fire', 0.5, 501));
+    expect(names()).toEqual(['berserker-roar', 'hit-body', 'cast-charge', 'cast-charge']);
+    const next = await play({ class: 'berserker' });
+    next.events.emit('enemyTelegraph', tell('slash', 0.5, 777));
+    next.events.emit('awareness', alert); // (it gives way to the warning)
+    next.events.emit('enemyTelegraph', tell('fire', 0.5, 501));
+    expect(next.names()).toEqual(['warn-light', 'cast-charge']);
   });
 
   it('his star and an enemy’s that strike stone in the same moment are two sounds, and so are his blow and one that he takes', async () => {
@@ -685,8 +897,17 @@ describe('a sound without files', () => {
   }
   const bar = (pos = v3(0, 0, 9)): GameEvents['barredGateShut'] => ({ gateId: 3, pos, state: 'shut' });
 
-  it('sixty-two are made, the next are not', () => {
-    expect(SOUND_NAMES).toHaveLength(62);
+  it('the real recordings: one version each, at their own speed, and none of them generated', () => {
+    const real = (Object.keys(SOUNDS) as SoundName[]).filter((n) => SOUNDS[n].real);
+    expect(Object.fromEntries(real.map((n) => [n, SOUNDS[n].takes]))).toEqual({
+      'warn-light': 5, 'warn-heavy': 3, 'foe-swing': 4, 'foe-swing-long': 4, 'foe-swing-heavy': 4, 'foe-overhead': 4,
+      'heavy-step-earth': 4, 'heavy-step-stone': 5, 'heavy-step-wood': 5, 'berserker-roar': 1, 'heavy-roar': 1,
+    });
+    for (const n of real) expect([SOUNDS[n].made, SOUNDS[n].openai, SOUNDS[n].vary, SOUNDS[n].versions], n).toEqual([true, undefined, 0, 1]);
+  });
+
+  it('seventy-three are made, the next are not', () => {
+    expect(SOUND_NAMES).toHaveLength(73);
     for (const n of Object.keys(SOUNDS) as SoundName[]) expect(SOUNDS[n].made, n).toBe(SOUND_NAMES.includes(n));
   });
 
