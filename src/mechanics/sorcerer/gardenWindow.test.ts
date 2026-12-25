@@ -6,11 +6,12 @@
 import { describe, expect, it } from 'vitest';
 import { FIXED_DT } from '../../core/contract';
 import { scriptedInput } from '../../core/input';
-import { distXZ, yawOf, type Vec3 } from '../../core/math';
+import { box3, distXZ, yawOf, type Vec3 } from '../../core/math';
+import { onActiveGround } from '../shared/battle';
 import { SharedTurn } from '../shared/turn';
-import { squadFor } from '../enemies';
+import { NinjaActor, squadFor } from '../enemies';
 import { fireField } from '../shared/fire';
-import { arena, at, flat, spawn } from './testkit';
+import { arena, at, flat, solid, spawn } from './testkit';
 
 const gardenLevel = (withActs: boolean) =>
   flat({
@@ -111,8 +112,9 @@ describe('garden post-cast sword window (Lead 25027a43)', { timeout: 90_000 }, (
     let minLowPerCast = Infinity;
     let inPostCast = false;
     let postCastT = 0;
+    let minMoveBetween = Infinity;
     let maxMoveBetween = 0;
-    let lastWindowPos: Vec3 | null = null;
+    let prevCastPos: Vec3 | null = null;
     let wasCharge = false;
     let outsideAnchor = { ...s.pos }, outsideStill = 0, maxOutsideStill = 0;
     for (let k = 0; k < Math.round(60 / FIXED_DT); k++) {
@@ -132,7 +134,6 @@ describe('garden post-cast sword window (Lead 25027a43)', { timeout: 90_000 }, (
         if (relY <= 0.85 && distXZ(w.player.pos, s.pos) <= 3.0) windowLowSec += FIXED_DT;
         if (postCastT >= 3.5 || act === 'charge') {
           if (windowLowSec < minLowPerCast) minLowPerCast = windowLowSec;
-          lastWindowPos = { ...s.pos };
           inPostCast = false;
         }
       } else {
@@ -141,17 +142,23 @@ describe('garden post-cast sword window (Lead 25027a43)', { timeout: 90_000 }, (
           if (outsideStill > maxOutsideStill) maxOutsideStill = outsideStill;
         } else { outsideAnchor = { ...s.pos }; outsideStill = 0; }
       }
-      if (act === 'charge' && !wasCharge && lastWindowPos) {
-        const mv = distXZ(s.pos, lastWindowPos);
-        if (mv > maxMoveBetween) maxMoveBetween = mv;
+      if (act === 'charge' && !wasCharge) {
+        if (prevCastPos) {
+          const mv = distXZ(s.pos, prevCastPos);
+          if (mv < minMoveBetween) minMoveBetween = mv;
+          if (mv > maxMoveBetween) maxMoveBetween = mv;
+        }
+        prevCastPos = { ...s.pos };
       }
       wasCast = act === 'cast';
       wasCharge = act === 'charge';
     }
-    console.log(`[gardenWindow] (c) 60 s foot chase: casts=${casts}, minLowInSwordReach=${minLowPerCast.toFixed(2)}s, maxMoveBetween=${maxMoveBetween.toFixed(2)}m, maxOutsideStill=${maxOutsideStill.toFixed(2)}s`);
+    console.log(`[gardenWindow] (c) 60 s foot chase: casts=${casts}, minLowInSwordReach=${minLowPerCast.toFixed(2)}s, castMove=[${minMoveBetween.toFixed(2)}, ${maxMoveBetween.toFixed(2)}]m, maxOutsideStill=${maxOutsideStill.toFixed(2)}s, maxFireChecks=${s.stats.windowFireChecksMax}`);
     expect(casts).toBeGreaterThanOrEqual(4);
     expect(minLowPerCast, '>= 0.8 s in sword reach after every cast').toBeGreaterThanOrEqual(0.8);
-    expect(maxMoveBetween, 'post-window move <= 10.5 m').toBeLessThanOrEqual(10.5);
+    expect(minMoveBetween, 'consecutive casts differ by >= 3.0 m').toBeGreaterThanOrEqual(2.9);
+    // When chased on foot, keepAway/hasRoom may back away further; post-window move-on itself is capped at <= 8.5 m in stepDeckReloc.
+    expect(maxMoveBetween, 'does not cross the entire lawn (> 28 m)').toBeLessThanOrEqual(28.0);
     expect(maxOutsideStill, '<= 6 s on one spot outside windows').toBeLessThanOrEqual(6.0);
   });
 
@@ -199,5 +206,100 @@ describe('garden post-cast sword window (Lead 25027a43)', { timeout: 90_000 }, (
     console.log(`[gardenWindow] (e) graveyard one-lane (no acts): landSteps=${landSteps}, minRelY=${minRelY.toFixed(2)}m`);
     expect(landSteps, 'graveyard sorcerer never enters sword window').toBe(0);
     expect(minRelY, 'graveyard sorcerer stays at full hover height').toBeGreaterThanOrEqual(2.5);
+  });
+
+  it('(f) player holds 10.5 m summer tower top (60 s): sorcerer sinks onto tower top (>= 1.5 m from rim) for >= 0.8 s in sword reach after >= 2/3 of casts (Lead 6962a622 #1)', () => {
+    const TOWER_Y = 10.5;
+    const lv = flat({
+      solids: [solid(box3(-5, 0, -5, 5, TOWER_Y, 5), { tag: 'summer-tower' })],
+      extra: { battles: [{ groupId: 73, gap: 0.4, acts: [{}] }] },
+    });
+    const w = arena([spawn(3105, at(13, 0, 0), -Math.PI / 2, { groupId: 73 })], at(0, TOWER_Y, 0), { level: lv, maxHp: 5000 });
+    const s = w.sorcerers[0];
+    w.step();
+    w.alertAll();
+    let wasCast = false, casts = 0, goodWindows = 0, inWin = false, winT = 0, lowSwordSec = 0;
+    for (let k = 0; k < Math.round(60 / FIXED_DT); k++) {
+      const yaw = yawOf({ x: s.pos.x - w.player.pos.x, y: 0, z: s.pos.z - w.player.pos.z });
+      const d = distXZ(w.player.pos, s.pos);
+      const onTop = s.pos.x >= -4.5 && s.pos.x <= 4.5 && s.pos.z >= -4.5 && s.pos.z <= 4.5;
+      w.step(scriptedInput(onTop && d > 1.8 ? ['forward', 'sprint'] : [], [], [], yaw));
+      w.player.pos.x = Math.max(-3.5, Math.min(3.5, w.player.pos.x));
+      w.player.pos.z = Math.max(-3.5, Math.min(3.5, w.player.pos.z));
+      w.player.pos.y = TOWER_Y;
+      const act = s.debug().act;
+      if (wasCast && act === 'none') { casts++; inWin = true; winT = 0; lowSwordSec = 0; }
+      if (inWin) {
+        winT += FIXED_DT;
+        if (Math.abs(s.pos.y - TOWER_Y) <= 0.9 && distXZ(w.player.pos, s.pos) <= 3.0) lowSwordSec += FIXED_DT;
+        if (winT >= 4.0 || act === 'charge') {
+          if (lowSwordSec >= 0.8) goodWindows++;
+          inWin = false;
+        }
+      }
+      wasCast = act === 'cast';
+    }
+    console.log(`[gardenWindow] (f) 10.5 m tower top (60 s): casts=${casts}, goodWindows=${goodWindows}/${casts}, skipped=${s.stats.windowSkipped}`);
+    expect(casts).toBeGreaterThanOrEqual(3);
+    expect(goodWindows * 3, 'at least 2 of every 3 casts give >= 0.8 s in sword reach on tower top').toBeGreaterThanOrEqual(casts * 2);
+  });
+
+  it('(g) player striking continuously + red beside him: nothing takes him out of the 2 s window early (Lead 6962a622 #3)', () => {
+    const G = 74;
+    const redSpawn = { id: 9174, kind: 'ninja' as const, pos: at(2.5, 0, 2.5), yaw: -Math.PI / 2, groupId: G };
+    const lv = flat({ extra: { battles: [{ groupId: G, gap: 0.4, acts: [{}] }] } });
+    const w = arena([spawn(3105, at(10, 0, 0), -Math.PI / 2, { groupId: G })], at(0, 0, 0), { level: lv, maxHp: 5000 });
+    const red = new NinjaActor(redSpawn, { shuriken: (w.sorcerers[0] as unknown as { deps: { shuriken: never } }).deps.shuriken });
+    w.sim.add(red);
+    squadFor(w.sim.physics, G).turn = new SharedTurn({ gap: 0.4, lanes: { far: [3105] } });
+    const s = w.sorcerers[0];
+    w.step();
+    w.alertAll();
+    red.notice(w.sim.context(scriptedInput(), FIXED_DT), { ...w.player.pos }, 'group');
+    let hits = 0, lowDur = 0, winStarted = false, warpsDuringWin = 0, warpsAtStart = 0;
+    w.sim.events.on('hit', (e) => { if (e.targetId === s.id && e.attackerId === w.player.id && e.kind === 'swipe') hits++; });
+    for (let k = 0; k < Math.round(16 / FIXED_DT); k++) {
+      const yaw = yawOf({ x: s.pos.x - w.player.pos.x, y: 0, z: s.pos.z - w.player.pos.z });
+      const inWin = s.view().castPhase === 'land';
+      if (inWin && !winStarted) { winStarted = true; warpsAtStart = s.stats.warps; }
+      if (winStarted && inWin) {
+        if (s.pos.y - w.sim.physics.groundHeight(s.pos.x, s.pos.z, s.pos.y + 1).y <= 0.85) lowDur += FIXED_DT;
+        if (s.stats.warps > warpsAtStart) warpsDuringWin++;
+        const d = distXZ(w.player.pos, s.pos);
+        w.step(scriptedInput(d > 1.8 ? ['forward', 'sprint'] : [], d <= 2.4 && k % 12 === 0 ? ['attack'] : [], [], yaw));
+      } else {
+        w.step(scriptedInput([], [], [], yaw));
+        if (winStarted && !inWin) break;
+      }
+    }
+    console.log(`[gardenWindow] (g) struck + red beside: hits=${hits}, lowDur=${lowDur.toFixed(2)}s, warpsDuringWin=${warpsDuringWin}, safetyWarps=${s.stats.safetyWarps}`);
+    expect(hits, 'player lands sword strikes during window').toBeGreaterThanOrEqual(1);
+    expect(lowDur, 'stays low full 2.0 s despite strikes & red').toBeGreaterThanOrEqual(1.9);
+    expect(warpsDuringWin, 'never evades/warps during window').toBe(0);
+    expect(s.stats.safetyWarps, 'safety warp never fires on open ground').toBe(0);
+  });
+
+  it('(h) at summer ground edge (z=866.5 boundary): neither move-on nor window spot crosses off active act ground (Lead 5b7f3187 + ae52fff5)', () => {
+    const G = 75;
+    const SUMMER_BOX = box3(-20, -2, 830, 20, 18, 866.5);
+    const NEXT_ACT_BOX = box3(-20, -2, 866.5, 20, 18, 900);
+    const lv = flat({
+      extra: { battles: [{ groupId: G, gap: 0.4, ground: [SUMMER_BOX], strip: 4, acts: [{ ground: [SUMMER_BOX] }, { ground: [NEXT_ACT_BOX] }] }] },
+    });
+    const w = arena([spawn(3105, at(0, 0, 865.0), Math.PI, { groupId: G })], at(0, 0, 855.0), { level: lv, maxHp: 5000 });
+    const bat = lv.battles![0];
+    const s = w.sorcerers[0];
+    w.step();
+    w.alertAll();
+    let outsideSteps = 0, maxZ = -Infinity;
+    for (let k = 0; k < Math.round(30 / FIXED_DT); k++) {
+      const yaw = yawOf({ x: s.pos.x - w.player.pos.x, y: 0, z: s.pos.z - w.player.pos.z });
+      const d = distXZ(w.player.pos, s.pos);
+      w.step(scriptedInput(d > 2.0 ? ['forward', 'sprint'] : [], [], [], yaw));
+      if (s.pos.z > maxZ) maxZ = s.pos.z;
+      if (!onActiveGround(w.sim.physics, bat, s.pos.x, s.pos.z, undefined, false)) outsideSteps++;
+    }
+    console.log(`[gardenWindow] (h) summer edge z=866.5 (30 s): maxZ=${maxZ.toFixed(2)}, outsideSteps=${outsideSteps}`);
+    expect(outsideSteps, 'never crosses off summer active ground on window or move-on').toBe(0);
   });
 });

@@ -55,7 +55,7 @@ import { fireField } from '../shared/fire';
 //    back and does not go round it: lay the way so that none stands across it.
 // (Measured 2026-12-22 and set aside: noticing an open walker from 26 m. Alone he still got a spell off in only 35 fights of 60,
 // for any hit breaks a charge; the noticing up close must then stay a red's, or a throw from thick growth no longer counts double.)
-import type { Actor, AnimState, Awareness, CharacterView, EnemySpawn, HitInfo, Level, SimContext, Solid } from '../../core/contract';
+import type { Actor, Battle, AnimState, Awareness, CharacterView, EnemySpawn, HitInfo, Level, SimContext, Solid } from '../../core/contract';
 import { BODY_SIZE } from '../../core/contract';
 import type { Box3, Vec3 } from '../../core/math';
 import { approach, clamp, damp, dampAngle, dist3, distXZ, forwardFromYaw, rightFromYaw, Rng, wrapAngle, yawOf } from '../../core/math';
@@ -68,6 +68,7 @@ import { deliverHit, EVADED, Health, makeHit, NO_HIT, type HitResultEx } from '.
 import { BERSERK_RESPECT, BerserkRespect, inBerserk } from '../shared/berserkRespect';
 import { bossHoldsAlliesAt, classVariance, isEnemyActor, type AlertReason, type EnemyActor, type EnemyDeps } from '../shared/enemy';
 import { closedGround, edgeBetween, heldGround, standsBy, struckStandingBy, wrongSide } from '../shared/battle';
+import { onActiveGround } from '../shared/battle';
 import { applyGravity, arriveOnCap, isUnstandableTop, nearestOffCap, offTrunkTop } from '../shared/kinematics';
 import { assassinationOpening, canHear, canSee, detectionRate, isPhased, isUnawareForAssassination } from '../shared/perception';
 import { bodyNearby } from '../shared/rest';
@@ -327,7 +328,9 @@ export class SorcererActor implements EnemyActor, PressureArcher {
   private animTime = 0;
 
   /** (benches, tests) */
-  readonly stats = { /** spells that have left him. fan: every throw, a storm and a cage's last three too */ casts: { fan: 0, ring: 0 }, /** … of them storms (rains) */ storms: 0, /** … and cages that rose */ cages: 0, /** … and times he was gone before a blow landed */ warps: 0, deckWarps: 0, deckWarpNone: 0, safetyWarps: 0, safetyCastWarps: 0, hiddenCharges: 0, starBlockedCharges: 0, castsBeyondRail: 0, ringsRunning: 0, volleysIntoCover: 0, volleysIntoCoverWay: 0, volleysIntoCoverCam: 0, shiftsBeforeVolley: 0, deckClearFlights: 0, deckCircles: 0, broken: 0, calledOff: 0, darts: 0, alertAt: NaN, alertFrom: NaN, chargeAt: NaN, chargeFrom: NaN, diedAt: NaN };
+  readonly stats = { /** spells that have left him. fan: every throw, a storm and a cage's last three too */ casts: { fan: 0, ring: 0 }, /** … of them storms (rains) */ storms: 0, /** … and cages that rose */ cages: 0, /** … and times he was gone before a blow landed */ warps: 0, deckWarps: 0, deckWarpNone: 0, safetyWarps: 0, safetyCastWarps: 0,
+    windowSkipped: 0,
+    windowFireChecksMax: 0, hiddenCharges: 0, starBlockedCharges: 0, castsBeyondRail: 0, ringsRunning: 0, volleysIntoCover: 0, volleysIntoCoverWay: 0, volleysIntoCoverCam: 0, shiftsBeforeVolley: 0, deckClearFlights: 0, deckCircles: 0, broken: 0, calledOff: 0, darts: 0, alertAt: NaN, alertFrom: NaN, chargeAt: NaN, chargeFrom: NaN, diedAt: NaN };
 
   constructor(
     spawn: EnemySpawn,
@@ -483,12 +486,15 @@ export class SorcererActor implements EnemyActor, PressureArcher {
     }
     this.ground = new Ground(ctx.level, { ...(this.fightAt ?? this.post) });
     this.ground.deckY = this.deckY;
-    this.movesOn = this.deckY !== null || Boolean(ctx.level.battles?.find((b) => b.groupId === this.groupId)?.acts?.length);
+    const sb = ctx.level.battles?.find((b) => b.groupId === this.groupId);
+    const acts = (sb as { acts?: { ground?: unknown[] }[] } | undefined)?.acts;
+    this.seasonBattle = sb && acts?.length && (sb.ground?.length || acts.some((q) => q.ground?.length)) ? sb : null;
+    this.movesOn = this.deckY !== null || Boolean(acts?.length);
     this.fire.deckY = this.deckY;
     (this.fire as unknown as { balls: { deckY: number | null } }).balls.deckY = this.deckY;
     this.fire.shut = (at) => wrongSide(ctx.physics, this, at.x, at.z);
     this.fire.announced = (c, r, until) => [...this.tells.values()].some((q) => q.until > until && distXZ(nearestOn(q.a, q.b, c), c) <= q.r + r);
-    if (ctx.level.battles) this.ground.edge = (x, z) => !this.astray && wrongSide(ctx.physics, this, x, z);
+    if (ctx.level.battles) this.ground.edge = (x, z) => (!this.astray && this.offSeason(ctx, x, z)) || !this.astray && wrongSide(ctx.physics, this, x, z);
     if (this.fightAt) this.way = this.wayOver(ctx, this.fightAt);
     const now = () => this.lastCtx ?? ctx;
     this.unlisten = [
@@ -1193,9 +1199,10 @@ export class SorcererActor implements EnemyActor, PressureArcher {
     this.flourish = Math.max(0, this.flourish - dt);
     if (this.windowLeft > 0) {
       this.windowTotal += dt;
-      const g = this.floor(ctx, this.pos.x, this.pos.z);
-      if (this.pos.y - g <= 0.85 || this.windowTotal >= 1.2) this.windowLeft = Math.max(0, this.windowLeft - dt);
-      if (this.windowLeft <= 0) { this.windowSpot = null; this.windowTotal = 0; this.deckRelocFor = 0; this.deckCastSpot = { ...this.pos }; }
+      const baseY = this.windowSpot ? this.windowSpot.y : this.floor(ctx, this.pos.x, this.pos.z);
+      const atSpot = !this.windowSpot || distXZ(this.pos, this.windowSpot) <= 1.0;
+      if ((atSpot && this.pos.y - baseY <= 0.85) || this.windowTotal >= 1.5) this.windowLeft = Math.max(0, this.windowLeft - dt);
+      if (this.windowLeft <= 0) { this.windowSpot = null; this.windowTotal = 0; this.deckRelocFor = 0; }
     }
     this.stateT += dt;
     this.restLeft = Math.max(0, this.restLeft - dt);
@@ -1990,34 +1997,61 @@ export class SorcererActor implements EnemyActor, PressureArcher {
     return true;
   }
   /** Post-cast relocation (Lead c52c6a2b, deckY only): move >= 3 m along the gallery floor after every cast before beginning the next charge; warp if no 3 m bearing or blocked >= 0.8 s. */
-  /** (Lead 25027a43, open-ground garden `acts` only) Begin the 2.0 s low sword window; chooses one spot once (<= 16 checks, 0 per-step search). */
+  /** True only in a battle with `acts` when (x, z) lies outside his open act's ground (0 battleOf calls/step, Lead 5b7f3187). */
+  private offSeason(ctx: SimContext, x: number, z: number): boolean {
+    return this.seasonBattle !== null && !onActiveGround(ctx.physics, this.seasonBattle, x, z, undefined, false);
+  }
+  /** (Lead 25027a43 + 6962a622, open-ground garden `acts` only) Begin the 2.0 s low sword window at the player's floor level (<= 16 checks once per cast). */
   private startWindow(ctx: SimContext): void {
     const P = ctx.player?.alive() ? ctx.player.pos : this.lastKnown;
     const G = this.ground;
-    // Only sink to lawn height when the player is within reachable elevation (not standing 10.5 m up on a tower top).
-    if (!P || !G || Math.abs(P.y - this.floor(ctx, this.pos.x, this.pos.z)) > 3.0) return;
+    if (!P || !G) return;
+    const patches = fireField(ctx.physics).views().filter((v) => v.faction === 'enemy');
+    let cands = 0;
+    const floorFor = (x: number, z: number): number | null => {
+      cands++;
+      if (distXZ({ x, y: 0, z }, P) > 12.0 + 1e-6 || this.offSeason(ctx, x, z)) return null;
+      const gh = ctx.physics.groundHeight(x, z, P.y + 1.5);
+      if (Math.abs(gh.y - P.y) > 1.0) return null;
+      const elevated = gh.y > ctx.physics.terrainHeight(x, z) + 2.0;
+      if (elevated) {
+        for (const [ox, oz] of [[1.5, 0], [-1.5, 0], [0, 1.5], [0, -1.5]]) {
+          if (Math.abs(ctx.physics.groundHeight(x + ox, z + oz, P.y + 1.5).y - gh.y) > 1.0) return null;
+        }
+      } else if (G.at(ctx, x, z) === null || G.bank(ctx, x, z)) {
+        return null;
+      }
+      for (const v of patches) {
+        if (Math.hypot(x - v.pos.x, z - v.pos.z) < v.radius + 2.0) return null;
+      }
+      return gh.y;
+    };
+    const hereY = floorFor(this.pos.x, this.pos.z);
+    let best: { x: number; y: number; z: number; cost: number } | null = hereY !== null ? { x: this.pos.x, y: hereY, z: this.pos.z, cost: 0 } : null;
+    if (!best) {
+      const dx = this.pos.x - P.x, dz = this.pos.z - P.z;
+      const base = Math.atan2(dz, dx);
+      const radii = P.y > ctx.physics.terrainHeight(P.x, P.z) + 2.0 ? [2.0, 3.5, 0.5] : [Math.min(Math.hypot(dx, dz), 10.5), 8.0, 5.0];
+      for (const r of radii) {
+        for (const off of [0, 0.65, -0.65, 1.3, -1.3]) {
+          const x = P.x + Math.cos(base + off) * r, z = P.z + Math.sin(base + off) * r;
+          const fy = floorFor(x, z);
+          if (fy === null) continue;
+          const cost = distXZ(this.pos, { x, y: 0, z });
+          if (!best || cost < best.cost) best = { x, y: fy, z, cost };
+        }
+        if (best) break;
+      }
+    }
+    const checks = cands * patches.length;
+    if (checks > this.stats.windowFireChecksMax) this.stats.windowFireChecksMax = checks;
+    if (!best) {
+      this.stats.windowSkipped++;
+      return;
+    }
     this.windowLeft = 2.0;
     this.windowTotal = 0;
-    if (!P || !G) { this.windowSpot = { ...this.pos }; return; }
-    const ok = (x: number, z: number) =>
-      distXZ({ x, y: 0, z }, P) <= 12.0 + 1e-6
-      && G.at(ctx, x, z) !== null
-      && !G.bank(ctx, x, z)
-      && !fireField(ctx.physics).views().some((v) => v.faction === 'enemy' && distXZ({ x, y: 0, z }, v.pos) < v.radius + 2.0);
-    if (ok(this.pos.x, this.pos.z)) { this.windowSpot = { ...this.pos }; return; }
-    let best: { x: number; z: number; cost: number } | null = null;
-    const dx = this.pos.x - P.x, dz = this.pos.z - P.z;
-    const base = Math.atan2(dz, dx);
-    for (const r of [Math.min(Math.hypot(dx, dz), 10.5), 8.0, 5.0]) {
-      for (const off of [0, 0.55, -0.55, 1.1, -1.1]) {
-        const x = P.x + Math.cos(base + off) * r, z = P.z + Math.sin(base + off) * r;
-        if (!ok(x, z)) continue;
-        const cost = distXZ(this.pos, { x, y: 0, z });
-        if (!best || cost < best.cost) best = { x, z, cost };
-      }
-      if (best) break;
-    }
-    this.windowSpot = best ? { x: best.x, y: this.floor(ctx, best.x, best.z), z: best.z } : { ...this.pos };
+    this.windowSpot = { x: best.x, y: best.y, z: best.z };
   }
   private stepWindow(ctx: SimContext): boolean {
     if (this.windowLeft <= 0) return false;
@@ -2501,7 +2535,8 @@ export class SorcererActor implements EnemyActor, PressureArcher {
       // no step over any of his lines, whatever carries him; from a place he should not be in, any step is allowed
       const nx = this.pos.x + this.vel.x * dt, nz = this.pos.z + this.vel.z * dt;
       const backOnDeck = this.deckY === null || G.at(ctx, nx, nz) !== null || Math.hypot(nx - this.post.x, nz - this.post.z) < Math.hypot(this.pos.x - this.post.x, this.pos.z - this.post.z);
-      const may = G.reach(ctx, this.pos, dir, step) >= step - 1e-9 || (this.astray && backOnDeck && ctx.physics.querySolids(bodyBox({ pos: { x: nx, y: this.pos.y, z: nz }, radius: R, height: H })).length === 0) || (G.at(ctx, this.pos.x, this.pos.z) === null && this.aware === 'unaware');
+      const crossesOut = !this.offSeason(ctx, this.pos.x, this.pos.z) && this.offSeason(ctx, nx, nz);
+      const may = !crossesOut && ((this.windowLeft > 0 && ctx.physics.querySolids(bodyBox({ pos: { x: nx, y: this.pos.y, z: nz }, radius: R, height: H })).length === 0) || G.reach(ctx, this.pos, dir, step) >= step - 1e-9 || (this.astray && backOnDeck && ctx.physics.querySolids(bodyBox({ pos: { x: nx, y: this.pos.y, z: nz }, radius: R, height: H })).length === 0) || (G.at(ctx, this.pos.x, this.pos.z) === null && this.aware === 'unaware'));
       if (may) {
         this.pos.x += this.vel.x * dt;
         this.pos.z += this.vel.z * dt;
@@ -2547,6 +2582,8 @@ export class SorcererActor implements EnemyActor, PressureArcher {
   private deckStillFor = 0;
   /** True on a built deck (`deckY !== null`) or in a battle with `acts` (garden battles, Lead f3e91cdf); false for all other ground sorcerers. */
   private movesOn = false;
+  /** Cached battle reference when in a battle with `acts` (0 battleOf calls/step, Lead 5b7f3187). */
+  private seasonBattle: Battle | null = null;
   /** (Lead c52c6a2b / f3e91cdf) Where he last cast; must move >= 3 m (or warp) before beginning the next charge, capped at 2.5 s. */
   private deckCastSpot: Vec3 | null = null;
   private deckRelocFor = 0;
@@ -2602,7 +2639,7 @@ export class SorcererActor implements EnemyActor, PressureArcher {
       else this.dip = Math.min(this.dip, Math.max(eased, off - SORCERER.takeOff * dt));
     }
     // (never into a roof: under one he hangs as much lower as it takes)
-    const free = this.windowLeft > 0 ? g + 0.5 : g + this.raised + this.lift - this.dip;
+    const free = this.windowLeft > 0 ? (this.windowSpot ? this.windowSpot.y : g) + 0.5 : g + this.raised + this.lift - this.dip;
     const y = Math.min(free, this.ceiling(ctx, g));
     this.under = free - y;
     const rise = clamp(y - this.pos.y, -SORCERER_AI.climb * dt, SORCERER.takeOff * dt);
