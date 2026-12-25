@@ -125,4 +125,31 @@ describe('Throw & Fire preview cadence (Captain 0d8d2221)', () => {
     expect(every3rd.thrown.length).toBeGreaterThanOrEqual(4);
     expect(every3rd).toEqual(everyStep);
   });
+
+  it('5. alert enemy behind the player (>4 m) but in front of the camera (in the picture) is still marked and hit (Captain 9d4e9b28)', () => {
+    const level = flatLevel();
+    const sim = new Sim(level);
+    const hits: number[] = [];
+    sim.events.on('hit', (e) => hits.push(e.targetId));
+    const combat = new PlayerCombat({ shuriken: stubShuriken });
+    const player = createPlayer({ spawn: { x: 0, y: 0, z: 0 }, combat });
+    sim.add(player);
+    // Enemy 5 m behind player (z = -5.0), camera at z = -8.5 looking +Z -> enemy is 3.5 m in front of camera, clearly on screen
+    const foe = new TrainingDummy({ id: 77, pos: { x: 0.4, y: 0, z: -5.0 }, yaw: 0, hp: 999, awareness: 'alert' });
+    sim.add(foe);
+    const step = (down: Action[] = [], pressed: Action[] = []) => {
+      const inp = scriptedInput(down, pressed, [], 0);
+      inp.cameraPos = { x: 0, y: 2.5, z: -8.5 };
+      inp.aimDir = { x: 0, y: -0.1, z: 1 };
+      sim.step(inp, FIXED_DT);
+      return player.hud();
+    };
+    for (let i = 0; i < 10; i++) step();
+    const h = step();
+    expect(h.throwTarget, 'enemy between camera and player is marked').not.toBeNull();
+    expect(h.throwTarget!.z).toBeCloseTo(-5.0, 1);
+    step(['throw'], ['throw']);
+    for (let i = 0; i < 40; i++) step();
+    expect(hits, 'thrown star hits the marked enemy behind the player').toContain(77);
+  });
 });

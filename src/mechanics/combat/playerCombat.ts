@@ -1948,13 +1948,15 @@ export class PlayerCombat implements PlayerCombatModule {
     const maxReach = Math.max(COMBAT.shurikenSpeed * COMBAT.throwLife, ABILITY.fire.range) + 4;
     const lock = this.lock.target;
     const aim = ctx.input.aimDir;
+    const cam = ctx.input.cameraPos;
     const cullBehind = !lock && Math.hypot(aim.x, aim.z) > 1e-3;
     let n = 0;
     for (const a of ctx.actors) {
       // (an untargetable actor — a phased-out phantom — is no contact: the correction never re-picks it;
-      //  far or behind-camera actors fall away before bounds/flight sweep — Captain 0d8d2221)
+      //  far or behind-camera actors fall away before bounds/flight sweep — measured from cameraPos so anyone between
+      //  camera and player in the picture stays eligible: Captain 0d8d2221 / 9d4e9b28)
       if (a === self || !a.alive() || a.faction === self.faction || beyond(self.pos, a, maxReach) || cheapBodyless(a) || untargetableNow(a)) continue;
-      if (cullBehind && (a.pos.x - self.pos.x) * aim.x + (a.pos.z - self.pos.z) * aim.z < -4) continue;
+      if (cullBehind && (a.pos.x - cam.x) * aim.x + (a.pos.z - cam.z) * aim.z < -2) continue;
       const b = PREVIEW_BODIES[n] ?? (PREVIEW_BODIES[n] = { a, box: { min: { x: 0, y: 0, z: 0 }, max: { x: 0, y: 0, z: 0 } }, vx: 0, vz: 0 });
       const bb = a.bounds();
       b.a = a;
