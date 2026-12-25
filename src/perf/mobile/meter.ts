@@ -89,6 +89,8 @@ export function mountMeter(game: Metered): { watch(h: LoopHooks): LoopHooks } {
   };
   stage.onResize(() => { if (choice) resize(); }); // (added after the game's own: a turned phone keeps the chosen size)
 
+  listen(log);
+
   // --- the panel
   const box = document.createElement('div');
   box.style.cssText = 'position:fixed;left:50%;top:max(4px,env(safe-area-inset-top));transform:translateX(-50%);z-index:40;pointer-events:none;' +
@@ -183,6 +185,30 @@ export function mountMeter(game: Metered): { watch(h: LoopHooks): LoopHooks } {
       },
     }),
   };
+}
+
+/** "Long animation frames", by the shape the browser gives them (not in TypeScript's own list yet). */
+interface LongFrame { startTime: number; duration: number; styleAndLayoutStart: number; scripts: { invoker: string; duration: number }[] }
+let cleaner: FinalizationRegistry<number> | null = null; // (kept here: a registry nobody holds is thrown away itself)
+
+/** What the browser tells of its own accord about a long picture. It gives the memory in use only as a rough, seldom renewed number on a
+ *  public page, but a thing nobody holds any more is reported once a big clean-up has taken it: so that is how we learn of one. */
+function listen(log: MeterLog): void {
+  try {
+    if (PerformanceObserver.supportedEntryTypes.includes('long-animation-frame')) {
+      new PerformanceObserver((list) => {
+        for (const e of list.getEntries() as unknown as LongFrame[]) {
+          const top = e.scripts.reduce<LongFrame['scripts'][number] | null>((a, s) => (a && a.duration >= s.duration ? a : s), null);
+          const page = e.styleAndLayoutStart > 0 ? e.startTime + e.duration - e.styleAndLayoutStart : 0;
+          log.addBusy({ from: e.startTime, ms: e.duration, page, script: top ? `${top.invoker} ${top.duration.toFixed(0)}` : '' });
+        }
+      }).observe({ type: 'long-animation-frame' });
+      log.hears = true;
+    }
+    const drop = () => cleaner!.register({}, 0);
+    cleaner = new FinalizationRegistry(() => { log.addCleanUp(performance.now()); drop(); });
+    drop();
+  } catch { /* (an older browser: the summary says "unknown") */ }
 }
 
 function about(stage: Metered['stage'], size: number): string[] {
