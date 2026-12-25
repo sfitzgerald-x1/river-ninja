@@ -85,6 +85,24 @@ describe('the gatekeepers’ line and marks', () => {
     expect([r.line(), r.news()]).toEqual(['0/3 [101,102,103]', 1]);
   });
 
+  it('`ground`: the line stands there too, beyond the court\u2019s own box, and nowhere between or behind them', () => {
+    const far = { ...GATE, ground: [box3(-90, -0.5, -10, -50, 3, 10), box3(20, -0.5, -70, 40, 3, -50)] };
+    const r = rig(null, makeLevel(3, far));
+    r.at(0, 40);
+    for (const [x, z] of [[-88, 0], [30, -68]]) {
+      r.at(x, z);
+      expect(r.line(), `${x}, ${z}`).toBe('0/3 [101,102,103]');
+    }
+    for (const [x, z] of [[-88, 20], [-10, -60], [30, -75]]) {
+      r.at(x, z);
+      expect(r.line(), `${x}, ${z}`).toBeNull();
+    }
+    const old = rig();
+    old.at(0, 40);
+    old.at(-88, 0);
+    expect(old.line(), 'without it as ever').toBeNull();
+  });
+
   it('counts up in the step one falls; says it is open for OPEN_S after the lift, then nothing', () => {
     const r = rig();
     r.at(0, 40);
