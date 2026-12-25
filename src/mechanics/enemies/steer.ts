@@ -556,6 +556,12 @@ export function innerSupport(phys: PhysicsWorld, x: number, z: number, fromY: nu
   for (let i = 0; i < INNER.length; i += 2) y = Math.max(y, phys.groundHeight(x + INNER[i], z + INNER[i + 1], fromY, GT_SAMPLE).y);
   return y;
 }
+/** innerSupport from solids fetched beforehand: `near` holds, in its first `n` places, all that can carry these points (PhysicsWorld.groundHeightAmong). */
+export function innerSupportAmong(phys: PhysicsWorld, near: readonly Solid[], n: number, x: number, z: number, fromY: number): number {
+  let y = -Infinity;
+  for (let i = 0; i < INNER.length; i += 2) y = Math.max(y, phys.groundHeightAmong(near, n, x + INNER[i], z + INNER[i + 1], fromY));
+  return y;
+}
 /** innerSupport's sample offsets (x, z pairs), in its order: centre + corners at R/2. */
 const INNER: readonly number[] = [0, 0, -R / 2, -R / 2, R / 2, -R / 2, -R / 2, R / 2, R / 2, R / 2];
 /** surfaceTravel's sampled heights (reused; surfaceTravel is never re-entered). */
