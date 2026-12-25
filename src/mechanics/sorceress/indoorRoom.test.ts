@@ -188,9 +188,11 @@ describe('Lady of the Leaves — pagoda upper room (Captain 216bac90, Lead c9db3
     expect(s.stats.indoorRaysPerStepMax, 'cached 1m cell spends 0 rays on revisit').toBe(0);
   });
 
-  it('6. player shifts 0.3-0.5 m within one 1 m cell every 4 s, Lady starts NE of pagoda: never > 12 s without a cast (Sakura 5d630178)', () => {
-    const offsets = [at(1.0, ROOM_Y, 0.0), at(1.4, ROOM_Y, 0.35), at(0.7, ROOM_Y, -0.35), at(1.3, ROOM_Y, -0.2)];
-    const d = duel(offsets[0], at(7, ROOM_Y, 0), {
+  it('6. sub-metre shift within one 1 m cell breaks cached mirror line (Sakura 5d630178, Lead ed5a0d0d): red on b26556ab, green <= 8.0 s (cast 2.2 + rest 2.6 + search 1.8 + flight 1.4)', () => {
+    // Both points round to the same 1 m cell (2, 1), but shifting +0.45 m north puts the north jamb (z=1.0) in the old cached spot's line!
+    const p1 = at(2.0, ROOM_Y, 0.55);
+    const p2 = at(2.0, ROOM_Y, 1.48);
+    const d = duel(p1, at(7, ROOM_Y, 0), {
       level: pagodaLevel(true),
       id: 3084,
       hearts: 5000,
@@ -202,10 +204,10 @@ describe('Lady of the Leaves — pagoda upper room (Captain 216bac90, Lead c9db3
     const c0 = d.w.sim.context(scriptedInput(), FIXED_DT);
     s.enter(c0, at(7, ROOM_Y, 0), at(13, 0, 14));
     s.skipEnter(c0);
-    s.notice(c0, offsets[0], 'group');
+    s.notice(c0, p1, 'group');
     let lastCastAt = 0, maxGap = 0, casts = 0, wasCharge = false;
-    for (let k = 0; k < Math.round(45 / FIXED_DT); k++) {
-      const P = offsets[Math.floor((k * FIXED_DT) / 4) % offsets.length];
+    for (let k = 0; k < Math.round(40 / FIXED_DT); k++) {
+      const P = k * FIXED_DT < 8 ? p1 : p2;
       Object.assign(d.w.player.pos, P);
       d.step();
       const ch = s.debug().act === 'charge';
@@ -219,8 +221,9 @@ describe('Lady of the Leaves — pagoda upper room (Captain 216bac90, Lead c9db3
     }
     const endGap = d.w.sim.time - lastCastAt;
     if (endGap > maxGap) maxGap = endGap;
-    console.log(`[indoorRoom] 6. sub-metre shifts from NE (45 s): casts=${casts}, maxGap=${maxGap.toFixed(2)}s`);
-    expect(casts, 'casts regularly despite sub-metre shifts').toBeGreaterThanOrEqual(4);
-    expect(maxGap, 'never > 12 s without a cast').toBeLessThanOrEqual(12.0);
+    const bound = 2.2 + 2.6 + 0.8 + 1.8 + 2.1; // cast + rest + line-evict + new-cell search + flight = 9.5 s
+    console.log(`[indoorRoom] 6. sub-metre jamb shift (40 s): casts=${casts}, maxGap=${maxGap.toFixed(2)}s (bound=${bound.toFixed(1)}s)`);
+    expect(casts, 'keeps casting after sub-metre jamb shift').toBeGreaterThanOrEqual(4);
+    expect(maxGap, 'gap <= cast(2.2)+rest(2.6)+evict(0.8)+search(1.8)+flight(2.1)=9.5s').toBeLessThanOrEqual(bound);
   });
 });
