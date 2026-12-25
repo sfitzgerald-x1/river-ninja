@@ -26,10 +26,10 @@ import type { Actor, AnimState, Awareness, CharacterView, EnemySpawn, HitInfo, P
 import { BODY_SIZE } from '../../core/contract';
 import type { Box3, Vec3 } from '../../core/math';
 import { angleDiff, boxContains, clamp, dampAngle, dist3, distXZ, forwardFromYaw, norm3, rightFromYaw, Rng, sub3, wrapAngle } from '../../core/math';
-import { bodyBox, type Body, type WallContact } from '../../core/physics';
+import { bodyBox, type Body, type WallContact, type WaterHit } from '../../core/physics';
 import { PRESSURE, turnsInUse } from '../archer/pressure';
 import { shotBookFor } from '../archer/shots';
-import { admitId, BoundsMemo, clearContact, contactAllowed, GONE_BOX, hazardFor, isBurnTick, isProduction, noteContact, purgeStale, releaseId, SlashEchoes, supportedAt } from '../bandit/common';
+import { admitId, BoundsMemo, clearContact, contactAllowed, GONE_BOX, hazardFor, isBurnTick, isProduction, noteContact, purgeStale, releaseId, riverSegmentsBuffer, riverSegmentsNear, SlashEchoes, supportedAt, waterAtNear, type RiverSegments } from '../bandit/common';
 import { GroundPlanner, isPartial, PENDING } from '../bandit/groundPath';
 import { JUMP_CLEARANCE, squadFor, Steering, type Squad, type SteerResult } from '../enemies';
 import { keepOnSide } from '../enemies/edge';
@@ -38,7 +38,7 @@ import { deliverHit, Health, isThrownHit, makeHit, NO_HIT, scaledHp, type HitRes
 import { classVariance, hasCorpse, isEnemyActor, throwShuriken, type AlertReason, type EnemyActor, type EnemyDeps } from '../shared/enemy';
 import { facingWedge, HitOnce, hostileTo, swipePlaneNormal, targetsInCapsule, targetsInWedge, type Wedge } from '../shared/hitbox';
 import { applyGravity, arriveOnCap, isUnstandableTop, offTrunkTop, placeOnGround } from '../shared/kinematics';
-import { DENSE_FULL_DEPTH, denseDepth, denseSpeed, denseTouched } from '../shared/growth';
+import { DENSE_FULL_DEPTH, denseDepth, denseSpeed, denseTouched, HUNT_GROWTH_TOP } from '../shared/growth';
 import { assassinationOpening, canSee, detectionRate, inPicture, isPhased, isUnawareForAssassination, stealthOf, walkerSpeed } from '../shared/perception';
 import { bodyNearby, memberAtRest } from '../shared/rest';
 import { applySeparation } from '../shared/separation';
@@ -47,6 +47,7 @@ import { BERSERK_RESPECT, BerserkRespect, inBerserk } from '../shared/berserkRes
 import { chestOf, leadPoint, yawToward } from '../shared/targeting';
 import { TURN } from '../shared/turn';
 import { ARCHER, COMBAT, KNOCKDOWN, MOVE, NINJA, REWARD } from '../shared/tuning';
+import { LastLook } from '../shared/lastLook';
 import { WANDERER as W, WANDERER_AI as AI, WANDERER_ROW as ROW } from './tuning';
 import { stairWish, WANDERER_LEAP, WandererLeaper, wandererMarksFor, type WandererLeapHost } from './leap';
 
@@ -61,6 +62,25 @@ function shotLive(q: ProjectileLike, him: Actor | null): boolean {
   if (!q.alive() || !him) return false;
   const v = q.view(), c = chestOf(him);
   return !v.stuck && (c.x - v.pos.x) * v.vel.x + (c.z - v.pos.z) * v.vel.z > -0.5 * Math.hypot(v.vel.x, v.vel.z);
+}
+/** The run of a draw: its heading, and m of it. */
+interface Lane {
+  yaw: number;
+  length: number;
+}
+/** WHAT LIES ROUND ONE WAY from where he stands, asked once for all of its points (`roundWay`) and dropped with it: nothing moves meanwhile. */
+interface Round {
+  x0: number;
+  x1: number;
+  z0: number;
+  z1: number;
+  /** Can any of it lie in a hunt's growth or one of Level.growths; in a thicket zone, dense or not? */
+  grown: boolean;
+  thicket: boolean;
+  /** The river segments near it, from the first question on (null: ask the whole level). */
+  wet?: RiverSegments | null;
+  /** m along the way before which no point can be deep in growth (see `barred`). */
+  shallowTo: number;
 }
 export type WandererAction =
   | 'none'
@@ -109,6 +129,8 @@ export class WandererActor implements EnemyActor {
   private readonly echoes: SlashEchoes;
   private readonly variance: { speed: number; cooldown: number };
   private readonly boundsMemo = new BoundsMemo();
+  /** Room for the river segments of one `Round`, made once. */
+  private segments: RiverSegments | null = null;
   private readonly post: Vec3;
   private readonly postYaw: number;
   private readonly patrol: Vec3[] | null;
@@ -151,6 +173,7 @@ export class WandererActor implements EnemyActor {
   private readonly bodiesSeen = new Set<number>();
   private playerId: number | null = null;
   private prevPlayer: Vec3 | null = null;
+  private readonly lastLook = new LastLook();
   private playerWasAlive = false;
 
   private action: WandererAction = 'none';
@@ -463,6 +486,11 @@ export class WandererActor implements EnemyActor {
   }
   private readonly groundOut: { y: number; solid: Solid | null } = { y: 0, solid: null };
   canSleep(ctx?: SimContext): boolean {
+    const sleeps = this.sleepNow(ctx);
+    if (ctx) this.lastLook.asked(ctx.time, sleeps !== false, ctx.player?.alive() ? ctx.player.pos : null);
+    return sleeps;
+  }
+  private sleepNow(ctx?: SimContext): boolean {
     if (this.left || this.retired) return true;
     if (ctx) this.tickAnim(ctx.time, ctx.dt);
     if (!ctx || this.neverSleeps || !this.atRest() || bodyNearby(ctx, this)) return false;
@@ -577,7 +605,7 @@ export class WandererActor implements EnemyActor {
       this.meter = Math.max(0, this.meter - NINJA.detectDrain * dt);
       return;
     }
-    const jumped = !!this.prevPlayer && dist3(this.prevPlayer, p.pos) > AI.respawnJump;
+    const was = this.lastLook.look(ctx.time) ?? this.prevPlayer, jumped = !!was && dist3(was, p.pos) > AI.respawnJump;
     this.prevPlayer = { ...p.pos };
     if (jumped && this.aware === 'alert') this.becomeSearching(ctx);
     const stirred = this.aware === 'alert' || this.aware === 'searching';
@@ -1024,6 +1052,7 @@ export class WandererActor implements EnemyActor {
     this.sinceSeen = 0;
     this.playerId = p ? p.id : null;
     this.prevPlayer = p ? { ...p.pos } : null;
+    this.lastLook.look(ctx.time);
     this.playerWasAlive = true; // (a player who died meanwhile is forgotten on the next step, as ever: `playerDown`)
     if (p && !isPhased(p)) this.know(p.pos, ctx.time);
   }
@@ -1472,6 +1501,7 @@ export class WandererActor implements EnemyActor {
     // (nor does anything begin across the edge of a battle's ground, at the place where the player was last seen)
     const inReach = !edgeBetween(ctx, this, ctx.player) && (this.mayClose || (d <= W.cut.start && (this.answer || !this.freeStep(ctx, forwardFromYaw(want + Math.PI), W.foot.look))));
     let refused = false; // (he had an attack, and only the turn or a slot was lacking)
+    const asked: { lane?: Lane | null } = {}; // (the lane `choose` has planned on this step: he has not moved since)
     if (this.quietTo === Infinity && this.grounded) this.quietTo = ctx.time + W.first.calm; // (he has landed)
     if (myTurn && ctx.time >= this.quietTo - 1e-9 && this.grounded && !this.topExit && !this.onShrine(ctx, at)) {
       if (this.mayThrow(ctx, at)) {
@@ -1481,7 +1511,7 @@ export class WandererActor implements EnemyActor {
         if (thrown !== false || !this.squad?.turn) return;
       }
       if (this.decideIn <= 0 && level && inReach && !this.mateAttacking(ctx, at)) {
-        const a = this.choose(ctx, at, d, partners);
+        const a = this.choose(ctx, at, d, partners, asked);
         if (a) {
           this.wantYaw = want;
           if (Math.abs(angleDiff(this.yaw, want)) > deg(AI.aimDeg)) return; // he turns first: no tell off target
@@ -1504,7 +1534,9 @@ export class WandererActor implements EnemyActor {
       return;
     }
     // closing: at a run from afar, then on guard; he keeps the distance of a draw while the next one is due
-    const holdForDraw = level && this.drawsInARow < 3 && !this.answer && d >= W.draw.minRange && d <= W.draw.maxRange && this.laneTo(ctx, at) !== null;
+    // (the lane, the dear part, is planned only where its answer is read, and once: until then neither of the two moves)
+    const mayHold = level && this.drawsInARow < 3 && !this.answer && d >= W.draw.minRange && d <= W.draw.maxRange;
+    const holdForDraw = (): boolean => mayHold && (asked.lane !== undefined ? asked.lane : (asked.lane = this.laneTo(ctx, at))) !== null;
     const stood = !!this.perch && distXZ(this.perch, at) <= AI.perchMove && Math.abs(this.perch.y - at.y) <= AI.perchMove;
     if (!stood) this.perch = { ...at };
     if (this.tooHigh(ctx, at)) {
@@ -1522,11 +1554,11 @@ export class WandererActor implements EnemyActor {
     // his next attack is not due, or he waits for the player to have him in sight: on guard, on light feet
     // (or he is close, and the player looks elsewhere: he works round into his sight instead of cutting him in the back)
     const unseen = d <= W.draw.minRange && !this.wholeInView(ctx, this.fresh);
-    if (level && d < W.draw.maxRange && ((!this.answer && (this.decideIn > 0 || holdForDraw)) || unseen)) {
+    if (level && d < W.draw.maxRange && ((!this.answer && (this.decideIn > 0 || holdForDraw())) || unseen)) {
       this.lightFeet(ctx, at, d);
       return;
     }
-    const walking = !holdForDraw && (d > W.cut.stand + 0.3 || !level);
+    const walking = (d > W.cut.stand + 0.3 || !level) && !holdForDraw();
     if (walking) this.go(ctx, at, d > W.draw.maxRange ? W.chaseSpeed : W.guardSpeed, level ? W.cut.stand : 0.3);
     // OUT OF REACH: he wants to come closer and gets nowhere, while the player stays where he is
     if (walking && this.grounded && this.prog && ctx.time - this.prog.t >= AI.stuckAfter && stood) this.unreachable += ctx.dt;
@@ -2369,14 +2401,15 @@ export class WandererActor implements EnemyActor {
       }
     return { side: first, at: null, next };
   }
-  private choose(ctx: SimContext, at: Vec3, d: number, partners: WandererActor[]): 'draw' | 'cut' | null {
+  /** `asked`: is given the lane, if he comes to plan one. */
+  private choose(ctx: SimContext, at: Vec3, d: number, partners: WandererActor[], asked: { lane?: Lane | null }): 'draw' | 'cut' | null {
     if (!ctx.physics.lineOfSight({ x: this.pos.x, y: this.pos.y + CHEST, z: this.pos.z }, { x: at.x, y: at.y + 1, z: at.z })) return null;
     // NO ATTACK BEGINS UNSEEN (the captain's rule, the user: his sword is the warning), the close cut included.
     // The one exception is the draw at a player who keeps looking away: the arrow carries its warning (mayDrawUnseen)
     // (nor a cut at a player beyond his ground, which could only miss and leave him open)
     if (d <= W.cut.start) return !this.beyond(ctx, at) && this.wholeInView(ctx, this.fresh) ? 'cut' : null;
     if (this.answer || !this.seen || d < W.draw.minRange || d > W.draw.maxRange || this.drawsInARow >= 3) return null;
-    const lane = this.laneTo(ctx, at);
+    const lane = (asked.lane = this.laneTo(ctx, at));
     if (!lane || !(this.inView || this.mayDrawUnseen(ctx))) return null;
     // no mate (his partner included) in the lane
     const f = forwardFromYaw(lane.yaw);
@@ -2397,26 +2430,56 @@ export class WandererActor implements EnemyActor {
     return wrapAngle(yawToward(this.pos, at) + Math.asin(W.draw.bodyOffset / d));
   }
   /** The run through `at`, as far as the ground allows; null when he cannot get past the player on it. */
-  private laneTo(ctx: SimContext, at: Vec3): { yaw: number; length: number } | null {
+  private laneTo(ctx: SimContext, at: Vec3): Lane | null {
     const yaw = this.laneYaw(at);
     const d = distXZ(this.pos, at);
-    let length = this.planLane(ctx, yaw, d + W.draw.past, AI.laneDrop);
-    if (length >= d + W.draw.minPast) length = this.clearOfGrowth(ctx, yaw, length);
+    const body = BODY_SIZE.player.radius;
+    const o = this.roundWay(ctx, yaw, d + W.draw.past, W.draw.lead + body + W.draw.bodyOffset + W.draw.halfWidth + body); // (all that `clearOfGrowth` looks at)
+    let length = this.planLane(ctx, yaw, d + W.draw.past, AI.laneDrop, o);
+    if (length >= d + W.draw.minPast) length = this.clearOfGrowth(ctx, yaw, length, o);
     return length >= d + W.draw.minPast ? { yaw, length } : null;
   }
+  /** What lies round the way of `want` m along `yaw`, `side` m (his own body's width at least) to every side of it. */
+  private roundWay(ctx: SimContext, yaw: number, want: number, side: number = R): Round {
+    const f = forwardFromYaw(yaw);
+    const [ex, ez, m] = [this.pos.x + f.x * want, this.pos.z + f.z * want, Math.max(side, R) + 0.01];
+    const [x0, x1, z0, z1] = [Math.min(this.pos.x, ex) - m, Math.max(this.pos.x, ex) + m, Math.min(this.pos.z, ez) - m, Math.max(this.pos.z, ez) + m];
+    // (growth lies inside its bounds, so none of it outside the box round them)
+    const meets = (g: { bounds: readonly { x: number; z: number }[] }): boolean => {
+      let [a, b, c, d] = [Infinity, -Infinity, Infinity, -Infinity];
+      for (const p of g.bounds) {
+        a = Math.min(a, p.x);
+        b = Math.max(b, p.x);
+        c = Math.min(c, p.z);
+        d = Math.max(d, p.z);
+      }
+      return a <= x1 && b >= x0 && c <= z1 && d >= z0;
+    };
+    const L = ctx.level;
+    const thicket = ctx.physics.inZone({ min: { x: x0, y: -Infinity, z: z0 }, max: { x: x1, y: Infinity, z: z1 } }, 'thicket');
+    return { x0, x1, z0, z1, grown: !!L.growths?.some(meets) || !!L.hunts?.some(meets), thicket, shallowTo: -Infinity };
+  }
+  /** `physics.waterAt` for a point of the way: only the river segments near it are gone through. */
+  private waterOn(ctx: SimContext, x: number, z: number, o: Round): WaterHit | null {
+    const ph = ctx.physics;
+    if (o.wet === undefined) o.wet = riverSegmentsNear(ph, o.x0, o.z0, o.x1, o.z1, (this.segments ??= riverSegmentsBuffer(ph)));
+    return o.wet ? waterAtNear(ph, x, z, o.wet) : ph.waterAt(x, z);
+  }
   /** Metres (≤ want) his body can run along `yaw` before a solid, a drop, water, dense growth or a top nobody stands on. */
-  private planLane(ctx: SimContext, yaw: number, want: number, maxDrop: number): number {
+  private planLane(ctx: SimContext, yaw: number, want: number, maxDrop: number, o = this.roundWay(ctx, yaw, want)): number {
     const f = forwardFromYaw(yaw);
     let from = { ...this.pos };
-    if (this.barred(ctx, from)) return 0;
+    if (this.barred(ctx, from, 0, o)) return 0;
     let ok = 0;
     for (let s = Math.min(AI.laneStep, want); ; s = Math.min(s + AI.laneStep, want)) {
       const x = this.pos.x + f.x * s;
       const z = this.pos.z + f.z * s;
-      if (!this.supported(ctx, from, x, z, maxDrop)) return ok;
-      const y = ctx.physics.groundHeight(x, z, from.y + MOVE.stepHeight + 0.05).y;
+      // (`supported`, with its ground and its water asked once)
+      if (!supportedAt(ctx.physics, from, x, z, R, H, maxDrop)) return ok;
+      const y = ctx.physics.groundHeight(x, z, from.y + MOVE.stepHeight + 0.05, this.groundOut).y;
+      if (this.tooDeep(ctx, x, z, y, this.waterOn(ctx, x, z, o))) return ok;
       const next = { x, y, z };
-      if (this.barred(ctx, next)) return ok;
+      if (this.barred(ctx, next, s, o)) return ok;
       // (solids, live gates included; the ground itself was judged above)
       const box = bodyBox({ pos: { x, y: Math.max(y, from.y) + MOVE.stepHeight, z }, radius: R, height: H - MOVE.stepHeight });
       if (!ctx.physics.isFree(box)) return ok;
@@ -2428,7 +2491,7 @@ export class WandererActor implements EnemyActor {
   /** Metres (≤ len) he may run along `yaw` with NO PART of the lane that can hurt (hurtLane, the target's body included) in
    *  dense growth at FULL depth; its edge band is no bar (the lead's ruling). A depth changes by no more than the distance
    *  moved, so one look clears a whole metre far from it, and only a metre near it is looked at in 0.2 m tiles. */
-  private clearOfGrowth(ctx: SimContext, yaw: number, len: number): number {
+  private clearOfGrowth(ctx: SimContext, yaw: number, len: number, o: Round): number {
     const f = forwardFromYaw(yaw);
     const r = rightFromYaw(yaw);
     const body = BODY_SIZE.player.radius;
@@ -2436,6 +2499,7 @@ export class WandererActor implements EnemyActor {
     const end = len + W.draw.lead + body;
     /** Could any point within `reach` of this one be at full depth? */
     const deep = (along: number, side: number, reach: number) => {
+      if (!o.grown && !o.thicket) return 0 >= DENSE_FULL_DEPTH - reach; // (its depth is 0 wherever he looks)
       const x = this.pos.x + f.x * along + r.x * (W.draw.bodyOffset + side);
       const z = this.pos.z + f.z * along + r.z * (W.draw.bodyOffset + side);
       const y = ctx.physics.groundHeight(x, z, this.pos.y + 1).y;
@@ -2452,11 +2516,23 @@ export class WandererActor implements EnemyActor {
     }
     return len;
   }
-  /** His body does not run there: a thicket, or dense growth at full depth (its edge band slows and hides nobody). */
-  private barred(ctx: SimContext, at: Vec3): boolean {
+  /** His body does not run there, `s` m along the way: a thicket, or dense growth at full depth (its edge band slows and hides nobody).
+   *  = denseTouched ? deep : inside; so what his body touches, the dearest question, matters only where the two differ. */
+  private barred(ctx: SimContext, at: Vec3, s: number, o: Round): boolean {
     if (this.offGround(ctx, at) && !this.offGround(ctx, this.pos)) return true;
+    if (!o.grown && !o.thicket) return false;
+    let deep = false;
+    if (s >= o.shallowTo) {
+      const depth = denseDepth(ctx, at);
+      deep = depth >= DENSE_FULL_DEPTH - R;
+      // A depth changes by no more than the distance moved, so the next points need not be asked. Not beside a zone, nor from above the
+      // growth's top: there it begins at a height, at once
+      if (!o.thicket && at.y < ctx.physics.terrainHeight(at.x, at.z) + HUNT_GROWTH_TOP) o.shallowTo = s + (DENSE_FULL_DEPTH - R - depth) - 1e-6;
+    }
+    if (!deep && !o.thicket) return false;
     const b = bodyBox({ pos: at, radius: R, height: H });
-    return denseTouched(ctx.physics, b) ? denseDepth(ctx, at) >= DENSE_FULL_DEPTH - R : ctx.physics.inZone(b, 'thicket');
+    const inside = o.thicket && ctx.physics.inZone(b, 'thicket');
+    return deep === inside ? deep : denseTouched(ctx.physics, b) ? deep : inside;
   }
   /** Any part of his body at `at` would be in a thicket or in dense growth of any kind (a zone, a hunt's, Level.growths). */
   private overgrown(ctx: SimContext, at: Vec3): boolean {
@@ -2949,8 +3025,7 @@ export class WandererActor implements EnemyActor {
   }
 
   // ---------------------------------------------------------------- on foot
-  private tooDeep(ctx: SimContext, x: number, z: number, y: number): boolean {
-    const w = ctx.physics.waterAt(x, z);
+  private tooDeep(ctx: SimContext, x: number, z: number, y: number, w = ctx.physics.waterAt(x, z)): boolean {
     return !!w && w.surfaceY - Math.max(y, w.surfaceY - w.depth) > AI.wade;
   }
   private supported(ctx: SimContext, from: Vec3, x: number, z: number, maxDrop: number): boolean {

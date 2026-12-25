@@ -36,6 +36,7 @@ import { newWayAsker, wayOnFoot, type WayPlanner } from '../shared/wayOnFoot';
 import { BANDIT, BANDIT_KING, KNOCKDOWN, MOVE, NINJA, REWARD, STEALTH } from '../shared/tuning';
 import { HOLD, type HoldMember } from '../enemies/squad';
 import { bodyNearby, memberAtRest } from '../shared/rest';
+import { LastLook } from '../shared/lastLook';
 import { ANIM_GET_UP, ANIM_KNOCKDOWN, admitId, clearContact, duplicateFound, KING_OF_SQUAD, searchSpot, type SquadKing, purgeStale, releaseId, BoundsMemo, GONE_BOX, contactAllowed, hazardFor, isLegSweep, noteContact, standable, supportedAt, VAULT_LIFT, vaultArcClear, vaultPoint, waterAtNear } from './common';
 import { wadeSpeed } from './water';
 
@@ -578,6 +579,7 @@ export class BanditActor implements EnemyActor, HoldMember {
   private shoutIn: number | null = null;
   private alertReason: AlertReason = 'sight';
   private prevPlayerPos: Vec3 | null = null;
+  private readonly lastLook = new LastLook();
   private playerId: number | null = null;
   protected seated: boolean;
   private bodyAt: Vec3 | null = null;
@@ -1547,6 +1549,11 @@ export class BanditActor implements EnemyActor, HoldMember {
    * next evaluation sees it without an update.
    */
   canSleep(ctx?: SimContext): boolean | 'hold' {
+    const sleeps = this.sleepNow(ctx);
+    if (ctx) this.lastLook.asked(ctx.time, sleeps !== false, ctx.player?.alive() && !this.lurking && !(this.riseFrames > 0) && !this.ignorePlayer?.(ctx.player.pos) ? ctx.player.pos : null);
+    return sleeps;
+  }
+  private sleepNow(ctx?: SimContext): boolean | 'hold' {
     if (this.left || this.retired) return true; // inert / gone: nothing of it runs
     // the clip's clock counts this step whatever the Sim then does with it (see stepAnimClock)
     if (ctx) this.stepAnimClock(ctx);
@@ -1709,6 +1716,7 @@ export class BanditActor implements EnemyActor, HoldMember {
     this.heard = false;
     this.playerId = p ? p.id : null;
     if (p && !this.ignorePlayer?.(p.pos)) this.prevPlayerPos = { ...p.pos };
+    if (p && !this.ignorePlayer?.(p.pos)) this.lastLook.look(ctx.time);
     this.sinceSeen += dt;
     this.meter = Math.max(0, this.meter - NINJA.detectDrain * dt);
     this.idle(ctx);
@@ -1905,6 +1913,7 @@ export class BanditActor implements EnemyActor, HoldMember {
     this.heard = false;
     this.playerId = p ? p.id : null;
     if (p) this.prevPlayerPos = { ...p.pos };
+    if (p) this.lastLook.look(ctx.time);
     this.sinceSeen += ctx.dt;
     if (this.action !== 'none') this.runAction(ctx); // (struck: the time on his back does not count as standing still)
     else {
@@ -2157,7 +2166,7 @@ export class BanditActor implements EnemyActor, HoldMember {
       if (this.aware === 'alert' && this.sinceSeen >= NINJA.trackGrace + NINJA.loseSightTime) this.becomeSearching(ctx);
       return;
     }
-    const jumped = !!this.prevPlayerPos && dist3(this.prevPlayerPos, p.pos) > BANDIT_AI.respawnJump;
+    const was = this.lastLook.look(ctx.time) ?? this.prevPlayerPos, jumped = !!was && dist3(was, p.pos) > BANDIT_AI.respawnJump;
     this.prevPlayerPos = { ...p.pos };
     if (jumped) this.forgetStars();
     if (jumped && this.aware === 'alert') this.becomeSearching(ctx);
@@ -4226,6 +4235,7 @@ export class BanditActor implements EnemyActor, HoldMember {
     this.heard = false;
     this.playerId = p ? p.id : null;
     if (p) this.prevPlayerPos = { ...p.pos };
+    if (p) this.lastLook.look(ctx.time);
     this.sinceSeen += ctx.dt;
     // (a player nobody can perceive, Phase, is not met by coming near; nor one behind a wall or high above him who makes no noise)
     // (one who has been cut off before is not deaf again with every try)
