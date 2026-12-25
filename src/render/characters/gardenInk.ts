@@ -1,6 +1,27 @@
 import * as T from 'three';
 import type { Joint } from './model';
 
+// Cloth and the crossed lapel use the same dye on both troop cuts. Keep
+// black outlines, masks, obi, weapon highlights and warnings on their own inks.
+export const troopWash = `
+  #if defined(RIVAL) && !defined(HULL)
+    void troopWash(float light, out vec3 silk, out vec3 trim) {
+      vec3 shade, lit;
+      if (gardenDye == -1.) {
+        shade=vec3(.49,.035,.22); lit=vec3(1.,.51,.73); trim=vec3(1.,.81,.83);
+      } else if (gardenDye == -2.) {
+        shade=vec3(.016,.15,.086); lit=vec3(.31,.69,.36); trim=vec3(.93,.90,.68);
+      } else if (gardenDye == -3.) {
+        shade=vec3(.56,.18,.013); lit=vec3(1.,.62,.064); trim=vec3(1.,.85,.48);
+      } else {
+        shade=vec3(.023,.185,.425); lit=vec3(.31,.79,.98); trim=vec3(.89,.98,1.);
+      }
+      silk=mix(shade,lit,light);
+      trim*=.63+.37*light;
+    }
+  #endif
+`;
+
 // The shoulder's cut-out fibres return early, before the main cloth wash.
 export const blossomFur = `
   if(gardenDye==1.) {
