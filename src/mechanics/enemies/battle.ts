@@ -14,6 +14,7 @@ import { TURN, type SharedTurn } from '../shared/turn';
 import { isSorcerer } from '../sorcerer';
 import { isWisp, WispCoven, type Escort } from '../wisp';
 import { cutOffFor, setCutOff } from './cutOff';
+import { isNinja } from './ninja';
 import { squadFor } from './squad';
 // (imported by its own path, not through ./index: the other classes import that)
 export { cutOffFor };
@@ -432,7 +433,7 @@ class Garden {
   private casterHeld: number | null = null;
   /** who has come out of which hiding place; and of them, who has not been seen long enough yet: s in the picture, s there */
   private readonly outOf = new Map<number, string>();
-  private readonly unseen = new Map<number, { seen: number; t: number }>();
+  private readonly unseen = new Map<number, { seen: number; t: number; struck?: boolean; joinAt?: number }>();
   /** everybody Battle.standBy names. Those of an act's company are called as it opens, before any cap, and have come as soon as they are there, wherever they stand */
   private readonly posted: ReadonlySet<number>;
   /** `stands`: who of them still stands by (Run.standing; Battles.rules says when he joins). Until then nothing here lifts his hold or takes his mark away. He is told of the player
@@ -692,7 +693,10 @@ class Garden {
       const a = up.get(id);
       if (!a || this.landed.has(id) || this.broken.has(id) || (!this.posted.has(id) && !onGround(this.floor, a.pos.x, a.pos.z))) continue;
       this.landed.add(id);
-      this.holdTo(turn, id, ctx.time + (this.acts[this.actOf.get(id)!].caster === id ? GARDEN.warpQuietSec : BATTLE.joinAfter));
+      const joinAt = ctx.time + (this.acts[this.actOf.get(id)!].caster === id ? GARDEN.warpQuietSec : BATTLE.joinAfter);
+      const hidden = this.unseen.get(id);
+      if (hidden) hidden.joinAt = joinAt;
+      this.holdTo(turn, id, joinAt);
       this.rouse(ctx, a);
     }
     // THE ACTS
@@ -1036,8 +1040,11 @@ class Garden {
     if (act.ground) offs.push(ctx.events.on('enemyTelegraph', ({ enemyId, duration }) => {
       if (duration > 0 && this.inOpenAct(enemyId)) this.warnedAt.set(enemyId, this.t);
     }));
-    if (waves?.length) offs.push(ctx.events.on('hit', ({ attackerId, targetId, damage }) => {
+    if (this.hides.size || waves?.length) offs.push(ctx.events.on('hit', ({ attackerId, targetId, damage }) => {
       if (damage <= 0) return;
+      const hidden = attackerId === p.id && this.unseen.get(targetId);
+      if (hidden) hidden.struck = true;
+      if (!waves?.length) return;
       const other = attackerId === p.id ? targetId : targetId === p.id ? attackerId : null;
       for (const l of waves) {
         const w = l.when;
@@ -1159,8 +1166,16 @@ class Garden {
         turn?.hold(id, ctx.time + 0.2); // (called, and not in the game yet)
         continue;
       }
+      const visible = inPicture(ctx, boxCenter(a.bounds())), p = ctx.player;
+      // A red he has struck or can see at sword reach needs no more showing. Restore
+      // the landing deadline, not another half second from the blow or the last rolling hold.
+      if (isNinja(a) && (g.struck || (visible && p && distXZ(p.pos, a.pos) <= 3.2 && Math.abs(p.pos.y - a.pos.y) <= 1.4))) {
+        this.unseen.delete(id);
+        if (!this.waiting.has(id) && !this.stands.has(id)) turn?.hold(id, g.joinAt ?? ctx.time);
+        continue;
+      }
       g.t += ctx.dt;
-      if (inPicture(ctx, boxCenter(a.bounds()))) g.seen += ctx.dt;
+      if (visible) g.seen += ctx.dt;
       if (g.seen >= GARDEN.hideSeenSec - 1e-9 || g.t >= GARDEN.hideSeenMax - 1e-9) this.unseen.delete(id);
       else if (!this.waiting.has(id) && !this.stands.has(id)) turn?.hold(id, ctx.time + 0.2); // (who waits or stands by is held for longer than that)
     }

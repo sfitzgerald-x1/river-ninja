@@ -2865,6 +2865,47 @@ describe('the big waves: the refill and the hiding places', () => {
     expect(watch(p, 3.5).calls).toEqual([]);
     expect(p.offs).toEqual([]);
   });
+  // Run the first reserve as a real red rather than Play's delayed stand-in.
+  const arrivingRed = (distance: number, yaw: number) => {
+    const p = summer(), id = RES[0], player = p.w.player;
+    p.hp(K2, 0);
+    expect(p.until(() => p.arrivals.some((c) => c.ids.includes(id)), 6)).toBeLessThan(6);
+    const red = setup([spawn(id, at(0, 0, 20), PI, { groupId: G })], player.pos, p.w.sim.level).ninjas[0];
+    Object.assign(player.pos, at(0, 0, 20 - distance));
+    player.yaw = yaw;
+    const turn = squadFor(p.w.sim.physics, G).turn!, landed = p.t;
+    const ctx = () => ({ ...p.ctx(), actors: [...p.ctx().actors, red] });
+    const step = () => { p.b.step(ctx()); p.t += FIXED_DT; };
+    const hit = () => expect(deliverHit(ctx(), red, makeHit(player, red, { kind: 'swipe', damage: 1, knockback: 0 })).applied).toBe(true);
+    return { id, turn, player, step, hit, landed, now: () => p.t };
+  };
+  for (const struck of [false, true]) it(struck ? 'a hit on arrival outside the picture counts as seen' : 'a red in the picture at 2.5 m is seen on arrival', () => {
+    const { id, turn, step, hit, landed } = arrivingRed(2.5, struck ? PI : 0);
+    if (struck) hit();
+    step();
+    const deadline = landed + BATTLE.joinAfter;
+    expect(heldTo(turn).get(id)).toBeCloseTo(deadline, 8);
+    for (let i = 1; i <= Math.round(BATTLE.joinAfter / FIXED_DT); i++) step();
+    expect(turn.heldBack(id, deadline - FIXED_DT)).toBe(true);
+    expect(turn.heldBack(id, deadline)).toBe(false);
+  });
+  it('a red behind the player at 6 m still waits for the picture', () => {
+    const { id, turn, player, step, now } = arrivingRed(6, PI);
+    for (let i = 0; i < 120; i++) step();
+    expect(turn.heldBack(id, now())).toBe(true);
+    player.yaw = 0;
+    for (let i = 0; i < 110; i++) step();
+    expect(turn.heldBack(id, now())).toBe(false);
+  });
+  it('a later player hit releases the unseen red immediately, without another joining delay', () => {
+    const { id, turn, step, hit, now } = arrivingRed(2.5, PI);
+    for (let i = 0; i < 60; i++) step();
+    const atHit = now();
+    expect(turn.heldBack(id, atHit)).toBe(true);
+    hit();
+    step();
+    expect(turn.heldBack(id, atHit)).toBe(false);
+  });
   it('whoever comes out begins nothing before he has been in the picture for 1.5 s, or there for 4 s', () => {
     // GUARDS Garden.untilSeen: `GARDEN.hideSeenSec`, `GARDEN.hideSeenMax`
     for (const [yaw, s] of [[0, GARDEN.hideSeenSec], [PI, GARDEN.hideSeenMax]] as const) {
