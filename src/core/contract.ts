@@ -128,8 +128,11 @@ export type Action =
   /** The second sword verb (right mouse; gamepad RB): a committed heavy stroke that pierces guard / armour. */
   | 'heavy'
   /** Drink from an open well (held, V; touch: a button that is there only beside one). Read by the game alone. */
-  | 'drink';
-export const ACTIONS: readonly Action[] = ['forward', 'back', 'left', 'right', 'jump', 'dodge', 'sprint', 'attack', 'throw', 'interact', 'sneak', 'lock', 'pause', 'debug', 'ability1', 'ability2', 'ability3', 'heavy', 'drink'];
+  | 'drink'
+  /** Touch single-button hold (layout A): held from 200 ms on to wind up without a quick blow first; letting go before
+   *  the ring fills strikes heavy (or launcher), at a full ring spins. Unbound on keyboard, mouse, and gamepad. */
+  | 'chargeAttack';
+export const ACTIONS: readonly Action[] = ['forward', 'back', 'left', 'right', 'jump', 'dodge', 'sprint', 'attack', 'throw', 'interact', 'sneak', 'lock', 'pause', 'debug', 'ability1', 'ability2', 'ability3', 'heavy', 'drink', 'chargeAttack'];
 
 /** Per-simulation-step input snapshot. Edge flags (`pressed`/`released`) are true for exactly one sim step. */
 export interface InputState {
@@ -1341,6 +1344,8 @@ export interface Battle {
   indoorRooms?: Box3[];
   /** After descending, the Sorceress may cast her lights at a player standing above her on this battle’s active ground. Absent: she still waits below. */
   sorceressCastsUp?: boolean;
+  /** Marked leaping places for a named ronin ('wanderer') across broken stairs (e.g. the Watch's collapsed 5th flight): he walks intact flights on two floors and leaps these marks both ways. Every other wanderer plays as today. Absent = none. */
+  wandererLeaps?: { id: number; marks: { low: Vec3; high: Vec3 }[] };
   /** Tree crowns / overhead canopies the sorcerer may neither hover nor charge with his head inside (passing below is fine). Absent = none. */
   canopies?: Box3[];
 }
@@ -1846,6 +1851,8 @@ export interface HudView {
   shurikenMax: number;
   /** Charge 0..1 while charging the spin attack. */
   charge: number;
+  /** While touch `chargeAttack` wind-up runs: 'heavy' (letting go strikes heavy/launcher) or 'spin' (letting go spins); absent otherwise. */
+  chargeStage?: 'heavy' | 'spin';
   /** Boss bar when engaged with a shogun, else null. */
   boss: {
     name: string;
@@ -2516,8 +2523,9 @@ export interface GameEvents {
   /** An ability was used by the player (Berserk / Fire / Phase). Berserk: `pos` only (the aura follows
    *  CharacterView.berserk). Fire: the shot also emits `throw` with kind 'fireBolt'. Phase: DIRECTIONAL when `to` is set
    *  (also emits `teleport` vanish/appear from `pos` to `to`); STATIONARY invisibility when `to` is absent (live state in
-   *  CharacterView.phased). Bosses' own moves use their telegraphs / teleport / fireZone events. */
-  abilityUsed: { ownerId: number; id: AbilityId; pos: Vec3; dir: Vec3; to?: Vec3 };
+   *  CharacterView.phased). Bosses' own moves use their telegraphs / teleport / fireZone events.
+   *  `level`: how many charges the Dragon's Breath was released with. */
+  abilityUsed: { ownerId: number; id: AbilityId; pos: Vec3; dir: Vec3; to?: Vec3; level?: 1 | 2 | 3 };
   /** The player executed a finishable enemy (emitted only when the receiver accepted the execution). */
   finisher: { attackerId: number; targetId: number; pos: Vec3 };
   /** The player's health rose by `amount` whole pips (never emitted when nothing was healed). */

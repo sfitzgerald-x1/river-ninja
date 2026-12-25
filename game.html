@@ -27,7 +27,8 @@
     <meta name="twitter:description" content="One life. Four bosses. Fight your way up the valley." />
     <meta name="twitter:image" content="%SHARE_CARD_URL%" />
     <!-- the character and forest models start downloading with the page (the game asks for them only after the level
-         build, ≈ 3 s in): same URL and credentials mode as GLTFLoader / fetch, so the preloads are reused -->
+         build, ≈ 3 s in): same URL and credentials mode as GLTFLoader / fetch, so the preloads are reused; `vite build`
+         points them at the .glb.gz copies that src/render/loadGlb.ts asks for -->
     <link rel="preload" href="./models/ual-body.glb" as="fetch" crossorigin="anonymous" />
     <link rel="preload" href="./models/ual-moves.glb" as="fetch" crossorigin="anonymous" />
     <link rel="preload" href="./nature/forest.glb" as="fetch" crossorigin="anonymous" />
@@ -54,9 +55,9 @@
       (function () {
         try {
           // Read only the save. No game imports, no waiting for main.ts, no changes to the run.
-          // Borders are the three forts' north exits.
-          function seasonAt(z) { return z >= 521 ? 'winter' : z >= 247 ? 'autumn' : z >= -118 ? 'summer' : 'spring'; }
-          var shrines = { 8: 'summer', 10: 'summer', 15: 'autumn', 18: 'winter', 21: 'winter', 22: 'winter', 23: 'winter', 24: 'winter', 25: 'winter' };
+          // Borders: the three forts' north exits (-118, 247, 521) and the Shogun's garden gate (845, shrine 23).
+          function seasonAt(z) { return z >= 845 ? 'palace' : z >= 521 ? 'winter' : z >= 247 ? 'autumn' : z >= -118 ? 'summer' : 'spring'; }
+          var shrines = { 8: 'summer', 10: 'summer', 15: 'autumn', 18: 'winter', 21: 'winter', 22: 'winter', 23: 'palace', 24: 'palace', 25: 'palace' };
           function bootSeason() {
             try {
               var q = new URLSearchParams(location.search);
@@ -94,7 +95,8 @@
               return shrines[save.shrine] || 'spring';
             } catch (_) { return 'spring'; }
           }
-          var scenes = { spring: 'sakura', summer: 'ridge', autumn: 'maple', winter: 'winter' };
+          // `palace` keeps today's red bridge ('winter') while the Shogun's garden is switched off; flip to 'garden' when the garden goes live.
+          var scenes = { spring: 'sakura', summer: 'ridge', autumn: 'maple', winter: 'bamboo', palace: 'winter' };
           var scene = scenes[bootSeason()];
           var still = document.getElementById('boot-still');
           var offline = null; // replaced by scripts/single-file.mjs: one wide WebP per season, no video
@@ -110,12 +112,11 @@
           if (!offline && !limited && !matchMedia('(prefers-reduced-motion: reduce)').matches) startFilm();
           function startFilm() {
             var film = document.createElement('video');
-            // The 1440p encode is High@5.0. Older decoders may support only the small Main@3.1 film.
+            // MP4 only: 1440p encode is High@5.0; older decoders may support only Main@3.1; browsers without H.264 keep the still picture.
             var main = 'video/mp4; codecs="avc1.4D401F"';
             var movie = path + '.mp4';
             if (!film.canPlayType(large ? 'video/mp4; codecs="avc1.640032"' : main)) {
-              if (film.canPlayType('video/webm; codecs="vp9"')) movie = path + '.webm';
-              else if (large && film.canPlayType(main)) movie = './loading/' + scene + '.mp4';
+              if (large && film.canPlayType(main)) movie = './loading/' + scene + '.mp4';
               else return;
             }
             film.muted = film.loop = film.playsInline = true;
@@ -135,11 +136,7 @@
             observer.observe(document.body, { childList: true, subtree: true });
             // canPlayType is only a hint. Retry a failed HD source once on the same element and boot timer.
             var small = './loading/' + scene;
-            var retry = '';
-            if (large && movie !== small + '.mp4') {
-              if (film.canPlayType(main)) retry = small + '.mp4';
-              else if (film.canPlayType('video/webm; codecs="vp9"')) retry = small + '.webm';
-            }
+            var retry = large && movie !== small + '.mp4' && film.canPlayType(main) ? small + '.mp4' : '';
             function play(src) {
               film.className = '';
               film.onerror = function () {

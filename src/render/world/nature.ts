@@ -3,15 +3,17 @@ import { pack, type Sight } from '../ink/sight';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.js';
 import { createInkMaterial } from '../ink';
+import { loadGlb } from '../loadGlb';
 import { inSun, SHADOW_LAYER, type Stem } from './stems';
 import type { Backdrop, Solid } from '../../core/contract';
 import { fitTree, hardwood, WallGrid } from './treeFit';
 import { frost } from './snow';
 import { sprig } from './sprig';
 import { sakura, sakuraFork } from './sakura';
-import { Range, forestReach, surveyView } from './range';
+import { planted, Stretches } from './stretches';
+import { forestReach, surveyView } from './range';
 import { FoliageFade, TREE_NEAR } from './foliageFade';
-import { crownCut, crownEnd, crownShadow, crownWidth, reduceCrown, thinMaple } from './crown';
+import { crownCut, crownEnd, crownShadow, crownWidth, reduceCrown, summerCards, thinMaple } from './crown';
 import type { Heightfield } from '../../core/terrain';
 
 export interface Sapling {
@@ -123,9 +125,7 @@ export async function readForest(signal?: AbortSignal, backdrop?: Backdrop, wint
   const base = import.meta.env.BASE_URL;
   const root = base === './' ? new URL(/* @vite-ignore */ '../nature/', import.meta.url).href : `${base}nature/`;
   // A superseding level must not join the old loader's stalled URL request.
-  const response = await fetch(`${root}forest.glb`, { signal });
-  if (!response.ok) throw new Error(`Forest request failed: ${response.status}`);
-  const { scene } = await loader.parseAsync(await response.arrayBuffer(), root);
+  const { scene } = await loader.parseAsync(await loadGlb(`${root}forest.glb`, signal), root);
   scene.updateMatrixWorld();
   const variants = new Map<string, Part[]>();
   const images = new Set<T.Texture>();
@@ -211,7 +211,7 @@ export async function readForest(signal?: AbortSignal, backdrop?: Backdrop, wint
       ink.defines={...ink.defines,INK_CROWN_END:crownEnd,INK_CROWN_WIDTH:crownWidth};
       const reduced=reduceCrown(geometry,!!material.alphaTest);
       const shadow=crownShadow(reduced);
-      if(key==='Maple_1'||key==='Maple_2') thinMaple(geometry,reduced,!!material.alphaTest);
+      thinMaple(geometry,reduced,!!material.alphaTest);
       parts[i]={geometry,material:ink,reduced,shadow};
     }
   }
@@ -250,6 +250,8 @@ export async function readForest(signal?: AbortSignal, backdrop?: Backdrop, wint
       const geometry=material.alphaTest ? leaf : branch;
       const reduced=reduceCrown(geometry,!!material.alphaTest,{summer,fullCherry:!summer});
       const shadow=crownShadow(reduced);
+      // The maze cherries are whole trees with their own low skirts.
+      if(summer) thinMaple(geometry,reduced,!!material.alphaTest,summerCards);
       return {material,geometry,reduced,shadow,tufts};
     }));
   }, dispose() {
@@ -274,7 +276,15 @@ export class Forest {
   readonly meshes: T.InstancedMesh[] = [];
   private batches: Batch[] = [];
   private tiers:Tier[]=[];
-  private entries=new Range<{row:Row;batch:Batch}>(forestReach);
+  private entries=new Stretches<{row:Row;batch:Batch}>(e=>e.row.anchor,(run,{row})=>{
+    run.include(row.stem);
+    run.pine ||= row.kind==='pine';
+    run.onlyPines &&= row.kind==='pine';
+    const a=row.matrix.elements;
+    const span=Math.max(1,(a[0]*a[0]+a[1]*a[1]+a[2]*a[2])/(crownWidth*crownWidth));
+    const offset=Math.hypot(a[12]-run.x,a[13]-run.y,a[14]-run.z);
+    run.detail=Math.max(run.detail,offset+Math.sqrt(crownCut*span)+.002);
+  });
   constructor(trees: Sapling[], kit: ForestKit, terrain?:Heightfield,sight?:Sight,private readonly sun?:T.Vector3,walls:Solid[]=[],fade?:FoliageFade) {
     const groups = new Map<string, Row[]>();
     const grid=new WallGrid(walls);
@@ -446,6 +456,7 @@ export class Forest {
         stem.bounds.union(geometry.boundingSphere!.clone().applyMatrix4(matrix));
       }
     }
+    planted();
   }
 
   // The reflected frustum can see the island crown even when the main
@@ -458,9 +469,24 @@ export class Forest {
   }
 
   update(eye: T.Vector3, horizon: number, survey=surveyView(eye)) {
-    this.entries.pick(eye,survey);
-    for (let i=0;i<this.entries.count;i++) {
-        const {row,batch:{near,mid,far,shadow}}=this.entries.nearby[i];
+    const runs=this.entries.select(eye,survey);
+    for(let j=0;j<runs.count;j++) {
+      const run=runs.nearby[j],r=run.radius;
+      const flat=Math.sqrt((run.x-eye.x)**2+(run.z-eye.z)**2);
+      if(!survey && flat-r>forestReach) continue;
+      const d=Math.sqrt(flat*flat+(run.y-eye.y)**2);
+      if(run.onlyPines && d-r>Math.abs(horizon)) continue;
+      if((survey || flat+r<forestReach) && (!run.pine || d+r<Math.abs(horizon)) &&
+         d-r>TREE_NEAR && d>run.shadow && d>run.detail) {
+        for(let i=run.start;i<run.end;i++) {
+          const {row,batch}=run.rows[i];
+          if(row.stem.visible) (batch.far??batch.mid).append(row.matrix);
+        }
+        continue;
+      }
+      this.entries.singles+=run.end-run.start;
+      for(let i=run.start;i<run.end;i++) {
+        const {row,batch:{near,mid,far,shadow}}=run.rows[i];
         const {matrix,anchor,stem,kind}=row,e=anchor.elements;
         if(!survey && (e[12]-eye.x)**2+(e[14]-eye.z)**2>forestReach**2) continue;
         const d = (e[12]-eye.x)**2 + (e[13]-eye.y)**2 + (e[14]-eye.z)**2;
@@ -479,6 +505,7 @@ export class Forest {
           if(r>crownCut*span) meshes=far;
         }
         meshes.append(matrix);
+      }
     }
     for(let i=0;i<this.tiers.length;i++) this.tiers[i].finish();
   }

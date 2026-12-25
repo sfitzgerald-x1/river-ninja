@@ -105,7 +105,7 @@ function liveTriangles(index:T.BufferAttribute,target:T.BufferAttribute) {
 // Keep the silhouette in the 26 axial and diagonal directions, then favour
 // stamps with the most projected area from the trail. No card is enlarged,
 // turned or moved to fill a gap; the small interior dabs shrink in place.
-function thinLeaves(index:T.BufferAttribute,target:T.BufferAttribute) {
+function thinLeaves(index:T.BufferAttribute,target:T.BufferAttribute,keep:number) {
   const cards:{start:number; area:number}[]=[];
   const a=new T.Vector3(),u=new T.Vector3(),v=new T.Vector3();
   for(let i=0;i<index.count;i+=6) {
@@ -126,7 +126,7 @@ function thinLeaves(index:T.BufferAttribute,target:T.BufferAttribute) {
     cards[Math.floor(best/6)].area=Infinity;
   }
   cards.sort((a,b)=>b.area-a.area);
-  for(const {start} of cards.slice(72)) {
+  for(const {start} of cards.slice(keep)) {
     a.fromBufferAttribute(target,index.getX(start));
     a.lerp(v.fromBufferAttribute(target,index.getX(start+5)),.5);
     for(let j=start;j<start+6;j++) target.setXYZ(index.getX(j),a.x,a.y,a.z);
@@ -142,12 +142,13 @@ function thinWood(uv:T.BufferAttribute,target:T.BufferAttribute) {
     if(start!==0) {
       // Match twigs' three samples per knot. Fold the elbow into the
       // root, and the whole tip ring to one of its existing vertices.
+      // A summer limb is down to one span: its first knot IS its tip.
       const last=((end-start)/6-1)/3;
       for(let j=start;j<end;j+=6) {
         const knot=Math.round((j-start)/6/3);
         for(let k=0;k<6;k++) {
-          if(knot===1) target.copyAt(j+k,target,start+k);
-          else if(knot===last) target.copyAt(j+k,target,end-6);
+          if(knot===last) target.copyAt(j+k,target,end-6);
+          else if(knot===1) target.copyAt(j+k,target,start+k);
         }
       }
     }
@@ -155,11 +156,17 @@ function thinWood(uv:T.BufferAttribute,target:T.BufferAttribute) {
   }
 }
 
-/** The stable placement and shadow envelope retains the original target.
+// SummerWood's broad prints already number 31-35 after clustering, so the
+// shared budget would never touch them.
+export const crownCards = 72, summerCards = 24;
+
+/** For every sprig crown: maple, valley cherry and light summer wood.
+ * The stable placement and shadow envelope retains the original target, so
+ * take crownShadow(far) BEFORE calling this.
  * Both colour tiers approach the same lean pose before the index swap. */
-export function thinMaple(near:T.BufferGeometry,far:T.BufferGeometry,leaf:boolean) {
+export function thinMaple(near:T.BufferGeometry,far:T.BufferGeometry,leaf:boolean,keep=crownCards) {
   const target=far.getAttribute('crownTarget').clone() as T.BufferAttribute;
-  if(leaf) thinLeaves(far.index!,target);
+  if(leaf) thinLeaves(far.index!,target,keep);
   else thinWood(near.attributes.uv as T.BufferAttribute,target);
   near.setAttribute('crownTarget',target);
   far.setAttribute('crownTarget',target);
@@ -167,10 +174,12 @@ export function thinMaple(near:T.BufferGeometry,far:T.BufferGeometry,leaf:boolea
 }
 
 /** Depth passes have no colour shader to morph the crown. Draw the very
- * same 3-D envelope directly, before any colour-only maple pruning. */
+ * same 3-D envelope directly, before any colour-only pruning. */
 export function crownShadow(reduced:T.BufferGeometry) {
   const shadow=new T.BufferGeometry();
   shadow.setAttribute('position',reduced.attributes.crownTarget);
   shadow.setAttribute('uv',reduced.attributes.uv);
+  // Never read: it only gives the light-only tier the painted tier's program key.
+  if(reduced.attributes.normal) shadow.setAttribute('normal',reduced.attributes.normal);
   return shadow.setIndex(reduced.index);
 }

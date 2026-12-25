@@ -1667,6 +1667,28 @@ describe('the garden by quarters: the fight goes with him', () => {
   };
   const listeners = (p: Play, type: string): number => (p.w.sim.events as unknown as { handlers: Map<string, Set<unknown>> }).handlers.get(type)?.size ?? 0;
 
+  it('two unaware archers just beside him off the ground do not keep the act open', () => {
+    const p = walk();
+    stand(p, 0, FAR);
+    place(p, BOW, 1.9, FAR);
+    place(p, MATE, -2.5, FAR);
+    for (const id of [BOW, MATE]) Object.assign(p.men.get(id)!.actor, { awareness: () => 'unaware' });
+    startsOver(p, 0);
+  });
+  it('a close follower who loses him stops holding the clock even while searching; a fresh warning still counts', () => {
+    const p = lastArcher();
+    stand(p, 0, FAR);
+    place(p, BOW, 0, FAR + 2);
+    p.run(12);
+    expect([outsideOf(p), p.resets]).toEqual([0, 0]);
+    Object.assign(p.men.get(BOW)!.actor, { awareness: () => 'searching' });
+    p.step();
+    expect(outsideOf(p)).toBeCloseTo(FIXED_DT, 9);
+    warn(p, BOW);
+    p.run(GARDEN.followWarnSec);
+    expect(outsideOf(p)).toBeCloseTo(FIXED_DT, 9);
+    startsOver(p, FIXED_DT);
+  });
   it('the last archer of the walk comes after him across the river: within 12 m the clock stands and gives nothing back, beyond that it runs on', () => {
     // GUARDS battle.ts step(): `garden?.follows(ctx, left)`; Garden.follows: GARDEN.followWithin
     const p = lastArcher();
