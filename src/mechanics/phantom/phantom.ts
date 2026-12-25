@@ -5139,6 +5139,9 @@ export class PhantomActor implements EnemyActor, Hunter {
       this.animStep = ctx.time;
       this.animTime += ctx.dt;
     }
+    // (a lone guard) and keeps an eye on where he is, as each of its updates would: alerted out of its sleep, an old place would read
+    // as a jump of his (perceive: a respawn), and it would give him up on the very next step. (One lying in wait does not look either way)
+    if (sleeps && ctx?.player?.alive() && !this.ambush && !this.dead) this.prevPlayerPos = Object.assign(this.prevPlayerPos ?? { x: 0, y: 0, z: 0 }, ctx.player.pos);
     return sleeps;
   }
   private sleepNow(ctx?: SimContext): boolean {

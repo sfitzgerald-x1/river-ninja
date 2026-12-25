@@ -16,12 +16,12 @@ type B = any;
 const level = buildJourney(1) as Level;
 
 /** He comes straight at guard `id` from 150 m along `side` (rad from the guard's front), carried over the ground, to 4 m from him and stands. */
-function approach(id: number, speed: number, side: number, activation: boolean, hitAt: number | null = null) {
+function approach(id: number, speed: number, side: number, activation: boolean, at: number | null = null, what: 'hit' | 'notice' = 'hit') {
   const L: Level = { ...level, spawns: { ...level.spawns, enemies: level.spawns.enemies.filter((e) => e.id === id) } };
   const sim = new Sim(L, { activation }), player = components.createPlayer(sim, L) as unknown as Actor & B;
   components.spawnEnemies(sim, L);
   const g = sim.actors.find((a) => a.id === id) as B, post = { ...g.pos }, dir = g.yaw + side;
-  let updates = 0, slept = 0, noticed = -1, quiet = 0, close = 0;
+  let updates = 0, slept = 0, noticed = -1, quiet = 0, close = 0, away = NaN, applied: boolean | null = null;
   const up = g.update.bind(g);
   g.update = (c: SimContext) => { updates++; up(c); };
   const rows: string[] = [], events: string[] = [];
@@ -37,7 +37,12 @@ function approach(id: number, speed: number, side: number, activation: boolean, 
     player.health.hp = player.health.max;
     player.health.invuln = 5;
     const input = scriptedInput(sneak ? ['forward', 'sneak'] : ['forward', 'sprint'], k === 0 && sneak ? ['sneak'] : [], [], dir + Math.PI);
-    if (k === hitAt) deliverHit(sim.context(input, FIXED_DT), g, makeHit(player, g, { kind: 'shuriken', damage: 1, knockback: 0 }));
+    if (k === at) {
+      away = Math.hypot(player.pos.x - g.pos.x, player.pos.z - g.pos.z);
+      const c = sim.context(input, FIXED_DT);
+      if (what === 'notice') g.notice(c, { ...player.pos }, 'hit');
+      else applied = deliverHit(c, g, makeHit(player, g, { kind: 'shuriken', damage: 1, knockback: 0 })).applied;
+    }
     const was = updates;
     sim.step(input, FIXED_DT);
     if (updates === was) slept++;
@@ -48,7 +53,7 @@ function approach(id: number, speed: number, side: number, activation: boolean, 
     if (noticed < 0 && (g.awareness() !== 'unaware' || g.meter > 0)) noticed = k;
     rows.push(JSON.stringify([g.pos, g.vel, g.yaw, g.awareness(), g.meter, g.seq, g.view()]));
   }
-  return { rows, events, slept, noticed, updates, quiet: quiet / close, at: noticed < 0 ? NaN : Math.max(4, 150 - speed * noticed * FIXED_DT) };
+  return { rows, events, slept, noticed, updates, away, applied, quiet: quiet / close, at: noticed < 0 ? NaN : Math.max(4, 150 - speed * noticed * FIXED_DT) };
 }
 
 describe('the lone guards of the journey, asleep far off', () => {
@@ -73,12 +78,27 @@ describe('the lone guards of the journey, asleep far off', () => {
         if (speed < 4) expect(quietest).toBeGreaterThan(0.95);
       });
 
-  it('hit while he sleeps, 100 m off: the same from that step on', { timeout: 300_000 }, () => {
+  it('a star from 100 m, while he sleeps, is refused as ever (beyond his leash): the same from that step on', { timeout: 300_000 }, () => {
     for (const id of [2100, 2107]) {
       const at = Math.round(5 / FIXED_DT), off = approach(id, 10, 0, false, at), on = approach(id, 10, 0, true, at);
+      expect([on.applied, off.applied]).toEqual([false, false]);
       expect(on.events).toEqual(off.events);
       expect(on.rows).toEqual(off.rows);
       expect(on.slept).toBeGreaterThan(100);
     }
   });
+
+  // (the Combat coder's case: the player has gone far more than a "jump", 6 m, since the guard last looked)
+  for (const [where, seconds] of [['130 m off, not updated at all', 2], ['80 m off, every fourth step', 7]] as const)
+    it(`alerted out of his sleep, ${where}: he stays alert, the same on every step`, { timeout: 300_000 }, () => {
+      for (const id of [2100, 2107]) {
+        const at = Math.round(seconds / FIXED_DT), off = approach(id, 10, 0, false, at, 'notice'), on = approach(id, 10, 0, true, at, 'notice');
+        expect(on.away).toBeGreaterThan(seconds < 5 ? 120 : 60);
+        expect(JSON.parse(on.rows[at])[3]).toBe('alert');
+        expect(JSON.parse(on.rows[at + 2])[3]).toBe('alert');
+        expect(on.events).toEqual(off.events);
+        expect(on.rows).toEqual(off.rows);
+        expect(on.slept).toBeGreaterThan(60);
+      }
+    });
 });
