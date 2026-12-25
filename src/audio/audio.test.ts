@@ -38,6 +38,7 @@ class Node {
   pan = new Param();
   threshold = new Param();
   ratio = new Param();
+  knee = new Param();
   attack = new Param();
   release = new Param();
   playbackRate = new Param();
@@ -536,6 +537,16 @@ describe('frame and settings', () => {
     audio.frame(camera(), false);
     expect(g.calls.at(-2)![1]).toBeCloseTo(0.35);
     expect(g.calls.at(-1)![1]).toBeCloseTo(0.7);
+  });
+
+  it('the whole mix goes up by one amount, through one limiter that all share, and what comes out stays under 0 dB', async () => {
+    const { ctx, audio } = await playing(), lift = ctx.master.to!, limiter = lift.to!, under = limiter.to!;
+    expect(under.to).toBe(ctx.destination);
+    expect(20 * Math.log10(lift.gain.value)).toBeCloseTo(14);
+    expect(20 * Math.log10(under.gain.value)).toBeCloseTo(-2);
+    expect([limiter.threshold.value, limiter.ratio.value, limiter.knee.value]).toEqual([-6, 20, 6]);
+    audio.settings.volume = 0.2; // the player's volume is before it, and changes nothing there
+    expect([ctx.master.gain.value, +lift.gain.value.toFixed(3)]).toEqual([0.2, 5.012]);
   });
 
   it('volume and mute take effect at once and are kept', async () => {

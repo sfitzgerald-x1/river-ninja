@@ -542,7 +542,7 @@ describe('a warning', () => {
 
   it.each(WARNINGS)('%s says that there is a fight', async (name) => {
     const { e, ctx } = await engine(1);
-    const world = ctx.nodes[2 + 2 * 32]; // (after the limiter, the master and the voices)
+    const world = ctx.nodes[4 + 2 * 32]; // (after the limiter, the master, the two gains round the limiter and the voices)
     e.play(cue('sword-swish', 10));
     expect(world.gain.calls).toEqual([]);
     e.play(cue(name, 10));
@@ -645,7 +645,7 @@ describe('what lasts', () => {
     await vi.waitFor(() => expect(audio.ready).toBe(true));
     const ctx = FakeContext.all[0];
     /** The nodes of a lasting sound: made last, a gain and a pan each, after the one gain of the places. */
-    const node = (n: LastingName): FakeNode => ctx.nodes.filter((q) => !ctx.sources.includes(q))[3 + 2 * 32 + 2 * LASTING.indexOf(n)];
+    const node = (n: LastingName): FakeNode => ctx.nodes.filter((q) => !ctx.sources.includes(q))[5 + 2 * 32 + 2 * LASTING.indexOf(n)];
     const go = (seconds: number, where: [number, number, number], me: Partial<CharacterView> = {}, paused = false) => {
       for (let i = 0; i < Math.round(seconds / DT); i++) {
         ctx.currentTime += DT;
