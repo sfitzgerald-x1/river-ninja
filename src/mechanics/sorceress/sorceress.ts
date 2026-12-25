@@ -1486,8 +1486,13 @@ export class SorceressActor implements EnemyActor, PressureArcher {
     let physQ = 0;
     for (const r of [2.8, 3.6, 5.5, 8.5, 11.5]) {
       const nAng = r >= 8.5 ? 32 : 24;
-      for (let i = 0; i < nAng; i++) {
-        const a = (i * Math.PI * 2) / nAng;
+      const angles: number[] = [];
+      if (requireInPic) {
+        const cf = Math.atan2(Math.cos(camYaw), Math.sin(camYaw));
+        for (const d of [0, 0.07, -0.07, 0.14, -0.14]) angles.push(cf + d);
+      }
+      for (let i = 0; i < nAng; i++) angles.push((i * Math.PI * 2) / nAng);
+      for (const a of angles) {
         const x = P.x + Math.cos(a) * r, z = P.z + Math.sin(a) * r;
         if (this.offSeason(ctx, x, z)) continue;
         physQ++;
