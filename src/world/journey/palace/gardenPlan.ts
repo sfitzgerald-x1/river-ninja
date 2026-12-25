@@ -187,6 +187,8 @@ export const GARDEN_PLAN = {
     battlement: { high: 0.7, thick: 0.17, walls: [[62, 84], [150, 176], [188, 214], [226, 262], [274, 312], [326, 380]] as readonly (readonly [number, number])[] },
     /** the great tree in the breach: only this trunk is solid, from the foot's floor to 2.1 m over the open top, a column to go round (24 Dec: a quarter of a metre under the rim it was a step, and a red ran on the spot there for 11 s); it sheds him. Its roots lie outside the clear floor; branches and leaves are drawn */
     trunk: { at: [97.23, 849.68] as P2, r: 0.9, top: 80.6 },
+    /** its drawn crown, leaf by leaf (measured on the drawing, 25 Dec): the sorcerer neither hovers nor casts with his head in it, or nobody could see him (`Battle.canopies`) */
+    crown: { rect: { x0: 91.7, z0: 844.3, x1: 103.2, z1: 855.4 }, from: 84.2, to: 87.2 },
     /** its three archers (the Mechanics Lead): one on the lower terrace, two on the middle one, none on the top */
     archers: [{ at: [83, 842.25], top: 71.5 }, { at: [84.75, 844.6], top: 75 }, { at: [93.1, 852.2], top: 75 }] as readonly { at: P2; top: number }[],
     /** THE KNIGHT's THREE LEAPS, up and down, in the entrance and in the fight, and no others (the Mechanics Lead): `from`, the lower place, and `to`, the one a platform higher, 1.3 m in from the rim. `reds`: where his

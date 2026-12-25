@@ -246,6 +246,7 @@ export function placeGardenGroups(level: Level): Battle {
     // (THE KNIGHT HOLDS HIS TOWER, the captain and the Mechanics Lead, 24 Dec: until the player has stood on the top, has hurt him, or has stayed below for 25 s; his two guards keep to the same two platforms)
     towerHold: { id: M.mains[0], top: M.top, terrace: M.terrace, belowSec: 25 },
     standBy: [M.mains[0], ...M.guards.map((g) => g.id)].map((id, i, all) => ({ id, on: i ? [M.top, M.terrace] : [M.hold], also: all.filter((q) => q !== id) })),
+    canopies: [flat(P.tower.crown.rect, P.tower.crown.from + up, P.tower.crown.to + up)],
     lanes: { far: [...far, ...bowsBack, 3084] }, hides: [...W.hides, ...M.hides],
     acts: GROUPS.map((g) => ({
       ...(g === 1 ? {} : { keeper: first[g - 1] }), ground: stage.grounds[g], press: g === 4 ? 3 : 4,

@@ -70,3 +70,11 @@ it('keeps a clear twelve-metre fight and fades only the cedar beyond the breach'
   expect(g.index!.count/3).toBeLessThan(42000);
   g.dispose();
 });
+
+it('the plan knows how far the great tree’s crown is drawn, to within 0.3 m: the sorcerer keeps out of it',()=>{
+  const s=walls.find(w=>w.tag===K.tree)!,g=summerTower(s,walls,plan.floor)!,p=g.attributes.position,{rect:r,from,to}=plan.tower.crown;
+  const m=[Infinity,Infinity,Infinity],M=[-Infinity,-Infinity,-Infinity];
+  for(let i=0;i<p.count;i++) if(p.getY(i)>s.box.max.y+3.5) [p.getX(i),p.getY(i),p.getZ(i)].forEach((v,k)=>{m[k]=Math.min(m[k],v);M[k]=Math.max(M[k],v);});
+  [[m[0],r.x0],[M[0],r.x1],[m[1],from],[M[1],to],[m[2],r.z0],[M[2],r.z1]].forEach(([is,says])=>expect(Math.abs(is-says)).toBeLessThan(.3));
+  g.dispose();
+});
