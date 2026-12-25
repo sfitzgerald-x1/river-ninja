@@ -36,7 +36,8 @@ import { inPicture, stealthOf } from '../shared/perception';
 import { yawToward } from '../shared/targeting';
 import { TURN, type SharedTurn } from '../shared/turn';
 import { BLOCKED_GATE, chargeIsClear, ghostMove, ghostSpotOk, WISP, wedgesProvablyApart, type WispHost } from './wisp';
-import { GhostWallRouter } from './wallRoute';
+import { StallClock } from '../shared/stallClock';
+import { findLevelRiseSpot, GhostWallRouter } from './wallRoute';
 
 const TICK = FIXED_DT;
 
@@ -101,6 +102,13 @@ export class WraithActor implements EnemyActor {
   get wallRouteUses(): number { return this.wallRouter.uses; }
   /** Candidate places/steps refused by `inArena`. */
   arenaRefused = 0;
+  private readonly stallClock = new StallClock(2.0, 4.0);
+  private stallRiseTarget: Vec3 | null = null;
+  private stallRisePending = false;
+  /** Counter: how many stall-rises onto the player's level this wraith has performed. */
+  stallRises = 0;
+  /** Physics probes spent by the last `findLevelRiseSpot` call (<= 400). */
+  lastRiseProbes = 0;
   private orbitDir: 1 | -1;
   private anim: AnimState = 'idle';
   private animTime = 0;
@@ -294,6 +302,9 @@ export class WraithActor implements EnemyActor {
   /** (a heart battle comes to rest, falls asleep or is won) An open warning is over in this step and the turn free. A cut
    *  whose contact tick has come still lands. */
   callOff(ctx: SimContext): void {
+    this.stallClock.reset();
+    this.stallRiseTarget = null;
+    this.stallRisePending = false;
     if (!this.a || this.struck || ctx.time >= this.contactAt - 1e-9) return;
     this.callOffTell(ctx);
     this.endTurn(ctx);
@@ -302,6 +313,10 @@ export class WraithActor implements EnemyActor {
 
   /** (Actor.retire) Taken out of a heart battle: no mark, no turn and no place in the squad stays behind. */
   retire(ctx: SimContext): void {
+    this.stallClock.reset();
+    this.stallRiseTarget = null;
+    this.stallRisePending = false;
+    this.wallRouter.clear();
     if (!this.battle || this.retired) return;
     this.callOffTell(ctx);
     this.cancelMarks(ctx);
@@ -518,6 +533,8 @@ export class WraithActor implements EnemyActor {
           if (this.dead) {
             this.presence = 0;
             this.seq = 'gone';
+          } else if (this.stallRiseTarget) {
+            this.beginRise(ctx, p);
           } else if (this.battle && !this.pendingRiseToPost) {
             // (a heart battle: under the ground again, until a grave in his picture is free for it)
             this.setSeq('buried');
@@ -592,7 +609,9 @@ export class WraithActor implements EnemyActor {
   }
 
   private beginRise(ctx: SimContext, p: Actor | null): void {
-    const spot = this.pendingRiseToPost ? this.post : this.battle ? p && this.pickGrave(ctx, p) : this.pickRiseSpot(ctx, p);
+    const stallSpot = this.stallRiseTarget;
+    this.stallRiseTarget = null;
+    const spot = stallSpot ?? (this.pendingRiseToPost ? this.post : this.battle ? p && this.pickGrave(ctx, p) : this.pickRiseSpot(ctx, p));
     if (!spot) return; // (a heart battle, and no place in his picture: it asks again next step)
     const g = ctx.physics.groundHeight(spot.x, spot.z, spot.y + 1.0);
     this.pos.x = spot.x;
@@ -704,7 +723,8 @@ export class WraithActor implements EnemyActor {
       }
     }
     if (!p || !p.alive() || this.across(ctx, p)) return;
-    if (inPicture(ctx, this.pos)) this.inPictureT += ctx.dt;
+    const picPt = this.battle?.acts?.length ? { x: this.pos.x, y: this.pos.y + WISP.chest, z: this.pos.z } : this.pos;
+    if (inPicture(ctx, picPt)) this.inPictureT += ctx.dt;
 
     const d = distXZ(this.pos, p.pos);
     this.yaw = yawToward(this.pos, p.pos);
@@ -725,7 +745,33 @@ export class WraithActor implements EnemyActor {
         ring = mayCharge ? null : TURN.ring;
       }
     }
-    if (ready && mayCharge && this.tryWindup(ctx, p)) return;
+    if (ready && mayCharge && this.tryWindup(ctx, p)) {
+      this.stallClock.reset();
+      this.stallRisePending = false;
+      return;
+    }
+    if (this.battle?.acts?.length && onOwnGround) {
+      const due = this.cooldown <= 0 && mayCharge;
+      const offLevel = Math.abs(this.pos.y - p.pos.y) > 1.2;
+      const standing = offLevel || (!canSee && this.wallRouter.failed(ctx.time));
+      if (!standing) this.stallRisePending = false;
+      if (this.stallRisePending || this.stallClock.step(ctx.dt, due, standing, false)) {
+        const res = findLevelRiseSpot(ctx, this.host, this, p, Math.max(1, this.stallClock.attempt));
+        if (res.deferred) {
+          this.stallRisePending = true;
+        } else {
+          this.stallRisePending = false;
+          this.lastRiseProbes = res.probes;
+          if (res.spot) {
+            this.stallRiseTarget = res.spot;
+            this.stallRises++;
+            this.wallRouter.clear();
+            this.setSeq('dissolve');
+            return;
+          }
+        }
+      }
+    }
     const band = ring ? { min: ring.min, max: ring.max, ideal: (ring.min + ring.max) / 2 } : WISP.hover;
 
     const driftSpeed = WRAITH.drift[this.stage()];

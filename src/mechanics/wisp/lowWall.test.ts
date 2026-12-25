@@ -147,6 +147,7 @@ describe('winter low wall cure via shared ground planner (Lead e4be6b09)', () =>
     expect(r.byOwner[3118], 'wraith warns after routing through gate').toBeGreaterThan(0);
     expect(r.byOwner[3313] + r.byOwner[3314], 'wisps warn after routing through gate').toBeGreaterThan(0);
     expect(r.firstWarnAt, 'first warning arrives promptly').toBeLessThanOrEqual(6.0);
+    expect(r.wraith.stallRises + r.wisps.reduce((s, a) => s + a.stallRises, 0), 'low wall uses route, 0 stall rises').toBe(0);
   });
 
   it('west face (reversed) & at the gate (z = 0): warns promptly from both', { timeout: 60_000 }, () => {

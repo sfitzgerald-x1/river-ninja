@@ -29,7 +29,8 @@ import { hazardAt, type Squad } from '../enemies';
 import { TACTICS } from '../enemies/tactics';
 import { intervalAllows } from '../phantom';
 import { battleOf, closedGround, edgeBetween, inArena, nearestInArena, standsBy } from '../shared/battle';
-import { GhostWallRouter } from './wallRoute';
+import { StallClock } from '../shared/stallClock';
+import { findLevelRiseSpot, GhostWallRouter } from './wallRoute';
 import { deliverHit, makeHit } from '../shared/damage';
 import { boxInWedge, facingWedge, hostileTo, swipePlaneNormal, targetsInWedge, type Wedge } from '../shared/hitbox';
 import { isUnstandableTop, onCapAt } from '../shared/kinematics';
@@ -408,6 +409,12 @@ export class WispActor implements Actor {
   get wallRouteUses(): number { return this.wallRouter.uses; }
   /** Candidate places/steps refused by `inArena`. */
   arenaRefused = 0;
+  private readonly stallClock = new StallClock(2.5, 5.0);
+  private stallRisePending = false;
+  /** Counter: how many stall-rises onto the player's level this wisp has performed. */
+  stallRises = 0;
+  /** Physics probes spent by the last `findLevelRiseSpot` call (<= 400). */
+  lastRiseProbes = 0;
   /** where it rose: it waits there while it stands by */
   private readonly post: Vec3;
   private now = 0;
@@ -550,6 +557,11 @@ export class WispActor implements Actor {
   /** Its battle comes to rest or is won (enemies/battle.ts): an open charge is over at once and the turn free. A cut whose contact tick has come
    *  still lands; a rise goes on. */
   callOff(ctx: SimContext): void {
+    this.stallClock.reset();
+    this.stallRisePending = false;
+    this.wallRouter.clear();
+    this.sightShut = false;
+    this.blockedSightT = 0;
     if (this.charging() && ctx.time < this.contactAt - 1e-9) this.abandon(ctx);
   }
   private abandon(ctx: SimContext): void {
@@ -651,7 +663,38 @@ export class WispActor implements Actor {
     this.yaw = yawToward(this.pos, p.pos);
     const ready = this.cooldown <= 0 && ctx.time - this.lastMarkAt >= WISP.charge.markGap - 1e-9;
     const ring = this.host.garden ? this.askPlace(ctx, d, ready) : null;
-    if (ready && !ring && this.tryWindup(ctx)) return;
+    if (ready && !ring && this.tryWindup(ctx)) {
+      this.stallClock.reset();
+      this.stallRisePending = false;
+      return;
+    }
+    if (battleOf(ctx.level, this.groupId)?.acts?.length) {
+      const offLevel = Math.abs(this.pos.y - p.pos.y) > 1.2;
+      const standing = offLevel || (this.sightShut && this.wallRouter.failed(ctx.time));
+      if (!standing) this.stallRisePending = false;
+      if (this.stallRisePending || this.stallClock.step(ctx.dt, ready && !ring, standing, false)) {
+        const res = findLevelRiseSpot(ctx, this.host, this, p, Math.max(1, this.stallClock.attempt));
+        if (res.deferred) {
+          this.stallRisePending = true;
+        } else {
+          this.stallRisePending = false;
+          this.lastRiseProbes = res.probes;
+          if (res.spot) {
+            this.wallRouter.clear();
+            this.sightShut = false;
+            this.blockedSightT = 0;
+            this.drift(ctx, yawToward(res.spot, p.pos), 0, this.host, null, res.spot);
+            this.yaw = yawToward(this.pos, p.pos);
+            this.seq = 'rise';
+            this.t = 0;
+            this.presence = 0;
+            this.stallRises++;
+            this.publishRise(ctx);
+            return;
+          }
+        }
+      }
+    }
     // Wall-bypass via shared ground planner (Lead e4be6b09 / 87cedf9d):
     // ZERO extra ray or probe on open ground! `sightShut` is set only by `tryWindup`'s own LOS check (or when `drift` fails);
     // once shut, re-check LOS only while `sightShut` or `wallRouter.active()`, and run the 3 m probe only after >= 0.5 s.
@@ -752,20 +795,21 @@ export class WispActor implements Actor {
     return true;
   }
   /** One drift step along `yaw` at `speed` (or the nearest free bearing within ±90°); false when every bearing is blocked. */
-  private drift(ctx: SimContext, yaw: number, speed: number, host = this.host, returnTo: Vec3 | null = null): boolean {
+  private drift(ctx: SimContext, yaw: number, speed: number, host = this.host, returnTo: Vec3 | null = null, place: Vec3 | null = null): boolean {
     const step = speed * ctx.dt;
     const shut = this.host.garden && closedGround(ctx.physics, this);
     const curBack = returnTo ? distXZ(this.pos, returnTo) : Infinity;
-    for (const off of [0, 0.5, -0.5, 1.0, -1.0, 1.57, -1.57, 2.2, -2.2]) {
+    const offs = place ? [0] : [0, 0.5, -0.5, 1.0, -1.0, 1.57, -1.57, 2.2, -2.2];
+    for (const off of offs) {
       const f = forwardFromYaw(yaw + off * this.orbitDir);
-      const q = ghostMove(ctx, host, this.pos, this.pos.x + f.x * step, this.pos.z + f.z * step);
-      if (!q || (shut && shut(this.pos, q.x, q.z))) continue;
-      if (!inArena(ctx.physics, this, q.x, q.z, q.y) && !(returnTo && distXZ(q, returnTo) < curBack - 1e-4)) {
+      const q = place ?? ghostMove(ctx, host, this.pos, this.pos.x + f.x * step, this.pos.z + f.z * step);
+      if (!q || (!place && shut && shut(this.pos, q.x, q.z))) continue;
+      if (!place && !inArena(ctx.physics, this, q.x, q.z, q.y) && !(returnTo && distXZ(q, returnTo) < curBack - 1e-4)) {
         this.arenaRefused++;
         continue;
       }
-      this.vel.x = (q.x - this.pos.x) / ctx.dt;
-      this.vel.z = (q.z - this.pos.z) / ctx.dt;
+      this.vel.x = place ? 0 : (q.x - this.pos.x) / ctx.dt;
+      this.vel.z = place ? 0 : (q.z - this.pos.z) / ctx.dt;
       this.pos.x = q.x;
       this.pos.y = q.y;
       this.pos.z = q.z;
