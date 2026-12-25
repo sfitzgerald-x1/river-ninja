@@ -4,6 +4,7 @@ import type { Solid } from '../../core/contract';
 import { box3 } from '../../core/math';
 import { GARDEN_PLAN as plan } from '../../world/journey/palace/gardenPlan';
 import { Waymarks } from './waymarks';
+import * as gardenArt from './gardenBundle';
 import { gardenPath } from './gardenPath';
 import { dressGarden } from './keepersWash';
 import { makeTestLevel } from '../../core/testLevel';
@@ -18,7 +19,7 @@ import { gardenParts } from '../../world/journey/palace/gardenParts';
 const gate:Solid={id:1,tag:'temple-gatehouse',material:'stone',box:box3(-9,67,895,-5,79,900)};
 function draw(walls:Solid[],lift=0) {
   const before=structuredClone(walls),kit=new Waymarks(true);
-  kit.dressTempleCourt([gate,...walls],lift);
+  kit.dressTempleCourt([gate,...walls],gardenArt,lift);
   for(const wall of walls) kit.solid(wall);
   expect(walls).toEqual(before);
   const g=kit.geometry();g.computeBoundingBox();

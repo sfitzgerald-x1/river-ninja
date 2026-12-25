@@ -12,6 +12,7 @@ import { tributaries } from './tributary';
 import { Pond, stillWater } from './pond';
 import { riverMeshes } from './pigment';
 import { paddies } from './paddies';
+import * as gardenArt from './gardenBundle';
 
 function garden() {
   const switches=[TEMPLE_COURT_ON,TEMPLE_COURT_GROUND_ON,HALL_FIRST_ON];
@@ -90,7 +91,7 @@ function survey(ph:PhysicsWorld, surfaces:T.BufferGeometry[]) {
 it('grounds every garden water rim and draws every wet zone once at its physical height',()=>{
   const level=garden(), ph=new PhysicsWorld(level), field=new T.Texture();
   const {rivers,terrain}=level,plots=paddies(level),joins=tributaries(level);
-  const pools=Pond.planes(rivers.filter(r=>stillWater(r)&&!plots.has(r)),field,rivers,ph.terrain,level.falls,true);
+  const pools=Pond.planes(rivers.filter(r=>stillWater(r)&&!plots.has(r)),field,rivers,ph.terrain,level.falls,gardenArt);
   const flow=rivers.flatMap(r=>stillWater(r)?[]:riverMeshes(r,field,level.backdrop,level.falls,[],undefined,undefined,joins.get(r)));
   const meshes=[...pools.flatMap(p=>p.strips.map(s=>s.mesh)),...flow];
   try {
