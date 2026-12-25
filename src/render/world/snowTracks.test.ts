@@ -5,6 +5,7 @@ import { box3 } from '../../core/math';
 import { PhysicsWorld } from '../../core/physics';
 import { terrainFromFn } from '../../core/terrain';
 import { makeTestLevel } from '../../core/testLevel';
+import { blankMap } from './blankMap';
 import { SnowTracks } from './snowTracks';
 
 function setup(change?:(l:Level)=>void,paths?:T.DataTexture,cover:T.Box3[]=[],bare:T.Box3[]=[]) {
@@ -198,4 +199,12 @@ it('uses the actual stable atlas cutout, including its late arrival',()=>{
   const {step,m,yard}=setup(); step(1); expect(m.uniforms.hasYard.value).toBe(false);
   yard.map=new T.Texture(); step(2); expect(m.uniforms.yard.value).toBe(yard.map);
   expect(m.fragmentShader).toContain('texture2D(yard,vec2(uv.x,1.-uv.y)).a>=.42');
+});
+
+it('keeps printing in the yard while the stables still wear their placeholder',()=>{
+  const {step,m,yard}=setup();
+  yard.map=blankMap(); step(1);
+  expect(m.uniforms.hasYard.value).toBe(false); expect(m.uniforms.yard.value).toBeNull();
+  const atlas=yard.map=new T.Texture(); step(2);
+  expect(m.uniforms.hasYard.value).toBe(true); expect(m.uniforms.yard.value).toBe(atlas);
 });

@@ -141,7 +141,7 @@ class AfterFrame<T> {
   add(x: T) { this.queued.add(x); }
   /** That frame is drawn: what was queued before it is due at the next frame's start. */
   drawn() { const d = this.due; d.clear(); this.due = this.queued; this.queued = d; }
-  run(fn: (x: T) => void) { for (const x of this.due) fn(x); this.due.clear(); }
+  run(fn: (x: T) => void) { if (this.due.size) for (const x of this.due) fn(x); this.due.clear(); }
   clear() { this.queued.clear(); this.due.clear(); }
 }
 
@@ -592,7 +592,7 @@ export class InkVfx implements VfxSystem {
   private pendingEnd = -1; private pendingAt = 0;
   private clear() {
     this.stopWind();
-    this.farSigns.length = this.charges.length = this.glints = 0;
+    this.farSigns.length = this.charges.length = this.glints = this.bows = 0;
     this.peonySpells.clear();
     this.wave.clear(); this.crest?.dispose(); this.crest = undefined;
     this.gateDust.clear(); this.gateHeal.clear();
@@ -623,8 +623,8 @@ export class InkVfx implements VfxSystem {
     this.chargers.clear();
     this.trauma = this.damage = this.finish = this.perfect = 0; this.offset.setScalar(0);
     if (this.ribbons && this.stamps && this.decals && this.drops) {
-      this.ribbons.mesh.count = this.stamps.mesh.count = this.decals.mesh.count = this.drops.mesh.count = 0;
-      if (this.cutDecals) this.cutDecals.mesh.count = 0;
+      this.ribbons.empty(); this.stamps.empty(); this.decals.empty(); this.drops.empty();
+      this.cutDecals?.empty();
     }
   }
   private actor(id: number) {
@@ -901,6 +901,8 @@ export class InkVfx implements VfxSystem {
   }
   /** Whoever winds up to charge with two cleavers (the berserker, the Bandit King), by actor: the last pose seen, and sparks owed. */
   private chargers = new Map<number, { anim: string; owed: number; dirt: number }>();
+  /** Which way a dragged tip's sparks fly (they come every frame of the wind-up). */
+  private readonly sparkWay = new T.Vector3();
   /** Their steel says it, not paint on the ground. The berserker drags his tips over it as he winds up: sparks off whichever tip
    *  touches, more and more. And as either of them starts to run (his line is fixed on that step) the two clash in front of him: one
    *  hard burst and a white flash. From the blades as drawn (`scene.userData.cleaverTips`); without them, nothing. */
@@ -913,9 +915,9 @@ export class InkVfx implements VfxSystem {
       const fx = Math.sin(v.yaw), fz = Math.cos(v.yaw), p = v.animProgress ?? 0;
       if (berserker && v.anim === 'windup' && v.telegraph === 'rush' && p <= 0.75) { // (from the moment a tip is down: the sooner the second sign, the better)
         const k = clamp((p - 0.25) / 0.5, 0, 1); c.owed += simDt * (40 + 80 * k); const n = Math.floor(c.owed); c.owed -= n; c.dirt += simDt * (18 + 22 * k); const clods = Math.floor(c.dirt); c.dirt -= clods;
-        if (n || clods) for (const tip of [tips.left, tips.right]) {
-          const y = this.sample?.(tip.x, tip.z, tip.y)?.y; if (y === undefined || Math.abs(tip.y - y) > 0.09) continue;
-          this.glowing(tip, new T.Vector3(-fx * 1.1, 0.55, -fz * 1.1), n, 3.4 + 1.6 * k, 0.085, ember);
+        if (n || clods) for (let side = 0; side < 2; side++) {
+          const tip = side ? tips.right : tips.left, y = this.sample?.(tip.x, tip.z, tip.y)?.y; if (y === undefined || Math.abs(tip.y - y) > 0.09) continue;
+          this.glowing(tip, this.sparkWay.set(-fx * 1.1, 0.55, -fz * 1.1), n, 3.4 + 1.6 * k, 0.085, ember);
           this.dug(tip, y, -fx, -fz, clods);
         }
       } else c.owed = c.dirt = 0;
@@ -1380,6 +1382,7 @@ export class InkVfx implements VfxSystem {
   private charges: ChargeLight[] = [];
   /** (their records, used again from frame to frame) */
   private readonly chargePool: ChargeLight[] = []; private readonly glintPool: (FarSign & { gap?: number })[] = []; private glints = 0;
+  private readonly bowPool: FarSign[] = []; private bows = 0;
   /** The light in his staff's crook: a violet glow that fills as he charges; as the spell is about to come, a pale star flashes in it. Near by it
    *  stays small, for he casts at a player at his feet too, and neither may be hidden; at a distance the star keeps its size on the screen (up
    *  to 60 m), so that it warns where he himself is a few pixels tall. */
@@ -1973,7 +1976,9 @@ export class InkVfx implements VfxSystem {
       const at = bowOf(v, this.p), k = farness(this.depth(at)), glint = k > 0 && this.inSight(at, v);
       if (!(k > 0.5 ? glint && this.framed(at) : this.cameraSees(at, v, true))) this.noSign.add(v.id);
       if (!glint) continue;
-      this.farSigns.push({ x: at.x, y: at.y, z: at.z, bow: true, share: Math.min(1, 2 * k) * 1.4 * swell(v.animProgress) * (1 + 0.06 * Math.sin(time * 19 + v.id)), color: P.enemyRed, heart: P.eyeWhite, flash: k * flashes(v.animProgress) });
+      const q = this.bowPool[this.bows++] ??= { x: 0, y: 0, z: 0, bow: true, share: 0, color: P.enemyRed, heart: P.eyeWhite, flash: 0 };
+      q.x = at.x; q.y = at.y; q.z = at.z; q.share = Math.min(1, 2 * k) * 1.4 * swell(v.animProgress) * (1 + 0.06 * Math.sin(time * 19 + v.id)); q.flash = k * flashes(v.animProgress);
+      this.farSigns.push(q);
     }
   }
   private arc(s: Stroke, radius: number, start: number, sweep: number, width: number,
@@ -2628,7 +2633,7 @@ export class InkVfx implements VfxSystem {
       }
       case 'gutter': {
         const f = flameOf(this.scene), k = Math.max(0, 1 - t / 0.5) ** 0.7 * (0.86 + 0.14 * Math.sin(41 * t)), r = clamp((t - 0.12) / 0.88, 0, 1), gone = Math.min(1, 2.2 * (1 - r));
-        for (const side of [-1, 1]) {
+        for (let side = -1; side <= 1; side += 2) {
           const at = this.head3.copy(s.pos).addScaledVector(s.dir, side * (0.5 + 0.1 * t));
           for (let i = 0; i < 4 && r > 0; i++) {
             const sway = Math.sin(7 * t + 1.4 * i + side) * 0.05 * (i + 1), w = (0.3 - 0.035 * i) * (0.7 + 0.6 * r), a = gone * (1 - 0.12 * i); this.p.copy(at).addScaledVector(s.dir, sway); this.p.y += 0.06 + (0.12 + 0.75 * r) * (0.35 + 0.42 * i);
@@ -2891,7 +2896,8 @@ export class InkVfx implements VfxSystem {
       // Only as far as it flies before it expires (`lifeLeft`); a bolt whose life isn't published, or that runs out
       // first, marks nothing.
       const left = shot.lifeLeft !== undefined && Number.isFinite(shot.lifeLeft) ? Math.min(3, shot.lifeLeft) : 0;
-      const hit = left > 0 && speed >= 1 ? physics.raycast(shot.pos, { x: shot.pos.x + shot.vel.x * left, y: shot.pos.y + shot.vel.y * left, z: shot.pos.z + shot.vel.z * left }) : null;
+      const to = this.losTo; to.x = shot.pos.x + shot.vel.x * left; to.y = shot.pos.y + shot.vel.y * left; to.z = shot.pos.z + shot.vel.z * left;
+      const hit = left > 0 && speed >= 1 ? physics.raycast(shot.pos, to) : null;
       if (hit) { slot.p.set(hit.point.x, hit.point.y, hit.point.z); slot.n.set(hit.normal.x, hit.normal.y, hit.normal.z).normalize(); slot.flight = hit.t * left; }
     }
     slot.seen = true;
@@ -3172,7 +3178,8 @@ export class InkVfx implements VfxSystem {
     const he = this.player; if (he) { this.heart.x = he.pos.x; this.heart.y = he.pos.y + 0.72 * he.height; this.heart.z = he.pos.z; } this.wells.update(time, he ? this.heart : undefined);
     this.wards?.update(time, this.player?.pos ?? null, views);
     if (!he || this.ended) this.wave.clear();
-    const caster = he && !this.ended ? views.find(v => v.petalWave) : undefined;
+    let caster: CharacterView | undefined;
+    if (he && !this.ended) for (const v of views) if (v.petalWave) { caster = v; break; }
     const wave = this.wave.sample(caster?.petalWave, simDt, caster?.sorceressSeason === 'autumn');
     if (wave && this.scene) this.crest ??= new SakuraCrest(this.scene);
     this.crest?.update(this.camera, he?.pos ?? this.heart, wave);
@@ -3180,7 +3187,7 @@ export class InkVfx implements VfxSystem {
     if (this.gateHeal.active) this.gateHeal.step(time, this.rand, this.healPuff);
     if (!this.masterSwipe && this.scene?.userData.masterBlade) this.masterSwipe = new MasterSwipe(this.scene);
     this.masterSwipe?.sample(time);
-    this.encounters!.begin(time); this.farSigns.length = this.charges.length = this.glints = 0;
+    this.encounters!.begin(time); this.farSigns.length = this.charges.length = this.glints = this.bows = 0;
     this.noSign.clear(); if (!this.ended) this.bowSigns(views, time);
     // Live enemy tells: area flames fade where they would cover one.
     const enc = this.encounters!; enc.tellCount = 0;
@@ -3285,7 +3292,7 @@ export class InkVfx implements VfxSystem {
     for (const b of this.boltMarks) if (b.id >= 0 && !b.seen) b.id = -1; // landed, cut or gone
     this.rain?.finish(simDt, views, flameOf(this.scene), this.sample);
     if (!this.ended && this.scene) {
-      if (!this.rainMarks && views.some(v => v.rainMarks?.length)) this.rainMarks = new RainMarks(this.scene);
+      if (!this.rainMarks) for (const v of views) if (v.rainMarks?.length) { this.rainMarks = new RainMarks(this.scene); break; }
       this.rainMarks?.update(views, this.sample, this.deckAt);
     }
     this.drawFanMarker(time, projectiles);

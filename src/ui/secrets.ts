@@ -1,6 +1,6 @@
 import type { HudView } from '../core/contract';
 import { PALETTE as P } from '../core/palette';
-import { streak } from '../render/vfx/brush';
+import { streak } from './still';
 
 type Ctx = CanvasRenderingContext2D;
 type Secrets = HudView['secrets'];

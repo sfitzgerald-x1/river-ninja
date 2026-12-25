@@ -37,5 +37,11 @@
       "src/mechanics/sorcerer/warp.test.ts",
       "src/render/vfx/rainMarks.test.ts"
     ]
+  },
+  "src/world/ascent/buildOrder.test.ts": {
+    "reason": "The old file compared a partial signature of seed 1 builds. The successor compares records against independent cold builds in the same Ascent → Journey → Ascent order, and separately covers the Journey → Ascent prebuild order.",
+    "successors": [
+      "src/world/buildPure.test.ts"
+    ]
   }
 }

@@ -33,7 +33,7 @@ describe('the reach table', () => {
         const j = reachedPins(buildJourney(seed));
         console.log(`REACHED seed ${seed}: today ${JSON.stringify(a)} | journey ${JSON.stringify(j)}`);
         expect(a).toEqual(PARENT.today[seed]);
-        expect(j).toEqual({ ...PARENT.journey[seed], 1: CAMP_PINS.standing[seed], 2: WOOD_PINS[seed], 3: RONIN_PINS[seed] });
+        expect(j).toEqual({ ...PARENT.journey[seed], 1: CAMP_PINS.standing[seed], 2: WOOD_PINS[seed], 3: RONIN_PINS.standing[seed] });
       }
       // WITH THE CROUCHED BODY (the default): the same domains; every difference from the parent is a crouch-only place
       CLOSURE_OPTS.crouch = true;
@@ -43,7 +43,7 @@ describe('the reach table', () => {
         console.log(`REACHED (crouch) seed ${seed}: today ${JSON.stringify(a)} | journey ${JSON.stringify(j)}`);
         if (CROUCH_PINS) {
           expect(a).toEqual(CROUCH_PINS.today[seed]);
-          expect(j).toEqual({ ...CROUCH_PINS.journey[seed], 1: CAMP_PINS.crouched[seed], 2: WOOD_PINS[seed], 3: RONIN_PINS[seed] });
+          expect(j).toEqual({ ...CROUCH_PINS.journey[seed], 1: CAMP_PINS.crouched[seed], 2: WOOD_PINS[seed], 3: RONIN_PINS.crouched[seed] });
         }
       }
     } finally {
@@ -195,7 +195,11 @@ const WOOD_PINS: Record<number, string> = { 1: 'f6b50912da6cc10c:14884', 2: 'a14
  *  aside at the same height, count unchanged at 9,414; seeds 2 and 3 keep the valley's values above. */
 // Updated for #804 (mausoleum): under default slideTops:'stand', all +6,102 extra places (z 523.6..620.8, past the Ronin's seal z 538.1..544.3) are reached by standing on the mausoleum's shedding roof; with slideTops:'none', 0 places lie past his seal (seed 1: 9,357 vs 9,414 off). WARNING: the mausoleum roof's slideTop and its 3.83 m flown margin (Movement Audit, 10,000 tries, 0 over) are all that hold that way past the Ronin's seal shut.
 // + #877 (Mourners' graveyard): under default slideTops:'stand', +266/-146 (net +120, 15636), +269/-150 (+119, 15635), +250/-139 (+111, 15643), all at x 86.5..121.5, y 61.8..66.5, z 546.5..579.9 (the graveyard hollow, reached in 'stand' only via #804's shedding mausoleum roof); under slideTops:'none', 0 places lie past the Ronin's seal on seeds 1-3.
-const RONIN_PINS: Record<number, string> = { 1: '74e3d339b0a81e37:15636', 2: '04b78a80474fa9d6:15635', 3: 'fbc57443af1bd685:15643' };
+// + Watch v2 (Map Edition 11, 7536113b): Fort 3's journey basin adds the 33 m Watch tower, spiral stair, 6 lookout bays, 10.7 m gallery, roof & woods (+824 / +831 / +806 standing surfaces on seeds 1–3; crouched adds under-eave/stair spots); 0 places past seal 3 in Arena Audit cee0f40e on 7536113b (seeds 1–3) & Movement Audit 5700bfb15 / 570e98f8.
+const RONIN_PINS: { standing: Record<number, string>; crouched: Record<number, string> } = {
+  standing: { 1: '47a8d209b3dbc3a7:16460', 2: 'caafea0f953ff14d:16466', 3: 'f17b85a50b40f923:16449' },
+  crouched: { 1: '1d06e72a4a401d7c:16478', 2: 'ff601da24685e518:16484', 3: '3c0e6316fa4981e8:16467' },
+};
 /** THE WOODS BEHIND THE BANDIT CAMP (#502) round the journey's fort 1, in place of both tables' value there: its trunks stand on 32 /
  *  32 / 33 of the parent's surfaces on seeds 1 / 2 / 3. `journey/campWoods.reach.test.ts` proves it cell by cell: nothing new is
  *  reached, nothing is cut off, every lost one is a cell whose footing a trunk blocks. (Counts under the reach model of 2026-12-22.)
