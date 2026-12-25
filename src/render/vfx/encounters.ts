@@ -973,23 +973,28 @@ export class Encounters {
     this.brush(this.p, Stamp.Spill, 0.69, 0.69, this.t * 5, orange);
     this.brush(this.p, Stamp.Star, 0.91, 0.71, angle, bone);
   }
-  /** A boss's opening right after a teleport: the seal over his head with a countdown arc. For the Hollow Ronin
-   * (`floor` given: the floor under him and its normal) also a heavy dark brush ring laid on that floor, with a
-   * frost countdown on it, and a frost flash racing out across it as the window opens (`opened` s ago), so the
-   * window reads at a glance from chase-camera distance. `fraction` is the share of the window left; pass 1 when
-   * the producer publishes no time left (a steady ring, never a guessed countdown). */
-  exposed(pos: Vec3, height: number, fraction: number, floor?: { y: number; normal: Vec3 }, opened = Infinity, master = false) {
+  /** Five stamps, also used in place of the sorcerer's five hover wisps. No ribbon batch needed for him. */
+  strikeSeal(pos: Vec3, height: number, master = false) {
     const p = this.p.copy(pos); p.y += height + 0.35;
-    const remaining = unit(fraction);
-    // The Shogun's in lacquer and gold leaf; the Ronin's in his cold spirit colours.
     const wash = master ? lacquer : steel, seal = master ? leaf : ice;
-    const dark = master ? lacquer : wraith, count = master ? leaf : ice, hair = master ? paleLeaf : frost;
     this.brush(p, Stamp.Mist, 1.42, 1.1, 0, wash, 0.84);
     this.brush(p, Stamp.Seal, 0.85, 0.85, -this.t * 2, wash);
     this.brush(p, Stamp.Seal, 0.72, 0.72, this.t, seal);
     for (let i = -1; i <= 1; i += 2) {
       this.brush(p, Stamp.Brush, 0.54, 0.11, i * 0.79, bone);
     }
+    return p;
+  }
+  /** A boss's opening right after a teleport: the seal over his head with a countdown arc. For the Hollow Ronin
+   * (`floor` given: the floor under him and its normal) also a heavy dark brush ring laid on that floor, with a
+   * frost countdown on it, and a frost flash racing out across it as the window opens (`opened` s ago), so the
+   * window reads at a glance from chase-camera distance. `fraction` is the share of the window left; pass 1 when
+   * the producer publishes no time left (a steady ring, never a guessed countdown). */
+  exposed(pos: Vec3, height: number, fraction: number, floor?: { y: number; normal: Vec3 }, opened = Infinity, master = false) {
+    const p = this.strikeSeal(pos, height, master);
+    const remaining = unit(fraction);
+    // The Shogun's in lacquer and gold leaf; the Ronin's in his cold spirit colours.
+    const dark = master ? lacquer : wraith, count = master ? leaf : ice, hair = master ? paleLeaf : frost;
     this.ring(p, 0.38, this.eye, this.right, 1.57, -tau * remaining, 0.088, bone);
     if (!floor) return;
     // On the floor's own plane: normal from the sampler, axis = +X laid onto it.
