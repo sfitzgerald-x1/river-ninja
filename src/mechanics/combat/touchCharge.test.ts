@@ -14,12 +14,12 @@ import { PlayerCombat, TOUCH_CHARGE_FULL } from './playerCombat';
 function makeRig(withEnemy = false, enemyPos = { x: 0, y: 0, z: 2.0 }, enemyYaw = Math.PI) {
   const level = flatLevel();
   const sim = new Sim(level);
-  const combat = new PlayerCombat({});
+  const combat = new PlayerCombat({ shuriken: () => {} });
   const player = createPlayer({ spawn: { x: 0, y: 0, z: 0 }, combat });
   sim.add(player);
   let foe: NinjaActor | null = null;
   if (withEnemy) {
-    foe = new NinjaActor({ id: 99, kind: 'ninja', pos: enemyPos, yaw: enemyYaw, groupId: 1 });
+    foe = new NinjaActor({ id: 99, kind: 'ninja', pos: enemyPos, yaw: enemyYaw, groupId: 1 }, level);
     sim.add(foe);
   }
   const events: { type: string; p: unknown }[] = [];
@@ -110,14 +110,14 @@ describe('Touch single-button chargeAttack (Captain cde98da6 / ecd682c5)', () =>
     // 4a. Real Input class: setVirtual(true) then setVirtual(false) before sample()
     const level = flatLevel();
     const sim = new Sim(level);
-    const combat = new PlayerCombat({});
+    const combat = new PlayerCombat({ shuriken: () => {} });
     const player = createPlayer({ spawn: { x: 0, y: 0, z: 0 }, combat });
     sim.add(player);
     const swipes: unknown[] = [];
     sim.events.on('swipe', (p) => swipes.push(p));
     vi.stubGlobal('window', { addEventListener: () => {}, removeEventListener: () => {} });
     try {
-      const input = new Input(null, { pointerLock: false });
+      const input = new Input();
       for (let i = 0; i < 15; i++) sim.step(input.sample(FIXED_DT), FIXED_DT);
       input.setVirtual({ chargeAttack: true }, { x: 0, y: 0 });
       input.setVirtual({ chargeAttack: false }, { x: 0, y: 0 });
@@ -140,7 +140,7 @@ describe('Touch single-button chargeAttack (Captain cde98da6 / ecd682c5)', () =>
   it('5. cancel without a blow (Input.cancelTouchCharge -> neither down nor released) breaks off cleanly, while normal release still strikes', () => {
     const level = flatLevel();
     const sim = new Sim(level);
-    const combat = new PlayerCombat({});
+    const combat = new PlayerCombat({ shuriken: () => {} });
     const player = createPlayer({ spawn: { x: 0, y: 0, z: 0 }, combat });
     sim.add(player);
     const blows: string[] = [];
@@ -148,7 +148,7 @@ describe('Touch single-button chargeAttack (Captain cde98da6 / ecd682c5)', () =>
     sim.events.on('chargeRelease', () => blows.push('spin'));
     vi.stubGlobal('window', { addEventListener: () => {}, removeEventListener: () => {} });
     try {
-      const input = new Input(null, { pointerLock: false });
+      const input = new Input();
       for (let i = 0; i < 15; i++) sim.step(input.sample(FIXED_DT), FIXED_DT);
 
       // Hold chargeAttack 0.35 s, then cancelTouchCharge() -> neither down nor released -> NO blow
