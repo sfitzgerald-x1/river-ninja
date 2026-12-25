@@ -3,7 +3,7 @@ import { runnerImport } from 'vite';
 import { crestPines } from '../render/world/crest';
 import { buildAscent, buildJourney } from '../world';
 import { STRETCH_OF } from '../world/stretch';
-import { assetHash, loadLevel, parsePrebuilt, prebuiltAssetFor, prebuiltJson } from './prebuiltLevel';
+import { assetHash, loadLevel, parsePrebuilt, prebuiltAssetFor, prebuiltJson, shippedStretch } from './prebuiltLevel';
 
 /** The asset map a build would write for `text` (its real content hash in the name). */
 const sha12 = async (text: string): Promise<string> =>
@@ -36,7 +36,7 @@ describe('prebuilt default level', () => {
   it.each([
     ['journey', journeyAtSeed1, buildJourney],
     ['ascent', ascentAtSeed1, buildAscent],
-  ] as const)('%s seed 1 survives the JSON round trip exactly, and builds deterministically', (_id, fixture, build) => {
+  ] as const)('%s seed 1 survives the JSON round trip exactly, and builds deterministically', (id, fixture, build) => {
     const a = fixture();
     const text = prebuiltJson(a);
     const back = parsePrebuilt(text);
@@ -45,7 +45,11 @@ describe('prebuilt default level', () => {
     expect(back.forts.filter((f) => f.shortBows).map((f) => f.id)).toEqual([1]);
     expect(prebuiltJson(build(1))).toBe(text);
     // the stretch record travels with it, so the crest pines (which map old coordinates by its cuts) are the build's own
-    expect(STRETCH_OF.get(back)).toEqual(STRETCH_OF.get(a));
+    // (all of it but `replaced`, the build's own log, which stays with the built level)
+    const record = STRETCH_OF.get(a);
+    expect(STRETCH_OF.get(back)).toEqual(record && shippedStretch(record));
+    expect(text).not.toContain('"replaced":');
+    if (id === 'journey') expect(record?.replaced?.length).toBeGreaterThan(0);
     expect(crestPines(back)).toEqual(crestPines(a));
     // JSON writes -0 as 0; both face +Z for decor yaw. Restore the sign only on the parsed test copy for the raw comparison.
     for (const [i, d] of back.decor.entries()) {
@@ -61,7 +65,7 @@ describe('prebuilt default level', () => {
     const here = journeyAtSeed1();
     expect(STRETCH_OF.get(here)).toBeDefined();
     const shipped = parsePrebuilt(pre.prebuiltJson(pre.buildJourney(1)));
-    expect(STRETCH_OF.get(shipped)).toEqual(STRETCH_OF.get(here));
+    expect(STRETCH_OF.get(shipped)).toEqual(shippedStretch(STRETCH_OF.get(here)!));
     expect(crestPines(shipped)).toEqual(crestPines(here));
   }, 180_000);
 

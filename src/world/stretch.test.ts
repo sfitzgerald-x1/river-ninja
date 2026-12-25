@@ -391,7 +391,7 @@ describe("the stretched level's own edges", () => {
 // spans a cut (stretched with it), the three re-planned areas' own lists. Nothing is deleted; nothing else changes value.
 import { arenasOf } from './ascent/arenaKit';
 import { crestPines } from '../render/world/crest';
-import { parsePrebuilt, prebuiltJson } from '../game/prebuiltLevel';
+import { parsePrebuilt, prebuiltJson, shippedStretch } from '../game/prebuiltLevel';
 
 const SEEDS12 = longForm() ? [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12] : [1];
 const SEEDS3 = longForm() ? [1, 2, 3] : [1];
@@ -620,10 +620,10 @@ describe('prebuilt parity: parsePrebuilt(prebuiltJson(level)) is the fresh level
       expect(lost).toEqual([]);
     }, T);
   // (the stretch's own record travels with the prebuilt file — the captain's `rn/core-stretch-prebuilt`: the parser restores
-  // `STRETCH_OF` for the parsed level, the crest's only side-channel read)
+  // `STRETCH_OF` for the parsed level, the crest's only side-channel read; all but `replaced`, the build's own log)
   for (const [seed, valley] of [...SEEDS3.map((q) => [q, false] as const), ...SEEDS3.map((q) => [q, true] as const)])
     it(`seed ${seed}${valley ? ', as played (the new valley on)' : ''}: STRETCH_OF's record survives (the captain's prebuilt file)`, () => {
       const { b } = asPlayed(valley, () => both(seed));
-      expect(canon(STRETCH_OF.get(parsePrebuilt(prebuiltJson(b))))).toBe(canon(STRETCH_OF.get(b)));
+      expect(canon(STRETCH_OF.get(parsePrebuilt(prebuiltJson(b))))).toBe(canon(shippedStretch(STRETCH_OF.get(b)!)));
     }, T);
 });
