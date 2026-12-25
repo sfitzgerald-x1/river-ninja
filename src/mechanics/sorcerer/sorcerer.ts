@@ -2069,7 +2069,7 @@ export class SorcererActor implements EnemyActor, PressureArcher {
         this.deckRelocFor = 0;
         return false;
       }
-    } else if (moved >= 8.5 - 1e-6 || (moved >= 3.5 - 1e-6 && this.restLeft <= 0.15)) {
+    } else if (distXZ(this.pos, P) >= 4.5 && (moved >= 8.5 - 1e-6 || (moved >= 3.5 - 1e-6 && this.restLeft <= 0.15))) {
       this.deckRelocFor = 0;
       return false;
     }
