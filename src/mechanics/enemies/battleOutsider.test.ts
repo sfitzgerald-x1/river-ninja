@@ -191,7 +191,7 @@ describe('those who keep to it are spared across it, as before', () => {
       held(s, at(0, 0, 0.7), at(0, 0, -0.9), 0.2, () => {});
       expect(counts(hit(s, s.out, kind, 5)), `the outsider, ${cls}, ${kind}`).toBe(false);
       Object.assign(s.player.pos, at(0, 0, -2));
-      s.out.yaw = PI; // A frontal hit isolates the edge from a rear dodge or warp.
+      Object.assign(s.out, { yaw: PI }); // A frontal hit isolates the edge from a rear dodge or warp.
       expect(counts(hit(s, s.out, kind, 5)), `${cls}, ${kind}, both outside`).toBe(true);
       expect(hit(s, s.member, kind, 5), `the member, ${kind}`).toMatchObject({ applied: false });
       Object.assign(s.player.pos, at(0, 0, 18));
