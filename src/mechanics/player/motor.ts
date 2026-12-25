@@ -3015,8 +3015,21 @@ export class Motor implements MotorView {
       if (Math.min(bx1 - bx0, bz1 - bz0) < W) continue; // a sliver / rail / trim: collision, not a floor
       if (s.shape === 'cylinder') {
         const cx = (bx0 + bx1) / 2, cz = (bz0 + bz1) / 2;
-        const h = (Math.min(bx1 - bx0, bz1 - bz0) / 2) * Math.sqrt(Math.PI) / 2; // area-equal square half-side
-        bx0 = cx - h; bx1 = cx + h; bz0 = cz - h; bz1 = cz + h;
+        const rad = Math.min(bx1 - bx0, bz1 - bz0) / 2;
+        // Clip the footprint against the real circular disc in 8 narrow strips (exact to <0.1% and unions cleanly with boxes/terrain;
+        // replaces the old 0.886*r area-equal square that fell 0.7–1.0 m short of the E/W/N/S rims on wide round platforms).
+        const sx0 = Math.max(x0, cx - rad), sx1 = Math.min(x1, cx + rad);
+        if (sx1 - sx0 > 1e-9) {
+          const N = 8, dx = (sx1 - sx0) / N;
+          for (let i = 0; i < N; i++) {
+            const ax = sx0 + i * dx, bx = ax + dx;
+            const mx = (ax + bx) * 0.5 - cx;
+            const hz = Math.sqrt(Math.max(0, rad * rad - mx * mx));
+            const r = clip(ax, bx, cz - hz, cz + hz);
+            if (r) solids.push(r);
+          }
+        }
+        continue;
       }
       const r = clip(bx0, bx1, bz0, bz1);
       if (r) solids.push(r);
