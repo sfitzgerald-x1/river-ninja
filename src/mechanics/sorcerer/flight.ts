@@ -38,6 +38,10 @@ export class Ground {
   private readonly shut: Box3[] = [];
   /** He walks (calm, on his feet) and does not hang: then a top nobody can stand on is closed to him, however low it is. (set by its owner) */
   afoot = false;
+  /** Walkable high built floor (e.g. Watch gallery y=77.6 over terrain y=50.9); null on terrain / level ground. */
+  deckY: number | null = null;
+  /** Battle canopy boxes (Battle.canopies) the sorcerer must not hover or charge with his head inside. */
+  canopies: readonly Box3[] = [];
   /** He flies home, calm: the way he came is open to him over a bank too, or a post on one, or near a brink, would be closed to him for good
    *  and he would hang beside it. (set by its owner) */
   homeward = false;
@@ -90,6 +94,7 @@ export class Ground {
   }
   /** The terrain, or the water's surface over it when he may fly there. */
   top(ctx: SimContext, x: number, z: number): number {
+    if (this.deckY !== null) return ctx.physics.groundHeight(x, z, this.deckY + FLIGHT.low).y;
     const t = ctx.physics.terrainHeight(x, z);
     return SORCERER.overWater ? Math.max(t, ctx.physics.waterAt(x, z)?.surfaceY ?? t) : t;
   }
@@ -130,7 +135,10 @@ export class Ground {
     const ph = ctx.physics;
     const s = FLIGHT.side;
     const t = this.top(ctx, x, z);
-    if (this.sheer(ctx, x, z) || (!leaving && !this.homeward && this.bank(ctx, x, z))) return null;
+    if (this.deckY !== null) {
+      const gh = ph.groundHeight(x, z, this.deckY + FLIGHT.low);
+      if (gh.solid === null || Math.abs(gh.y - this.deckY) > FLIGHT.cliff) return null;
+    } else if (this.sheer(ctx, x, z) || (!leaving && !this.homeward && this.bank(ctx, x, z))) return null;
     if (SORCERER.overWater) {
       if (ph.inZone({ min: { x: x - s, y: t - 0.5, z: z - s }, max: { x: x + s, y: t + 1.6, z: z + s } }, 'killVolume') || this.farBank(ctx, x, z)) return null;
     } else {
@@ -143,7 +151,7 @@ export class Ground {
       if (q.tag === 'trunk' || q.tag === 'cane') return null;
       if (inXZ(q.box, x, z, s) && (this.head === null || q.box.min.y < t + this.head)) return null;
     }
-    if (this.afoot && supportOnCap(ph, x, ph.groundHeight(x, z, ph.terrainHeight(x, z) + FLIGHT.low).y, z, BODY_SIZE.ninja.radius, BODY_SIZE.ninja.height)) return null;
+    if (this.afoot && supportOnCap(ph, x, this.deckY !== null ? t : ph.groundHeight(x, z, ph.terrainHeight(x, z) + FLIGHT.low).y, z, BODY_SIZE.ninja.radius, BODY_SIZE.ninja.height)) return null;
     return t;
   }
 
@@ -180,11 +188,39 @@ export class Ground {
       if (d >= want - 1e-9) return ok;
     }
   }
+  /** Does a gate (open or shut), a seal, a bar or a court he does not belong in lie between `a` and `b`? For him who goes in smoke: `at` knows only the
+   *  place he comes to, and behind an open gate that is as good as any. */
+  parted(a: { x: number; z: number }, b: { x: number; z: number }): boolean {
+    // (posted within its margin he may still go away from it, not through it)
+    return this.shut.some((q) => cuts(q, a, b, inXZ(q, a.x, a.z, FLIGHT.gate) ? 0 : FLIGHT.gate)) || this.courts.some((c) => !c.inside && cuts(c.box, a, b, 0));
+  }
+  /** Does a hovering sorcerer at (x, y, z) have his head (y + 1.65) or upper body inside any battle canopy box? (Passing below is fine.) */
+  inCanopy(x: number, y: number, z: number): boolean {
+    for (const c of this.canopies) {
+      if (x >= c.min.x - 0.35 && x <= c.max.x + 0.35 && z >= c.min.z - 0.35 && z <= c.max.z + 0.35 && y + 1.65 >= c.min.y && y <= c.max.y) return true;
+    }
+    return false;
+  }
   /** Is the straight way from `a` to `b` open to him all along? */
   open(ctx: SimContext, a: Vec3, b: Vec3): boolean {
     const l = distXZ(a, b);
     return l < 1e-6 || this.reach(ctx, a, { x: (b.x - a.x) / l, z: (b.z - a.z) / l }, l) >= l - 1e-6;
   }
+}
+
+/** Does the straight way from `a` to `b` touch the box, grown by `g` m, seen from above? */
+function cuts(box: Box3, a: { x: number; z: number }, b: { x: number; z: number }, g: number): boolean {
+  let [from, to] = [0, 1];
+  for (const k of ['x', 'z'] as const) {
+    const [lo, hi, d] = [box.min[k] - g - a[k], box.max[k] + g - a[k], b[k] - a[k]];
+    if (Math.abs(d) < 1e-9) {
+      if (lo > 0 || hi < 0) return false;
+      continue;
+    }
+    from = Math.max(from, Math.min(lo / d, hi / d));
+    to = Math.min(to, Math.max(lo / d, hi / d));
+  }
+  return from <= to;
 }
 
 /**
