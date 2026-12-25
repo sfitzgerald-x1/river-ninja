@@ -3,7 +3,8 @@ import {Rng} from '../../core/math';
 import type {Heightfield} from '../../core/terrain';
 import type {Stem} from './stems';
 import type {WalkingPaths} from './paths';
-import {clock} from './dawn';
+import type {Level} from '../../core/contract';
+import {clock,inBower,stands,verge} from './dawn';
 
 // Three fern fans, seed grass. Draw once on paper; at play each tuft is one stroke.
 function makeFern(){
@@ -40,28 +41,36 @@ function makeFern(){
  }
  const tex=new T.CanvasTexture(stamp);tex.colorSpace=T.SRGBColorSpace;return tex;
 }
-export function bracken(stems:Stem[],ground:Heightfield,path:WalkingPaths,wash:T.ShaderMaterial){
- const r=new Rng(604),marks:number[]=[],ink=new Uint8Array(384*1536);
-
+export function bracken(stems:Stem[],ground:Heightfield,path:WalkingPaths,wash:T.ShaderMaterial,level:Level){
+ const r=new Rng(604),marks:number[]=[];
+ const area=new T.Box2();
+ for(const {bamboo,transform:{elements:e}} of stems) if(bamboo && inBower(e[12],e[14])) area.expandByPoint(new T.Vector2(e[12],e[14]));
+ if(area.isEmpty()) area.expandByPoint(new T.Vector2());
+ area.expandByScalar(2);
+ const size=area.getSize(new T.Vector2()),w=Math.ceil(size.x*5),h=Math.ceil(size.y*5);
+ const ink=new Uint8Array(w*h);
+ const fires=level.decor.filter(d=>d.kind==='campfire'&&inBower(d.pos.x,d.pos.z));
+ const posts=level.spawns.enemies.filter(e=>inBower(e.pos.x,e.pos.z));
  const draw=(x:number,z:number,s:number)=>{
-  const y=ground.height(x,z);if(y>16||y<1.35||path.overlaps(x,z,.73*s)||ground.slopeDeg(x,z)>54)return;
+  const y=ground.height(x,z);if(y<1.35||path.overlaps(x,z,.73*s)||ground.slopeDeg(x,z)>39)return;
+  if(fires.some(({pos})=>(pos.x-x)**2+(pos.z-z)**2<36))return;
+  if(posts.some(({pos})=>(pos.x-x)**2+(pos.z-z)**2<9))return;
   marks.push(x,y-.084*s,z,s);
  };
  for(const stem of stems){
   const m=stem.transform.elements,x=m[12],z=m[14];
-  if(!stem.bamboo||x<36||x>84||z< -442||z> -285)continue;
-  const px=(x-36)*8,py=(z+446)*8;
-  for(let i=Math.floor(py)-5;i<py+6;i++)for(let j=Math.floor(px)-7;j<=px+7;j++){
-    if(j<0||j>=384)continue;
+  if(!stem.bamboo||!inBower(x,z)) continue;
+  const px=(x-area.min.x)*5,py=(z-area.min.y)*5;
+  for(let i=Math.floor(py)-4;i<py+5;i++)for(let j=Math.floor(px)-5;j<=px+5;j++){
     const q=((px-j-.5)*.8)**2+(py-i-.5)**2;
-    ink[j+384*i]=Math.max(ink[j+384*i],Math.round(255*Math.exp(-q*.17)));
+    ink[j+w*i]=Math.max(ink[j+w*i],Math.round(255*Math.exp(-q*.42)));
   }
-  if(r.chance(.71))draw(x+r.range(-.18,.18),z+r.range(-.18,.18),r.range(.28,.69));
+  if(r.chance(.76))draw(x+r.range(-.18,.18),z+r.range(-.18,.18),r.range(.28,.69));
  }
- for(let i=0;i<490;i++){
-  let z=r.range(-435,-292),x=62-.061*(425+z)+6*Math.sin(Math.max(0,Math.min(5.4,(z+354)*.092)))+r.range(2.75,8.4)*(i%2?1:-1);
-  for(let k=0;k<6;k++)draw(x+r.range(-.86,.86),z+r.range(-.82,.82),r.range(.27,.88));
- }
+ verge(level,.29,(x,z,nx,nz,edge)=>{
+  const d=(edge+r.range(.55,6.7))*(r.chance(.5)?1:-1);
+  for(let k=0;k<6;k++) draw(x+d*nx+r.range(-.86,.86),z+d*nz+r.range(-.82,.82),r.range(.27,.88));
+ });
  // Behind the left-hand stone edging, where the first shelf breaks away.
  for(let n=0;n<770;n++){
    const z=r.range(-432,-391),x=62-.061*(425+z)+r.range(2.14,4.45);
@@ -86,9 +95,9 @@ export function bracken(stems:Stem[],ground:Heightfield,path:WalkingPaths,wash:T
    const z=edge.range(-432,-409), x=62-.061*(425+z)-edge.range(1.97,4.12);
    for(let j=0;j<5;j++) draw(x+edge.range(-.28,.28),z+edge.range(-.46,.46),edge.range(.24,.61));
  }
- const pressure=new T.DataTexture(ink,384,1536,T.RedFormat);pressure.minFilter=pressure.magFilter=T.LinearFilter;pressure.needsUpdate=true;wash.uniforms.reedRoots={value:pressure};
+ wash.uniforms.reedArea={value:new T.Vector4(area.min.x,area.min.y,w/5,h/5)};
+ const pressure=new T.DataTexture(ink,w,h,T.RedFormat);pressure.minFilter=pressure.magFilter=T.LinearFilter;pressure.needsUpdate=true;wash.uniforms.reedRoots={value:pressure};
  const g=new T.InstancedBufferGeometry();g.setAttribute('position',new T.Float32BufferAttribute([-1,0,0,1,0,0,1,1,0,-1,1,0],3));g.setIndex([0,1,2,2,3,0]);
- g.setAttribute('fern',new T.InstancedBufferAttribute(new Float32Array(marks),4));g.instanceCount=marks.length/4;
  const tex=makeFern();const mat=new T.ShaderMaterial({uniforms:{atlas:{value:tex},clock},vertexShader:`attribute vec4 fern;uniform float clock;varying vec2 paint; varying float sun;
  void main(){vec3 p=fern.xyz; vec4 q=modelViewMatrix*vec4(p,1.);float h=fract(p.x*1.3+p.z*4.58);
  float f=smoothstep(1.,2.,-q.z)*(1.-smoothstep(21.,42.,length(q.xyz)));
@@ -97,5 +106,5 @@ export function bracken(stems:Stem[],ground:Heightfield,path:WalkingPaths,wash:T
  `,fragmentShader:`uniform sampler2D atlas;varying vec2 paint; varying float sun;void main(){vec4 d=texture2D(atlas,paint);if(d.a<.42||paint.y<.076+.023*sin(paint.x*305.))discard;gl_FragColor=vec4(d.rgb*sun,.32);
  #include <colorspace_fragment>
  }`});mat.addEventListener('dispose',()=>{tex.dispose();pressure.dispose()});
- const mesh=new T.Mesh(g,mat);mesh.frustumCulled=false;mesh.name='Underpainting';return mesh;
+ return stands(g,mat,'fern',marks,'Underpainting');
 }

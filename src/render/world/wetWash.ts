@@ -1,4 +1,6 @@
 import * as T from 'three';
+import {morning} from './dawn';
+import {look} from '../look/state';
 import { Rng } from '../../core/math';
 import type { Heightfield } from '../../core/terrain';
 import type { Backdrop, CharacterView } from '../../core/contract';
@@ -104,7 +106,7 @@ export function wetWash(terrain:Heightfield, b:Backdrop, field:T.Texture) {
   geometry.setIndex(indices);
   const material=new T.ShaderMaterial({
     transparent:true, depthWrite:false, depthTest:true,
-    uniforms:{ time:{value:0}, field:{value:field}, pools:{value:pools()},
+    uniforms:{ ...(morning()?{reedLight:look!.enabled,daylight:look!.daylight.weights}:{}),time:{value:0}, field:{value:field}, pools:{value:pools()},
       sun:{value:new T.Vector3().copy(b.sunDir).normalize()}, aboveActors:{value:0} },
     vertexShader:`
       attribute vec4 bank;
@@ -136,6 +138,7 @@ export function wetWash(terrain:Heightfield, b:Backdrop, field:T.Texture) {
     fragmentShader:`
       uniform sampler2D field,pools;
       uniform float time,aboveActors;
+      ${morning()?'uniform bool reedLight; uniform vec4 daylight;':''}
       uniform vec3 sun;
       varying vec2 point;
       varying vec3 ray,wash;
@@ -165,6 +168,7 @@ export function wetWash(terrain:Heightfield, b:Backdrop, field:T.Texture) {
         float white=paper*.8;
         float alpha=mix(colour.a,1.,white);
         vec3 rgb=mix(colour.rgb,vec3(1.,.982,.922),white/max(.001,alpha));
+        ${morning()?`if(reedLight) rgb=mix(rgb,mix(vec3(.35,.142,.105),vec3(1.,.804,.58),white/max(.001,alpha)),daylight.x*.7);`:''}
         float coverage=alpha*wash.z*edge;
         coverage+=(1.-coverage)*glare*smoothstep(.34,.83,coverage)*.86;
         gl_FragColor=vec4(rgb,coverage*safe);

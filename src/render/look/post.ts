@@ -220,6 +220,10 @@ export class LookPost {
   constructor(private look:Look,quad:T.Mesh<T.PlaneGeometry,T.ShaderMaterial>){
     const material=quad.material,u=material.uniforms;
     u.newLook=look.enabled;
+    if(look.fx.shafts){
+      u.daylight=look.daylight.weights;
+      material.fragmentShader='uniform vec4 daylight;\n'+material.fragmentShader;
+    }
     material.fragmentShader='uniform bool newLook;\n'+material.fragmentShader.replace('vec3 base=mid.rgb;',`
       vec3 base=mid.rgb;
       // Decode only the centre tap. Filtered neighbour alpha still carries
@@ -379,8 +383,8 @@ export class LookPost {
           float bark=grove*(1.-smoothstep(13.,21.,z))*(1.-smoothstep(.05,.19,value));
           vec3 stain=clamp(color/max(.015,value),0.,1.5);
           color+=max(vec3(0.),paper-color)*airLight*mix(vec3(1.),.22*stain,bark);
-          if(eye.z < -282.){
-            float spr=(1.-smoothstep(-317.,-282.,eye.z))*(1.-smoothstep(16.,33.,abs(eye.x-60.)));
+          if(daylight.x>0.){
+            float spr=daylight.x;
             float safe=spr*smoothstep(.004,.047,base.g)*(1.-smoothstep(.4,.84,peak))*(1.-smoothstep(.12,.31,max(base.r-base.g,base.b-base.g)));
             float hills=smoothstep(11.,48.,z)*(1.-smoothstep(65.,101.,z));
             float flute=eye.x*.82+eye.z*.42+.74*eye.y;
@@ -391,7 +395,14 @@ export class LookPost {
               color+=safe*(vec3(.233,.175,.018)*lightGate+vec3(.077,.079,.009)*hills);
               color=mix(color,color*vec3(1.13,1.01,.81),spr*smoothstep(100.,160.,z));
           }
-          color=mix(color,beforeLight,flare);`:''}\n        }`);
+          color=mix(color,beforeLight,flare);
+          if(daylight.x>0.) {
+            // Mountains, not the dome, occupy most of the low sky behind the maze.
+            float horizon=smoothstep(96.,215.,z)*(1.-smoothstep(.86,1.,z/planes.y));
+            vec3 hazeTint=mix(vec3(1.04,.55,.315),vec3(.41,.65,.91),smoothstep(.24,.68,normalize(ray).y));
+            float veil=daylight.x*horizon*smoothstep(.11,.65,value)*(1.-line);
+            color=mix(color,hazeTint*(.38+.71*color),veil*.72);
+          }`:''}\n        }`);
     }
     if(look.fx.fog){
       u.eyeHeight={value:new T.Vector3()};
@@ -406,10 +417,11 @@ export class LookPost {
         float air=(1.-exp(-max(z-9.,0.)*(.004+.012*bank)))*(1.-smoothstep(.82,1.,z/planes.y));
         float signal=max(base.r,max(base.g,base.b))-min(base.r,min(base.g,base.b));
         vec3 mist=mix(vec3(.39,.44,.54),vec3(.875,.89,.92),smoothstep(-8.,13.,dy));
+        ${look.fx.shafts?`mist=mix(mist,mix(vec3(.50,.48,.31),vec3(1.,.64,.41),smoothstep(-8.,13.,dy)),daylight.x);`:''}
         float neutral=1.-smoothstep(.085,.39,signal/max(.055,max(base.r,max(base.g,base.b))));
         color=mix(color,mist,air*.48*smoothstep(22.,62.,z)*neutral*(1.-line));
         float depthWash=smoothstep(26.,76.,z)*(1.-smoothstep(.7,.94,z/planes.y));
-        color=mix(color,vec3(.59,.72,.86),depthWash*neutral*(1.-line)*.34);
+        color=mix(color,${look.fx.shafts?'mix(vec3(.59,.72,.86),vec3(.986,.59,.35),daylight.x)':'vec3(.59,.72,.86)'},depthWash*neutral*(1.-line)*.34);
         color*=1.-.19*(1.-smoothstep(2.,11.,z))*neutral*smoothstep(.025,.15,base.g);\n        }`);
       this.height=u.eyeHeight.value;
     }

@@ -125,7 +125,7 @@ export class InkWorldRenderer implements WorldRenderer {
   private villageGates?: VillageGates;
   private bars?: CourtBars;
   private stables: T.Mesh[] = [];
-  private opening?:T.Group;
+  private opening?:ReturnType<typeof drift>[];
   private slopes:{group:T.Group;bounds:T.Box3}[]=[];
   private tracks?: SnowTracks;
   private seasons?: GardenSeasons;
@@ -658,9 +658,8 @@ export class InkWorldRenderer implements WorldRenderer {
     if(stretch) STRETCH_OF.set(forest,stretch);
     this.grove = new Grove(forest, paths, camp?.tree.pos, camp?.fire.pos, crop.cover,this.sight,events);
     if(morning()) {
-      this.opening=new T.Group();
-      this.opening.add(drift(terrain),bracken(this.grove.stems,terrain,paths,wash));
-      this.root.add(this.opening);
+      this.opening=[drift(terrain,level),bracken(this.grove.stems,terrain,paths,wash,level)];
+      for(const brush of this.opening) this.root.add(brush.mesh);
     }
     look?.lightForest(renderer,this.grove.stems,stand?.roots);
     if(events) {
@@ -1043,8 +1042,10 @@ export class InkWorldRenderer implements WorldRenderer {
     this.tracks?.update(camera.position,time,dt,actors);
     if(this.opening) {
       clock.value=time;
-      const {x,z}=camera.position;
-      this.opening.visible=!!look?.enabled.value && z< -238 && z> -492 && Math.abs(x-60)<75;
+      for(const brush of this.opening) {
+        if(look?.enabled.value && look.daylight.weights.value.x>0) brush.update(camera);
+        else brush.mesh.visible=false;
+      }
     }
     look?.bodies(actors);
     this.bars?.update(time,dt);
