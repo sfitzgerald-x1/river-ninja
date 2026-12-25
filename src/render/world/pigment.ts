@@ -1468,7 +1468,7 @@ ${garden.slate}
           float sunlit=clamp(.84*level+.22*N.y+.36*fleck+.61*sunlitRim,0.,1.);
           vec3 powder=mix(vec3(.29,.413,.57),vec3(1.,.993,.95),sunlit);${garden ? `
           #if defined(KEEPERS) && defined(TERRAIN) && defined(RAKED_GRAVEL)
-            rake(paperInk,depth,p.xz,grain,pool,ground.r);
+            float gravel=rake(paperInk,depth,p.xz,grain,pool,ground.r);
           #endif` : ''}
           paperInk=mix(paperInk,powder,depth);
           #if defined(CANE_FLOOR) && defined(WALKING_PATHS) && defined(TERRAIN)

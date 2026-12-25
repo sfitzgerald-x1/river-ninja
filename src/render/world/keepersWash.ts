@@ -55,9 +55,9 @@ export const keepersWash=`
     #ifdef RAKED_GRAVEL
       uniform sampler2D rakeBed;
       uniform vec4 rakeBounds;
-      void rake(inout vec3 ink,inout float depth,vec2 point,float grain,float pool,float contact) {
+      float rake(inout vec3 ink,inout float depth,vec2 point,float grain,float pool,float contact) {
         vec2 uv=(point-rakeBounds.xy)/rakeBounds.zw;
-        if(any(greaterThan(abs(uv-.5),vec2(.5)))) return;
+        if(any(greaterThan(abs(uv-.5),vec2(.5)))) return 0.;
         vec2 bed=texture2D(rakeBed,uv).rg;
         float cover=smoothstep(.46,.54,bed.r);
         float ripple=bed.g-.5;
@@ -67,6 +67,7 @@ export const keepersWash=`
         ink=mix(ink,mix(grit,tuft,moss)*(.42+.58*contact),cover);
         float frost=smoothstep(-.16,.18,grain+.52*pool-.25*ripple);
         depth*=mix(1.,(.06+.32*frost)*(1.-.87*moss),cover);
+        return cover;
       }
     #endif
   #endif
