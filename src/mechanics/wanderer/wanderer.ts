@@ -34,7 +34,7 @@ import { GroundPlanner, isPartial, PENDING } from '../bandit/groundPath';
 import { JUMP_CLEARANCE, squadFor, Steering, type Squad, type SteerResult } from '../enemies';
 import { keepOnSide } from '../enemies/edge';
 import { navFor, supportAt } from '../enemies/nav';
-import { battleOf, closedGround, edgeBetween, heldGround, onGround as inBoxes, standsBy, struckStandingBy, wrongSide } from '../shared/battle';
+import { battleOf, closedGround, edgeBetween, heldGround, inArena, nearestInArena, onGround as inBoxes, standsBy, struckStandingBy, wrongSide } from '../shared/battle';
 import { deliverHit, Health, isThrownHit, makeHit, NO_HIT, scaledHp, type HitResultEx, type MechanicsHitInfo } from '../shared/damage';
 import { classVariance, hasCorpse, isEnemyActor, throwShuriken, type AlertReason, type EnemyActor, type EnemyDeps } from '../shared/enemy';
 import { facingWedge, HitOnce, hostileTo, swipePlaneNormal, targetsInCapsule, targetsInWedge, type Wedge } from '../shared/hitbox';
@@ -66,6 +66,14 @@ function shotLive(q: ProjectileLike, him: Actor | null): boolean {
 const MATE_WARNED = 2;
 /** (a battle in acts) m a point of his way may lie over or under his feet and still be made for past the ones before it. */
 const RAMP_RISE = 0.35;
+type Nav = ReturnType<typeof navFor>;
+const NOT_WALKED = new WeakMap<Nav, { of: number; ids: ReadonlySet<number> }>();
+/** The ids of the graph's links that are not walked (hops, drops, climbs), gathered once a graph. */
+function notWalked(nav: Nav): ReadonlySet<number> {
+  let n = NOT_WALKED.get(nav);
+  if (n?.of !== nav.links.length) NOT_WALKED.set(nav, (n = { of: nav.links.length, ids: new Set(nav.links.filter((l) => l.kind !== 'walk').map((l) => l.id)) }));
+  return n.ids;
+}
 export type WandererAction =
   | 'none'
   | 'drawTell'
@@ -227,7 +235,7 @@ export class WandererActor implements EnemyActor {
   private prog: { goal: Vec3; best: number; t: number } | null = null;
   private routeUntil = -Infinity;
   private planner: GroundPlanner | null = null;
-  private plan: { goal: Vec3; path: Vec3[] | null; at: number; whole: boolean } | null = null;
+  private plan: { goal: Vec3; path: Vec3[] | null; at: number; whole: boolean; byLinks?: true } | null = null;
   private planGen = 0;
   private unreachable = 0;
   /** Where the player has been standing (see `unreachable`). */
@@ -1227,7 +1235,7 @@ export class WandererActor implements EnemyActor {
     const b = this.ground.reduce((a, q) => (area(q) > area(a) ? q : a));
     const x = (b.min.x + b.max.x) / 2, z = (b.min.z + b.max.z) / 2, d = Math.max(1e-3, distXZ(p, this.pos));
     const at = { x, y: ctx.physics.groundHeight(x, z, this.pos.y + 3).y, z };
-    if (distXZ(at, this.post) < S.from || wrongSide(ctx.physics, this, x, z)) return;
+    if (distXZ(at, this.post) < S.from || wrongSide(ctx.physics, this, x, z) || !inArena(ctx.physics, this, x, z, at.y)) return;
     this.aside = { at, from: ctx.time, far: d, again: false, n: { x: (this.pos.x - p.x) / d, z: (this.pos.z - p.z) / d } };
     this.astray = true;
     this.flourish = 0; // (his guard is up and his feet are free from the first step)
@@ -1421,6 +1429,18 @@ export class WandererActor implements EnemyActor {
   private combat(ctx: SimContext): void {
     this.decideIn -= ctx.dt;
     this.waiting = false;
+    // THROWN BEYOND THE STRIP of the open act: back onto its ground before anything else, the player beside him or not (`comeIn` leaves him to fight
+    // one within his cut's reach, but out here he may begin nothing)
+    if (this.grounded && this.outOfArena(ctx)) {
+      const back = nearestInArena(ctx.physics, this, this.pos);
+      if (back) {
+        this.chase = this.path = this.hop = null;
+        this.waiting = true;
+        this.mine()?.release(this.id);
+        this.go(ctx, back, W.chaseSpeed, 0.3);
+        return;
+      }
+    }
     // (nor does he run after a BERSERK player he has lost sight of: he holds off from where he last knew him)
     const at = this.target(ctx) ?? (this.respect.state() !== 'none' ? this.lastKnown : null);
     if (!at) {
@@ -1534,6 +1554,8 @@ export class WandererActor implements EnemyActor {
     if (this.steer.closed) {
       // A LEVEL WITH BATTLES: nobody crosses the edge of an unwon one. In his own, its ground takes the place of the limit and of the circles
       if (wrongSide(ctx.physics, this, q.x, q.z)) return true;
+      // (an act is open and he has arrived in it: no place of his lies where the player would be outside)
+      if (!inArena(ctx.physics, this, q.x, q.z, q.y)) return true;
       if (this.held) return this.ground !== null && !this.astray && !inBoxes(this.ground, q.x, q.z);
     }
     if (!C.on) return false;
@@ -1547,6 +1569,10 @@ export class WandererActor implements EnemyActor {
       if (ctx.actors.some((a) => a.id === o.id && a.alive())) return true;
     }
     return false;
+  }
+  /** His own feet are beyond the strip of the open act he has arrived in (never in any other fight). */
+  private outOfArena(ctx: SimContext): boolean {
+    return !inArena(ctx.physics, this, this.pos.x, this.pos.z, this.pos.y);
   }
   /** The player stands beyond his ground: from no place on it could even his cut reach him. */
   private beyond(ctx: SimContext, at: Vec3): boolean {
@@ -2514,6 +2540,7 @@ export class WandererActor implements EnemyActor {
     return !this.facesMe(p) && this.awaySpeed(p, distXZ(this.pos, p.pos)) > 0;
   }
   private startThrow(ctx: SimContext): boolean {
+    if (this.outOfArena(ctx)) return false;
     const p = ctx.player!;
     if (!this.myTurn(ctx, W.flee.tell) || !this.squad!.requestThrow(this.id)) return false;
     this.beginTurn(ctx, W.flee.tell + COMBAT.shurikenLife);
@@ -2542,6 +2569,7 @@ export class WandererActor implements EnemyActor {
   // ---------------------------------------------------------------- attacks
   /** Squad admission (a slot clear of every mate's strike, a melee token), then the tell. */
   private start(ctx: SimContext, a: 'draw' | 'cut'): boolean {
+    if (this.outOfArena(ctx)) return false; // (no warning from beyond the strip)
     const sq = this.squad!;
     purgeStale(sq, ctx.actors);
     const tell = W[a].tell;
@@ -2966,7 +2994,7 @@ export class WandererActor implements EnemyActor {
     if (ctx.time - this.prog.t >= AI.stuckAfter) this.routeUntil = ctx.time + AI.routeFor;
     const eye = (q: Vec3) => ({ x: q.x, y: q.y + 0.6, z: q.z });
     let wp = goal;
-    if (this.routeUntil > ctx.time || (d > 4 && !ctx.physics.lineOfSight(eye(this.pos), eye(goal))) || (this.inActs(ctx) && goal.y - this.pos.y > JUMP_CLEARANCE)) wp = this.routeTo(ctx, goal) ?? goal;
+    if (this.routeUntil > ctx.time || (d > 4 && !ctx.physics.lineOfSight(eye(this.pos), eye(goal))) || (this.inActs(ctx) && (goal.y - this.pos.y > JUMP_CLEARANCE || this.pos.y - goal.y > AI.sameLevel))) wp = this.routeTo(ctx, goal) ?? goal;
     const walls = this.refused && this.refused.until > ctx.time ? [...this.walls, { normal: { x: this.refused.nx, y: 0, z: this.refused.nz }, solid: null }] : this.walls;
     this.steer.observeWalls(walls);
     const r = this.steer.seek(ctx.physics, { pos: this.pos, vel: this.vel, grounded: this.grounded }, wp, v, wp === goal ? arrive : 0.3, ctx.dt);
@@ -2979,7 +3007,9 @@ export class WandererActor implements EnemyActor {
       const q = (m: number) => ({ x: this.pos.x + (this.wish.x / w) * m, y: this.pos.y, z: this.pos.z + (this.wish.z / w) * m });
       // (his post may lie right on it: on the way home he looks no farther than home)
       const look = goal === this.post ? Math.min(0.5 + w * 0.12, d) : 0.5 + w * 0.12;
-      if (this.offGround(ctx, q(look)) && (!this.offGround(ctx, this.pos) || (!this.held && distXZ(q(0.5), this.post) > distXZ(this.pos, this.post)))) {
+      // (beyond the strip the first metres of his way back lie beyond it too: nothing stops him there as long as he comes nearer)
+      const back = () => this.outOfArena(ctx) && distXZ(q(0.5), goal) < distXZ(this.pos, goal);
+      if (this.offGround(ctx, q(look)) && (!this.offGround(ctx, this.pos) || (!this.held && !back() && distXZ(q(0.5), this.post) > distXZ(this.pos, this.post)))) {
         this.wish = { x: 0, z: 0 };
         this.jumpWish = false;
       }
@@ -2995,12 +3025,15 @@ export class WandererActor implements EnemyActor {
       this.plan = null;
     }
     const p = this.plan;
-    if (!p || ctx.time - p.at >= (p.path ? 1 : 2) || dist3(p.goal, goal) > 3) {
+    const keepLinks = !!p?.byLinks && !!p.path?.length && dist3(p.goal, goal) <= 3 && ctx.time - p.at < 8;
+    if (!keepLinks && (!p || ctx.time - p.at >= (p.path ? 1 : 2) || dist3(p.goal, goal) > 3)) {
       // (to a floor at the goal's own height: the ground beside a block is no way onto it)
       const floor = { x: goal.x, y: ctx.physics.groundHeight(goal.x, goal.z, goal.y + 0.3).y, z: goal.z };
       const r = this.planner.path(this.pos, floor, AI.sameLevel, ctx.time);
       if (r !== PENDING) {
-        this.plan = { goal: { ...goal }, path: isPartial(r) ? (r.partial.length ? r.partial : null) : r, at: ctx.time, whole: !!r && !isPartial(r) };
+        // (in acts, on a deck over the goal: the 2D planner sees only the lower floor and returns a path starting below his feet)
+        const over = this.inActs(ctx) && this.pos.y - floor.y > AI.sameLevel && Array.isArray(r) && (r.length === 1 || Math.abs(r[0].y - this.pos.y) > AI.sameLevel);
+        this.plan = { goal: { ...goal }, path: isPartial(r) ? (r.partial.length ? r.partial : null) : r, at: ctx.time, whole: !!r && !isPartial(r) && !over };
         if (!this.plan.whole && this.inActs(ctx)) this.walkLinks(ctx, goal, floor);
       }
     }
@@ -3015,7 +3048,8 @@ export class WandererActor implements EnemyActor {
     return path[k];
   }
   /** A WAY ON FOOT THE PLANNER HAS NOT FOUND (a battle in acts: up onto the winter bridge): the reds' graph from the solid he stands on to the
-   *  one under `floor`, taken only if every link of it is walked. From bare ground there is none: the graph has no walk link off the terrain. */
+   *  one under `floor`, taken only if every link of it is walked and ends in his arena. To or from bare ground there is none: the graph has no walk link
+   *  on or off the terrain. */
   private walkLinks(ctx: SimContext, goal: Vec3, floor: Vec3): void {
     if (ctx.time - this.walkLinkAt < 1) return;
     const nav = navFor(ctx.physics);
@@ -3025,15 +3059,32 @@ export class WandererActor implements EnemyActor {
     const from = supportAt(ctx.physics, this.pos.x, this.pos.z, this.pos.y + 0.5).id;
     const to = supportAt(ctx.physics, floor.x, floor.z, floor.y + 0.5).id;
     if (from === null || to === null || from === to) return;
-    const links = nav.route(this.pos, from, floor, to);
-    if (!links?.length || !links.every((l) => l.kind === 'walk')) return;
+    if (!inArena(ctx.physics, this, floor.x, floor.z, floor.y)) return;
+    // (down from a deck the reds' shortest way is a drop over its edge: ask once for the way on foot alone)
+    const links = nav.route(this.pos, from, floor, to, [], this.pos.y - floor.y > AI.sameLevel ? notWalked(nav) : undefined);
+    if (!links?.length || !links.every((l) => l.kind === 'walk' && inArena(ctx.physics, this, l.end.x, l.end.z, l.end.y))) return;
     const path: Vec3[] = [];
     for (const l of links) path.push({ ...l.start }, { ...l.end });
-    path.push({ ...floor });
-    this.plan = { goal: { ...goal }, path, at: ctx.time, whole: true };
+    // (if the last link lands on ground and the goal is still behind the deck, step clear to one side of the foot so GroundPlanner doesn't walk back onto the ramp)
+    const tail = links[links.length - 1].end;
+    if (distXZ(tail, floor) <= 2 || ctx.physics.lineOfSight({ x: tail.x, y: tail.y + 0.6, z: tail.z }, { x: floor.x, y: floor.y + 0.6, z: floor.z })) path.push({ ...floor });
+    else {
+      const dx = floor.x - tail.x, dz = floor.z - tail.z, m = Math.hypot(dx, dz) || 1;
+      for (const s of [1, -1]) {
+        const sx = tail.x + (-dz / m) * 3.5 * s, sz = tail.z + (dx / m) * 3.5 * s;
+        const sy = ctx.physics.groundHeight(sx, sz, tail.y + 1).y;
+        if (inArena(ctx.physics, this, sx, sz, sy) && Math.abs(sy - tail.y) <= AI.maxDrop) { path.push({ x: sx, y: sy, z: sz }); break; }
+      }
+    }
+    this.plan = { goal: { ...goal }, path, at: ctx.time, whole: true, byLinks: true };
     WandererActor.navFallbacks++;
   }
 
+  /** The edges no way off a top may cross: the battle's and his arena's, the two `integrate` holds him at (else he would stay up there at the strip's end). */
+  private shut(ctx: SimContext): Steering['closed'] {
+    const closed = this.steer.closed;
+    return closed && ((from, x, z) => closed(from, x, z) || (!inArena(ctx.physics, this, x, z, from.y) && inArena(ctx.physics, this, from.x, from.z, from.y)));
+  }
   private integrate(ctx: SimContext): void {
     const dt = ctx.dt;
     const stepping = this.action === 'cutTell' || this.action === 'skid' || this.action === 'brake';
@@ -3109,7 +3160,7 @@ export class WandererActor implements EnemyActor {
       this.pushing = false;
       c = ctx.physics.moveAndCollide(body, dt, opts);
     }
-    if ((c.capStop || (c.grounded && isUnstandableTop(c.groundSolid))) && offTrunkTop(c, body, ctx, { yaw: this.yaw, home: this.post, shut: this.steer.closed })) this.topExit = true;
+    if ((c.capStop || (c.grounded && isUnstandableTop(c.groundSolid))) && offTrunkTop(c, body, ctx, { yaw: this.yaw, home: this.post, shut: this.shut(ctx) })) this.topExit = true;
     else if (c.grounded) this.topExit = false;
     this.grounded = c.grounded;
     this.walls = c.walls;
