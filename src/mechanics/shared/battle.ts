@@ -261,6 +261,27 @@ export function inArena(world: PhysicsWorld, member: object, x: number, z: numbe
   if (WON.get(world)?.has(b.groupId) || ASLEEP.get(world)?.has(b.groupId) || !ACT_GROUND.get(world)?.has(b.groupId)) return true;
   return onActiveGround(world, b, x, z, y);
 }
+/** Where one who is held to the arena and finds himself beyond its strip walks back to: the place nearest to `from` on the open act's ground itself
+ *  (a quarter metre inside its edge, where a box is wide enough; a closed part or a passage is no such place). y is `from`'s: he walks, the floor is his own
+ *  class's to find. null: he is held to no arena (inArena is yes everywhere for him), or the open act has no ground that is open. One answer for every
+ *  class, so that two of them never choose different ways back. */
+export function nearestInArena(world: PhysicsWorld, member: object, from: Vec3): Vec3 | null {
+  if (!arrivedInAct(world, member)) return null;
+  const b = battleOf(world.level, groupOf(member));
+  const act = b && !WON.get(world)?.has(b.groupId) && !ASLEEP.get(world)?.has(b.groupId) ? ACT_GROUND.get(world)?.get(b.groupId) : undefined;
+  if (!b || !act) return null;
+  let best: Vec3 | null = null, least = Infinity;
+  for (const q of act) {
+    const mx = Math.min(0.25, (q.max.x - q.min.x) / 2), mz = Math.min(0.25, (q.max.z - q.min.z) / 2);
+    const x = clamp(from.x, q.min.x + mx, q.max.x - mx), z = clamp(from.z, q.min.z + mz, q.max.z - mz);
+    const d = (x - from.x) ** 2 + (z - from.z) ** 2;
+    if (d < least && onActiveGround(world, b, x, z, from.y, false)) {
+      least = d;
+      best = { x, y: from.y, z };
+    }
+  }
+  return best;
+}
 /** Is x/z on the wrong side of an unwon battle's edge for this enemy: a member off his ground, anyone else on it? With companies a member's
  *  ground is his own company's alone, and a fallen company's is closed to nobody. (A wisp has no company: all their grounds are its own, to the end.)
  *  `his`: x/z is where the player stands or threw from, no place of the enemy's own; only then is a part whose `ids` are down (GroundWhileAlive) outside for a member. */

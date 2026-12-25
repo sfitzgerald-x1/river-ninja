@@ -4,7 +4,7 @@ import type { Battle, Level } from '../../core/contract';
 import { box3 } from '../../core/math';
 import { PhysicsWorld } from '../../core/physics';
 import { terrainFromFn } from '../../core/terrain';
-import { arrivedInAct, inArena, onActiveGround, setActiveActGround, setArrivedInAct, setBattleWon, wrongSide, type GardenBattleV2 } from './battle';
+import { arrivedInAct, inArena, nearestInArena, onActiveGround, setActiveActGround, setArrivedInAct, setBattleWon, wrongSide, type GardenBattleV2 } from './battle';
 
 const SPRING = [box3(0, -5, 0, 20, 30, 20)], SUMMER = [box3(20, -5, 0, 40, 30, 20)];
 const garden = { groupId: 7, ids: [1, 2], ground: [...SPRING, ...SUMMER], strip: 4, acts: [{ ids: [1], ground: SPRING }, { ids: [2], ground: SUMMER }] } as unknown as GardenBattleV2;
@@ -70,5 +70,23 @@ describe('the arena of an open act', () => {
     expect(inArena(w, waiting, 60, 60), 'the same set, changed by the runner: he has arrived').toBe(false);
     setArrivedInAct(w, 7, null);
     expect(inArena(w, red, 60, 60), 'the runner takes its word back').toBe(true);
+  });
+  it('gives one way back: the nearest place on the open ground itself, and none to whoever is not held', () => {
+    const w = world();
+    expect(nearestInArena(w, red, { x: 26.5, y: 0, z: 10 }), 'nobody named').toBeNull();
+    open(w);
+    expect(nearestInArena(w, waiting, { x: 26.5, y: 0, z: 10 }), "summer's man is not held").toBeNull();
+    expect(nearestInArena(w, guard, { x: 26.5, y: 0, z: 10 }), 'a battle without acts').toBeNull();
+    const back = nearestInArena(w, red, { x: 26.5, y: 3, z: 10 })!;
+    expect(back).toEqual({ x: 19.75, y: 3, z: 10 });
+    expect(inArena(w, red, back.x, back.z, back.y)).toBe(true);
+    expect(nearestInArena(w, red, { x: 30, y: 0, z: 26 }), 'past a corner').toEqual({ x: 19.75, y: 0, z: 19.75 });
+    expect(nearestInArena(w, red, { x: 10, y: 0, z: 10 }), 'already inside: where he stands').toEqual({ x: 10, y: 0, z: 10 });
+    for (let x = -12; x <= 52; x += 1.5) for (let z = -12; z <= 32; z += 1.5) {
+      const q = nearestInArena(w, red, { x, y: 0, z })!;
+      if (!inArena(w, red, q.x, q.z, q.y)) throw new Error(`from (${x}, ${z}) the way back (${q.x}, ${q.z}) is outside`);
+    }
+    setBattleWon(w, 7, true);
+    expect(nearestInArena(w, red, { x: 26.5, y: 0, z: 10 }), 'won').toBeNull();
   });
 });
