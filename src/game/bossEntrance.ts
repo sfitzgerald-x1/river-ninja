@@ -138,6 +138,8 @@ export class BossEntrance {
   private pendingLookAt: Vec3 | null = null;
   /** True when the current entrance followed a `chain: true` entrance directly (hard cut in, no glide from player). */
   private chainedIn = false;
+  /** True for the single handoff frame after a `chain: true` entrance ends before the follow-up season entrance triggers (Garrison 6ea997a6). */
+  private chainPending = false;
 
   constructor(opts: { seen?: Iterable<string>; reducedMotion?: boolean; hooks?: BossEntranceHooks; skipHint?: string; jolt?: EntranceJolt } = {}) {
     this.seen = new Set(opts.seen ?? []);
@@ -150,6 +152,10 @@ export class BossEntrance {
   /** One is playing: the caller must not step the sim. */
   get active(): boolean {
     return this.spec !== null;
+  }
+  /** True during the handoff gap after a `chain: true` entrance ended while waiting for the follow-up entrance on the next step (keeps last camera frame & hides HUD; Garrison 6ea997a6). */
+  get chaining(): boolean {
+    return this.chainPending && this.spec === null;
   }
   get current(): BossEntranceSpec | null {
     return this.spec;
@@ -178,10 +184,12 @@ export class BossEntrance {
 
   /** Abort the active entrance immediately on death/reset (does not mark unseen entrances as seen, does not fire `onSkip`). */
   abort(): void {
+    this.chainPending = false;
     const spec = this.spec;
     if (!spec) return;
     const known = this.seen.has(spec.id);
     this.finish(spec, true);
+    this.chainPending = false;
     if (!known) this.seen.delete(spec.id);
   }
 
@@ -240,6 +248,8 @@ export class BossEntrance {
   applyCamera(cam: Pick<CameraRig, 'position' | 'target'> & { yaw?: number; fov?: number }, physics: Pick<PhysicsWorld, 'raycast' | 'groundHeight'> | null, bounds?: Box3): void {
     const spec = this.spec;
     if (!spec) {
+      // Handoff gap after a `chain: true` entrance: keep its last camera frame untouched until the follow-up entrance begins (Garrison 6ea997a6).
+      if (this.chainPending) return;
       if (this.home) {
         cam.position = this.home.endPos ?? this.home.position;
         cam.target = this.home.target;
@@ -375,6 +385,10 @@ export class BossEntrance {
     return this.hooks.canStart?.() ?? true;
   }
   private begin(spec: BossEntranceSpec, beat: EntranceBeat, chainedIn = false): void {
+    if (this.chainPending) {
+      chainedIn = true;
+      this.chainPending = false;
+    }
     this.spec = spec;
     this.beat = beat;
     this.elapsed = 0;
@@ -399,9 +413,13 @@ export class BossEntrance {
     this.spec = null;
     this.elapsed = 0;
     this.chainedIn = false;
+    this.chainPending = chaining;
     this.hooks.onEnd?.(spec, skipped);
     // If `onEnd` triggered a follow-up entrance directly during a chain, mark it chainedIn so it hard-cuts in with no player glide.
-    if (chaining && this.spec) this.chainedIn = true;
+    if (chaining && this.spec) {
+      this.chainedIn = true;
+      this.chainPending = false;
+    }
     else if (chaining && !this.spec && this.waiting.length && this.mayStart()) {
       const next = this.waiting.shift()!;
       this.begin(next.spec, next.beat, true);
