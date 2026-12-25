@@ -8,6 +8,7 @@ import { scriptedInput } from '../../core/input';
 import { Sim } from '../../core/sim';
 import { flatLevel } from '../archer/testkit';
 import { createPlayer } from '../player';
+import { deliverHit, makeHit } from '../shared/damage';
 import { stubShuriken, TrainingDummy } from '../shared/testing/stubs';
 import { PlayerCombat } from './playerCombat';
 
@@ -17,8 +18,10 @@ function makeRig(withEnemy: boolean) {
   const combat = new PlayerCombat({ shuriken: stubShuriken });
   const player = createPlayer({ spawn: { x: 0, y: 0, z: 0 }, combat });
   sim.add(player);
+  let foe: TrainingDummy | null = null;
   if (withEnemy) {
-    sim.add(new TrainingDummy({ id: 50, pos: { x: 0, y: 0, z: 1.8 }, yaw: Math.PI, hp: 999, awareness: 'alert' }));
+    foe = new TrainingDummy({ id: 50, pos: { x: 0, y: 0, z: 1.8 }, yaw: Math.PI, hp: 999, awareness: 'alert' });
+    sim.add(foe);
   }
   const swipes: { t: number; idx: number }[] = [];
   const dodges: number[] = [];
@@ -34,7 +37,7 @@ function makeRig(withEnemy: boolean) {
   };
   for (let i = 0; i < 15; i++) step();
   swipes.length = dodges.length = jumps.length = throws.length = 0;
-  return { sim, combat, player, swipes, dodges, jumps, throws, step };
+  return { sim, combat, player, foe, swipes, dodges, jumps, throws, step };
 }
 
 describe('Five quick taps — Option B (1 extra queued tap across swipe[2], Lead 73a6bcf7)', () => {
@@ -121,5 +124,48 @@ describe('Five quick taps — Option B (1 extra queued tap across swipe[2], Lead
         expect(queued.totalSwipes, `${action}@+${offsetTicks}: queue emptied (exact same swipe count as without queue)`).toBe(base.totalSwipes);
       }
     }
+  });
+
+  it('4. Lead 711314f5 #3a: one tap early in the finisher and then nothing -> exactly 1 more blow (4 total), not 2', () => {
+    const w = makeRig(true);
+    // 3 taps reach swipe[2] (starts ~417 ms), then 1 early tap at 520 ms (~103 ms into swipe[2]) and silence
+    const taps = new Set([0, 185, 370, 520].map((ms) => Math.round(ms / 1000 / FIXED_DT)));
+    for (let k = 0; k < Math.round(1.6 / FIXED_DT); k++) {
+      if (taps.has(k)) w.step(['attack'], ['attack']);
+      else w.step();
+    }
+    expect(w.swipes.length, 'exactly 4 blows total (1 more after finisher, never 2)').toBe(4);
+    expect(w.combat.finExtendedUses, 'counted as extended (>0.15 s) finisher tap').toBe(1);
+    expect(w.combat.finQueueUses, 'second queue slot never used').toBe(0);
+  });
+
+  it('5. Lead 711314f5 #3b: hurt/staggered during finisher with 2 taps queued -> both taps gone, 0 blows after recovery', () => {
+    const w = makeRig(true);
+    const taps = new Set([0, 11, 22, 30, 35]); // reaches swipe[2] at tick 25, queues 2 taps at ticks 30 and 35
+    for (let k = 0; k < 120; k++) {
+      if (k === 38) {
+        deliverHit(w.sim.context(scriptedInput([], [], [], 0), FIXED_DT), w.player, makeHit(w.foe!, w.player, { kind: 'enemySlash', damage: 10, knockback: 2 }));
+      }
+      if (taps.has(k)) w.step(['attack'], ['attack']);
+      else w.step();
+    }
+    expect(w.swipes.length, 'only the 3 blows before hurt; both queued taps cleared on hurt').toBe(3);
+    expect(w.combat.finQueueUses).toBe(0);
+    expect(w.combat.finExtendedUses).toBe(0);
+  });
+
+  it('6. Lead 711314f5 #3c: a single tap 0.40 s old in the finisher followed by jump -> no air swipe (same as today)', () => {
+    const w = makeRig(false); // open-air whiffed finisher lasts 0.65 s so 0.40 s after an early tap is still inside swipe[2]
+    const t0 = w.sim.time;
+    const taps = new Set([0, 11, 22, 28]); // swipe[2] starts at tick 25; single tap at tick 28
+    const jumpTick = 28 + Math.round(0.40 / FIXED_DT); // 0.40 s later (24 ticks -> tick 52, still inside whiffed swipe[2])
+    for (let k = 0; k < 100; k++) {
+      if (taps.has(k)) w.step(['attack'], ['attack']);
+      else if (k === jumpTick) w.step(['jump'], ['jump']);
+      else w.step();
+    }
+    expect(w.jumps.length, 'jump fired').toBe(1);
+    const blowsAfterJump = w.swipes.filter((s) => s.t - t0 >= jumpTick * FIXED_DT - 1e-6).length;
+    expect(blowsAfterJump, 'aged 0.40 s tap produces no air swipe on jump (matches today)').toBe(0);
   });
 });

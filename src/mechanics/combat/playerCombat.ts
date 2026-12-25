@@ -620,6 +620,8 @@ export class PlayerCombat implements PlayerCombatModule {
   private finPromoted = false;
   /** Counter: blows actually started by the 2nd queued tap across swipe[2] (0 in counted fights if bench never double-taps inside swipe[2]). */
   finQueueUses = 0;
+  /** Counter: blows started from a tap across swipe[2] older than COMBAT.attackBuffer (0.15 s) that would have been lost before. */
+  finExtendedUses = 0;
   /** The attack buffer survives the one step deferred by a jump-cancel (it must not expire before start() sees it). */
   private carryAttack = false;
   // combo
@@ -1049,7 +1051,8 @@ export class PlayerCombat implements PlayerCombatModule {
         this.bufferFromFin = false;
         this.finPromoted = false;
       }
-    } else if (input.pressed.jump && (this.finQueue !== null || this.finPromoted)) {
+    } else if (input.pressed.jump && (this.finQueue !== null || this.finPromoted || (this.bufferFromFin && FIN_QUEUE_TTL - this.buffer > COMBAT.attackBuffer + EPS))) {
+      // Clear both queued taps on jump, and also drop a single aged (> 0.15 s) finisher tap so jump matches today (no late air swipe)
       this.finQueue = null;
       this.buffer = 0;
       this.bufferFromFin = false;
@@ -1982,12 +1985,14 @@ export class PlayerCombat implements PlayerCombatModule {
     }
     if (this.buffer <= 0) return;
     if (!a) {
+      const extended = this.bufferFromFin && FIN_QUEUE_TTL - this.buffer > COMBAT.attackBuffer + EPS;
       this.buffer = 0;
       this.bufferFromFin = false;
       this.finPromoted = false;
       // SWIM RULE: in the water an attack is the ground chain (no air-swipe budget, no pogo); the lunge is never forced
       // there (swipeDrive stops forcing whenever the motor is not grounded), the motor caps drives at swim speed anyway
       if (motor.grounded || motor.mode === 'swim') {
+        if (extended) this.finExtendedUses++;
         const index = this.nextIndex();
         const dirMove = motor.grounded ? this.directionalOf(ctx, self, motor, index) : null;
         if (dirMove) this.startDirectional(ctx, self, motor, dirMove, index);
