@@ -1,6 +1,7 @@
 import { EntranceWind, type Slider } from './entranceWind';
 import * as T from 'three';
 import { CalledMark } from './calledMark';
+import { BreathAura } from './breathAura';
 import { BladeCover } from './bladeCover';
 import { elsewhere, OffscreenTells } from './offscreen';
 import { WellLights } from './wells';
@@ -119,7 +120,7 @@ const burstChecksPerFrame = 10 * 2 * 96;
 /** Room in the stamps for several casters' fire at once: a full buffer drops strokes, and what will hurt must be seen. The rings and lanes have
  *  `GREAT_FIRES` between them (two rings of 8 m whole; more are thinned evenly, each keeping its part), the places where fire lands their own. */
 const GREAT_FIRES = 5200, WARNING_STAMPS = GREAT_FIRES + SMALL_FLAMES;
-type Type = 'violetWarp' | 'sealOut' | 'gateIn' | 'gutter' | 'enemySwipe' | 'shatter' | 'roar' | 'cutHit' | 'inkHit' | 'siphon' | 'guard' | 'slam' | 'handoff' | 'flourish' | 'rageEnd' | 'rageStart' | 'unlock' | 'cast' | 'fallDust' | 'rush' | 'burst' | 'stepIn' | 'stepOut' | 'anew' | 'dive' | 'impact' | 'window' | 'spawn' | 'crush' | 'swipe' | 'spin' | 'charge' | 'tell' | 'mark' | 'dodge' | 'wave' | 'trail' | 'flash' | 'spill' | 'skid' | 'wake' | 'vanish' | 'appear';
+type Type = 'violetWarp' | 'sealOut' | 'gateIn' | 'gutter' | 'enemySwipe' | 'shatter' | 'roar' | 'cutHit' | 'inkHit' | 'siphon' | 'guard' | 'slam' | 'handoff' | 'flourish' | 'rageEnd' | 'rageStart' | 'unlock' | 'fallDust' | 'rush' | 'burst' | 'stepIn' | 'stepOut' | 'anew' | 'dive' | 'impact' | 'window' | 'spawn' | 'crush' | 'swipe' | 'spin' | 'charge' | 'tell' | 'mark' | 'dodge' | 'wave' | 'trail' | 'flash' | 'spill' | 'skid' | 'wake' | 'vanish' | 'appear';
 /** Cleanups that must wait until the frame carrying their step is drawn (a hit's own frame is always drawn, death or not):
  *  queued while a frame's sim steps run (events), made due when that frame is drawn, run at the next frame's start. The
  *  loop batches several fixed steps per render frame, so a hit in step 1 and a death, disengage or defeat in step 2 would
@@ -322,6 +323,7 @@ export class InkVfx implements VfxSystem {
   private readonly casterDown = (id: number) => { const a = this.actor(id); return !!a && a.hp <= 0; };
   private drops?: Batch;
   private sample?: GroundSampler;
+  private breath?: BreathAura;
   private snow?: Snow;
   private pollen?: Pollen;
   private weatherTime?: number;
@@ -480,6 +482,8 @@ export class InkVfx implements VfxSystem {
         ? { gusts: new Set(), slides: new Map(), claimed: new Set(), cuts: 0, skipped: false, sliding: false } : undefined;
       this.attachWind();
     }
+    this.breath?.clear();
+    if (this.scene) this.scene.userData.fireCharge = undefined;
     this.level = level; this.ownPhysics = undefined; this.wells.setLevel(level, y => snowAt(level, y));
     this.gateDust.clear(); this.gateDust.setGates(level.barredGates);
     this.gateHeal.clear(); this.gateHeal.setSolids(level.solids);
@@ -532,6 +536,8 @@ export class InkVfx implements VfxSystem {
   init(scene: T.Scene, camera: T.PerspectiveCamera) {
     this.stopWind();
     this.drops?.dispose(); this.decals?.dispose(); this.cutDecals?.dispose(); this.stamps?.dispose(); this.ribbons?.dispose(); this.camera = camera;
+    this.breath?.dispose();
+    this.breath = new BreathAura(scene, typeof matchMedia !== 'undefined' && matchMedia('(pointer: coarse)').matches);
     this.snow?.dispose(); this.snow = new Snow(scene); this.scene = scene; this.snow.roof?.setCover(this.weatherCover);
     this.enemySwipes?.dispose(); this.enemySwipes = new EnemySwipes(scene, camera, this.strokes.length);
     this.pollen?.dispose(); this.pollen = new Pollen(scene);
@@ -557,6 +563,7 @@ export class InkVfx implements VfxSystem {
     for (const unsub of this.off) unsub();
     this.off.length = 0; this.clear(); this.lines.dispose(); this.wells.dispose(); this.flashWindows.dispose();
     this.wind?.detach?.(); this.wind?.warm?.dispose(); this.wind = undefined; this.events = undefined;
+    this.breath?.dispose(); this.breath = undefined;
     this.enemySwipes?.dispose(); this.enemySwipes = undefined;
     this.drops?.dispose(); this.decals?.dispose(); this.cutDecals?.dispose(); this.stamps?.dispose(); this.ribbons?.dispose(); this.snow?.dispose(); this.pollen?.dispose(); this.wards?.dispose(); this.wards = undefined;
     this.cages?.dispose(); this.cages = undefined;
@@ -591,6 +598,7 @@ export class InkVfx implements VfxSystem {
   /** A held disengage (see 'bossDisengaged'): the boss, and the sim time it was announced. */
   private pendingEnd = -1; private pendingAt = 0;
   private clear() {
+    this.breath?.clear();
     this.stopWind();
     this.farSigns.length = this.charges.length = this.glints = this.bows = 0;
     this.peonySpells.clear();
@@ -1186,6 +1194,7 @@ export class InkVfx implements VfxSystem {
         name: 'tip trails',
         apply: () => {
           if (this.enemySwipes) undo.push(this.enemySwipes.warmIn());
+          if (this.breath) undo.push(this.breath.warmIn());
           // Share this post-target draw; no extra scene pass or live entrance cue.
           if (this.wind && this.scene) {
             const { group } = this.wind.warm ??= EntranceWind.prepare(this.level?.solids ?? []);
@@ -1611,15 +1620,6 @@ export class InkVfx implements VfxSystem {
           if (stamp !== undefined && Number.isFinite(stamp)) s.born = stamp;
           this.ground(s, 0.05); s.arc = this.rand.next() * tau;
         } else if (e.id === 'phase') this.stepper = e.ownerId;
-        else if (e.id === 'fire') {
-          // The release: a short flick of ink and his red off the casting hand as the bolt leaves it.
-          // Fire's abilityUsed comes at the release from his chest; Characters holds the casting palm on the firing
-          // line at chest + 0.40 × dir, so the flick starts from that palm.
-          this.p.copy(e.pos).addScaledVector(e.dir as T.Vector3, 0.4);
-          const cast = this.stroke('cast', this.p, 0.22, e.ownerId); cast.dir.copy(e.dir).normalize();
-          this.scatter(this.p, e.dir, 12, 2.6, 0.08, red, Stamp.Brush, true);
-          this.scatter(this.p, e.dir, 8, 1.6, 0.05, ink, Stamp.Bead, true);
-        }
       }),
       // A wisp's charge called off before its cut can hurt (a shuriken or a kill in its windup or dash): its warning fades.
       bus.on('playerSpawn', e => {
@@ -1832,7 +1832,7 @@ export class InkVfx implements VfxSystem {
             const s = this.stroke('handoff', e.pos, 0.22, e.ownerId);
             empressPalm(thrower.pos, thrower.yaw ?? 0, s.from);
           }
-          if (player) this.scatter(e.pos, this.v.copy(e.vel).normalize(), 15, 2.3, 0.09, ember, Stamp.Brush, true);
+          if (player) this.breath?.launch(e.projectileId, e.pos);
           return;
         }
         this.fireBolts.delete(e.projectileId);
@@ -2369,7 +2369,6 @@ export class InkVfx implements VfxSystem {
       }
       case 'unlock': this.encounters!.unlock(s.pos, s.normal, s.dir, t, s.color); break;
       case 'rageStart': this.rageStart(s); break;
-      case 'cast': this.encounters!.castFlick(s.pos, s.dir, t); break;
       case 'stepIn': case 'stepOut': this.encounters!.step(s.pos, s.dir, t, s.type === 'stepIn'); break;
       case 'anew': this.encounters!.anew(s.pos, t); break;
       case 'dive': this.dive(s, t); break;
@@ -3271,6 +3270,10 @@ export class InkVfx implements VfxSystem {
     this.bossPaint(time, simDt, boss);
     this.stamps.held = 0; this.encounters!.hazards(simDt, fireZones, this.sample, this.fireHeld, this.tintOf); if (this.ended) this.encounters!.pressed.count = 0; else this.encounters!.press(this.player?.pos); this.encounters!.conceal(this.ended ? undefined : this.player?.pos, this.cameraClear);
     this.rain?.begin(time);
+    const breath = this.breath!;
+    const data = this.scene!.userData;
+    if (this.ended || this.camera.userData.cinematic) breath.clear();
+    else breath.begin(simDt, this.camera, player, data.fireCharge, data.breathPalm, this.sample);
     for (const b of this.boltMarks) b.seen = false;
     if (projectiles) for (const shot of projectiles) {
       if (shot.stuck) continue;
@@ -3285,11 +3288,12 @@ export class InkVfx implements VfxSystem {
           this.rain?.trace(shot, f, player?.pos.y ?? 0);
           this.encounters!.sorcererBolt(shot.pos, shot.vel, f);
         }
-        else if (fire === 'player') this.encounters!.playerBolt(shot.pos, shot.vel);
+        else if (fire === 'player') breath.bolt(shot, this.camera);
         else this.encounters!.fireball(shot.pos, shot.vel);
       } else if (shot.kind === 'cleaver') this.encounters!.flyingCleaver(shot.pos, shot.vel);
     }
     for (const b of this.boltMarks) if (b.id >= 0 && !b.seen) b.id = -1; // landed, cut or gone
+    breath.finish();
     this.rain?.finish(simDt, views, flameOf(this.scene), this.sample);
     if (!this.ended && this.scene) {
       if (!this.rainMarks) for (const v of views) if (v.rainMarks?.length) { this.rainMarks = new RainMarks(this.scene); break; }
@@ -3321,7 +3325,7 @@ export class InkVfx implements VfxSystem {
         s.color = masterGold; s.life = cutLife;
       }
       const masterCut = s.type === 'swipe' && s.color === masterGold;
-      const timed = masterCut || s.type === 'trail' || s.type === 'tell' || s.type === 'inkHit' || s.type === 'slam' || s.type === 'handoff' || s.type === 'flourish' || s.type === 'cast' || s.type === 'rageStart' || portal || s.type === 'spawn' || s.type === 'window' || s.type === 'dive'
+      const timed = masterCut || s.type === 'trail' || s.type === 'tell' || s.type === 'inkHit' || s.type === 'slam' || s.type === 'handoff' || s.type === 'flourish' || s.type === 'rageStart' || portal || s.type === 'spawn' || s.type === 'window' || s.type === 'dive'
         || s.type === 'rush' || s.type === 'burst' || s.type === 'stepIn' || s.type === 'stepOut' || s.type === 'anew' || s.type === 'fallDust';
       const actor = s.type === 'mark' || s.type === 'charge' || s.type === 'tell' ? this.actor(s.id) : undefined;
       // A render can span several sim ticks including the start event. Don't end the tell
