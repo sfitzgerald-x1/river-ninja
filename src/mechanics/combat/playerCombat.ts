@@ -457,6 +457,8 @@ export const chargeFor = (holdT: number): number => {
 };
 /** Touch `chargeAttack` wind-up time from entry (200 ms after touch-down) to full spin ring (1.00 s total, matching desktop). */
 export const TOUCH_CHARGE_FULL = 0.8;
+/** (Lead 73a6bcf7, Option B) Longest time a tap queued across the third light blow (`swipe[2]`) may live: the blow's own length (0.50 s). */
+const FIN_QUEUE_TTL = COMBAT.swipes[2].startup + COMBAT.swipes[2].active + COMBAT.swipes[2].recovery + 1e-4;
 
 /** Spin numbers for a charge value. */
 export function spinFor(charge: number) {
@@ -612,6 +614,12 @@ export class PlayerCombat implements PlayerCombatModule {
   private holdT = 0;
   private chargeArmed = false;
   private buffer = 0;
+  private bufferFromFin = false;
+  // (Lead 73a6bcf7, Option B) at most one extra queued light tap, only across swipe[2]; TTL <= third blow's length (0.50 s).
+  private finQueue: { ttl: number; snap: { cameraYaw: number; move: { x: number; y: number } }; at: number } | null = null;
+  private finPromoted = false;
+  /** Counter: blows actually started by the 2nd queued tap across swipe[2] (0 in counted fights if bench never double-taps inside swipe[2]). */
+  finQueueUses = 0;
   /** The attack buffer survives the one step deferred by a jump-cancel (it must not expire before start() sees it). */
   private carryAttack = false;
   // combo
@@ -909,6 +917,9 @@ export class PlayerCombat implements PlayerCombatModule {
     this.chargeArmed = false;
     this.holding = false;
     this.buffer = 0;
+    this.bufferFromFin = false;
+    this.finQueue = null;
+    this.finPromoted = false;
     this.heavyBuffer = 0; // V2.3 B1: no queued heavy survives an interruption either
     this.carryAttack = false;
     this.lastIndex = null;
@@ -1013,6 +1024,31 @@ export class PlayerCombat implements PlayerCombatModule {
     this.throwCd = Math.max(0, this.throwCd - dt * this.attackRate());
     if (this.carryAttack) this.carryAttack = false;
     else this.buffer = Math.max(0, this.buffer - dt);
+    if (this.finQueue) {
+      this.finQueue.ttl -= dt;
+      if (this.finQueue.ttl <= EPS) this.finQueue = null;
+    }
+    if (this.buffer <= EPS) {
+      this.bufferFromFin = false;
+      this.finPromoted = false;
+      // If tap 4 aged out (> 0.50 s, e.g. on a long whiffed finisher) while tap 5 is still fresh, promote tap 5 so it is not stranded
+      if (this.finQueue) {
+        this.buffer = this.finQueue.ttl;
+        this.pressSnap = this.finQueue.snap;
+        this.pressAt = this.finQueue.at;
+        this.finQueue = null;
+        this.bufferFromFin = true;
+      }
+    }
+    // (Lead 73a6bcf7 #1) dodge, jump, heavy, chargeAttack, throw, or Fire empties any finisher queue immediately so it never costs them a step
+    if (input.pressed.dodge || input.pressed.jump || input.pressed.heavy || input.pressed.chargeAttack || input.pressed.throw || input.pressed.ability2) {
+      this.finQueue = null;
+      if (this.bufferFromFin || this.finPromoted) {
+        this.buffer = 0;
+        this.bufferFromFin = false;
+        this.finPromoted = false;
+      }
+    }
     this.heavyBuffer = input.pressed.heavy ? COMBAT.attackBuffer : Math.max(0, this.heavyBuffer - dt);
     if (input.pressed.chargeAttack) {
       this.touchChargeBuffer = COMBAT.attackBuffer;
@@ -1032,7 +1068,9 @@ export class PlayerCombat implements PlayerCombatModule {
     // (V2.2 B1: each button's buffer owns its snapshot; the action that wins dispatch consumes ITS look and stick)
     // (V2.6 ruling: the RAW stick at the click, always — the motor's moveIntent is its previous step and is NOT read)
     const stickNow = (): { x: number; y: number } => ({ ...input.move });
-    if (input.pressed.attack) this.pressSnap = { cameraYaw: input.cameraYaw, move: stickNow() };
+    const onThirdNow = this.action?.kind === 'swipe' && !this.action.air && this.action.index === 2;
+    const queueSecondOnThird = input.pressed.attack && onThirdNow && this.buffer > EPS;
+    if (input.pressed.attack && !queueSecondOnThird) this.pressSnap = { cameraYaw: input.cameraYaw, move: stickNow() };
     if (input.pressed.heavy) this.heavySnap = { cameraYaw: input.cameraYaw, move: stickNow() };
     if (this.action?.kind !== 'swipe') this.sinceSwipe += dt;
     this.jumpPressT += dt;
@@ -1045,7 +1083,17 @@ export class PlayerCombat implements PlayerCombatModule {
     if (input.pressed.attack) {
       this.holding = true;
       this.holdT = 0;
-      this.buffer = COMBAT.attackBuffer;
+      if (queueSecondOnThird) {
+        // (Lead 73a6bcf7, Option B) 2nd tap during swipe[2]: keep the 1st tap's buffer/snap intact and queue at most 1 extra tap
+        this.finQueue = { ttl: FIN_QUEUE_TTL, snap: { cameraYaw: input.cameraYaw, move: stickNow() }, at: this.rclock };
+      } else if (onThirdNow) {
+        this.buffer = FIN_QUEUE_TTL;
+        this.bufferFromFin = true;
+      } else {
+        this.buffer = COMBAT.attackBuffer;
+        this.bufferFromFin = false;
+        this.finPromoted = false;
+      }
       // THE OPENERS: the link exists only inside its timed window. A press inside it (after an applied enemy hit) links;
       // an EARLY press — before the window opens, a mash through the slash — forfeits the link and is consumed (it is
       // not kept for the window); a press after the window waits like any press and starts light ONE.
@@ -1117,6 +1165,9 @@ export class PlayerCombat implements PlayerCombatModule {
       this.chargeArmed = false;
       this.chargeStageNow = undefined;
       this.touchChargeQuickRelease = false;
+      this.finQueue = null;
+      this.finPromoted = false;
+      this.bufferFromFin = false;
       this.window = null;
     }
     // a jump-cancel hands this step to the motor's jump: no new action may start on it (a queued attack keeps its
@@ -1926,6 +1977,8 @@ export class PlayerCombat implements PlayerCombatModule {
     if (this.buffer <= 0) return;
     if (!a) {
       this.buffer = 0;
+      this.bufferFromFin = false;
+      this.finPromoted = false;
       // SWIM RULE: in the water an attack is the ground chain (no air-swipe budget, no pogo); the lunge is never forced
       // there (swipeDrive stops forcing whenever the motor is not grounded), the motor caps drives at swim speed anyway
       if (motor.grounded || motor.mode === 'swim') {
@@ -1933,6 +1986,14 @@ export class PlayerCombat implements PlayerCombatModule {
         const dirMove = motor.grounded ? this.directionalOf(ctx, self, motor, index) : null;
         if (dirMove) this.startDirectional(ctx, self, motor, dirMove, index);
         else this.startSwipe(ctx, self, motor, index, false, index > 0 ? this.rhythmOfPress() : 'normal');
+        // (Lead 73a6bcf7, Option B) promote the 1 extra tap queued across swipe[2] into blow 4 so blow 5 chains on time
+        if (index === 0 && this.finQueue && this.finQueue.ttl > EPS) {
+          this.buffer = this.finQueue.ttl;
+          this.pressSnap = this.finQueue.snap;
+          this.pressAt = this.finQueue.at;
+          this.finQueue = null;
+          this.finPromoted = true;
+        }
       }
       else if (this.airSwipes < COMBAT.airSwipe.perAirtime) {
         this.startSwipe(ctx, self, motor, this.airSwipes, true);
@@ -1943,6 +2004,10 @@ export class PlayerCombat implements PlayerCombatModule {
     // buffered chain into the next combo step (cancels recovery; never cuts the active frames short)
     if (a.kind === 'swipe' && !a.air && (chainsAsLight(a.move) || linksAsLight(a)) && a.index < 2 && a.t >= Math.max(COMBAT.comboChainFrom, a.spec.startup + a.spec.active) - EPS && (motor.grounded || motor.mode === 'swim')) {
       this.buffer = 0;
+      if (this.finPromoted) {
+        this.finPromoted = false;
+        this.finQueueUses++;
+      }
       const dirMove = motor.grounded ? this.directionalOf(ctx, self, motor, a.index + 1) : null;
       if (dirMove) {
         this.startDirectional(ctx, self, motor, dirMove, a.index + 1);
