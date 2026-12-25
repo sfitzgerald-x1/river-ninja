@@ -155,13 +155,13 @@ export function createTouchControls(input: Input, canvas: HTMLCanvasElement, opt
   }, { signal, passive: false });
   pause.addEventListener('click', () => gestures.pause(), { signal });
   document.body.append(layer, pause);
-  const updateDisplay = coarse.matches ? touchDisplay(canvas, layer, signal) : undefined;
-  let paused = false;
+  let paused = false, entrance = false;
+  const updateDisplay = coarse.matches ? touchDisplay(canvas, layer, signal, () => entrance) : undefined;
 
   function activate() {
     if (active) return;
     active = true;
-    layer.hidden = disabled;
+    layer.hidden = disabled || entrance;
   }
   coarse.addEventListener('change', () => { if (coarse.matches) activate(); }, { signal });
 
@@ -213,6 +213,11 @@ export function createTouchControls(input: Input, canvas: HTMLCanvasElement, opt
       if (e.type === 'touchstart') {
         if (ended) {
           gestures.start(id, x, y, 'restart');
+          continue;
+        }
+        // Window pointerdown already handles skip. Only the left thumb may own a new gesture.
+        if (entrance) {
+          if (t.target === canvas && x < window.innerWidth / 2) gestures.start(id, x, y, 'stick');
           continue;
         }
         const target = t.target as HTMLElement;
@@ -268,16 +273,21 @@ export function createTouchControls(input: Input, canvas: HTMLCanvasElement, opt
         pause.classList.toggle('resume', paused);
         pause.setAttribute('aria-label', paused ? 'Resume' : menuLabel);
       }
-      if (disabled !== hide || ended !== finished) {
+      const entering = !!hud.bossEntrance && !finished;
+      if (disabled !== hide || ended !== finished || entrance !== entering) {
+        layer.classList.toggle('returning', entrance && !entering && !hide);
+        if (disabled !== hide || ended !== finished) reset();
         disabled = hide;
         ended = finished;
-        reset();
-        layer.hidden = !active || hide;
+        entrance = entering;
+        gestures.setEntrance(entrance);
+        paint();
+        layer.hidden = !active || hide || entrance;
         if (layer.hidden) clearDenied();
       }
       updateDisplay?.(hud, views);
-      drink.update(active && !hide ? hud.keepers : null);
-      if (!active || hide) return;
+      drink.update(layer.hidden ? null : hud.keepers);
+      if (layer.hidden) return;
       for (const update of abilities) update(hud.abilities);
       hints.update(hud, views);
       // A throw would land: the shuriken and Fire buttons carry a red pip, like the mark on the foe, each only while
