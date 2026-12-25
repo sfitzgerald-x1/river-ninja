@@ -1,11 +1,13 @@
 // The palace's old fixed-height table went stale when the yard was lifted. Look within a guard leash plus
 // 5 m of each post: merlons and temple walls narrower than his diameter, and small rock caps narrower than
 // a planner cell plus his diameter. No entry for the wide walkway that replaced the old pair of merlons.
-import { beforeAll, expect, it } from 'vitest';
+import { beforeAll, expect, it, onTestFinished } from 'vitest';
 import { BODY_SIZE, FIXED_DT, type EnemySpawn, type Level, type Solid } from '../../core/contract';
 import { distXZ, type Vec3 } from '../../core/math';
 import { bodyBox, PhysicsWorld } from '../../core/physics';
 import { buildJourney } from '../../world/ascent/journey';
+import { TEMPLE_COURT_ON } from '../../world/journey/palace/templeCourt';
+import { TEMPLE_COURT_GROUND_ON } from '../../world/palaceGround';
 import { gentlePlanner, GRID, isPartial, PENDING } from '../bandit/groundPath';
 import { createShuriken } from '../combat';
 import { throwShuriken } from '../shared/enemy';
@@ -17,6 +19,19 @@ import { alertOn, setupReal } from './testkit';
 
 let level: Level, world: PhysicsWorld;
 beforeAll(() => { level = buildJourney(1); world = new PhysicsWorld(level); }, 120_000);
+
+// The garden closes K7 and removes its knight. Exercise his actual walls on the
+// original layout; the other two posts still use the level as shipped.
+function useStairwell() {
+  const switches = [TEMPLE_COURT_ON.on, TEMPLE_COURT_GROUND_ON.on];
+  if (!switches.some(Boolean)) return;
+  const shipped = { level, world };
+  onTestFinished(() => { ({ level, world } = shipped); });
+  TEMPLE_COURT_ON.on = TEMPLE_COURT_GROUND_ON.on = false;
+  try { level = buildJourney(1); } finally { [TEMPLE_COURT_ON.on, TEMPLE_COURT_GROUND_ON.on] = switches; }
+  world = new PhysicsWorld(level);
+}
+
 const knight = (id: number) => level.spawns.enemies.find(e => e.id === id && e.class === 'heavy')!;
 const centre = ({ box: { min, max } }: Solid): Vec3 => {
   const x = (min.x + max.x) / 2, z = (min.z + max.z) / 2;
@@ -111,6 +126,7 @@ it('drops the same rock from the table when its cap is one cell wider than the l
 
 it.each([[3020, 'merlon'], [3030, 'temple-wall'], [3044, 'rock']] as [number, string][])(
   '%i: narrow %s tops are not routes or refuges', (id, tag) => {
+    if (id === 3030) useStairwell();
     const guard = knight(id), post = guard.pos;
     let checked = 0, namedFight = false;
     for (const s of level.solids) {
