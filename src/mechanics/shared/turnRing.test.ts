@@ -139,3 +139,14 @@ describe('setCloseQuarters: a place is for one who can use it now', () => {
     }
   });
 });
+
+describe('closeQuarters: the switch can be read', () => {
+  it('is off until the runner says so, and follows its call both ways', () => {
+    const t = new SharedTurn({ gap: 0.4, pressing: { max: 3, within: 6 } } as ConstructorParameters<typeof SharedTurn>[0]);
+    expect(t.closeQuarters).toBe(false);
+    t.setCloseQuarters(true);
+    expect(t.closeQuarters).toBe(true);
+    t.setCloseQuarters(false);
+    expect(t.closeQuarters).toBe(false);
+  });
+});

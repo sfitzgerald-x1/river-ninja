@@ -314,6 +314,11 @@ export class SharedTurn {
   setCloseQuarters(on: boolean): void {
     this.close = on;
   }
+  /** Is that switch on now? For a class whose own rule goes with it (a ghost goes without a ring place only in close quarters: the Lead, 25 Dec), so that the
+   *  runner's one call turns the whole package on and off together. */
+  get closeQuarters(): boolean {
+    return this.close;
+  }
   /** HIS HANDS ARE BUSY (the battle's runner, every step; the Lead, 21f3c3ef, d8f0949d): while he hangs, climbs or pulls himself over, nobody outside the far lane begins a
    *  turn. Does nothing in a battle without a far lane (`!this.far`), so one-lane battles never become a hanging shelter. They keep their places in the queue, and what has begun goes on. */
   setBladesHold(hold: boolean): void {
