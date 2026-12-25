@@ -297,7 +297,11 @@ export function washMaterial(field: T.Texture, b: Backdrop, terrain = false, spi
       }`,
     fragmentShader: `
       #include <fog_pars_fragment>
-      ${morning()?season+'uniform sampler2D reedRoots; uniform vec4 reedArea, daylight;':''}
+      ${morning()?season+`
+      #if defined(TERRAIN) && defined(WALKING_PATHS) && !defined(PAST_SPRING)
+        uniform sampler2D reedRoots;
+      #endif
+      uniform vec4 reedArea, daylight;`:''}
       varying vec3 p,n,tint;
       varying float finish;
       ${sightFragment}
@@ -1585,7 +1589,7 @@ ${garden.slate}
             col=mix(col,vec3(.048,.053,.064)*(.9+.36*grain+.29*pool),steep*smoothstep(109.,112.,p.x));
           }
         #endif
-        ${morning()?`#if defined(TERRAIN) && defined(WALKING_PATHS)
+        ${morning()?`#if defined(TERRAIN) && defined(WALKING_PATHS) && !defined(PAST_SPRING)
         float dawn=bower(p)*smoothstep(.61,.84,N.y);
         if(dawn>0.){
           float path=smoothstep(.03,.5,texture2D(pathMap,(p.xz-bounds.xy)/bounds.zw).r);
