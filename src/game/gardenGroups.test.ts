@@ -45,8 +45,8 @@ const LEAP = 'garden-berserker';
 const WALK: readonly number[] = [3120, 3121, 3122], STORM: readonly number[] = [3094, 3095, 3096];
 /** so many of the eighteen, and he is called */
 const TWELVE: readonly number[] = [...C[1].posted, ...WALK];
-const GATE_REDS: number[] = [...SPRING_REDS.gate], WALL_REDS: number[] = [...SPRING_REDS.wall], HALF_REDS: number[] = [...SPRING_REDS.half], FALL_REDS: number[] = SPRING_REDS.fall.flat();
-const LATER: readonly number[] = [LIEUTENANT, ...GATE_REDS, ...WALL_REDS, ...HALF_REDS, ...FALL_REDS];
+const GATE_REDS: number[] = [...SPRING_REDS.gate], WALL_REDS: number[] = [...SPRING_REDS.wall], HALF_REDS: number[] = [...SPRING_REDS.half], FALL_REDS: number[] = SPRING_REDS.fall.flat(), LAST_REDS: number[] = SPRING_REDS.last.flat();
+const LATER: readonly number[] = [LIEUTENANT, ...GATE_REDS, ...WALL_REDS, ...HALF_REDS, ...FALL_REDS, ...LAST_REDS];
 /** ... and who comes back for the first crowd: 3132 to 3149 */
 const EVERYBODY: readonly number[] = [...SPRING, ...LATER, ...Array.from({ length: 18 }, (_, i) => 3132 + i)];
 const hits = (a: Box3, b: Box3): boolean => a.min.x < b.max.x && a.max.x > b.min.x && a.min.y < b.max.y && a.max.y > b.min.y && a.min.z < b.max.z && a.max.z > b.min.z;
@@ -268,24 +268,28 @@ describe("the garden's four seasons in the game (seed 1)", () => {
     expect(p.living([LIEUTENANT]), 'the lieutenant waits for his fall').toEqual([]);
     p.fell([...GATE_REDS, ...WALL_REDS, ...HALF_REDS]);
 
-    // THE BUTCHER FALLS: two hearts, the lieutenant, six reds out of the gate, and the crowd's fallen once more
+    // THE BUTCHER FALLS: two hearts, 3 s gate sign -> the lieutenant + seven fall reds, then eight last reds, and the crowd's fallen once more
     player.health.hp = 1;
     p.heals.length = 0;
     p.fell([BERSERKER]);
     p.step();
     expect([p.heals, player.hp()]).toEqual([[KEEPER_HEAL_PIPS], 1 + KEEPER_HEAL_PIPS]);
-    p.until(() => p.living([LIEUTENANT]).length === 1, 5, 'the lieutenant comes');
-    p.until(() => FALL_REDS.every((id) => p.came.some((s) => s.id === id)), 40, 'six more reds come');
-    p.fell(FALL_REDS);
+    p.until(() => p.living([LIEUTENANT]).length === 1, 15, 'the lieutenant comes after the 3 s gate sign');
+    p.until(() => {
+      for (const id of p.living(EVERYBODY)) if (id !== LIEUTENANT) p.strike(id);
+      return FALL_REDS.every((id) => p.came.some((s) => s.id === id)) && LAST_REDS.every((id) => p.came.some((s) => s.id === id));
+    }, 60, 'seven fall reds and eight last reds come');
     const back = stage.returns[1]!.map((c) => c.id);
     p.until(() => back.some((id) => p.came.some((s) => s.id === id)), 30, 'and some of the crowd');
     for (const id of [...LATER, ...back]) expect(p.came.filter((s) => s.id === id).length, `${id} never twice`).toBeLessThanOrEqual(1);
     expect(p.came.filter((s) => s.id !== LIEUTENANT).every((s) => s.fodder === true), 'reds and crowd are fodder').toBe(true);
     expect([p.seasons, p.state()], 'not won yet').toEqual([[], 'fighting']);
 
-    // THE LIEUTENANT: the season is won, he is whole, and only then it is saved
-    p.fell([LIEUTENANT]);
-    p.step();
+    // SECOND HALF CLEARED: once the lieutenant and remaining second-half fighters fall (leaving at most 2 stragglers), spring is won, healed, and saved
+    p.until(() => {
+      for (const id of p.living(EVERYBODY)) p.strike(id);
+      return garden.wonSeasons >= 1;
+    }, 60, 'spring is won once the second half is cleared');
     expect([p.seasons, garden.wonSeasons]).toEqual([[1], 1]);
     expect([player.hp(), p.hpAtSave]).toEqual([player.maxHp(), [player.maxHp()]]);
     expect(p.heals.length, 'one heal each').toBe(2);
@@ -516,8 +520,10 @@ describe("the garden's four seasons in the game (seed 1)", () => {
     p.until(() => garden.entrance.active, 0.5, 'spring opens');
     p.until(() => !garden.entrance.active, 8, 'he has landed');
     expect(garden.shutterDown, 'shutter closed behind him').toBe(true);
+    // Free 4 places under maxAlive 16 so the Lieutenant + 3 escorts can come after the 3 s gate sign
+    p.fell([...WALK, ...STORM]);
     p.fell([BERSERKER]);
-    p.until(() => p.living([LIEUTENANT]).length === 1, 5, 'the lieutenant is there');
+    p.until(() => p.living([LIEUTENANT]).length === 1, 15, 'the lieutenant is there');
     p.die(p.outside);
     const asBefore = (): void => {
       expect(p.sim.actors.filter((a) => EVERYBODY.includes(a.id) && a.id !== BERSERKER).map((a) => a.id), 'nobody who came later').toEqual([]);
@@ -653,12 +659,13 @@ describe("the garden's four seasons in the game (seed 1)", () => {
   it('spring won with archers alive: none warns after victory and none is left 15 s later (Lead)', () => {
     const p = page(), { garden } = p;
     const ARCHERS: readonly number[] = C[1].posted;
+    const KEEP = new Set(ARCHERS.slice(0, 2)); // keep 2 straggler archers alive when Spring is won
     p.go(p.foot); p.until(() => garden.entrance.active, 0.5, 'begins'); p.until(() => !garden.entrance.active, 12, 'ends');
-    // Butcher is already on the ground after the unified opening; fell Butcher + Lieutenant while all 9 posted archers stay alive
-    p.fell([BERSERKER]);
-    p.until(() => !!p.enemy(LIEUTENANT), 8, 'Lieutenant arrives');
-    p.fell([LIEUTENANT]);
-    p.until(() => garden.wonSeasons >= 1, 3, 'Spring won');
+    // Fell every Spring enemy except the 2 kept archers until Spring is won
+    p.until(() => {
+      for (const id of p.living(EVERYBODY)) if (!KEEP.has(id)) p.strike(id);
+      return garden.wonSeasons >= 1;
+    }, 90, 'Spring won with 2 archers still alive');
     expect(p.living(ARCHERS).length, 'archers still alive at victory').toBeGreaterThan(0);
     const warnedAtWin = p.warned.length;
     for (let n = 0; n < 15 / FIXED_DT; n++) p.step();
