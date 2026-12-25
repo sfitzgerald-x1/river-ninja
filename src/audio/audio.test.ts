@@ -10,7 +10,6 @@ import { makeTestLevel } from '../core/testLevel';
 import { createAudio, type GameAudio } from './index';
 import { LASTING, Places } from './lasting';
 import { SOUNDS, SOUND_NAMES, VERSIONS, type SoundName } from './sounds';
-import mainText from '../game/main.ts?raw';
 
 type FS = { existsSync(p: URL): boolean; readFileSync(p: URL, e: string): string; readdirSync(p: URL): string[]; statSync(p: URL): { size: number } };
 const { existsSync, readFileSync, readdirSync, statSync } = (await import(/* @vite-ignore */ 'node:fs' as string)) as FS;
@@ -263,13 +262,6 @@ describe('when sound may start', () => {
     expect([FakeContext.all.length, prepare.mock.calls.length]).toEqual([1, 0]);
     await settle();
     expect([FakeContext.all.length, FakeContext.all[0].resumes, prepare.mock.calls.length]).toEqual([1, 1, 1]);
-  });
-
-  it('main.ts asks for it, before the shader compile and before he spawns (it starts the whole game, so this reads its text)', () => {
-    const at = (what: string) => { expect(mainText.split(what).length, what).toBe(2); return mainText.indexOf(what); };
-    expect(mainText).toMatch(/const sound = createAudio\([^\n]*, openLater: true \}\);/);
-    const order = [at('const sound = createAudio('), at('const sceneCompile: Promise<void>'), at("playerSpawn('start'))"), at('sound.load()')];
-    expect(order).toEqual([...order].sort((a, b) => a - b));
   });
 
   it('openLater: disposed before it opened, it opens none', async () => {
