@@ -30,6 +30,9 @@ export interface TurnLanes {
   readonly far: readonly number[];
   /** s between any two hits of different enemies (absent: TURN.laneSepSec) */
   readonly sep?: number;
+  /** s between the end of a far attack that was let go and the far lane's next warning (absent: the battle's `gap`). One called off before its
+   *  warning ran, which has hit nobody, is followed by the battle's `gap` as ever: a draw he broke by ducking away is taken up again at once. */
+  readonly gap?: number;
 }
 /** Battle.opening, as far as the turn goes. */
 export interface TurnOpening {
@@ -93,6 +96,8 @@ interface Far {
   lane: Lane;
   ids: ReadonlySet<number>;
   sep: number;
+  /** (TurnLanes.gap) the far lane's own pause after an attack that was let go */
+  gap: number;
   /** the lane whose next one is kept waiting by the other lane alone, since when, and the last step it was so: the other begins nothing meanwhile */
   starved: { lane: Lane; since: number; at: number } | null;
   /** (farShare) who has every second turn of the lane, if he asks; null: nobody */
@@ -151,7 +156,7 @@ export class SharedTurn {
 
   constructor(readonly spec: TurnSpec) {
     const l = spec.lanes;
-    this.far = l ? { lane: newLane(), ids: new Set(l.far), sep: l.sep ?? TURN.laneSepSec, starved: null, caster: null, lastBy: null, letAt: null } : null;
+    this.far = l ? { lane: newLane(), ids: new Set(l.far), sep: l.sep ?? TURN.laneSepSec, gap: l.gap ?? spec.gap, starved: null, caster: null, lastBy: null, letAt: null } : null;
   }
   private laneOf(id: number): Lane {
     return this.far?.ids.has(id) ? this.far.lane : this.blades;
@@ -441,8 +446,9 @@ export class SharedTurn {
     const lane = this.laneOf(id), h = lane.holder;
     if (h?.id !== id) return;
     lane.holder = null;
-    lane.freeAt = now + this.spec.gap;
-    if (now >= h.due - EPS) {
+    const loosed = now >= h.due - EPS;
+    lane.freeAt = now + (loosed && this.far?.lane === lane ? this.far.gap : this.spec.gap);
+    if (loosed) {
       lane.overAt = now; // (called off before that, it has hit nobody)
       lane.overBy = id;
     }
