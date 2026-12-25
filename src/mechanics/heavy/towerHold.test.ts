@@ -84,6 +84,31 @@ it('lawn: visible on the upper platforms through 24 s, starts the descent by 26 
   expect(flight - crouch).toBeLessThanOrEqual(HEAVY_LEAP.windup + 2 * FIXED_DT);
 });
 
+it('comes all the way down when the player guards the foot of the summer tower', () => {
+  // Seed 1, foot holder, start 5. The lower drum is too shallow at one
+  // sample along its rim; the next one lands inside the player's 2 m circle.
+  const foot = at(81.02, lawn.y, 849.79);
+  const { w, h, wake, run } = watch();
+  const landings: number[] = [];
+  let airborne = false, clearance = Infinity, firstFlight = Infinity;
+  run(foot, 32, () => {
+    const elapsed = w.sim.time - wake;
+    const flying = !h.view().grounded;
+    if (flying) firstFlight = Math.min(firstFlight, elapsed);
+    if (airborne && !flying) {
+      landings.push(elapsed);
+      clearance = Math.min(clearance, distXZ(h.pos, foot));
+    }
+    airborne = flying;
+  });
+  console.log('DESCENT at tower foot', { firstFlight, landings, clearance });
+  expect(firstFlight).toBeGreaterThanOrEqual(25 + HEAVY_LEAP.windup - FIXED_DT);
+  expect(landings).toHaveLength(3);
+  expect(clearance).toBeGreaterThanOrEqual(HEAVY_LEAP.playerClear);
+  expect(h.pos.y).toBeCloseTo(foot.y, 1);
+  expect(distXZ(h.pos, foot)).toBeLessThan(6);
+});
+
 it('a blocked or zero-cost star leaves the watch intact; a damaging star starts pursuit', () => {
   const { h, star, run, w } = watch();
   run(lawn, 2);

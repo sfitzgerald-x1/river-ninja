@@ -2519,15 +2519,22 @@ export class HeavyActor implements EnemyActor {
     const d = distXZ(g.from, g.mark);
     if (d < 1e-6) return null;
     const ux = (g.mark.x - g.from.x) / d, uz = (g.mark.z - g.from.z) / d;
-    for (let k = 0; k * HEAVY_LEAP.rimStep <= HEAVY_LEAP.rimReach + 1e-9; k++)
-      for (const side of k ? [1, -1] : [1]) {
-        const off = side * k * HEAVY_LEAP.rimStep;
-        const to = this.landOk(ctx, { x: g.mark.x - uz * off, y: g.mark.y, z: g.mark.z + ux * off }, ux, uz);
-        if (!to) continue;
-        const lag = HEAVY_LEAP.lags.find((q) => this.flightClear(ctx, to, q));
-        if (lag !== undefined) return { to, lag };
-        if (!near) return null;
+    // Keep the usual landings first. On a descent a curved rim can have enough
+    // depth only between a shallow sample and one inside the player's clearance.
+    // At take-off, try those gaps too before waiting on the very same samples.
+    const refine = near && g.mark.y < g.from.y;
+    for (let pass = 0; pass <= (refine ? 1 : 0); pass++) {
+      for (let k = pass / 2; k * HEAVY_LEAP.rimStep <= HEAVY_LEAP.rimReach + 1e-9; k++) {
+        for (const side of k ? [1, -1] : [1]) {
+          const off = side * k * HEAVY_LEAP.rimStep;
+          const to = this.landOk(ctx, { x: g.mark.x - uz * off, y: g.mark.y, z: g.mark.z + ux * off }, ux, uz);
+          if (!to) continue;
+          const lag = HEAVY_LEAP.lags.find((q) => this.flightClear(ctx, to, q));
+          if (lag !== undefined) return { to, lag };
+          if (!near) return null;
+        }
       }
+    }
     return null;
   }
   /** May he land at `q`, coming along (ux, uz)? The feet point there, or null. */
