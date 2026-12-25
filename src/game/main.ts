@@ -14,7 +14,7 @@ import { AttackSwing, swingTarget } from './attackSwing';
 import { Input, emptyInput } from '../core/input';
 import { BarredGates } from '../core/barredGates';
 import { GateController } from '../core/gates';
-import { Loop } from '../core/loop';
+import { Loop, type LoopHooks } from '../core/loop';
 import { Sim } from '../core/sim';
 import * as THREE from 'three';
 import { createStage } from '../core/three';
@@ -51,6 +51,7 @@ import { CrossingHints, footing, pursued } from './crossingHints';
 import { BossFights, ShrineTracker, dropInFlightProjectiles, previousShrinePos, healAtShrine, reachedToday, replaceGroups, resolveResumePose, resumePlayer, resumePoint, resumePointsOf, searchReturnPose, resumeAt, routeFacts } from './resume';
 import { comeBack, pointOf, resetWorld, takeWorldPoint } from './worldReset';
 import { debugAllowed, gatedParams, gatedSearch } from './debugGate';
+import { statsOn } from '../perf/mobile/statsOn';
 import { setTrueAmbush, trueAmbushFor } from './whiteAmbush';
 import { carryOver, editionToSave, editionsOf, unseenEditions } from './mapEdition';
 import { askUpdate } from './updateCard';
@@ -772,7 +773,7 @@ function followYaw(pv: CharacterView, dt: number): { yaw: number; weight: number
   return { yaw: heading, weight: w };
 }
 
-const loop = new Loop({
+const hooks: LoopHooks = {
   step(dt) {
     const i = input.sample(dt);
     // the projection the HUD marks with, so mechanics' auto-target only picks enemies the player can see marked
@@ -947,7 +948,12 @@ const loop = new Loop({
       ctx.fillText('Paused', stage.width / 2, stage.height / 2);
     }
   },
-});
+};
+// ?stats=1: the display for measuring on a phone (src/perf/mobile/meter.ts). Without it nothing of it is loaded
+const stats = statsOn(location.search)
+  ? await import('../perf/mobile/meter').then((m) => m.mountMeter({ stage, post: post ?? null, chars, world, vfx: vfx ?? null, hud: hud ?? null, speed: () => Math.hypot(player.vel.x, player.vel.z), playing: () => !paused && !runEnded && !awaitingStart })).catch(() => null)
+  : null;
+const loop = new Loop(stats ? stats.watch(hooks) : hooks);
 loop.start();
 if (debugAllowed() && (debugStart || DEBUG_UI)) mountDebugMenu();
 // step out of the ink swipe once the character models and the streamed forest are in (VFX is attached above) and every
