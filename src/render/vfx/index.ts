@@ -22,6 +22,7 @@ import { RainMarks } from './rainMarks';
 import { FireCages } from './fireCage';
 import { CUT_MARK_STAMPS, CutMarks } from './cutMarks';
 import { HuntMarks } from './huntMarks';
+import { remember } from './recent';
 import { clearWhites, noteBodies, noteWhite, silent, WHITE_AMBUSH } from './whiteAmbush';
 import { WISP_STAMPS, WispTells } from './wispTells';
 import { across, bowOf, drawsBow, type FarSign, farness, flashes, paintSign, signHeight, swell } from './farSign';
@@ -1743,7 +1744,12 @@ export class InkVfx implements VfxSystem {
         this.ground(s, 0.09); s.radius = e.radius; s.power = unit(e.charge);
         this.dust(s.pos, 1.52, false, false); this.shake(0.39 + s.power * 0.27);
       }),
-      bus.on('hit', e => { this.resolveTells(e.attackerId); this.huntMarks.struck(e.attackerId); this.struckAt.set(e.targetId, this.eventTime?.() ?? this.previousTime ?? 0); this.hit(e); }),
+      bus.on('hit', e => {
+        this.resolveTells(e.attackerId); this.huntMarks.struck(e.attackerId);
+        const at = this.eventTime?.() ?? this.previousTime ?? 0;
+        remember(this.struckAt, e.targetId, at, at, 1); // (read within 0.04 s of the hit)
+        this.hit(e);
+      }),
       bus.on('deflect', e => {
         this.resolveTells(e.attackerId); // (its contact: a guarded or dodged strike has resolved too)
         this.huntMarks.struck(e.attackerId);
