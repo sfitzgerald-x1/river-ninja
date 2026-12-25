@@ -2,7 +2,7 @@
 // ARCHER.arrowGravity. The aim solver integrates the SAME discrete 60 Hz flight the combat kit's projectile uses
 // (combat/shuriken.ts `flightStep`: flat part, then semi-implicit gravity, the first update on the spawn step), so a
 // solved shot passes through its aim point to within a few millimetres at any range — no analytic approximation.
-import { FIXED_DT } from '../../core/contract';
+import { FIXED_DT, type Solid } from '../../core/contract';
 import type { Box3, Vec3 } from '../../core/math';
 import { inflateBox, segmentBox } from '../../core/math';
 import { isOpenRail, type PhysicsWorld } from '../../core/physics';
@@ -117,7 +117,7 @@ export function flightPath(origin: Vec3, vel: Vec3, flight: number, a: ArrowPara
  * Is the flight from `origin` clear of solids and terrain until it is within `stopShort` m of the aim point? (The
  * last stretch belongs to the target's own surroundings: the ground it stands on, a wall it leans on.)
  */
-export function flightClear(phys: PhysicsWorld, origin: Vec3, vel: Vec3, flight: number, stopShort = 0.6, a: ArrowParams = ARROW): boolean {
+export function flightClear(phys: PhysicsWorld, origin: Vec3, vel: Vec3, flight: number, stopShort = 0.6, a: ArrowParams = ARROW, skip: ((s: Solid) => boolean) | undefined = isOpenRail): boolean {
   const pts = flightPath(origin, vel, flight, a);
   const sp = Math.hypot(vel.x, vel.y, vel.z) || 1;
   const until = Math.max(0, flight - stopShort / sp);
@@ -130,7 +130,7 @@ export function flightClear(phys: PhysicsWorld, origin: Vec3, vel: Vec3, flight:
       const f = (until - t0) / FIXED_DT;
       to = { x: pts[i - 1].x + (pts[i].x - pts[i - 1].x) * f, y: pts[i - 1].y + (pts[i].y - pts[i - 1].y) * f, z: pts[i - 1].z + (pts[i].z - pts[i - 1].z) * f };
     }
-    if (phys.raycast(pts[i - 1], to, isOpenRail)) return false;
+    if (phys.raycast(pts[i - 1], to, skip)) return false;
   }
   return true;
 }
