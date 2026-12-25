@@ -58,15 +58,11 @@ describe('Lady of the Leaves — pagoda upper room (Captain 216bac90, Lead c9db3
       s.notice(d.w.sim.context(scriptedInput(), FIXED_DT), P, 'group');
       let firstWarn = -1;
       let castThroughWall = 0;
-      let worstMs = 0;
       const castSpots: Vec3[] = [];
       let wasCast = false;
       for (let k = 0; k < Math.round(28 / FIXED_DT); k++) {
         Object.assign(d.w.player.pos, P);
-        const t0 = performance.now();
         d.step();
-        const ms = performance.now() - t0;
-        if (ms > worstMs) worstMs = ms;
         const act = s.debug().act;
         if (act === 'charge' && firstWarn < 0) {
           firstWarn = d.w.sim.time;
@@ -78,7 +74,7 @@ describe('Lady of the Leaves — pagoda upper room (Captain 216bac90, Lead c9db3
       const maxRays = s.stats.indoorRaysPerStepMax;
       let rotated = false;
       for (let i = 1; i < castSpots.length; i++) if (distXZ(castSpots[i], castSpots[i - 1]) >= 1.5) rotated = true;
-      console.log(`[indoorRoom] 1. P=(${P.x},${P.z}): firstWarn=${firstWarn.toFixed(2)}s, casts=${castSpots.length}, rotated=${rotated}, wallCasts=${castThroughWall}, maxRays/step=${maxRays}, stepMax=${worstMs.toFixed(2)}ms`);
+      console.log(`[indoorRoom] 1. P=(${P.x},${P.z}): firstWarn=${firstWarn.toFixed(2)}s, casts=${castSpots.length}, rotated=${rotated}, wallCasts=${castThroughWall}, maxRays/step=${maxRays}`);
       expect(firstWarn, `warning opens promptly for (${P.x},${P.z})`).toBeGreaterThan(0);
       expect(firstWarn).toBeLessThanOrEqual(8.5);
       expect(castThroughWall, 'never casts through a wall').toBe(0);
