@@ -234,6 +234,54 @@ export function turnsStandingBy(ctx: SimContext, target: Actor, attackerId: numb
 const groupOf = (enemy: object): number | undefined => (enemy as { groupId?: number }).groupId;
 const idOf = (enemy: object): number | undefined => (enemy as { id?: number }).id;
 
+const IN_ACT = new WeakMap<PhysicsWorld, Map<number, ReadonlySet<number>>>();
+/** (the runner's) Who of this battle HAS ARRIVED in the open act and fights in it (its `activeInAct`): the set itself, read as it stands at each question, so
+ *  the runner may keep one and change it. null: nobody is told of (no act is open, or the battle is over). Only these are held to the arena (inArena). */
+export function setArrivedInAct(world: PhysicsWorld, groupId: number, ids: ReadonlySet<number> | null): void {
+  let all = IN_ACT.get(world);
+  if (!all) IN_ACT.set(world, (all = new Map()));
+  if (ids) all.set(groupId, ids);
+  else all.delete(groupId);
+}
+/** Has the runner said that this member has arrived in his battle's open act? (For a class that must do something only then, beside asking inArena.) */
+export function arrivedInAct(world: PhysicsWorld, member: object): boolean {
+  const g = groupOf(member), id = idOf(member);
+  return g !== undefined && id !== undefined && !!IN_ACT.get(world)?.get(g)?.has(id);
+}
+/** THE ARENA (the Lead, 25 Dec): may this enemy CHOOSE x/z as a place of his own (a goal, a place round the player, a step back, a landing, a portal's
+ *  exit)? For a member who HAS ARRIVED in the open act of a battle of acts (setArrivedInAct), exactly what holds for the PLAYER there: the open act's ground
+ *  and the strip round it (onActiveGround), so that no member can stand where the player is outside. Yes always for everybody else: whoever has no battle of
+ *  acts, one who is still on his way in or waits for his own act (his way and his post lie on memberGround), while the battle is won or asleep, and while
+ *  no act is open (between two acts onActiveGround answers for all of them). So a class asks it with no condition of its own, and nothing moves until the
+ *  runner names somebody. Asked of his own feet it says whether he may open a warning: beyond the strip, no. */
+export function inArena(world: PhysicsWorld, member: object, x: number, z: number, y?: number): boolean {
+  if (!arrivedInAct(world, member)) return true;
+  const b = battleOf(world.level, groupOf(member));
+  if (!b?.ground || !(b as GardenBattleV2).acts?.length) return true;
+  if (WON.get(world)?.has(b.groupId) || ASLEEP.get(world)?.has(b.groupId) || !ACT_GROUND.get(world)?.has(b.groupId)) return true;
+  return onActiveGround(world, b, x, z, y);
+}
+/** Where one who is held to the arena and finds himself beyond its strip walks back to: the place nearest to `from` on the open act's ground itself
+ *  (a quarter metre inside its edge, where a box is wide enough; a closed part or a passage is no such place). y is `from`'s: he walks, the floor is his own
+ *  class's to find. null: he is held to no arena (inArena is yes everywhere for him), or the open act has no ground that is open. One answer for every
+ *  class, so that two of them never choose different ways back. */
+export function nearestInArena(world: PhysicsWorld, member: object, from: Vec3): Vec3 | null {
+  if (!arrivedInAct(world, member)) return null;
+  const b = battleOf(world.level, groupOf(member));
+  const act = b && !WON.get(world)?.has(b.groupId) && !ASLEEP.get(world)?.has(b.groupId) ? ACT_GROUND.get(world)?.get(b.groupId) : undefined;
+  if (!b || !act) return null;
+  let best: Vec3 | null = null, least = Infinity;
+  for (const q of act) {
+    const mx = Math.min(0.25, (q.max.x - q.min.x) / 2), mz = Math.min(0.25, (q.max.z - q.min.z) / 2);
+    const x = clamp(from.x, q.min.x + mx, q.max.x - mx), z = clamp(from.z, q.min.z + mz, q.max.z - mz);
+    const d = (x - from.x) ** 2 + (z - from.z) ** 2;
+    if (d < least && onActiveGround(world, b, x, z, from.y, false)) {
+      least = d;
+      best = { x, y: from.y, z };
+    }
+  }
+  return best;
+}
 /** Is x/z on the wrong side of an unwon battle's edge for this enemy: a member off his ground, anyone else on it? With companies a member's
  *  ground is his own company's alone, and a fallen company's is closed to nobody. (A wisp has no company: all their grounds are its own, to the end.)
  *  `his`: x/z is where the player stands or threw from, no place of the enemy's own; only then is a part whose `ids` are down (GroundWhileAlive) outside for a member. */

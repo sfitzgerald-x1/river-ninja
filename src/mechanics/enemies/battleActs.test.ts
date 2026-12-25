@@ -12,7 +12,7 @@ import type { ArcherActor } from '../archer';
 import { arena } from '../archer/testkit';
 import { BERSERKER } from '../berserker/tuning';
 import { createCombatKit } from '../combat';
-import { battleOf, battleProblems, edgeBetween, heldGround, hitCrossesEdge, onActiveGround, onGround, standsBy, wrongSide, type BattlePassageV2, type BattleWithParts, type GardenActV2, type GardenBattleV2 } from '../shared/battle';
+import { arrivedInAct, battleOf, battleProblems, inArena, edgeBetween, heldGround, hitCrossesEdge, onActiveGround, onGround, standsBy, wrongSide, type BattlePassageV2, type BattleWithParts, type GardenActV2, type GardenBattleV2 } from '../shared/battle';
 import { deliverHit, makeHit } from '../shared/damage';
 import { arriveOnCap } from '../shared/kinematics';
 import { inFrame, inPicture } from '../shared/perception';
@@ -1543,6 +1543,33 @@ describe('the garden by quarters: its grounds', () => {
 });
 
 describe('the garden by quarters: the strip', () => {
+  it('the arena holds a landed member, not a call, a future keeper on the strip, or anyone between acts or after restart', () => {
+    const p = new Play(0.5, [], byQuarters({ strip: 4 })), world = p.w.sim.physics;
+    const red = { groupId: G, id: WALL[1][0] }, keeper = p.men.get(K2)!.actor;
+    const here = () => [arrivedInAct(world, red), arrivedInAct(world, keeper)];
+    expect(here()).toEqual([false, false]);
+    p.enter();
+    p.step();
+    expect(p.calls[0].ids).toContain(red.id);
+    expect(here(), 'called but still on the way').toEqual([false, false]);
+    p.run(3);
+    expect(here()).toEqual([true, false]);
+    expect(inArena(world, red, 8, 20)).toBe(true);
+    expect(inArena(world, red, 8.01, 20)).toBe(false);
+    expect(inArena(world, keeper, 15, 20)).toBe(true);
+    p.leave(0);
+    p.step();
+    expect(here()).toEqual([false, true]);
+    expect(inArena(world, keeper, -15, 20)).toBe(false);
+    p.hp(K2, 0);
+    p.step();
+    expect(here()).toEqual([false, false]);
+    const next = p.men.get(K3)!.actor;
+    p.run(GARDEN.actGapSec + 0.5);
+    expect(arrivedInAct(world, next)).toBe(true);
+    p.b.restart(G);
+    expect(arrivedInAct(world, next)).toBe(false);
+  });
   it('on it he is warned from the first step, the clock stands and he is still in the fight; beyond it the clock runs', () => {
     // GUARDS battle.ts step(): `strip` and its awayNow; shared/battle.ts onActiveGround(): `onGround(act, x, z, v2.strip)`
     const p = new Play(0.5, [], byQuarters({ strip: 4 })), warned = (left: number) => ({ groupId: G, left, of: 10, visit: 0, warning: true });
@@ -2837,6 +2864,47 @@ describe('the big waves: the refill and the hiding places', () => {
     p.hp(K3, 0);
     expect(watch(p, 3.5).calls).toEqual([]);
     expect(p.offs).toEqual([]);
+  });
+  // Run the first reserve as a real red rather than Play's delayed stand-in.
+  const arrivingRed = (distance: number, yaw: number) => {
+    const p = summer(), id = RES[0], player = p.w.player;
+    p.hp(K2, 0);
+    expect(p.until(() => p.arrivals.some((c) => c.ids.includes(id)), 6)).toBeLessThan(6);
+    const red = setup([spawn(id, at(0, 0, 20), PI, { groupId: G })], player.pos, p.w.sim.level).ninjas[0];
+    Object.assign(player.pos, at(0, 0, 20 - distance));
+    player.yaw = yaw;
+    const turn = squadFor(p.w.sim.physics, G).turn!, landed = p.t;
+    const ctx = () => ({ ...p.ctx(), actors: [...p.ctx().actors, red] });
+    const step = () => { p.b.step(ctx()); p.t += FIXED_DT; };
+    const hit = () => expect(deliverHit(ctx(), red, makeHit(player, red, { kind: 'swipe', damage: 1, knockback: 0 })).applied).toBe(true);
+    return { id, turn, player, step, hit, landed, now: () => p.t };
+  };
+  for (const struck of [false, true]) it(struck ? 'a hit on arrival outside the picture counts as seen' : 'a red in the picture at 2.5 m is seen on arrival', () => {
+    const { id, turn, step, hit, landed } = arrivingRed(2.5, struck ? PI : 0);
+    if (struck) hit();
+    step();
+    const deadline = landed + BATTLE.joinAfter;
+    expect(heldTo(turn).get(id)).toBeCloseTo(deadline, 8);
+    for (let i = 1; i <= Math.round(BATTLE.joinAfter / FIXED_DT); i++) step();
+    expect(turn.heldBack(id, deadline - FIXED_DT)).toBe(true);
+    expect(turn.heldBack(id, deadline)).toBe(false);
+  });
+  it('a red behind the player at 6 m still waits for the picture', () => {
+    const { id, turn, player, step, now } = arrivingRed(6, PI);
+    for (let i = 0; i < 120; i++) step();
+    expect(turn.heldBack(id, now())).toBe(true);
+    player.yaw = 0;
+    for (let i = 0; i < 110; i++) step();
+    expect(turn.heldBack(id, now())).toBe(false);
+  });
+  it('a later player hit releases the unseen red immediately, without another joining delay', () => {
+    const { id, turn, step, hit, now } = arrivingRed(2.5, PI);
+    for (let i = 0; i < 60; i++) step();
+    const atHit = now();
+    expect(turn.heldBack(id, atHit)).toBe(true);
+    hit();
+    step();
+    expect(turn.heldBack(id, atHit)).toBe(false);
   });
   it('whoever comes out begins nothing before he has been in the picture for 1.5 s, or there for 4 s', () => {
     // GUARDS Garden.untilSeen: `GARDEN.hideSeenSec`, `GARDEN.hideSeenMax`
@@ -4366,5 +4434,61 @@ describe("summer: the siege's second white (`whitesUp` per act, excess whites st
       return out;
     };
     expect(run(undefined)).toEqual(run(1));
+  });
+});
+
+// The next lawn touches this one: wrongSide permits both, but the player would leave the fight past z = -4.
+describe('adjoining lawns: arrived blades respect the open act', () => {
+  function lawns(count: number) {
+    const reds = WALL[1].slice(0, count), next = [box3(-20, 0, -40, 20, 0, 0)];
+    const f = real([...reds.map((id, i) => who(id, 3 * (i - (count - 1) / 2), 10)), who(K2, 0, -30)], [
+      { ground: GROUND, company: reds, ...(count === 1 ? { ends: 'all' as const } : {}) },
+      { keeper: K2, ground: next },
+    ], [], [], { strip: 4 });
+    f.run(0.25);
+    const world = f.w.sim.physics, battle = battleOf(f.w.sim.level, G)!;
+    const inside = (p: Vec3) => onActiveGround(world, battle, p.x, p.z, p.y);
+    Object.assign(f.he, at(0, 0, -4));
+    expect(inside(f.he)).toBe(true);
+    const blades = reds.map(id => f.of(id) as NinjaActor);
+    for (const a of blades) expect(arrivedInAct(world, a)).toBe(true);
+    let tick = 0, goals = 0;
+    const warnings: number[] = [];
+    f.w.sim.events.on('enemyTelegraph', e => {
+      if (!reds.includes(e.enemyId) || e.duration <= 0) return;
+      expect(inside(f.of(e.enemyId).pos), 'warning opened beyond the strip').toBe(true);
+      warnings.push(tick);
+    });
+    const step = () => {
+      tick++;
+      f.step();
+      for (const a of blades) {
+        const goal = a.debug().goal;
+        if (!goal) continue;
+        goals++;
+        expect(inside(goal), 'pursuit beyond the strip').toBe(true);
+      }
+    };
+    return { f, blades, inside, warnings, step, goals: () => goals };
+  }
+
+  it('returns from 3 m beyond the strip within 3 s, even with the player blocking the nearest point', () => {
+    const { f, blades: [a], inside, step } = lawns(1);
+    Object.assign(a.pos, at(0, 0, -7));
+    expect(wrongSide(f.w.sim.physics, a, a.pos.x, a.pos.z)).toBe(false);
+    expect(inside(a.pos)).toBe(false);
+    for (let i = 0; i < 3 / FIXED_DT && !inside(a.pos); i++) step();
+    expect(inside(a.pos)).toBe(true);
+  });
+
+  it('keeps pressure on the exact outer edge without choosing a place or opening a warning beyond it', () => {
+    const { f, warnings, step, goals } = lawns(4);
+    const ticks = 20 / FIXED_DT;
+    for (let i = 0; i < ticks; i++) step();
+    expect(goals()).toBeGreaterThan(0);
+    expect(warnings.length).toBeGreaterThan(0);
+    const times = [0, ...warnings, ticks]; // Include initial approach and trailing silence, as in the control.
+    expect(Math.max(...times.slice(1).map((t, i) => t - times[i]))).toBeLessThanOrEqual(127);
+    expect(f.b.reports()[0].outside).toBe(0);
   });
 });
