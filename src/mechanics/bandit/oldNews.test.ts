@@ -4,6 +4,7 @@
  * again, lost his target 0.6 s after each time and did nothing, the player 0.7 m behind him.
  */
 import { afterEach, describe, expect, it } from 'vitest';
+import type { NinjaClass } from '../../core/contract';
 import { emptyInput, scriptedInput } from '../../core/input';
 import { distXZ, type Vec3 } from '../../core/math';
 import { NO_HIT } from '../shared/damage';
@@ -18,7 +19,7 @@ interface Inside { aware: string; seen: boolean; heard: boolean; target(ctx: unk
 const inside = (b: BanditActor): Inside => b as unknown as Inside;
 
 /** He fights the player before him; then the player stands right behind him, still and silent. `reminded`: once a second he is told where. */
-function behindHim(cls: string, reminded: boolean): { back: number; blind: number; warnings: number; lost: boolean } {
+function behindHim(cls: NinjaClass, reminded: boolean): { back: number; blind: number; warnings: number; lost: boolean } {
   const w = setupReal([spawn(900, at(0, 0, 0), 0, {}, cls)], at(0, 0, 1.6), flatLevel([]), 0, { autoRespawn: false, check: false });
   const [b] = w.bandits(), p = w.player, warnings = () => w.events('enemyTelegraph').length;
   p.receiveHit = () => ({ ...NO_HIT });
@@ -46,7 +47,7 @@ function behindHim(cls: string, reminded: boolean): { back: number; blind: numbe
 }
 
 describe('the last one standing, the player silent behind him', () => {
-  for (const cls of ['bandit', 'lieutenant'])
+  for (const cls of ['bandit', 'lieutenant'] as const)
     it(`${cls}: told once a second, he knows where the player is within 1.1 s, and attacks him`, () => {
       const now = behindHim(cls, true);
       rules(false);
