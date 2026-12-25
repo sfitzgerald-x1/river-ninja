@@ -63,6 +63,9 @@ export class Hide {
     }));
   }
 
+  reset() {
+    for (const panel of this.panels) panel.amount = 0;
+  }
   update(parts: Rig['parts'], dt: number) {
     const hips = parts.hips.matrixWorld;
     this.inverse.copy(hips).invert();

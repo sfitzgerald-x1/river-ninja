@@ -336,7 +336,6 @@ class ActorInk {
     bindMesh: T.BufferGeometry,
     g: T.BufferGeometry,
     brush: T.Texture,
-    scene: T.Scene,
     readonly armoured: boolean,
     veil?: T.BufferGeometry,
     readonly guardian = false,
@@ -366,7 +365,6 @@ class ActorInk {
         m.uniforms.pleat = { value: this.rig.sorcerer.robe.offsets };
         m.uniforms.staffPlane = { value: this.rig.sorcerer.robe.staffPlane };
       }
-      scene.add(this.root);
       return;
     }
     if (this.rig.peony) {
@@ -375,13 +373,11 @@ class ActorInk {
         m.defines.PEONY = 1;
         m.uniforms.drape = { value: this.rig.peony.cloth.offsets };
       }
-      scene.add(this.root);
       return;
     }
     if (veil) {
       // No base skin, boots or red ninja scarf under the spectral shroud.
       this.root.add(new T.Mesh(veil, this.coats[2]));
-      scene.add(this.root);
       return;
     }
     if (variant === 'lieutenant') this.hide = new Hide(g);
@@ -469,9 +465,52 @@ class ActorInk {
       this.ribbons = unravel(this.wash);
       this.root.add(this.ribbons);
     }
+  }
+  mount(scene: T.Scene) {
     scene.add(this.root);
     // Ronin haori tails live in the socket batch and unravel with the spirit.
-    if (variant !== 'hollowRonin') scene.add(this.scarf.mesh);
+    if (this.scarf && this.variant !== 'hollowRonin') scene.add(this.scarf.mesh);
+  }
+  detach() {
+    this.root.removeFromParent();
+    this.scarf?.mesh.removeFromParent();
+  }
+  // Only called off scene. Keep mesh, buffer and material identity; no
+  // events, borrowed world contacts or animation history cross this boundary.
+  renew(lib: Library) {
+    this.rig = new Rig(lib, this.kind, this.variant, this.costumeLine.geometry, this.rig);
+    for (const coat of this.coats) {
+      const u = coat.uniforms;
+      u.sockets.value = this.rig.matrices;
+      if (u.cowl) u.cowl.value = this.rig.wisp!.cowl;
+      if (u.pleat) {
+        u.pleat.value = this.rig.sorcerer!.robe.offsets;
+        u.staffPlane.value = this.rig.sorcerer!.robe.staffPlane;
+      }
+      if (u.drape) u.drape.value = this.rig.peony!.cloth.offsets;
+      if (u.fractureTime) u.fractureTime.value = -1;
+      if (u.stride) u.stride.value = 0;
+    }
+    this.root.position.setScalar(0);
+    this.root.quaternion.identity();
+    this.root.visible = true;
+    this.plants = this.empressCut = this.lastAnim = undefined;
+    this.hitAt = this.spawnThrough = -Infinity;
+    this.ghost = this.previousPresence = this.glowHold = this.pending = this.clothDebt = this.lastYaw = 0;
+    this.recoveringCover = this.blinking = this.kingRush = this.resting = false;
+    const w = this.wash;
+    w.fade.value = w.presence.value = w.lineWeight.value = 1;
+    w.stealth.value = w.ghost.value = w.charge.value = w.tension.value = w.fury.value = w.secondHalf.value = 0;
+    this.omen?.setScalar(0);
+    if (this.kind === 'player') this.phasePass(false);
+    this.scarf?.reset();
+    this.traces?.reset();
+    this.toes?.reset();
+    this.edge?.reset();
+    this.pelt?.reset();
+    this.waist?.reset();
+    this.hide?.reset();
+    if (this.skirt) this.skirt = new KnightSkirt();
   }
   private phasePass(translucent: boolean) {
     if (!this.scarf || this.coats[0].transparent === translucent) return;
@@ -501,12 +540,8 @@ class ActorInk {
       },
     };
   }
-  // Update coverage even between sparse poses. Keep simulating the cloth
-  // out of sight, so it has the same history when the player returns.
-  private visibility(v: CharacterView, present: boolean, silk: number, dt = 0) {
-    const scarf =
-      silk > 0 &&
-      this.variant !== 'wanderer' &&
+  private wearsScarf() {
+    return this.variant !== 'wanderer' &&
       this.variant !== 'hollowRonin' &&
       this.variant !== 'dragonEmpress' &&
       this.variant !== 'heavy' &&
@@ -514,6 +549,21 @@ class ActorInk {
       this.variant !== 'berserker' &&
       this.variant !== 'lieutenant' &&
       this.variant !== 'bandit';
+  }
+  // A retired figure can have been entirely hidden. Expose even its
+  // held-back passes here, except for cloth this costume never draws.
+  expose() {
+    this.costumeLine.visible = true;
+    if (this.bodyLine) this.bodyLine.visible = true;
+    if (this.scarf) this.scarf.mesh.visible = this.wearsScarf();
+    if (this.traces) this.traces.mesh.visible = true;
+    if (this.toes) this.toes.mesh.visible = true;
+    if (this.ribbons) this.ribbons.visible = true;
+  }
+  // Update coverage even between sparse poses. Keep simulating the cloth
+  // out of sight, so it has the same history when the player returns.
+  private visibility(v: CharacterView, present: boolean, silk: number, dt = 0) {
+    const scarf = silk > 0 && this.wearsScarf();
     this.root.visible = present && this.coverage > 0;
     if (this.scarf) this.scarf.mesh.visible = this.root.visible && scarf;
     // Finisher protection covers the entire cut, not a dodge or a hit flash.
@@ -712,6 +762,27 @@ function throwingStar() {
   return new T.ExtrudeGeometry(star, { depth: 0.014, bevelEnabled: false });
 }
 
+// One entry per *additional* figure expected, never an actor id. An
+// untagged shogun is the legacy guard, not the named temple master.
+export interface UpcomingCharacter {
+  kind: CharacterKind;
+  variant?: Costume;
+  armoured?: boolean;
+  guardian?: boolean;
+}
+function costumeOf(key: UpcomingCharacter) {
+  return key.variant ?? (key.kind === 'ninja' ? 'blade' : undefined);
+}
+function matches(a: UpcomingCharacter, b: UpcomingCharacter) {
+  return a.kind === b.kind && costumeOf(a) === costumeOf(b) &&
+    !!a.armoured === !!b.armoured && !!a.guardian === !!b.guardian;
+}
+interface Slot extends UpcomingCharacter {
+  actor?: ActorInk;
+  used?: boolean;
+  uploaded?: T.WebGLRenderer;
+}
+
 export class InkCharacterRenderer implements CharacterRenderer {
   private scene!: T.Scene;
   private sample?: GroundSampler;
@@ -732,9 +803,96 @@ export class InkCharacterRenderer implements CharacterRenderer {
     if (actor.seen !== this.stamp) this.discard(actor, id);
   };
   private discard(actor: ActorInk, id: number) {
-    actor.dispose();
+    const slot = this.reserve.find(s => !s.actor && matches(actor, s));
+    if (slot) {
+      actor.detach();
+      slot.actor = actor;
+      slot.used = true;
+    } else actor.dispose();
     this.actors.delete(id);
     this.weaponTips.delete(id);
+  }
+  private reserve: Slot[] = [];
+  private stage?: { scene: T.Scene; camera: T.Camera; target: T.WebGLRenderTarget };
+  private shape(kind: CharacterKind, variant?: Costume, armoured = false) {
+    const key = `${kind}:${variant ?? ''}:${armoured}`;
+    const shape = this.shapes.get(key) ?? model(kind, variant, armoured);
+    this.shapes.set(key, shape);
+    return shape;
+  }
+  private build({ kind, variant, armoured = false, guardian = false }: UpcomingCharacter) {
+    const shape = guardian ? this.cowl(false) : this.shape(kind, variant, armoured);
+    const veil = guardian ? this.cowl(true) : variant === 'wisp' ? this.wispVeil() : undefined;
+    const actor = new ActorInk(kind, variant, this.library!, this.bindMesh, shape, this.brush, armoured, veil, guardian);
+    if (kind === 'player') {
+      // The load-time exposure pass draws hidden children. Use the real
+      // cleaver geometry and iron program, never a projectile-pool entry.
+      const warm = new T.Mesh(this.thrownCleaver(), this.iron);
+      warm.name = 'cleaver-warm';
+      warm.visible = false;
+      actor.root.add(warm);
+    }
+    return actor;
+  }
+  /** After drawing, once per picture until true. Each call prepares at
+   * most one spare. Replace the list for a new wave; [] releases the lot.
+   * Early arrivals use whatever is ready, then the usual synchronous path. */
+  prepare(needed: readonly UpcomingCharacter[], renderer?: T.WebGLRenderer): boolean {
+    const old = this.reserve;
+    if (old.length !== needed.length || old.some((s, i) => !matches(s, needed[i]))) {
+      // Reconcile as a multiset: keep actual figures before empty slots,
+      // even when the next wave lists its archers in a different order.
+      this.reserve = needed.map(key => {
+        const i = old.findIndex(s => s.actor && matches(s, key));
+        return i >= 0 ? old.splice(i, 1)[0] : {
+          kind: key.kind, variant: costumeOf(key),
+          armoured: key.armoured, guardian: key.guardian,
+        };
+      });
+      for (const s of old) s.actor?.dispose();
+    }
+    if (!this.reserve.length) {
+      this.stage?.target.dispose();
+      this.stage = undefined;
+      return true;
+    }
+    if (!this.library) return false;
+    let prepared = false;
+    for (const slot of this.reserve) {
+      if (slot.actor && !slot.used && (!renderer || slot.uploaded === renderer)) continue;
+      if (prepared) return false;
+      if (!slot.actor) slot.actor = this.build(slot);
+      else if (slot.used) slot.actor.renew(this.library);
+      slot.used = false;
+      slot.actor.rig.prepare();
+      if (renderer) this.upload(slot.actor, renderer);
+      slot.uploaded = renderer;
+      prepared = true;
+    }
+    return true;
+  }
+  // Three allocates a bone texture and the actor-local ribbon buffers only
+  // on a real draw. Use a private one-pixel target, NEVER the gameplay
+  // scene (not even an invisible child). No synthetic sync or pose tick.
+  private upload(actor: ActorInk, renderer: T.WebGLRenderer) {
+    const { scene, camera, target } = this.stage ??= {
+      scene: new T.Scene(), camera: new T.OrthographicCamera(-5, 5, 5, -5, -10, 10),
+      target: new T.WebGLRenderTarget(1, 1, { depthBuffer: false }),
+    };
+    scene.fog = this.scene.fog;
+    const previous = renderer.getRenderTarget(), face = renderer.getActiveCubeFace(), mip = renderer.getActiveMipmapLevel();
+    const autoReset = renderer.info.autoReset;
+    actor.expose();
+    actor.mount(scene);
+    try {
+      renderer.info.autoReset = false;
+      renderer.setRenderTarget(target);
+      renderer.render(scene, camera);
+    } finally {
+      actor.detach();
+      renderer.info.autoReset = autoReset;
+      renderer.setRenderTarget(previous, face, mip);
+    }
   }
   private projectileIDs = new Set<number>();
   private star = throwingStar();
@@ -773,8 +931,7 @@ export class InkCharacterRenderer implements CharacterRenderer {
         const warm = new T.Group();
         warm.name = 'wisp-warm';
         warm.visible = false;
-        const shape = this.shapes.get('wisp') ?? model('ninja', 'wisp');
-        this.shapes.set('wisp', shape);
+        const shape = this.shape('ninja', 'wisp');
         const wash = washes(this.brush);
         const matrices = actor.rig.matrices.map(() => new T.Matrix4());
         for (const pass of ['body', 'line', 'veil'] as const) {
@@ -887,9 +1044,7 @@ export class InkCharacterRenderer implements CharacterRenderer {
         actor.rig.abilities?.breath.reset();
         if (actor.variant !== 'berserker' && actor.variant !== 'lieutenant' &&
             !(actor.variant === 'heavy' && actor.armoured)) continue;
-        actor.dispose();
-        this.actors.delete(id);
-        this.weaponTips.delete(id);
+        this.discard(actor, id);
       }
     });
     // The game can give us the exact end of this step, even when scaled.
@@ -916,8 +1071,7 @@ export class InkCharacterRenderer implements CharacterRenderer {
       this.wards.clear();
       for (const [id, actor] of this.actors) {
         if (!actor.rig.sorcerer && !actor.rig.peony) continue;
-        actor.dispose();
-        this.actors.delete(id);
+        this.discard(actor, id);
       }
     });
   }
@@ -959,6 +1113,7 @@ export class InkCharacterRenderer implements CharacterRenderer {
     this.clearBlade();
     if (!this.library) return;
     this.stamp++;
+    let swept = false;
     if (dt > 0) this.lodFrame++;
     let player: CharacterView | undefined;
     let scarf: Scarf | undefined;
@@ -978,20 +1133,26 @@ export class InkCharacterRenderer implements CharacterRenderer {
       // Paper Vow has maxHp 1, including when it inherits a recycled actor id.
       const guardian = variant === 'wisp' && v.maxHp === 3;
       if (!actor || actor.kind !== v.kind || actor.variant !== variant || actor.armoured !== armoured || actor.guardian !== guardian) {
-        actor?.dispose();
-        const key = temple ? 'templeMaster' : armoured ? 'armouredHeavy' : (variant ?? v.kind);
-        const shape = guardian ? this.cowl(false) : this.shapes.get(key) ?? model(v.kind, variant, armoured);
-        if (!guardian) this.shapes.set(key, shape);
-        const veil = guardian ? this.cowl(true) : variant === 'wisp' ? this.wispVeil() : undefined;
-        actor = new ActorInk(v.kind, variant, this.library, this.bindMesh, shape, this.brush, this.scene, armoured, veil, guardian);
-        if (v.kind === 'player') {
-          // The load-time exposure pass draws hidden children. Use the real
-          // cleaver geometry and iron program, never a projectile-pool entry.
-          const warm = new T.Mesh(this.thrownCleaver(), this.iron);
-          warm.name = 'cleaver-warm';
-          warm.visible = false;
-          actor.root.add(warm);
+        // A whole wave can change between pictures. Only on arrival,
+        // free outgoing figures before looking for a matching spare.
+        if (!swept && this.reserve.length) {
+          for (let j = i; j < views.length; j++) {
+            const live = this.actors.get(views[j].id);
+            if (live) live.seen = this.stamp;
+          }
+          this.actors.forEach(this.retire);
+          swept = true;
         }
+        if (actor) this.discard(actor, v.id);
+        const key = { kind: v.kind, variant, armoured, guardian };
+        const slot = this.reserve.find(s => s.actor && !s.used && matches(s, key)) ??
+          this.reserve.find(s => s.actor && matches(s, key));
+        actor = slot?.actor ?? this.build(key);
+        if (slot) {
+          if (slot.used) actor.renew(this.library); // arrived before the next prepare
+          slot.actor = slot.uploaded = undefined;
+        }
+        actor.mount(this.scene);
         this.actors.set(v.id, actor);
       }
       actor.seen = this.stamp;
@@ -1173,6 +1334,10 @@ export class InkCharacterRenderer implements CharacterRenderer {
     if (this.scene?.userData.cleaverTips === this.cleaverTips) delete this.scene.userData.cleaverTips;
     this.weaponTips.clear();
     if (this.scene?.userData.weaponTips === this.weaponTips) delete this.scene.userData.weaponTips;
+    this.reserve.forEach(s => s.actor?.dispose());
+    this.reserve = [];
+    this.stage?.target.dispose();
+    this.stage = undefined;
     this.actors.forEach((a) => a.dispose());
     this.actors.clear();
     this.wispWarm.forEach((m) => m.dispose());

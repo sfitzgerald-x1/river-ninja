@@ -82,6 +82,14 @@ export class WandererLight {
     this.mesh.name = 'wanderer-edge';
   }
 
+  reset() {
+    this.catchNumber = undefined;
+    this.fixed = this.mesh.visible = false;
+    this.age = 0;
+    this.start.setScalar(0);
+    this.tip.setScalar(0);
+    this.cue.setScalar(0);
+  }
   update(v: CharacterView & { commitAt?: number }, rig: Rig, dt: number, fade: number) {
     if (!rig.wanderer) {
       // An owed parry can start at n=0. A new star during a catch
