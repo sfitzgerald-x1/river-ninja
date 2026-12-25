@@ -24,8 +24,46 @@ function rig(aspect = 16 / 9, sees: (to: { y: number }) => boolean = () => true)
   const painted = (visible: boolean) => { let n = 0; const paper = new Proxy({ canvas: {}, createRadialGradient: () => ({ addColorStop() {} }), translate: (x: number, y: number) => { if (x > 123 && x < 150 && y < 45 && y > 20) n++; /* (beside it) */ } } as Record<string, unknown>, { get: (o, k) => Reflect.get(o, k) ?? (() => {}), set: () => true }) as unknown as CanvasRenderingContext2D; vfx.drawScreen(paper, 1280, 720, t, () => ({ x: 123, y: 45, visible })); return n; };
   /** Paints the layer over the picture (1280 x 720, as wide as the camera sees) and gives a place's pixel there. */
   const screen = (p: { x: number; y: number; z: number }) => { const project = (o: { x: number; y: number; z: number }) => { const q = new T.Vector3(o.x, o.y, o.z).project(camera); return { x: (q.x + 1) * 640, y: (1 - q.y) * 360, visible: q.z < 1 }; }; vfx.drawScreen(ctx as unknown as CanvasRenderingContext2D, 1280, 720, t, project as never); return project(p); };
-  return { see, bus, vfx, screen, painted, world: (physics: PhysicsWorld) => { (vfx as unknown as { physics: unknown }).physics = physics; } };
+  return { see, bus, vfx, scene, player, screen, painted, world: (physics: PhysicsWorld) => { (vfx as unknown as { physics: unknown }).physics = physics; } };
 }
+
+describe('a spell gathering behind cover', () => {
+  const spell = (ninjaClass: 'sorcerer' | 'sorceress', id = 5) => her(-18, {
+    id, ninjaClass, targetId: 1, castPhase: 'charge', anim: 'idle', castT: .8, telegraph: 'fire',
+  });
+  it.each(['sorcerer', 'sorceress'] as const)('%s: the mark hands off immediately to either visible part, and stops on cancellation', kind => {
+    const { see, bus, vfx, scene, screen, world } = rig(), v = spell(kind);
+    const tip = new T.Vector3(1.6, 2.6, -18);
+    scene.userData.sorcererTips = new Map([[5, tip]]);
+    scene.userData.sorceressWards = new Map([[5, { centre: tip }]]);
+    const frame = (left: number, right: number) => {
+      world(new PhysicsWorld({ terrain: terrainFromFn(-30, -30, 1, 61, 61, () => 0),
+        solids: [{ id: 1, box: box3(left, 0, -16.1, right, 5, -16), material: 'wood' }], zones: [], rivers: [] } as unknown as Level));
+      see(v); screen(v.pos); return vfx.offscreen.shown;
+    };
+    bus.emit('enemyTelegraph', { enemyId: v.id, pos: v.pos, kind: 'fire', duration: 1.2 });
+    expect(frame(0, 2)).toBe(1);
+    expect(vfx.offscreen.marks[0]).toMatchObject({ count: 1, color: '#7a35ee', over: true, alpha: 1 });
+    expect(frame(0, 1.2), 'only the weapon visible').toBe(0);
+    expect(frame(0, 2)).toBe(1);
+    expect(frame(1.2, 2), 'only the body visible').toBe(0);
+    expect(frame(3, 4), 'in the clear').toBe(0);
+    v.targetId = 7; expect(frame(0, 2)).toBe(0);
+    v.targetId = 1; expect(frame(0, 2)).toBe(1);
+    v.telegraph = undefined; expect(frame(0, 2)).toBe(0);
+  });
+  it('keeps separate marks for overlapping casters, not for the quiet part of the staff refill', () => {
+    const { bus, vfx, player, screen } = rig(16 / 9, () => false);
+    const a = spell('sorcerer'), b = spell('sorceress', 6);
+    for (const v of [a, b]) bus.emit('enemyTelegraph', { enemyId: v.id, pos: v.pos, kind: 'fire', duration: 1 });
+    const frame = () => { vfx.update(1/60, [player, a, b], 1, []); screen(a.pos); return vfx.offscreen.shown; };
+    expect(frame()).toBe(2);
+    const [m, n] = vfx.offscreen.marks;
+    expect(Math.hypot(m.x - n.x, m.y - n.y)).toBeGreaterThan(m.reach);
+    a.telegraph = b.telegraph = undefined; b.castPhase = 'release';
+    expect(frame()).toBe(0);
+  });
+});
 
 describe('the glint on a drawn bow', () => {
   it('from the first frame of the draw until the arrow leaves it has at least its size on the screen, from 24 to 44 m, on a wide screen and an upright phone', () => {
