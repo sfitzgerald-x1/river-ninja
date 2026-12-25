@@ -1671,7 +1671,7 @@ export class SorcererActor implements EnemyActor, PressureArcher {
     if (this.ground!.inCanopy(this.pos.x, this.pos.y, this.pos.z)) return no('canopy');
     if (!ctx.physics.lineOfSight({ x: this.pos.x, y: this.pos.y + PALM, z: this.pos.z }, chestOf(p))) return no('line');
     if (this.windowLeft > 0) return no('window');
-    if (this.movesOn && this.deckCastSpot && distXZ(this.pos, this.deckCastSpot) < 3.0 - 1e-6) return no('move');
+    if (this.movesOn && this.deckCastSpot && (distXZ(this.pos, this.deckCastSpot) < 3.0 - 1e-6 || (this.deckY === null && distXZ(this.pos, P) < 8.5 - 1e-6))) return no('move');
     if (this.deckY !== null && !this.nearDeck(ctx, this.pos.x, this.pos.z)) return no('sight');
     if (this.deckY !== null && (distXZ(this.pos, p.pos) > 20 || !ctx.physics.lineOfSight(chestOf(p), { x: this.pos.x, y: this.pos.y + PALM, z: this.pos.z }))) return no('line');
     const picks = this.pickSpell(ctx, P);
@@ -2110,8 +2110,15 @@ export class SorcererActor implements EnemyActor, PressureArcher {
   private stepWindow(ctx: SimContext): boolean {
     if (this.windowLeft <= 0) return false;
     const spot = this.windowSpot;
-    if (spot && distXZ(this.pos, spot) > 0.35) this.flyTo(ctx, spot, SORCERER.fly, 0.2);
-    else this.go(null, 0);
+    if (spot) {
+      const d = distXZ(this.pos, spot);
+      if (d > 0.2) {
+        const spd = Math.min(SORCERER.fly, Math.sqrt(2 * SORCERER_AI.accel * Math.max(0, d - 0.1)));
+        this.flyTo(ctx, spot, Math.max(spd, 0.8), 0.15);
+        return true;
+      }
+    }
+    this.go(null, 0);
     return true;
   }
   private stepDeckReloc(ctx: SimContext, P: Vec3): boolean {
@@ -2123,7 +2130,7 @@ export class SorcererActor implements EnemyActor, PressureArcher {
         this.deckRelocFor = 0;
         return false;
       }
-    } else if (distXZ(this.pos, P) >= 4.5 && (moved >= 8.5 - 1e-6 || (moved >= 3.5 - 1e-6 && this.restLeft <= 0.15))) {
+    } else if (distXZ(this.pos, P) >= 8.5 && (moved >= 8.5 - 1e-6 || (moved >= 3.5 - 1e-6 && this.restLeft <= 0.15))) {
       this.deckRelocFor = 0;
       return false;
     }
@@ -2694,9 +2701,10 @@ export class SorcererActor implements EnemyActor, PressureArcher {
       else this.dip = Math.min(this.dip, Math.max(eased, off - SORCERER.takeOff * dt));
     }
     // (never into a roof: under one he hangs as much lower as it takes)
-    const winApproach = this.windowLeft > 0 && this.windowSpot && this.windowSpot.y > g + 2.0 && distXZ(this.pos, this.windowSpot) > 1.2;
+    const winApproach = this.windowLeft > 0 && this.windowSpot && this.windowSpot.y > g + 2.0 && distXZ(this.pos, this.windowSpot) > 2.0;
     const free = this.windowLeft > 0 ? (this.windowSpot ? this.windowSpot.y : g) + (winApproach ? 2.2 : 0.5) : g + this.raised + this.lift - this.dip;
-    const y = Math.min(free, this.ceiling(ctx, g));
+    const ceilBase = this.windowLeft > 0 && this.windowSpot ? Math.max(g, this.windowSpot.y) : g;
+    const y = Math.min(free, this.ceiling(ctx, ceilBase));
     this.under = free - y;
     const rise = clamp(y - this.pos.y, -SORCERER_AI.climb * dt, SORCERER.takeOff * dt);
     this.pos.y += rise;

@@ -423,4 +423,33 @@ describe('garden post-cast sword window (Lead 25027a43)', { timeout: 90_000 }, (
     expect(landSpot).not.toBeNull();
     expect(zOff, 'steers landing spot off the fire-blocked east line').toBeGreaterThanOrEqual(1.5);
   });
+
+  it('(m) landing from >= 8 m stays within 0.5 m of windowSpot (0 overshoot, Garrison 2ab917fa) & far lane is free during window once balls land (Lead ce83b6ce)', () => {
+    const G = 77;
+    const lv = flat({ extra: { battles: [{ groupId: G, gap: 0.4, acts: [{}] }] } });
+    const w = arena([spawn(3105, at(13, 0, 0), -Math.PI / 2, { groupId: G })], at(0, 0, 0), { level: lv, maxHp: 5000 });
+    const turn = new SharedTurn({ gap: 0.4, lanes: { far: [3105] } });
+    squadFor(w.sim.physics, G).turn = turn;
+    const s = w.sorcerers[0];
+    w.step();
+    w.alertAll();
+    let spot: Vec3 | null = null, arrived = false, maxDriftAfterArrive = 0, freeStepsInWin = 0;
+    for (let k = 0; k < Math.round(14 / FIXED_DT); k++) {
+      w.step(scriptedInput([], [], [], yawOf({ x: s.pos.x - w.player.pos.x, y: 0, z: s.pos.z - w.player.pos.z })));
+      const inWin = s.view().castPhase === 'land';
+      if (inWin) {
+        if (!spot) spot = { ...(s as unknown as { windowSpot: Vec3 }).windowSpot };
+        const d = distXZ(s.pos, spot);
+        if (!arrived && d <= 0.45) arrived = true;
+        if (arrived && d > maxDriftAfterArrive) maxDriftAfterArrive = d;
+        if (!turn.holds(s.id)) freeStepsInWin++;
+      } else if (spot) {
+        break;
+      }
+    }
+    console.log(`[gardenWindow] (m) >=8m landing & turn free: arrived=${arrived}, maxDrift=${maxDriftAfterArrive.toFixed(2)}m (bar <=0.5m), freeStepsInWin=${freeStepsInWin}`);
+    expect(arrived, 'reaches windowSpot cleanly from >= 8 m').toBe(true);
+    expect(maxDriftAfterArrive, 'stays within 0.5 m of spot until window ends (0 overshoot)').toBeLessThanOrEqual(0.5);
+    expect(freeStepsInWin, 'far lane is free during window once balls land').toBeGreaterThanOrEqual(60);
+  });
 });
