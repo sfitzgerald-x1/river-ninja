@@ -91,8 +91,10 @@ it('shares one ring for gravel soles, furrows and untouched snow without crossin
   expect(Array.from({length:5},(_,i)=>g.attributes.pressure.getW(i))).toEqual([2,2,3,3,0]);
   scene.userData.gravelReset=1;
   tracks.update(eye,7,1/60,[]);
-  expect(g.attributes.pressure.getZ(0)).toBe(0);
-  expect(g.attributes.pressure.getZ(4)).not.toBe(0);
+  // (the four in the gravel are gone, and the ring has closed up: what is left is the print in the snow)
+  expect(g.instanceCount).toBe(1);
+  expect(g.attributes.pressure.getW(0)).toBe(0);
+  expect(g.attributes.pressure.getZ(0)).not.toBe(0);
   tracks.update(eye,60,1/60,[]);
   expect(tracks.mesh.visible).toBe(false);
 });

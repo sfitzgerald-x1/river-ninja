@@ -3,7 +3,7 @@
 import type { Solid } from '../../../core/contract';
 import { box3, type Box3, type Vec3 } from '../../../core/math';
 import { pagodaRoofs } from '../../slideTop';
-import { STRETCH_OF } from '../../stretch';
+import { STRETCH_OF } from '../../stretchRecord';
 import { GARDEN_PLAN } from './gardenPlan';
 import { LADDER, PALACE_BY } from './kit';
 import { MAINS, mid, moveDecor, r3, removeSolids, reshape, type Site } from './templeCourt';

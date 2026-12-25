@@ -21,7 +21,7 @@ import { FORECOURT } from './forecourt';
 import { box3, yawOf, type Box3, type Vec3 } from '../../../core/math';
 import { PhysicsWorld } from '../../../core/physics';
 import { SLIDE_TOP_MAX_WIDTH } from '../../slideTop';
-import { STRETCH_OF } from '../../stretch';
+import { STRETCH_OF } from '../../stretchRecord';
 import { ARROW_WALK } from './arrowWalk';
 import { copeWalls, COPING, COPINGS_OF, POCKET } from './copings';
 import { pagoda } from './courtPagoda';

@@ -6,7 +6,7 @@ import type { Level } from '../../../core/contract';
 import type { PostStretchJob } from '../../ascent/journey';
 import { PhysicsWorld } from '../../../core/physics';
 import { PALACE_GROUND_ON } from '../../relief';
-import { STRETCH_OF } from '../../stretch';
+import { STRETCH_OF } from '../../stretchRecord';
 import type { LegStructures } from '../types';
 
 import { PALACE_BY, PalaceBuilder } from './kit';
