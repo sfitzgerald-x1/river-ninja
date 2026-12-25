@@ -4,12 +4,13 @@ import {groundField} from './field';
 import {bakeBanks} from './probes';
 import {caneShade} from './caneShade';
 import {canopy} from './canopy';
+import {browserStorage,readSavedTier} from './tierFallback';
 import * as T from 'three';
 import type { Level,CharacterView } from '../../core/contract';
 
-export function settings(q:URLSearchParams, phone=false) {
+export function settings(q:URLSearchParams, phone=false, storage:Pick<Storage,'getItem'|'removeItem'>|null=browserStorage(), nowMs=Date.now()) {
   // A shared desktop link must not lift a touch-first device above grading.
-  const tier=phone?'low':q.get('tier') ?? 'high';
+  const tier=phone?'low':q.get('tier') ?? readSavedTier(q,storage,nowMs) ?? 'high';
   const allowed=q.get('fx')?.split(',');
   const has=(name:string)=>q.get('look')!=='today' && (tier!=='low'||name==='grade') &&
     (!allowed || allowed.includes(name));
