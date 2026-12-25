@@ -932,7 +932,6 @@ export class SorcererActor implements EnemyActor, PressureArcher {
         const cand = { x, y, z };
         if (ctx.physics.querySolids(bodyBox({ pos: cand, radius: R, height: H })).length > 0) continue;
         if (!ctx.physics.lineOfSight({ x, y: y + PALM, z }, chestP)) continue;
-        if (!this.cameraRaysClear(ctx, cand)) continue;
         const ang = Math.abs(wrapAngle(yawToward(P, cand) - camYaw));
         if (!best || ang < best.ang) best = { pos: cand, ang };
       }
