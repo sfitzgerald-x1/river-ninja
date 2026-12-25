@@ -1207,14 +1207,14 @@ export class SorcererActor implements EnemyActor, PressureArcher {
     if (this.windowLeft > 0) {
       this.windowTotal += dt;
       const baseY = this.windowSpot ? this.windowSpot.y : this.floor(ctx, this.pos.x, this.pos.z);
-      const atSpot = !this.windowSpot || distXZ(this.pos, this.windowSpot) <= 1.35;
+      const atSpot = !this.windowSpot || distXZ(this.pos, this.windowSpot) <= 1.0;
       const reached = atSpot && this.pos.y - baseY <= 0.85;
       if (reached) this.windowReached = true;
       if (!this.windowReached && this.windowSpot) {
         const dSpot = distXZ(this.pos, this.windowSpot);
         if (dSpot < this.windowBestDist - 0.15) { this.windowBestDist = dSpot; this.windowStallFor = 0; }
         else if (dSpot > 1.0 && Math.hypot(this.vel.x, this.vel.z) < 0.6) { this.windowStallFor += dt; }
-        if (this.windowStallFor >= 0.5 - 1e-6 || this.windowTotal >= 2.0 - 1e-6) this.windowLeft = 0;
+        if (this.windowStallFor >= 0.5 - 1e-6) this.windowLeft = 0;
       }
       if (this.windowLeft > 0) {
         if (!reached && this.windowTotal >= 4.0 && !this.windowCapped) { this.windowCapped = true; this.stats.windowCapUses++; }
@@ -2086,13 +2086,14 @@ export class SorcererActor implements EnemyActor, PressureArcher {
     };
     const dx = this.pos.x - P.x, dz = this.pos.z - P.z;
     const base = Math.atan2(dz, dx);
-    type Pick = { x: number; y: number; z: number; inPic: boolean; cost: number };
+    type Pick = { x: number; y: number; z: number; inPic: boolean; clearWay: boolean; cost: number };
     const better = (cur: Pick | null, x: number, z: number, checkPath: boolean): Pick | null => {
       const fy = floorFor(x, z, checkPath);
       if (fy === null) return cur;
       const inPic = wholeOnScreen(ctx, { x, y: fy + 0.5, z });
+      const clearWay = ctx.physics.lineOfSight({ x: this.pos.x, y: Math.max(this.pos.y, fy + 0.9), z: this.pos.z }, { x, y: fy + 0.9, z });
       const cost = distXZ(this.pos, { x, y: 0, z });
-      if (!cur || (inPic && !cur.inPic) || (inPic === cur.inPic && cost < cur.cost)) return { x, y: fy, z, inPic, cost };
+      if (!cur || (inPic && !cur.inPic) || (inPic === cur.inPic && ((clearWay && !cur.clearWay) || (clearWay === cur.clearWay && cost < cur.cost)))) return { x, y: fy, z, inPic, clearWay, cost };
       return cur;
     };
     let best: Pick | null = null;
