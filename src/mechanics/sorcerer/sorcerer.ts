@@ -1213,7 +1213,7 @@ export class SorcererActor implements EnemyActor, PressureArcher {
         const dSpot = distXZ(this.pos, this.windowSpot);
         if (dSpot < this.windowBestDist - 0.15) { this.windowBestDist = dSpot; this.windowStallFor = 0; }
         else if (dSpot > 1.0 && Math.hypot(this.vel.x, this.vel.z) < 0.6) { this.windowStallFor += dt; }
-        if (this.windowStallFor >= 0.5 - 1e-6) this.windowLeft = 0;
+        if (this.windowStallFor >= 0.5 - 1e-6 || this.windowTotal >= 2.0 - 1e-6) this.windowLeft = 0;
       }
       if (this.windowLeft > 0) {
         if (!reached && this.windowTotal >= 4.0 && !this.windowCapped) { this.windowCapped = true; this.stats.windowCapUses++; }
@@ -2749,7 +2749,7 @@ export class SorcererActor implements EnemyActor, PressureArcher {
       (distXZ(this.pos, this.windowSpot) > 1.2 ||
         ctx.physics.querySolids(bodyBox({ pos: { x: this.pos.x, y: this.windowSpot.y + 0.5, z: this.pos.z }, radius: R + 0.15, height: H })).length > 0);
     const free = this.windowLeft > 0 ? Math.max(g, this.windowSpot ? this.windowSpot.y : g) + (winApproach ? 1.8 : 0.5) : g + this.raised + this.lift - this.dip;
-    const ceilBase = this.windowLeft > 0 && this.windowSpot ? Math.max(g, this.windowSpot.y) : g;
+    const ceilBase = this.windowLeft > 0 && this.windowSpot ? Math.max(g, this.windowSpot.y) : this.movesOn && this.deckY === null ? Math.max(g, ctx.physics.groundHeight(this.pos.x, this.pos.z, this.pos.y + 0.5).y) : g;
     const y = winApproach ? free : Math.min(free, Math.max(this.windowLeft > 0 ? ceilBase + 0.5 : -Infinity, this.ceiling(ctx, ceilBase)));
     this.under = free - y;
     let rise = clamp(y - this.pos.y, -SORCERER_AI.climb * dt, SORCERER.takeOff * dt);
