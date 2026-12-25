@@ -2370,6 +2370,7 @@ export class Motor implements MotorView {
       // canStartAttack bargain: combat started an action in the roll's tail → the roll ends this step
       if (k.d.anim) return this.endRoll(k);
     }
+    if (this.stealthRoll && k.input.released.sneak) this.stealthCrouchHold = false;
     const sp = this.burstSpeed(lerp(MOVE.dodgeSpeedStart, MOVE.dodgeSpeedEnd, clamp(t / MOVE.dodgeTime, 0, 1)), this.denseBurst);
     this.vel.x = this.dashDir.x * sp;
     this.vel.z = this.dashDir.z * sp;
@@ -2380,7 +2381,7 @@ export class Motor implements MotorView {
   }
 
   private endRoll(k: Ctl): void {
-    const keepCrouch = this.stealthRoll;
+    const keepCrouch = this.stealthRoll && this.stealthCrouchHold;
     this.dodgeInvulnerable = false;
     this.autoRoll = false;
     this.stealthRoll = false;
