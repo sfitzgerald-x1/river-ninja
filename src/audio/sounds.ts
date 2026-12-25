@@ -2,7 +2,7 @@
 
 /** Heard for as long as something lasts. */
 export type LastingName =
-  | 'berserk-on' | 'phase-on' | 'breath-charge' | 'fire-zone'
+  | 'berserk-on' | 'phase-on' | 'breath-charge' | 'breath-charge-2' | 'breath-charge-3' | 'fire-zone'
   | 'stream' | 'river' | 'waterfall-near' | 'waterfall-far'
   | 'wind-bamboo' | 'wind-leaves' | 'wind-snow'
   | 'campfire' | 'rain' | 'storm';
@@ -95,6 +95,8 @@ export interface Sound {
   first?: true;
   /** dB for one that the same owner lets go right after another (the sorcerer's three balls, his storm of twenty-four): the first is heard, the rest go with it. */
   volley?: number;
+  /** It begins softer while a warning sounds. */
+  yields?: true;
   /** It belongs to what an enemy has announced and fades if that is called off; 'waiting': only as long as it has not begun. */
   calledOff?: 'always' | 'waiting';
 }
@@ -148,7 +150,7 @@ export const SOUNDS: Record<SoundName, Sound> = {
   'light-throw': { says: 'The sorceress’s light', made: true, openai: true, versions: 1, takes: 5, level: BLADE - 13, reach: 45, game: true, vary: FOE },
   'petal-swell': { says: 'The petal wave rises', made: true, openai: true, versions: 1, takes: 5, level: BLADE - 5, reach: 70, game: true, vary: FOE, first: true, calledOff: 'always' },
   'petal-wave': { says: 'The petal wave rolls', made: true, openai: true, versions: 1, takes: 5, level: BLADE - 8, reach: 45, game: true, vary: FOE, calledOff: 'waiting' },
-  'breath-out': { says: 'Dragon’s Breath leaves him', made: true, openai: true, versions: 1, takes: 5, level: BLADE - 12, reach: 45, game: true, vary: FOE },
+  'breath-out': { says: 'Dragon’s Breath leaves him', made: true, openai: true, versions: 1, takes: 5, level: BLADE - 9, reach: 45, game: true, vary: FOE, yields: true },
 
   'phase-out': { says: 'Phase: he leaves', made: true, openai: true, versions: 1, takes: 5, level: BLADE - 20, reach: 30, game: true, vary: FOE },
   'phase-in': { says: 'Phase: he arrives', made: true, openai: true, versions: 1, takes: 5, level: BLADE - 20, reach: 30, game: true, vary: FOE },
@@ -158,7 +160,7 @@ export const SOUNDS: Record<SoundName, Sound> = {
   'gate-shut': { says: 'A fort gate is shut', made: true, openai: true, versions: 1, takes: 5, level: BLADE - 7, reach: 60, game: true, vary: FOE },
   'gate-open': { says: 'A fort gate opens', made: true, openai: true, versions: 1, takes: 5, level: BLADE - 9, reach: 60, game: true, vary: FOE },
   'berserk-start': { says: 'Berserk begins', made: true, openai: true, versions: 1, takes: 5, level: BLADE - 14, reach: 30, game: true, vary: FOE },
-  'breath-burst': { says: 'Dragon’s Breath bursts', made: true, openai: true, versions: 1, takes: 5, level: BLADE - 6, reach: 60, game: true, vary: FOE },
+  'breath-burst': { says: 'Dragon’s Breath bursts', made: true, openai: true, versions: 1, takes: 5, level: BLADE - 5, reach: 60, game: true, vary: FOE },
   shrine: { says: 'A shrine', made: true, openai: true, versions: 1, takes: 5, level: BLADE - 14, reach: 20, game: true, vary: FOE },
   'cry-player': { says: 'His cry', made: true, openai: true, versions: 1, takes: 5, level: BLADE - 14, reach: 30, game: true, vary: FOE },
   'cry-berserker': { says: 'A berserker’s cry', made: false, versions: 1, takes: 0, level: BLADE - 7, reach: 70, game: true, vary: FOE, first: true, calledOff: 'always' },
@@ -166,7 +168,10 @@ export const SOUNDS: Record<SoundName, Sound> = {
   // (these last: one round each, in a file of their own. They are his, so they have no distance)
   'berserk-on': { says: 'In Berserk', made: true, openai: true, versions: 1, takes: 1, level: BLADE - 22, reach: 0, game: true, vary: 0 },
   'phase-on': { says: 'In Phase', made: true, openai: true, versions: 1, takes: 1, level: BLADE - 24, reach: 0, game: true, vary: 0 },
-  'breath-charge': { says: 'Dragon’s Breath is held', made: true, openai: true, versions: 1, takes: 1, level: BLADE - 20, reach: 0, game: true, vary: 0 },
+  // (one for each charge that is loaded; they take over from one another)
+  'breath-charge': { says: 'Dragon’s Breath is held, one charge: it crackles', made: true, openai: true, versions: 1, takes: 1, level: BLADE - 20, reach: 0, game: true, vary: 0 },
+  'breath-charge-2': { says: 'Two charges: it draws the air in', made: true, openai: true, versions: 1, takes: 1, level: BLADE - 17, reach: 0, game: true, vary: 0 },
+  'breath-charge-3': { says: 'Three charges: the full fire', made: true, openai: true, versions: 1, takes: 1, level: BLADE - 14, reach: 0, game: true, vary: 0 },
 
   // No files yet: `takes` is filled in and `level` settled when they are made. The lasting ones work out their own distance (lasting.ts).
   'bar-shut': { says: 'A barred gate shuts', made: false, versions: 1, takes: 0, level: -19, reach: 60, game: true, vary: FOE },

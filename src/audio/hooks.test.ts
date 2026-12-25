@@ -8,7 +8,7 @@ import { makeTestLevel } from '../core/testLevel';
 import { FakeContext, camera, fakeBrowser } from './fakeAudio.testkit';
 import { createAudio, type GameAudio } from './index';
 import { createListener, type Cue, type Listened } from './listen';
-import { SOUNDS, SOUND_NAMES, type SoundName } from './sounds';
+import { SOUNDS, SOUND_NAMES, dB, type SoundName } from './sounds';
 
 const ME = 1;
 const up = v3(0, 1, 0);
@@ -628,6 +628,15 @@ describe('his powers', () => {
     expect(hear('abilityUsed', used('phase'))).toMatchObject({ name: 'phase-still', own: true });
   });
 
+  it('the breath leaves him with more force for each charge, and deeper', () => {
+    const hear = ears();
+    const [one, two, three] = ([1, 2, 3] as const).map((level) => { const c = hear('abilityUsed', used('fire', { level }))!; return { gain: c.gain, speed: c.speed }; });
+    expect(three.gain).toBeCloseTo(1);
+    expect(three.gain / two.gain).toBeCloseTo(dB(2));
+    expect(two.gain / one.gain).toBeCloseTo(dB(2));
+    expect([one.speed > two.speed, two.speed > three.speed]).toEqual([true, true]);
+  });
+
   it('a Phase step is told by its teleport alone: from the place he left, and at him once he is there', () => {
     const hear = ears();
     expect(hear('abilityUsed', used('phase', { to: v3(7, 0, 2) }))).toBeNull();
@@ -676,8 +685,8 @@ describe('a sound without files', () => {
   }
   const bar = (pos = v3(0, 0, 9)): GameEvents['barredGateShut'] => ({ gateId: 3, pos, state: 'shut' });
 
-  it('sixty are made, the next are not', () => {
-    expect(SOUND_NAMES).toHaveLength(60);
+  it('sixty-two are made, the next are not', () => {
+    expect(SOUND_NAMES).toHaveLength(62);
     for (const n of Object.keys(SOUNDS) as SoundName[]) expect(SOUNDS[n].made, n).toBe(SOUND_NAMES.includes(n));
   });
 

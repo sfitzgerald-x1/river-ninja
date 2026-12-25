@@ -25,7 +25,7 @@ LONGEST = 2.3  # s (the sorcerer gathers his storm)
 ALL = 1_500_000  # bytes (fetched only once the player is there: gates, Phase, Berserk, shrine and cries are long)
 SILENCE = 10 ** (-50 / 20)  # the game looks for the start with the same threshold …
 MARGIN = 0.25  # s of the round before and after it in the file of a loop: decoders may put silence first, and the game loops from inside it (engine.ts, LOOP_FROM)
-LOOPS_ALL = 1_500_000  # bytes
+LOOPS_ALL = 1_700_000  # bytes
 SOFT = 10 ** (-36 / 20)  # … or with this much of the peak, if that is less
 
 # folder: title, author, address, what else there is to say of the licence
@@ -225,7 +225,7 @@ GIVEN = {
     "light-throw": ("b", -13, 0.55, 0.12),
     "petal-swell": ("a", -5, 1.0, 0.02),
     "petal-wave": ("a", -8, 2.0, 0.2),
-    "breath-out": ("b", -12, 1.0, 0.2),
+    "breath-out": ("x", -9, 1.0, 0.2),
     "phase-out": ("b", -20, 0.22, 0.05),
     "phase-in": ("b", -20, 0.25, 0.06),
     "phase-still": ("b", -20, 0.65, 0.15),
@@ -234,7 +234,7 @@ GIVEN = {
     "gate-shut": ("b", -7, 0.85, 0.2),
     "gate-open": ("b", -9, 1.5, 0.3),
     "berserk-start": ("a", -14, 0.75, 0.15),
-    "breath-burst": ("a", -6, 0.9, 0.25),
+    "breath-burst": ("x", -5, 0.9, 0.25),
     "shrine": ("b", -14, 1.65, 0.4),
     "cry-player": ("b", -14, 0.65, 0.1),
     "cry-king": ("a", -6, 1.45, 0.2),
@@ -246,7 +246,9 @@ GIVEN = {
 LOOPS = {
     "berserk-on": ("a", -22),
     "phase-on": ("a", -24),
-    "breath-charge": ("b", -20),
+    "breath-charge": ("c", -20),
+    "breath-charge-2": ("a", -17),
+    "breath-charge-3": ("a", -14),
     "stream": ("b", -29),
     "river": ("b", -29),
     "waterfall-near": ("b", -24),
