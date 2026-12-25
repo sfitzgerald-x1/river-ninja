@@ -36,10 +36,9 @@ export const SUMMER_TOWN = {
   /** the gateways that stand SHUT (a plain bar in each): the closed ring the audit tries */
   shut: new Set<TownGate>(),
   thick: 1,
-  /** the wall's top (world y): ONE level top, 8.2 m over a highest foothold of 24.5 m (the Mechanics Lead's rule for a built wall;
-   *  about 9 m over the village's ground). The hillsides beside it had footholds up to 29.3 m: ringGround.ts cuts them back to that */
+  /** the wall's top (world y): ONE level top, kept at main's original 32.7 m by user decision ("Keep the climbable houses, dont make the walls higher"; Captain b4c76383) */
   top: 32.7,
-  /** the back wall: 4 m off the bank's foot, whose ground climbs to 26.9 right at z 161; the hillside by its west end is cut to under 26 (ringGround.ts, `inside`) */
+  /** the back wall: kept at main's original 34.8 m */
   back: { z: 157, top: 34.8 },
   /** how far a tower stands over its wall */
   towerOver: 2.5,
@@ -157,8 +156,19 @@ export function journeySummerTown(ctx: JourneyCtx): LegStructures {
     P.clear(x0 - m, z0 - m, x1 + m, z1 + m, { trees: true, undergrowth: false, zones: true, rocks: true, outcrops: true });
 
   // ------------------------------------------------------------------------------------------------ the wall
+  // Each N-S wall carries its corner squares (±h); every E-W wall trims flush to the face of its neighbor (0 overlap, 0 notch: Captain 53c93c15)
+  const trimX0: Record<string, number> = {
+    'river-1b': S.main.x + h, 'river-2b': -34.4 + h, 'river-3b': -31 + h, 'south-west': -27.6 + h,
+    'south-east': 0, 'exit-south': S.river.west + h, 'north': S.exit.x + h, 'north-end': 14,
+  };
+  const trimX1: Record<string, number> = {
+    'right-bank': S.river.east - h, 'river-1b': -34.4 - h, 'river-2b': -31 - h, 'river-3b': -27.6 - h,
+    'south-west': 0, 'north': 14,
+  };
   for (const { key, run: [x0, z0, x1, z1], top } of townRuns()) {
-    const [a, b, c, d] = [Math.min(x0, x1) - h, Math.min(z0, z1) - h, Math.max(x0, x1) + h, Math.max(z0, z1) + h];
+    const [a0, b, c0, d] = [Math.min(x0, x1) - h, Math.min(z0, z1) - h, Math.max(x0, x1) + h, Math.max(z0, z1) + h];
+    const a = trimX0[key] ?? a0;
+    const c = trimX1[key] ?? c0;
     // (a gateway's side ends flush at its opening, not half a wall's thickness into it)
     const b1 = key === 'river-corner' ? S.main.z1 : key === 'exit-north' ? S.exit.z1 : b;
     const d1 = key === 'river-1' ? S.main.z0 : d;
@@ -179,10 +189,10 @@ export function journeySummerTown(ctx: JourneyCtx): LegStructures {
 
   // ------------------------------------------------------------------------------------------------ the grate
   // ONE slab from under the river's bed to the wall's top (its bars and arch are drawing): nobody swims, dives, jumps or
-  // Phases through a single solid
+  // Phases through a single solid; trimmed flush at R.west - h against river-corner so no faces overlap
   {
     const R = S.river;
-    slide(box3(R.east - h, low(R.east - h, R.z - h, R.west + h, R.z + h) - S.foot, R.z - h, R.west + h, S.top, R.z + h), 'stone', 'town-grate', 'town-grate');
+    slide(box3(R.east - h, low(R.east - h, R.z - h, R.west - h, R.z + h) - S.foot, R.z - h, R.west - h, S.top, R.z + h), 'stone', 'town-grate', 'town-grate');
   }
 
   // ------------------------------------------------------------------------------------------------ the towers

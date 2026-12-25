@@ -1,7 +1,7 @@
 // THE WOODEN BRIDGES (./woodBridge.ts): one suite for every bridge, `testWoodBridge(spec)`, on seeds 1-3, each against the same level with the flat
 // deck (`WOOD_BRIDGE_ON` off):
-//  a. only its own pieces are new, with ids of their own; the old deck and old railings keep their ids and places in the list (a level bridge's deck
-//     its box too); everything else is unchanged;
+//  a. only its own pieces are new, with ids of their own; the old deck keeps its id and place in the list (a level bridge's deck
+//     its box too), the old railings are gone; everything else is unchanged;
 //  b. the shape: the old width free between the railings, the rise, no high step, no gap, no hollow, no shared plane;
 //  c. the real player walks, sprints, jumps and double-jumps across, both ways, and stops nowhere;
 //  d. a blade follows him across, both ways, and does not stall;
@@ -80,8 +80,8 @@ function walker(level: Level) {
 export function testWoodBridge(spec: WoodBridgeSpec): void {
   describe.each(SEEDS)(`${spec.name}, seed %i`, (seed) => {
     let on: Level, off: Level, mine: Solid[], old: Solid;
-    /** the leg's own pieces that go under the bed: an arch's old deck, the old railings in the walked width */
-    let gone: Solid[];
+    /** the leg's own pieces: an arch's old deck, sunk under the bed; the old railings in the walked width, taken out */
+    let sunken: Solid[], gone: Solid[];
     // (u runs along the bridge, v across it)
     let u0 = 0, u1 = 0, v0 = 0, v1 = 0, top = 0;
     const alongX = spec.axis === 'x';
@@ -106,13 +106,14 @@ export function testWoodBridge(spec: WoodBridgeSpec): void {
       const found = off.solids.filter(spec.match);
       expect(found.length, 'flat decks that match').toBe(1);
       old = found[0];
-      gone = [...(spec.rise > 0 ? found : []), ...(spec.oldRails ? off.solids.filter(spec.oldRails) : [])];
+      sunken = spec.rise > 0 ? found : [];
+      gone = spec.oldRails ? off.solids.filter(spec.oldRails) : [];
       mine = on.solids.filter((s) => s.group === spec.group);
       const { min, max } = old.box;
       [u0, u1, v0, v1, top] = [uOf(min), uOf(max), vOf(min), vOf(max), max.y];
     }, T);
 
-    it('a. ids: every old one stays, the new ones are its own, and nothing else changes', () => {
+    it('a. ids: every old one but the old railings stays, the new ones are its own, and nothing else changes', () => {
       const tags = Object.values(WOOD_BRIDGE_TAGS) as string[];
       // (off: the level without any of it)
       expect(off.solids.filter((s) => s.group === spec.group || tags.includes(s.tag ?? ''))).toEqual([]);
@@ -121,7 +122,9 @@ export function testWoodBridge(spec: WoodBridgeSpec): void {
       expect(mine.map((s) => s.id)).toEqual(mine.map((_, i) => spec.firstId - i));
       expect(mine.at(-1)!.id).toBeGreaterThanOrEqual(spec.firstId - spec.ids + 1);
       expect(mine.every((s) => tags.includes(s.tag ?? '') && s.leg === spec.leg)).toBe(true);
-      expect(on.solids.filter((s) => s.id >= 0).map((s) => s.id)).toEqual(off.solids.filter((s) => s.id >= 0).map((s) => s.id));
+      // (every bridge is laid in `on`: the old railings of any of them are gone from it)
+      const out = new Set(off.solids.filter((s) => WOOD_BRIDGES.some((b) => b.oldRails?.(s))).map((s) => s.id));
+      expect(on.solids.filter((s) => s.id >= 0).map((s) => s.id)).toEqual(off.solids.filter((s) => s.id >= 0 && !out.has(s.id)).map((s) => s.id));
       // every solid id on the built journey is unique (catches any negative-id collision across late jobs)
       const dupes = on.solids.map((s) => s.id).filter((id, k, a) => a.indexOf(id) !== k);
       expect(dupes, 'every solid id on the built journey is unique').toEqual([]);
@@ -134,15 +137,17 @@ export function testWoodBridge(spec: WoodBridgeSpec): void {
       const i = on.solids.findIndex((s) => s.id === old.id);
       expect({ ...on.solids[i], box: old.box }).toEqual(old);
       if (spec.rise === 0) expect(on.solids[i], 'a level deck is untouched').toEqual(old);
-      if (spec.oldRails) expect(gone.filter(spec.oldRails).length, 'old railings').toBe(2);
-      for (const s of gone) expect({ ...on.solids.find((q) => q.id === s.id)!, box: s.box }).toEqual(s);
+      if (spec.oldRails) expect(gone.length, 'old railings').toBe(2);
+      for (const s of gone) expect(on.solids.some((q) => q.id === s.id), `the old railing #${s.id} is gone`).toBe(false);
+      for (const s of sunken) expect({ ...on.solids.find((q) => q.id === s.id)!, box: s.box }).toEqual(s);
       expect(on.solids.slice(i + 1, i + 1 + mine.length)).toEqual(mine);
       expect(on.solids.at(-1)).toEqual(off.solids.at(-1));
       expect(Object.keys(on).sort()).toEqual(Object.keys(off).sort());
       for (const k of Object.keys(off) as (keyof Level)[]) if (k !== 'solids') expect(on[k], `Level.${k}`).toEqual(off[k]);
       // (the stretch's list of what the late jobs did)
       expect((STRETCH_OF.get(on)!.replaced ?? []).filter((r) => r.by === spec.name)).toEqual([
-        ...gone.map((s) => ({ kind: 'solid', id: s.id, by: spec.name })),
+        ...sunken.map((s) => ({ kind: 'solid', id: s.id, by: spec.name })),
+        ...gone.map((s) => ({ kind: 'solid', id: s.id, by: spec.name, removed: true })),
         ...mine.map((s) => ({ kind: 'solid', id: s.id, by: spec.name, added: true })),
       ]);
     }, T);
@@ -209,12 +214,12 @@ export function testWoodBridge(spec: WoodBridgeSpec): void {
       };
       for (const s of spec.rise > 0 ? mine : posts) if (s.box.min.y > under(s) - 0.35) bad.push(`#${s.id} (${s.tag}): its foot is not in the ground`);
       if (spec.rise === 0) for (const s of rails) if (s.box.min.y !== old.box.min.y) bad.push(`#${s.id}: its underside, ${s.box.min.y}, is not the deck's, ${old.box.min.y}`);
-      for (const { id } of gone) {
+      for (const { id } of sunken) {
         const sunk = on.solids.find((s) => s.id === id)!;
         if (sunk.box.max.y > under(sunk) - 0.55) bad.push(`the old #${id} (${sunk.tag}): its top, ${sunk.box.max.y}, is not under the bed (lowest ${under(sunk).toFixed(3)})`);
       }
       const near = on.solids.filter((s) => s.box.max.x > old.box.min.x - 4 && s.box.min.x < old.box.max.x + 4 && s.box.max.z > old.box.min.z - 4 && s.box.min.z < old.box.max.z + 4);
-      const own = new Set([...gone, ...mine].map((s) => s.id));
+      const own = new Set([...sunken, ...mine].map((s) => s.id));
       for (const q of coplanarFaces({ ...on, solids: near })) if (own.has(q.a) || own.has(q.b)) bad.push(`#${q.a} and #${q.b} share a plane, ${q.axis} ${q.at}`);
       // (the level's own rules for slide-off tops: none wider than allowed, nobody's post on one, a way off each)
       bad.push(...slideTopProblems(on).filter((m) => edge.some((s) => m.includes(`solid ${s.id} `))));

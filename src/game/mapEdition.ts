@@ -96,6 +96,12 @@ export const MAP_EDITIONS: readonly MapEdition[] = [
     // the Watch (fourth wellspring): camp reds 2140-2143, 6 bay archers 2144-2149 & reds 2150-2155, top-deck ronin 2156 & sorcerer 2157 (group 245)
     changed: { groups: [245], ids: [[2140, 2157]] },
   },
+  {
+    edition: 12,
+    news: "You can climb the houses by the walled village's entrance and exit now.",
+    // summer walled village squads (202 village squad, 205 rice camp, 206 berserker) refreshed with the climbable roofs
+    changed: { groups: [202, 205, 206] },
+  },
 ];
 
 /** The editions of the level a page loads: only the journey has any beyond the first. */
