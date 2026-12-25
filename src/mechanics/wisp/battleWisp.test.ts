@@ -334,6 +334,29 @@ describe('act 4\'s spawner', () => {
     expect(f.rises.length).toBe(3);
   });
 
+  it('its keeper stands by: nobody rises, however long; one step after the keeper is free the first three do; for who fell meanwhile none, for who falls later one', () => {
+    // GUARDS battleWisp.ts step(): `keeperWaits` before watch()
+    const f = garden({ men: [at(3, 0, 9), at(-3, 0, 9)] }), wait = (on: boolean) => setStandsBy(f.w.sim.physics, KEEPER, on);
+    wait(true);
+    f.start();
+    f.run(4);
+    fall(f.men[0]);
+    f.run(6);
+    expect([f.rises.length, f.g.counts().up]).toEqual([0, 0]);
+    wait(false);
+    f.step();
+    expect(f.rises.length, 'the keeper first').toBe(0);
+    f.step();
+    expect(f.rises.length).toBe(GARDEN_WISP.initialCount);
+    f.run(2);
+    f.cut();
+    f.run(GARDEN_WISP.riseDelay + 2);
+    expect(f.g.counts().risen, 'none for the one who fell meanwhile').toBe(GARDEN_WISP.initialCount);
+    fall(f.men[1]);
+    f.run(GARDEN_WISP.riseDelay + 2);
+    expect(f.g.counts().risen, 'one for who falls now').toBe(GARDEN_WISP.initialCount + 1);
+  });
+
   it('four up at once and no more: the owed wait, and each rises as one falls; never an eighth', () => {
     // GUARDS battleWisp.ts step(): `this.active().length >= GARDEN_WISP.maxAlive`; owe(): `this.granted >= GARDEN_WISP.totalCap`
     const f = garden({ men: [at(3, 0, 9), at(-3, 0, 9), at(5, 0, 12), at(-5, 0, 12), at(2, 0, 20), at(-2, 0, 20)] });

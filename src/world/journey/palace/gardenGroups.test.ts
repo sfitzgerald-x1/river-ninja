@@ -314,17 +314,23 @@ describe('the four groups of the garden', () => {
       for (const [x, z] of GARDEN_PLAN.wispsRise) expect(Math.hypot(x - q.x, z - q.z), `${at} from the pond's places`).toBeGreaterThan(6);
     }
   });
-  it('autumn’s act: six reds and a white behind the gate as it opens; six more reds through it by the fallen, or as the pagoda’s archers are down; three more as nine of the twelve are; the whites one after another; it ends when she and every blade are down; and the pagoda is ordinary ground', () => {
+  it('autumn’s act: six reds and a white behind the gate as it opens; fifteen more reds through it in threes by the fallen, the first six also as the pagoda’s archers are down; five more whites by the fallen reds; she stands by until nine reds are down; it ends when she and every blade are down; and the pagoda is ordinary ground', () => {
     const A = B.acts![2], cls = (id: number) => S.classOf(id), bows: number[] = [...C[3].posted], reds = A.company!.filter((id) => cls(id) === 'blade');
     expect([A.keeper, A.mains, A.maxAlive, A.refill, B.waves![2].ids]).toEqual([3084, [3084], 12, undefined, []]);
     expect([A.ends, A.leaves], 'every blade counts, the archers at their posts break off').toEqual(['all', bows]);
     // (three as three of the first six are down, three more as all six are; the archers' fall calls whoever has not come)
     expect(A.later!.slice(0, 2)).toEqual([[3260, 3], [3263, 6]].map(([a, count]) => ({ ids: [a, a + 1, a + 2], from: ['autumn-door'], when: { kind: 'fallenCount', ids: reds, count, orAll: { ids: bows, afterSec: 0 } } })));
     // (the third group: nine of all twelve, and the archers' fall doesn't call it. New people, reds, of autumn, who come out of the gate that opens for them, three at a time)
-    expect(A.later![2]).toEqual({ ids: [3330, 3331, 3332], from: ['autumn-door'], when: { kind: 'fallenCount', ids: [...reds, 3260, 3261, 3262, 3263, 3264, 3265], count: 9 } });
-    expect([3330, 3331, 3332].map(cls)).toEqual(['blade', 'blade', 'blade']);
+    // (and six of the fallen once more, as twelve and as fifteen are)
+    const more = [3260, 3261, 3262, 3263, 3264, 3265, 3330, 3331, 3332, 3333, 3334, 3335, 3336, 3337, 3338], all = [...reds, ...more];
+    expect(A.later!.slice(2, 5)).toEqual([[3330, 9], [3333, 12], [3336, 15]].map(([a, count], i) => ({ ids: [a, a + 1, a + 2], from: ['autumn-door'], when: { kind: 'fallenCount', ids: all.slice(0, 12 + 3 * i), count } })));
+    expect([all.length, all.map(cls).filter((c) => c !== 'blade')]).toEqual([21, []]);
     expect(S.hides.find((h) => h.id === 'autumn-door')).toMatchObject({ sign: 'door', maxAtOnce: 3 });
-    expect(A.later!.slice(3)).toEqual([[3107, 3106], [3266, 3107], [3267, 3266], [3268, 3267], [3269, 3268]].map(([id, before]) => ({ ids: [id], from: ['autumn-door'], when: { kind: 'allFallen', ids: [before] } })));
+    // (the whites by the fallen reds, whether or not the one before still stands; all six may be up, within the twelve)
+    expect(A.later!.slice(5)).toEqual([[3107, 1], [3266, 3], [3267, 5], [3268, 7], [3269, 8]].map(([id, count]) => ({ ids: [id], from: ['autumn-door'], when: { kind: 'fallenCount', ids: all, count } })));
+    expect([A.whitesUp, [3106, 3107, 3266, 3267, 3268, 3269].map(cls)]).toEqual([6, Array(6).fill('phantom')]);
+    // (SHE STANDS BY until nine reds are down; no other act has a leader who does)
+    expect(B.acts!.map((a) => (a as { leaderHold?: unknown }).leaderHold)).toEqual([undefined, undefined, { id: 3084, fallen: all, count: 9 }, undefined]);
     // they wait in the room behind its leaves, a body's width apart, the two in the middle first
     const row = S.arrivals[3].filter((c) => !bows.includes(c.id));
     expect(row.map((c) => c.fodder)).toEqual(Array(7).fill(true));
