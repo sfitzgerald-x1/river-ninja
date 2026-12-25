@@ -1,8 +1,9 @@
-// THE VILLAGE's THREE HOUSES (summerFights.ts `houses`) & RING-WALL CORNERS (Captain 53c93c15, Mechanics Lead d94a01f0):
+// THE VILLAGE's THREE HOUSES (summerFights.ts `houses`) & RING-WALL CORNERS (Captain 53c93c15, Mechanics Lead 43298186):
 //  - All three houses by the entrance/exit (`bridge house`, `lane house`, `field house`) are climbable (`!slideTop`) so the
-//    player can stand on their roofs; the ring wall is raised to 38.4 m / 39.0 m (≥ 10.9 m above the highest ridge 27.51 m).
+//    player can stand on their roofs; the ring wall stands at 38.10 m / 38.70 m (3.85 m over Movement Audit's measured
+//    34.25 m peak feet across 27,000 tries on seeds 1 & 8: svil2_s1.txt 34.09 m, svil2_s8.txt 34.25 m).
 //  - All 14 joints of the cobblestone ring wall & river grate meet flush (0 coplanar overlap, 0 notch).
-//  - No roof is a safe cheese perch: every roof is contested by village ranged fire or reachable enemies.
+//  - No roof is a safe cheese perch: every roof is contested within 4 s by village enemies.
 import { afterEach, describe, expect, it } from 'vitest';
 import { FIXED_DT, type Level } from '../../core/contract';
 import { emptyInput } from '../../core/input';
@@ -19,13 +20,14 @@ afterEach(() => { while (undo.length) undo.pop()!(); SUMMER_TOWN.shut.clear(); }
 const roofs = (l: Level) => TOWN_FIGHTS.houses.map((h, k) => ({ name: h.name, courses: l.solids.filter((s) => s.group === HOUSE_GROUPS[k] && s.tag === 'village-roof') }));
 
 describe('the houses by the stone bridge and the ring wall corners', () => {
-  it('all three village houses are climbable (slideTop off) and wall stands ≥ 3.6 m above Movement Audit peak feet (33.47 m)', () => {
+  it('all three village houses are climbable (slideTop off) and wall stands ≥ 3.85 m above Movement Audit peak feet (34.25 m; svil2_s1.txt, svil2_s8.txt)', () => {
     undo.push(townSwitches(true));
     const l = buildJourney(1);
     const r = roofs(l);
     expect(r.map((q) => q.courses.length)).toEqual([5, 5, 5]);
     expect(l.solids.filter((s) => s.leg === 2 && s.tag === 'village-roof' && s.slideTop)).toEqual([]);
-    expect(SUMMER_TOWN.top - 33.47, 'margin over Movement Audit 33.47 m peak feet').toBeGreaterThanOrEqual(3.6);
+    // Movement Audit 27,000-try flight on 824d19ff: svil2_s1.txt peak 34.09 m, svil2_s8.txt peak 34.25 m; 34.25 + 3.60 + 0.25 = 38.10 m
+    expect(SUMMER_TOWN.top - 34.25, 'margin over Movement Audit 34.25 m peak feet (svil2_s1.txt, svil2_s8.txt)').toBeGreaterThanOrEqual(3.84);
     for (const [k, q] of r.entries()) {
       for (const s of q.courses) {
         expect(s.slideTop).toBeFalsy();

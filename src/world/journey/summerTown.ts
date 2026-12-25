@@ -36,11 +36,11 @@ export const SUMMER_TOWN = {
   /** the gateways that stand SHUT (a plain bar in each): the closed ring the audit tries */
   shut: new Set<TownGate>(),
   thick: 1,
-  /** the wall's top (world y): ONE level top, 3.73 m (≥ 3.60 m) over Movement Audit's measured 33.47 m peak feet across all three
-   *  climbable village roofs with Phase, Berserk, wall kicks, wall-up, and launched enemies (Mechanics Lead 347b982c, Captain a0100f3a) */
-  top: 37.2,
-  /** the back wall: level with exit-south/exit-north (top + higher = 37.8) */
-  back: { z: 157, top: 37.8 },
+  /** the wall's top (world y): ONE level top, 3.85 m (3.60 m bar + 0.25 m) over Movement Audit's measured 34.25 m peak feet across
+   *  27,000 tries on seeds 1 & 8 (svil2_s1.txt: 34.09 m, svil2_s8.txt: 34.25 m; Mechanics Lead 43298186) */
+  top: 38.1,
+  /** the back wall: level with exit-south/exit-north (top + higher = 38.7) */
+  back: { z: 157, top: 38.7 },
   /** how far a tower stands over its wall */
   towerOver: 2.5,
   towerSide: 3.6,
