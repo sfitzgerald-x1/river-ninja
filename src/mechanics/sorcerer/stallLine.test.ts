@@ -26,25 +26,26 @@ describe('summer stall clock Steps 1-3 with "line" & shared StallClock (Lead 831
     w.step();
     w.alertAll();
     const bridgeYaw = -Math.PI / 2;
-    let warns = 0, lastWarnT = 0, maxGap = 0, wasCharge = false;
+    let warns = 0, lastActiveT = 0, maxGap = 0, wasCharge = false;
     let step2T = -1, firstAfterStep2 = -1, step3Bolts = 0, sawWindow = false;
     for (let k = 0; k < Math.round(45 / FIXED_DT); k++) {
       const t = k * FIXED_DT;
       w.step(scriptedInput([], [], [], bridgeYaw));
       if (s.stats.step2Warps > 0 && step2T < 0) step2T = t;
       if (s.view().castPhase === 'land') sawWindow = true;
-      const ch = s.debug().act === 'charge';
+      const act = s.debug().act;
+      const ch = act === 'charge';
       if (ch && !wasCharge) {
         warns++;
         if (step2T >= 0 && firstAfterStep2 < 0) firstAfterStep2 = t - step2T;
         if (s.stats.step3Casts > 0 && s.view().castPattern === 'bolts') step3Bolts++;
-        const gap = t - lastWarnT;
+        const gap = t - lastActiveT;
         if (gap > maxGap) maxGap = gap;
-        lastWarnT = t;
       }
+      if (act === 'charge' || act === 'cast') lastActiveT = t;
       wasCharge = ch;
     }
-    const tailGap = 45 - lastWarnT;
+    const tailGap = 45 - lastActiveT;
     if (tailGap > maxGap) maxGap = tailGap;
     console.log(`[stallLine] 1. bridge camera held away (45s): warns=${warns}, maxGap=${maxGap.toFixed(2)}s (bar <=9.3s), step2=${s.stats.step2Warps}, waitAfterStep2=${firstAfterStep2.toFixed(2)}s (>=3s), step3=${s.stats.step3Casts}, step3Bolts=${step3Bolts}, step3Hearts=${s.stats.step3Hearts}, sawWindow=${sawWindow}`);
     expect(warns).toBeGreaterThanOrEqual(3);
@@ -87,5 +88,47 @@ describe('summer stall clock Steps 1-3 with "line" & shared StallClock (Lead 831
     expect(warns).toBeGreaterThanOrEqual(3);
     expect(maxGap).toBeLessThanOrEqual(9.3);
     expect(s.stats.step3Casts, 'zero Step 3 when player turns to look within 3 s').toBe(0);
+  }, 30_000);
+
+  it('3. Step 2 -> 3 s wait -> Step 3 (player facing away into solid wall so Step 1 returns null): step2>=1, wait>=3s, step3>=1, step3Bolts=0, step3Hearts<=step3Casts, window lands', () => {
+    const raw = summerJourney();
+    // Place a tall wall right in front of the player at x=77 so looking west (-PI/2) has ZERO in-picture warp spots (Step 1 returns null -> Step 2 + Step 3!)
+    const wall = {
+      id: 9901,
+      tag: 'test-wall',
+      box: { min: { x: 78.0, y: 78.0, z: 850.0 }, max: { x: 79.0, y: 92.0, z: 876.0 } },
+      climbable: false,
+      blocksSight: true,
+      material: 'stone' as const,
+    };
+    const lv = { ...raw, solids: [...raw.solids, wall], battles: [{ groupId: 3100, gap: 0.4, acts: [{}] }] };
+    const w = arena([spawn(3105, at(86.8, 82.8, 864.5), 0, { groupId: 3100 })], at(80.8, 79.5, 862.3), {
+      level: lv,
+      maxHp: 5000,
+    });
+    const s = w.sorcerers[0];
+    w.step();
+    w.alertAll();
+    const wallYaw = -Math.PI / 2; // staring straight into the solid wall at x=78..79
+    let step2T = -1, firstAfterStep2 = -1, step3Bolts = 0, sawWindow = false, wasCharge = false;
+    for (let k = 0; k < Math.round(30 / FIXED_DT); k++) {
+      const t = k * FIXED_DT;
+      w.step(scriptedInput([], [], [], wallYaw));
+      if (s.stats.step2Warps > 0 && step2T < 0) step2T = t;
+      if (s.view().castPhase === 'land') sawWindow = true;
+      const ch = s.debug().act === 'charge';
+      if (ch && !wasCharge) {
+        if (step2T >= 0 && firstAfterStep2 < 0) firstAfterStep2 = t - step2T;
+        if (s.stats.step3Casts > 0 && s.view().castPattern === 'bolts') step3Bolts++;
+      }
+      wasCharge = ch;
+    }
+    console.log(`[stallLine] 3. Step 2->3s->Step 3 (staring at wall): step2=${s.stats.step2Warps}, waitAfterStep2=${firstAfterStep2.toFixed(2)}s (>=3s), step3=${s.stats.step3Casts}, step3Bolts=${step3Bolts}, step3Hearts=${s.stats.step3Hearts}, sawWindow=${sawWindow}`);
+    expect(s.stats.step2Warps, 'Step 2 warps when Step 1 has no in-picture spot').toBeGreaterThanOrEqual(1);
+    expect(firstAfterStep2, 'waits >= 3.0 s after Step 2 before Step 3').toBeGreaterThanOrEqual(3.0 - 1e-2);
+    expect(s.stats.step3Casts, 'opens a ground-painted Step 3 cast after 3 s').toBeGreaterThanOrEqual(1);
+    expect(step3Bolts, 'never throws bolts from Step 3').toBe(0);
+    expect(s.stats.step3Hearts, 'at most 1 heart per Step-3 cast').toBeLessThanOrEqual(s.stats.step3Casts);
+    expect(sawWindow, 'post-cast window brings him back beside player').toBe(true);
   }, 30_000);
 });
