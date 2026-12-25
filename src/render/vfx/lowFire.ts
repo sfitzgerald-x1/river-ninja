@@ -1,5 +1,6 @@
 import * as T from 'three';
 import type { Flame } from './sorcerer';
+import { sendFirst, type UploadRange } from './ink';
 
 // Fire that burns low on the ground: her ring, her line and the patches they leave. Many separate flames of every height
 // and width, each grown from a rising noise field like the fire on her court's walls (ward.ts), painted from far to near
@@ -74,7 +75,7 @@ const fragmentShader = /* glsl */ `
 export class LowFire {
   readonly mesh: T.Mesh<T.InstancedBufferGeometry, T.ShaderMaterial>;
   private foot!: Float32Array; private shape!: Float32Array; private room!: Float32Array; private depth!: Float32Array;
-  private buffers!: [T.InstancedBufferAttribute, Float32Array, number][];
+  private buffers!: [T.InstancedBufferAttribute, Float32Array, number, UploadRange][];
   private readonly order: number[] = []; private readonly byDepth = (a: number, b: number) => this.depth[a] - this.depth[b]; // (the camera looks down -z: the farthest first)
   private readonly eye = new T.Vector3();
   count = 0;
@@ -90,7 +91,7 @@ export class LowFire {
   private make(g: T.InstancedBufferGeometry) {
     const n = this.places, wide = (was: Float32Array | undefined, size: number) => { const a = new Float32Array(n * size); if (was) a.set(was); return a; }, attribute = (name: string, size: number) => { const a = new T.InstancedBufferAttribute(new Float32Array(n * size), size).setUsage(T.DynamicDrawUsage) as T.InstancedBufferAttribute; g.setAttribute(name, a); return a; };
     this.foot = wide(this.foot, 4); this.shape = wide(this.shape, 4); this.room = wide(this.room, 2); this.depth = new Float32Array(n);
-    this.buffers = [[attribute('aFoot', 4), this.foot, 4], [attribute('aShape', 4), this.shape, 4], [attribute('aRoom', 2), this.room, 2]];
+    this.buffers = [[attribute('aFoot', 4), this.foot, 4, { start: 0, count: 0 }], [attribute('aShape', 4), this.shape, 4, { start: 0, count: 0 }], [attribute('aRoom', 2), this.room, 2, { start: 0, count: 0 }]];
   }
   /** One flame standing at `x, y, z` this frame. `lean`: how far its tip drifts to the camera's right (m). `left`, `right`: how far to each side
    *  of its foot it may be drawn at all (m). `his`: a sorcerer's
@@ -110,8 +111,8 @@ export class LowFire {
     for (let k = 0; k < n; k++) { const i = order[k]; depth[i] = e.x * this.foot[4 * i] + e.y * this.foot[4 * i + 1] + e.z * this.foot[4 * i + 2]; }
     order.sort(this.byDepth);
     for (let q = 0; q < this.buffers.length; q++) {
-      const [a, from, size] = this.buffers[q], to = a.array; for (let k = 0; k < n; k++) for (let c = 0; c < size; c++) to[size * k + c] = from[size * order[k] + c];
-      a.clearUpdateRanges(); a.addUpdateRange(0, size * n); a.needsUpdate = true;
+      const [a, from, size, range] = this.buffers[q], to = a.array; for (let k = 0; k < n; k++) for (let c = 0; c < size; c++) to[size * k + c] = from[size * order[k] + c];
+      sendFirst(a, range, size * n);
     }
     this.mesh.material.uniforms.uTime.value = time;
   }

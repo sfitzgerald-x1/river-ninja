@@ -7,13 +7,11 @@
 //    (58, 703) to (12, 684) and up the gorge's rim); their ids are left unused;
 //  - the teahouse becomes THE LONG STABLE, the farmhouse THE HAY BARN, on their footprints; THE SMITH's AND TACK SHED is new;
 //  - a yard beside the gate road (a trough, hitching rails, two carts, hay) and a fenced paddock west of it;
-//  - THE ARCHER (2209) leaves with the watchtower. A board on the barn's ridge is ready for him (the Lead's ruling: he may neither see nor
-//    notice a player at the landing or on the broken bridge — the rock face stands between), but he and it are switched off: the yard
-//    is the four gatekeepers' (gatekeepers.ts).
+//  - THE ARCHER (2209) leaves with the watchtower: the yard is the four gatekeepers' (gatekeepers.ts).
 //
 // Every record it removes, adds or changes is in the stretch's `replaced` list (by 'the stables').
 import type { Decor, Level, Solid } from '../../core/contract';
-import { box3, yawOf, type Box3 } from '../../core/math';
+import { box3, type Box3 } from '../../core/math';
 import { Heightfield } from '../../core/terrain';
 import type { StretchRecord } from '../stretch';
 import { GATEKEEPERS, GATEKEEPERS_ON } from './gatekeepers';
@@ -21,9 +19,6 @@ import { Parts } from './kit';
 import type { LegStructures } from './types';
 
 export const STABLES_ON = { on: true };
-/** the archer on the barn. OFF, since the yard became the gatekeepers': neither he nor his board is on the level. (Switched on, he keeps
- *  the forest owner's and the lead's conditions: `stablesArcher.test.ts`, `stablesYard.test.ts`) */
-export const STABLES_ARCHER = { on: false };
 const BY = 'the stables';
 
 /** The yard's ink cache: its id is FIXED (saves name the spent ones). Counted up from the highest, it changed with every cache built before it.
@@ -38,10 +33,9 @@ export const STABLES = {
   // is to see all four gatekeepers, the gate and its lock in one picture before the first blow (the forest owner, 2026-12-22); and 2 m
   // north, or its roof's edge just covers the lock from the road)
   // (`lower`: the barn's walls 2.7 m, not 3.4: the rock face's crest, 89.3, must stand 9.5 m over every place he can stand within 50 m
-  // (the lead's reach rules, 2026-12-22 09:50); the archer's board on this roof is the highest)
+  // (the lead's reach rules, 2026-12-22 09:50))
   shed: { name: "the smith's shed", tag: 'stable-shed', at: [42, 726] as [number, number], w: 6, d: 6, h: 3.4 },
-  /** the lookout board on the barn's ridge (it runs along z): level, 1.8 × 2.4 m */
-  lookout: { hx: 0.9, hz: 1.2, thick: 0.12 },
+  /** the watchtower's archer, who leaves with it */
   archer: 2209,
   /** the paddock's rails, their opening on the road's side by the old well */
   paddock: { x0: -12, x1: 2, z0: 696, z1: 720, h: 1, thick: 0.12, gate: [706, 710] as [number, number], piece: 3.5 },
@@ -81,7 +75,6 @@ export const STABLES = {
 export interface StablesRecord {
   removed: number[];
   added: { id: number; tag: string; box: Box3 }[];
-  archer: { x: number; y: number; z: number };
   /** the ground's spread under the shed (m) */
   shedGround: { min: number; max: number };
 }
@@ -203,14 +196,9 @@ export function addStables(level: Level, parts?: { legs: LegStructures[] } | nul
   // NO ROOF OF THE YARD IS A PLACE TO STAND, with or without the gatekeepers (the captain, the lead): barn, long stable and shed slide him off,
   // course by course, down to the ground (allowed wider than the fence by name: src/world/slideTop.ts). From the barn's ridge the rock's
   // crest would stand only 8.7 m over him, and the lead asks for 9.5 (gatekeepers.test.ts)
-  if (!STABLES_ARCHER.on) {
-    // (the gatekeepers' shut gate needs it: barn ridge would leave only 8.7 m under the crest vs the 9.5 m rule)
-    for (const s of [...barn, ...houseAt('teahouse', S.kept.teahouse.at)]) if (s.tag === 'village-roof') (s.slideTop = true), replaced.push({ kind: 'solid', id: s.id, by: BY });
-    for (const s of P.out.solids) if (s.tag === 'village-roof') s.slideTop = true;
-  }
-  const ridge = barn.filter((s) => s.tag === 'village-roof').reduce((m, s) => (s.box.max.y > m.box.max.y ? s : m)).box;
-  const c = mid(ridge);
-  if (STABLES_ARCHER.on) P.solid(box3(c.x - S.lookout.hx, ridge.max.y, c.z - S.lookout.hz, c.x + S.lookout.hx, ridge.max.y + S.lookout.thick, c.z + S.lookout.hz), 'wood', { tag: 'stable-lookout' });
+  // (the gatekeepers' shut gate needs it: barn ridge would leave only 8.7 m under the crest vs the 9.5 m rule)
+  for (const s of [...barn, ...houseAt('teahouse', S.kept.teahouse.at)]) if (s.tag === 'village-roof') (s.slideTop = true), replaced.push({ kind: 'solid', id: s.id, by: BY });
+  for (const s of P.out.solids) if (s.tag === 'village-roof') s.slideTop = true;
 
   const added: StablesRecord['added'] = [];
   let sid = level.solids.reduce((m, s) => Math.max(m, s.id), Math.max(0, ...removed)) + 1;
@@ -225,19 +213,12 @@ export function addStables(level: Level, parts?: { legs: LegStructures[] } | nul
     replaced.push({ kind: 'decor', id: did++, by: BY, added: true });
   }
 
-  // 4. THE ARCHER on his board, facing the road he watches
-  const pos = { x: c.x, y: ridge.max.y + S.lookout.thick, z: c.z };
+  // 4. THE ARCHER goes, and his squad with him
   const archer = level.spawns.enemies.find((e) => e.id === S.archer);
-  const member = leg4?.squads.find((q) => q.key === 'tower')?.members[0];
   if (archer) {
-    const w = archer.watch ?? [];
-    const look = { x: w.reduce((m, p) => m + p.x, 0) / (w.length || 1), z: w.reduce((m, p) => m + p.z, 0) / (w.length || 1) };
-    for (const e of [archer, member]) if (e) (e.pos = { ...pos }), (e.yaw = yawOf({ x: look.x - pos.x, y: 0, z: look.z - pos.z }));
-    replaced.push({ kind: 'enemy', id: S.archer, by: BY, ...(STABLES_ARCHER.on ? {} : { removed: true }) });
-    if (!STABLES_ARCHER.on) {
-      level.spawns.enemies = level.spawns.enemies.filter((e) => e !== archer);
-      if (leg4) leg4.squads = leg4.squads.filter((q) => q.key !== 'tower');
-    }
+    replaced.push({ kind: 'enemy', id: S.archer, by: BY, removed: true });
+    level.spawns.enemies = level.spawns.enemies.filter((e) => e !== archer);
+    if (leg4) leg4.squads = leg4.squads.filter((q) => q.key !== 'tower');
   }
 
   // 5. THE NAMES THE PLAYER SEES
@@ -248,9 +229,6 @@ export function addStables(level: Level, parts?: { legs: LegStructures[] } | nul
   if (checks) {
     checks.buildings = [...checks.buildings.filter((b) => !(b.name in S.gone)), shed];
     checks.roofLines = checks.roofLines.filter((r) => !r.houses.some((h) => h in S.gone));
-    // THE WAY UP TO THE ARCHER: the barn's own roof — its eave is a jump-grab from the yard, its courses steps up to his board
-    // (with Phase, straight from the ground: the lead's yes). The validator proves it as it does every roof line
-    if (STABLES_ARCHER.on) checks.roofLines.push({ name: "the barn's roof", houses: ['farmhouse'], archerOn: 'farmhouse' });
   }
 
   // 6. THE GATEKEEPERS' INK CACHE (gatekeepers.ts), while they hold the yard
@@ -259,7 +237,7 @@ export function addStables(level: Level, parts?: { legs: LegStructures[] } | nul
     (level.pickups ??= []).push({ id: YARD_CACHE_ID, leg: 4, kind: 'pip', pos: { x, y: P.hf.height(x, z), z } });
   }
 
-  const record: StablesRecord = { removed, added, archer: pos, shedGround };
+  const record: StablesRecord = { removed, added, shedGround };
   STABLES_OF.set(level, record);
   return record;
 }

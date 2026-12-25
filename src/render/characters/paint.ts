@@ -1,4 +1,5 @@
 import * as T from 'three';
+import { lightWash } from '../look/wash';
 import { smoothstep } from '../../core/math';
 import { inkUniforms, inkWash } from '../ink';
 import { joints as sockets } from './model';
@@ -878,5 +879,6 @@ export function paint(u: Washes, joints: T.Matrix4[], hull: boolean, redSkin = f
       }`,
   });
   Object.assign(mat.uniforms, inkUniforms(mat, 0.9, 3));
+  if(!hull) lightWash(mat,'cast');
   return mat;
 }
