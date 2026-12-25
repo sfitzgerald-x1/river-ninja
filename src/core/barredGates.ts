@@ -254,7 +254,7 @@ export function barredGateProblems(level: Pick<Level, 'forts' | 'spawns' | 'barr
       for (const e of level.spawns.enemies) {
         if (!ids.has(e.id)) continue;
         if (e.ambush || e.class === 'phantom') out.push(`[barred gate ${g.id}] marks a hidden enemy as its keeper: enemy ${e.id}`);
-        if (e.pos.x < g.court.min.x || e.pos.x > g.court.max.x || e.pos.z < g.court.min.z || e.pos.z > g.court.max.z) out.push(`[barred gate ${g.id}] has a keeper posted outside its court: enemy ${e.id}`);
+        if (![g.court, ...(g.ground ?? [])].some((c) => e.pos.x >= c.min.x && e.pos.x <= c.max.x && e.pos.z >= c.min.z && e.pos.z <= c.max.z)) out.push(`[barred gate ${g.id}] has a keeper posted outside its court: enemy ${e.id}`);
       }
     const s = g.shutsBehind;
     if (s) {

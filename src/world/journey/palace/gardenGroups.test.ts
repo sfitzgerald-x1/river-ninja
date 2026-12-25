@@ -8,6 +8,7 @@ import { BERSERKER } from '../../../mechanics/berserker';
 import { SORCERER } from '../../../mechanics/sorcerer/spells';
 import { inShrineQuiet } from '../../../mechanics/shared/shrineQuiet';
 import { box3, yawOf, type Box3, type Vec3 } from '../../../core/math';
+import { barredGateProblems } from '../../../core/barredGates';
 import { PhysicsWorld } from '../../../core/physics';
 import { gardenProblems, type GardenAct, type Member } from '../../../mechanics/enemies/battle';
 import { battleProblems, onGround } from '../../../mechanics/shared/battle';
@@ -59,6 +60,18 @@ describe('the four groups of the garden', () => {
     const posted = COURT_POSTS.map((p) => p.id), others = before.filter((id) => !posted.includes(id));
     expect(L.spawns.enemies.filter((e) => e.groupId !== GARDEN_GROUP).map((e) => e.id)).toEqual(others);
     expect(L.barredGates!.find((g) => g.id === COURT_GATE.id)!.only).toEqual([3081, 3110, 3084, 3080]);
+  });
+
+  it('the temple\u2019s gate: its line stands on every season\u2019s ground, its keepers are all within it, and whoever fights by its court finds the old one', () => {
+    const g = L.barredGates!.find((q) => q.id === COURT_GATE.id)!, on = (x: number, z: number) => [g.court, ...g.ground!].some((b) => x >= b.min.x && x <= b.max.x && z >= b.min.z && z <= b.max.z);
+    expect(barredGateProblems(L).filter((m) => m.includes(`gate ${COURT_GATE.id}]`))).toEqual([]);
+    for (const e of L.spawns.enemies) if (g.only!.includes(e.id)) expect(on(e.pos.x, e.pos.z), `leader ${e.id}`).toBe(true);
+    for (const [i, a] of B.acts!.entries()) for (const b of a.ground!) {
+      const z1 = Math.min(b.max.z, g.court.max.z);
+      if (b.min.z < z1) expect(on((b.min.x + b.max.x) / 2, (b.min.z + z1) / 2), `season ${i + 1} at ${((b.min.x + b.max.x) / 2).toFixed(1)}, ${((b.min.z + z1) / 2).toFixed(1)}`).toBe(true);
+    }
+    expect(on(0, g.bar[0].max.z + 1), 'behind the shut bar he is not in the garden').toBe(false);
+    expect([g.court.min.x, g.court.max.x], 'the court itself is the old one').toEqual([COURT_GATE.court.min.x, COURT_GATE.court.max.x]);
   });
 
   it('are the people the user named, each once', () => {
