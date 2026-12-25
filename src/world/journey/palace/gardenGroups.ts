@@ -6,7 +6,7 @@
 // killed before his turn. Every height in the plan is the one the palace was built at; `palaceLift` carries it to the finished level.
 //
 // (`gardenBattle.ts` is the battle in its first order, which the game still reads; it goes when the game reads this one.)
-import type { Battle, EnemySpawn, Level } from '../../../core/contract';
+import type { Battle, CharacterView, EnemySpawn, Level } from '../../../core/contract';
 import { box3, type Box3, type Vec3 } from '../../../core/math';
 import { PhysicsWorld } from '../../../core/physics';
 import { COURT_GATE, COURT_POSTS } from './courtKeepers';
@@ -45,6 +45,19 @@ const CLASS: ReadonlyMap<number, Class> = new Map<number, Class>([
   ...GROUPS.flatMap((g) => C[g].posted.map((id): [number, Class] => [id, 'archer'])),
 ]);
 export const classOfGroups = (id: number): Class | undefined => CLASS.get(id);
+
+export type GardenSeason = NonNullable<CharacterView['gardenSeason']>;
+const SEASONS: Record<GardenGroup, GardenSeason> = { 1: 'spring', 2: 'summer', 3: 'autumn', 4: 'winter' };
+/** every id in a list of lists; what is no member's id (a list's seconds) is not in CLASS */
+const idsIn = (o: unknown): number[] => (typeof o === 'number' ? (CLASS.has(o) ? [o] : []) : o && typeof o === 'object' ? Object.values(o).flatMap(idsIn) : []);
+const SEASON: ReadonlyMap<number, GardenSeason> = new Map(([
+  [1, [C[1], SPRING_REDS, [3132, 3133, 3134, 3135, 3136, 3137, 3138, 3139, 3140, 3141, 3142, 3143, 3144, 3145, 3146, 3147, 3148, 3149]]],
+  [2, [C[2], SUMMER_ROW.map((m) => m.id), SIEGE_IDS]], [3, [C[3], AUTUMN_IDS]], [4, C[4]],
+] as [GardenGroup, unknown][]).flatMap(([g, who]) => idsIn(who).map((id): [number, GardenSeason] => [id, SEASONS[g]])));
+/** WHOSE COLOURS HE WEARS (the user, 25 Dec: "can we make the ninjas match the color of their season?"): the season whose battle he belongs to; undefined for everybody else. Only drawn: the game puts it on his view. */
+export const seasonOfGroups = (id: number): GardenSeason | undefined => SEASON.get(id);
+/** all of the garden's people, for the rows */
+export const GARDEN_IDS: readonly number[] = [...CLASS.keys()];
 
 /** One who comes in, his feet: he stands at `from` first and goes to `to`, over the points `by` (round a wall's corner). `leap`: he jumps down instead. `after`: s after his door has opened. */
 export interface GardenCome { id: number; class: Class; /** a leader who is only brought in: his colour and his health, for the spawn the game makes of him */ gardenLeader?: EnemySpawn['gardenLeader']; hpMul?: number; from: Vec3; by?: Vec3[]; to: Vec3; yaw: number; after: number; leap?: true; /** one of the crowd: 20 health, a quarter of a kill for his abilities (`EnemySpawn.fodder`) */ fodder?: true; /** an archer who asks for friends along her arrow's own arc (`EnemySpawn.tightFriendArc`) */ tightFriendArc?: true }

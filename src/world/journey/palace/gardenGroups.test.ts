@@ -11,8 +11,8 @@ import { COURT_GATE, COURT_POSTS } from './courtKeepers';
 import { PAGODA } from './courtPagoda';
 import { DOOR_PARTS, doorPlaces, doorTag } from './gardenDoors';
 import { GARDEN_PLAN } from './gardenPlan';
-import { classOfGroups, GARDEN_COMPANY as C, GARDEN_GROUP, GARDEN_GROUPS_ON, groupStage, placeGardenGroups, type GardenCome, type GardenGroups } from './gardenGroups';
-import { springCrowd, type CrowdMember } from './gardenWaves';
+import { classOfGroups, GARDEN_COMPANY as C, GARDEN_GROUP, GARDEN_GROUPS_ON, GARDEN_IDS, groupStage, placeGardenGroups, seasonOfGroups, type GardenCome, type GardenGroups } from './gardenGroups';
+import { AUTUMN_IDS, SIEGE_IDS, SPRING_REDS, springCrowd, type CrowdMember } from './gardenWaves';
 import { HALL_FIRST_ON } from './hallIsFirst';
 import { TEMPLE_COURT_ON } from './templeCourt';
 
@@ -78,6 +78,19 @@ describe('the four groups of the garden', () => {
     expect(new Set(ids).size).toBe(ids.length);
     // whoever is in an act's company and neither casts nor rises has a way in
     for (const g of GROUPS) expect(all(g).map((c) => c.id).sort()).toEqual([...C[g].keepers, ...C[g].door, ...C[g].posted].sort());
+  });
+
+  it('wear each the colours of one season, their own, and nobody else wears any', () => {
+    expect(GARDEN_IDS.filter((id) => !seasonOfGroups(id)), 'without a season').toEqual([]);
+    const of = (list: readonly number[]): (string | undefined)[] => [...new Set(list.map(seasonOfGroups))];
+    for (const [g, season] of [[1, 'spring'], [2, 'summer'], [3, 'autumn'], [4, 'winter']] as const) {
+      const c = C[g];
+      expect(of([...c.keepers, ...c.door, ...c.wall, ...c.posted]), season).toEqual([season]);
+    }
+    expect(of([...SPRING_REDS.fall.flat(), ...SPRING_REDS.last.flat(), 3132, 3149])).toEqual(['spring']);
+    expect(of([...SIEGE_IDS.back.reds, ...SIEGE_IDS.back.whites, ...SIEGE_IDS.back.bows, 3105])).toEqual(['summer']);
+    expect(of([...AUTUMN_IDS.second.reds.flat(), ...AUTUMN_IDS.second.whites, AUTUMN_IDS.next])).toEqual(['autumn']);
+    expect([1, 60, 3020, 3044].map(seasonOfGroups)).toEqual([undefined, undefined, undefined, undefined]);
   });
 
   it('stand on firm ground at both ends of their ways, in nothing, and on their own group’s ground', () => {

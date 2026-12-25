@@ -23,7 +23,7 @@ import { setStandsBy } from '../mechanics/shared/battle';
 import { SORCERER } from '../mechanics/sorcerer';
 import { GardenWisps, isWisp } from '../mechanics/wisp';
 import { doorPlaces } from '../world/journey/palace/gardenDoors';
-import { GARDEN_COMPANY, groupStage, type GardenCome, type GardenGroups } from '../world/journey/palace/gardenGroups';
+import { GARDEN_COMPANY, groupStage, type GardenCome, type GardenGroups, seasonOfGroups } from '../world/journey/palace/gardenGroups';
 import { palaceLift } from '../world/journey/palace/graph';
 import type { HeartBattles } from './battles';
 import { BossEntrance, type BossEntranceSpec, type EntranceBeat } from './bossEntrance';
@@ -1545,6 +1545,8 @@ export function createGardenGroupsBattle(opts: GardenGroupsOptions): GardenGroup
       return { still: entrance.active || ended, ended };
     },
     pose(v) {
+      const season = seasonOfGroups(v.id);
+      if (season) v.gardenSeason = season;
       const l = leaving.get(v.id);
       if (l) {
         if (l.fade > 0) v.presence = Math.min(v.presence ?? 1, clamp(1 - l.fade / LEAVE.fade, 0, 1));
