@@ -104,6 +104,10 @@ export interface Sound {
   volley?: number;
   /** It begins softer while a warning sounds. */
   yields?: true;
+  /** So many of it at a time, if not `SAME`: the loudest, which is the nearest. */
+  atOnce?: number;
+  /** Two enemies' never count as one, however close together they begin: each says where somebody is. */
+  apart?: true;
   /** A roar gives way to every warning, and two of them never begin within `ROARS` seconds. */
   roar?: true;
   /** Where in each of its takes the thud falls: s after the take begins to sound. With `Cue.falls` it is heard at just that time. */
@@ -172,7 +176,8 @@ export const SOUNDS: Record<SoundName, Sound> = {
   'breath-out': { says: 'Dragon’s Breath leaves him', made: true, openai: true, versions: 1, takes: 5, level: BLADE - 9, reach: 45, game: true, vary: FOE, yields: true },
 
   'phase-out': { says: 'Phase: he leaves', made: true, openai: true, versions: 1, takes: 5, level: BLADE - 20, reach: 30, game: true, vary: FOE },
-  'phase-in': { says: 'Phase: he arrives', made: true, openai: true, versions: 1, takes: 5, level: BLADE - 20, reach: 30, game: true, vary: FOE },
+  // (for everybody who warps: the player, and any enemy where he appears)
+  'phase-in': { says: 'Phase: he arrives', made: true, openai: true, versions: 1, takes: 5, level: BLADE - 20, reach: 30, game: true, vary: FOE, atOnce: 3, apart: true },
   'phase-still': { says: 'Phase: he vanishes', made: true, openai: true, versions: 1, takes: 5, level: BLADE - 20, reach: 30, game: true, vary: FOE },
   'bar-lift': { says: 'A bar lifts', made: true, openai: true, versions: 1, takes: 5, level: BLADE - 9, reach: 60, game: true, vary: FOE },
   'gate-swing': { says: 'A fort gate swings', made: true, openai: true, versions: 1, takes: 5, level: BLADE - 12, reach: 60, game: true, vary: FOE },

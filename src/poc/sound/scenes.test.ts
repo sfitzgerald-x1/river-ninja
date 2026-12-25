@@ -595,7 +595,8 @@ describe('the scenes of the sound page', () => {
   it('each scene with a warning of an enemy’s own promises it', () => {
     const sounds = (id: string) => SCENES.find((s) => s.id === id)!.sounds;
     expect(sounds('foe-long')).toEqual(['ronin-draw', 'foe-swing-long']);
-    for (const id of ['foe-short', 'foe-white']) expect(sounds(id), id).toEqual(['warn-light', 'foe-swing']);
+    expect(sounds('foe-short')).toEqual(['warn-light', 'foe-swing']);
+    expect(sounds('foe-white'), 'and he warps before it').toEqual(['phase-in', 'warn-light', 'foe-swing']);
     expect(sounds('bow')).toEqual(['bow-draw', 'bow-release', 'arrow-pass']);
     expect(sounds('lights')).toEqual(['cast-light', 'light-throw']);
     expect(sounds('fan')).toEqual(['cast-charge', 'fireball']);

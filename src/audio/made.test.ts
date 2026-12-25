@@ -227,6 +227,23 @@ describe('two of one sound', () => {
     expect(ctx.sources).toHaveLength(2);
   });
 
+  it('who warp in the same moment are heard each in his place, three at most and the nearest, and the player’s own always', async () => {
+    const { e, ctx } = await engine(1);
+    const at = (owner: number, z: number) => e.play(cue('phase-in', owner, { z, gain: 2 }));
+    at(10, 20);
+    at(11, 4);
+    expect(ctx.sources, 'not one').toHaveLength(2);
+    at(11, 12); // (one who shows himself at two gates at once)
+    expect(ctx.sources).toHaveLength(3);
+    at(12, 25);
+    expect(ctx.sources, 'the farthest is not heard').toHaveLength(3);
+    at(13, 6);
+    expect(ctx.sources).toHaveLength(4);
+    expect(ctx.sources.map((s) => s.stopped), 'a nearer one takes the place of the farthest').toEqual([true, false, false, false]);
+    e.play(cue('phase-in', ME, { own: true }));
+    expect(ctx.sources).toHaveLength(5);
+  });
+
   it('one that waits counts from when it begins', async () => {
     const { e, ctx } = await engine(1);
     e.play(cue('petal-wave', 10, { after: 1 }));
