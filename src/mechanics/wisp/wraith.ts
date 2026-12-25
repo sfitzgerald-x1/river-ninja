@@ -865,15 +865,15 @@ export class WraithActor implements EnemyActor {
         const rz = p.pos.z + f.z * r;
         if (!this.inGround({ x: rx, y: p.pos.y, z: rz })) continue;
         if (!inArena(ctx.physics, this, rx, rz, p.pos.y)) { this.arenaRefused++; continue; }
+        // (how far off it is is known without asking the world: one that is no nearer than the best so far cannot be the one, and is not looked at)
+        const d = Math.hypot(this.pos.x - rx, this.pos.z - rz);
+        if (d >= bestDist) continue;
         const g = ctx.physics.groundHeight(rx, rz, Math.max(this.pos.y, p.pos.y) + 2.0);
         if (!Number.isFinite(g.y)) continue;
         const spot = { x: rx, y: g.y, z: rz };
         if (!ghostSpotOk(ctx, this.host, spot) || !this.seesFrom(ctx, spot, p) || !this.planCharge(ctx, p.pos, spot)) continue;
-        const d = distXZ(this.pos, spot);
-        if (d < bestDist) {
-          bestDist = d;
-          best = spot;
-        }
+        bestDist = d;
+        best = spot;
       }
       if (best) return best;
     }
