@@ -676,8 +676,8 @@ describe('a sound without files', () => {
   }
   const bar = (pos = v3(0, 0, 9)): GameEvents['barredGateShut'] => ({ gateId: 3, pos, state: 'shut' });
 
-  it('forty-five are made, the next are not', () => {
-    expect(SOUND_NAMES).toHaveLength(45);
+  it('sixty are made, the next are not', () => {
+    expect(SOUND_NAMES).toHaveLength(60);
     for (const n of Object.keys(SOUNDS) as SoundName[]) expect(SOUNDS[n].made, n).toBe(SOUND_NAMES.includes(n));
   });
 
