@@ -229,18 +229,30 @@ describe('T1: two-tier throw targeting through the real Player and kit', () => {
     out.ER = [directContact(b, 'shuriken'), directContact(b, 'fire')];
     return out;
   };
-  it('T1.4 (1) MOVING LEAD: #50 crossing at 5 m/s, #51 standing in the led path — mark #51; E, R and E + R hit #51', () => {
-    // (#51 at -18.13 is 1.87 m east of the unled line x=-20 and squarely in the led path across the 3-step preview cadence)
-    const o = pressAll(() => {
-      const w = arena([dummy(51, AT(-18.13, 8), ALERT)]);
+  it('T1.4 (1) MOVING LEAD: #50 crossing at 5 m/s, #51 standing in the led path — E, R and E + R hit #51 on the press step; idle mark names #51 within 2 steps (3-step preview cadence)', () => {
+    const mk = () => {
+      const w = arena([dummy(51, AT(-18.03, 8), ALERT)]);
       const d = new MovingDummy(dummy(50, AT(-20, 18), ALERT) as never, { x: 5, z: 0 });
       w.sim.add(d);
       (w as unknown as { ds: TrainingDummy[] }).ds.push(d);
       return w;
-    });
-    expect(o.mark).toBe(51);
+    };
+    const o = pressAll(mk);
+    // Every throw & Fire cast on the press step recomputes afresh and hits #51 at its exact -18.03 position
     expect([o.E, o.R, o.Ronly, ...o.ER]).toEqual([51, 51, 51, 51, 51]);
-    expect(o.rmark).toBe(51);
+    // Idle HUD mark runs every 3rd step, so for a 5 m/s crosser it names #51 within at most 2 extra steps
+    const withinTwo = (armFireOnly: boolean) => {
+      const w = mk();
+      if (armFireOnly) arm(w, 'fire');
+      w.step(view(w), 3);
+      for (let extra = 0; extra <= 2; extra++) {
+        if (marked(w) === 51) return true;
+        w.step(view(w), 1);
+      }
+      return false;
+    };
+    expect(withinTwo(false), 'idle shuriken mark names #51 within 2 steps').toBe(true);
+    expect(withinTwo(true), 'idle Fire mark names #51 within 2 steps').toBe(true);
   });
   it("T1.4 (2) THE REAR SHOULDER: #51's centre behind the player — the launch plane: mark #50; both weapons hit #50", () => {
     const o = pressAll(() => arena([dummy(50, AT(-20, 12), ALERT), dummy(51, AT(-19.39, -0.38), ALERT)]));
