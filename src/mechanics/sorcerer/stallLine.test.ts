@@ -132,8 +132,8 @@ describe('summer stall clock Steps 1-3 with "line" & shared StallClock (Lead 831
         if (s.stats.step3Casts > indepMarksTot) {
           indepMarksTot++;
           const ctxNow = w.sim.context(scriptedInput([], [], [], wallYaw), FIXED_DT);
-          const tells = [...((s as unknown as { tells: Map<number, { a: { x: number; y: number; z: number } }> }).tells?.values() ?? [])];
-          const markPos = tells.length > 0 ? tells[0].a : w.player.pos;
+          const fire = (s as unknown as { fire: { ring: { centre: { x: number; y: number; z: number } } | null; cage: { centre: { x: number; y: number; z: number } } | null } }).fire;
+          const markPos = fire.ring?.centre ?? fire.cage?.centre ?? w.player.pos;
           if (wholeOnScreen(ctxNow, markPos)) indepMarksOk++;
         }
       }
