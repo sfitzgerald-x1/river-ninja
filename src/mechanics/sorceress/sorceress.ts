@@ -165,11 +165,11 @@ export class SorceressActor implements EnemyActor, PressureArcher {
   private indoorForP: Vec3 | null = null;
   private indoorNextAt = -Infinity;
   private indoorStuckFor = 0;
-  private indoorStuckAt: Vec3 | null = null;
   private indoorDetour: { x: number; z: number } | null = null;
   private indoorDetourUntil = -Infinity;
   private indoorDetourSide = 1;
   private indoorStuckFlips = 0;
+  private indoorBestDist = Infinity;
   /** In-flight incremental search (<= 24 rays/step); always finishes & applies before a new search may start. */
   private indoorJob: {
     p: Vec3;
@@ -1737,7 +1737,7 @@ export class SorceressActor implements EnemyActor, PressureArcher {
       : this.indoorWait;
     if (!goal) return this.go(null, 0);
     if (distXZ(this.pos, { x: goal.x, y: 0, z: goal.z }) <= 0.35) {
-      this.indoorStuckFlips = 0;
+      this.indoorStuckFlips = 0; this.indoorBestDist = Infinity;
       if ((!this.seen || this.waiting === 'line') && this.indoorSpots.length > 0) {
         this.indoorStuckFor += ctx.dt;
         if (this.indoorStuckFor >= 0.8) {
@@ -1754,13 +1754,13 @@ export class SorceressActor implements EnemyActor, PressureArcher {
       } else {
         this.indoorStuckFor = 0;
       }
-      this.indoorStuckAt = null;
       return this.go(null, 0);
     }
     // Pattern 2 cure: never delete a valid spot from indoorCache just because the straight flight hit a pagoda corner!
     // When stuck flying round a corner for >= 1.2 s, step outward away from P to clear the eaves/balcony, or cycle spots.
-    if (!this.indoorStuckAt || distXZ(this.pos, this.indoorStuckAt) > 0.6) {
-      this.indoorStuckAt = { ...this.pos };
+    const distToGoal = distXZ(this.pos, { x: goal.x, y: 0, z: goal.z });
+    if (distToGoal < this.indoorBestDist - 1.0) {
+      this.indoorBestDist = distToGoal;
       this.indoorStuckFor = 0;
     } else {
       this.indoorStuckFor += ctx.dt;
@@ -1772,12 +1772,12 @@ export class SorceressActor implements EnemyActor, PressureArcher {
         if (this.indoorStuckFlips >= 2 && this.indoorSpots.length > 0 && !this.slip && !this.offSeason(ctx, goal.x, goal.z)) {
           const gy = this.floor(ctx, goal.x, goal.z) + SORCERER.height + this.indoorRaise(ctx, goal.x, goal.z, P.y);
           this.beginSlip(ctx, { x: goal.x, y: gy, z: goal.z }, true);
-          this.indoorStuckFlips = 0;
+          this.indoorStuckFlips = 0; this.indoorBestDist = Infinity;
         } else if (this.indoorSpots.length > 1) {
           this.indoorSpotIdx = (this.indoorSpotIdx + 1) % this.indoorSpots.length;
         }
         this.indoorStuckFor = 0;
-        this.indoorStuckAt = { ...this.pos };
+        this.indoorBestDist = distXZ(this.pos, { x: goal.x, y: 0, z: goal.z });
       }
     }
     const dx = goal.x - this.pos.x, dz = goal.z - this.pos.z, d = Math.hypot(dx, dz);
