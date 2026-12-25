@@ -73,7 +73,7 @@ describe('the four groups of the garden', () => {
     expect(B.acts![1].later!.every((l) => l.when.kind === 'engagedOn' && l.when.id === 3110), 'as the knight is engaged').toBe(true);
     // (behind her wave, the Mechanics Lead's table; with her wisps, four at most, they are sixteen, the most who may live at once; the second white comes as the first has fallen)
     expect(count(3)).toEqual({ sorceress: 1, phantom: 1, blade: 6, archer: 4 });
-    expect(count(4)).toEqual({ wanderer: 2, phantom: 4, wisp: 1 });
+    expect(count(4), 'the two blades and the wraith; the others come later (winterWaves.test.ts)').toEqual({ wanderer: 2, wisp: 1 });
     const ids = B.acts!.flatMap((a, i) => [...(a.keeper === undefined ? [] : [a.keeper]), ...a.company!, ...B.waves![i].ids, ...(a.later ?? []).flatMap((q) => q.ids)]);
     expect(new Set(ids).size).toBe(ids.length);
     // whoever is in an act's company and neither casts nor rises has a way in

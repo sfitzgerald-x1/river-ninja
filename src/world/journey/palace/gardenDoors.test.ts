@@ -204,6 +204,16 @@ describe("the garden's four gates", () => {
     }
   }, TIME);
 
+  it('NO PERCH beside winter’s gate either: set down where its two ledges were, he is on the ground within 2 s', () => {
+    const D = places[3];
+    expect(D.group).toBe(4);
+    for (const z of [860.4, 877.2]) {
+      const { sim, p } = world(L, { x: D.face + 0.4, y: F + E.up + 0.02, z }, 0);
+      for (let k = 0; k < 2 / FIXED_DT; k++) sim.step(emptyInput(), FIXED_DT);
+      expect(p.pos.y - F, `at z ${z}`).toBeLessThan(1);
+    }
+  }, TIME);
+
   it('ITS SHUTTER lies flush in the wall, closes the whole opening, and leaves nothing to stand on before it', () => {
     const N = P.berserkerGate.walk, D = places[0], all = L.solids.filter((s) => s.tag === DOOR_PARTS.shutter), y1 = N.top + N.high;
     expect(all.length).toBe(1);
@@ -337,25 +347,12 @@ describe("the garden's four gates", () => {
     expect(run({ x, y: F + 0.02, z: 866 }, false).deepest, 'the control: a stone that is only drawn rolls through him').toBeGreaterThan(0.3);
   }, TIME);
 
-  it('two edges at winter’s gate, none at the others’: room to stand on them, clear of the leaves, the trunks and the stone’s whole way; over them the wall goes on smoothly', () => {
-    const edges = places.map((D) => made.filter((s) => s.tag === E.tag && near(D, s) && Math.abs(standsOut(D, s) - E.deep) < 1e-3));
-    expect(edges.map((q) => q.length)).toEqual([0, 0, 0, 2]);
-    for (const [i, D] of places.entries()) expect(edges[i].map((s) => Math.sign(alongFace(D, s)[0])).sort((a, b) => a - b), `gate ${D.group}: one on either side`).toEqual(D.group <= 3 ? [] : [-1, 1]);
-    const moving = [...made.filter((s) => s.tag === DOOR_PARTS.trunk || places.some((d) => s.tag === doorTag(d.group))), ...Array.from({ length: 49 }, (_, k) => rolled(stoneRolled((P.doors.opens[4] * k) / 48))).flat()];
-    const meets = (a: Solid, b: Solid) => (['x', 'y', 'z'] as const).every((k) => Math.min(a.box.max[k], b.box.max[k]) - Math.max(a.box.min[k], b.box.min[k]) > 1e-6);
-    expect(edges.flat().filter((s) => moving.some((q) => meets(s, q))).length).toBe(0);
-    const inWay: Solid = { ...edges[3][0], box: box3(P.bounds.x0, F + 2.4, 868, P.bounds.x0 + E.deep, F + E.up, 869.2) };
-    expect(moving.some((q) => meets(inWay, q)), 'the control: an edge beside the mouth lies in the stone’s way').toBe(true);
-
-    /** what is wrong with one: too high to catch from the ground, no room on it, or the wall's top over it too near for an outer wall */
-    const wrong = (D: DoorPlace, { box: { min, max } }: Solid) => {
-      const c = { x: (min.x + max.x) / 2, y: max.y, z: (min.z + max.z) / 2 }, back = inWall(D, (D.into === '+z' ? c.x : c.z) - D.mid, 0.4, 0);
-      const up = max.y - ph.groundHeight(c.x, c.z, max.y - 0.35).y, on = ph.groundHeight(back.x, back.z, F + 40).y - max.y;
-      return up <= E.up + 0.3 && ph.isFree(body(c, PLAYER.r, max.y + 0.02, max.y + PLAYER.h)) && on > 10.7 ? [] : [`gate ${D.group} at (${f2(c.x)}, ${f2(c.z)}): up ${f2(up)}, on ${f2(on)}`];
-    };
-    expect(places.flatMap((D, i) => edges[i].flatMap((s) => wrong(D, s)))).toEqual([]);
-    const moved = edges[3].map((s): Solid => ({ ...s, box: box3(s.box.min.x - 1.5, s.box.min.y, s.box.min.z, s.box.max.x - 1.5, s.box.max.y, s.box.max.z) }));
-    expect(moved.flatMap((s) => wrong(places[3], s)).length, 'the control: winter’s, 1.5 m farther back, in the wall').toBe(2);
+  it('no edge to stand on beside any of the four gates (a place he can reach is a place to fight, or it is not there)', () => {
+    expect(made.length).toBeGreaterThan(20);
+    expect(made.filter((s) => s.tag === E.tag && places.some((D) => near(D, s) && Math.abs(standsOut(D, s) - E.deep) < 1e-3))).toEqual([]);
+    // (the control: such an edge would be found)
+    const D = places[3], edge: Solid = { ...made[0], tag: E.tag, box: box3(D.face, F + E.up - E.thick, 859.8, D.face + E.deep, F + E.up, 859.8 + E.wide) };
+    expect(near(D, edge) && Math.abs(standsOut(D, edge) - E.deep) < 1e-3).toBe(true);
   });
 
   it('where the wall steps forward round autumn’s gate there are 5 m or more of plain wall on either side of the opening, in one plane with it', () => {
