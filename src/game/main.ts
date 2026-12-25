@@ -3,7 +3,8 @@ import { awaitGardenChunk, canHideBootVeil } from './bootVeil';
 //   world (Level) + mechanics (player, enemies, boss) + renderers (world, characters, VFX, HUD, ink post).
 // Components that have not landed yet fall back to stubs (see ./registry.ts), so this page always runs.
 import { PauseControl } from './pauseControl';
-import { installLookPreview, prepareLook } from '../render/look/state';
+import { installLookPreview, look as activeLook, prepareLook } from '../render/look/state';
+import { createTierWatch } from '../render/look/tierFallback';
 import { chooseLook, phoneChoice } from '../render/look/choice';
 import { InkPost } from '../render/ink/post';
 import { cemeterySolids } from '../render/world/cemetery';
@@ -884,6 +885,17 @@ if (touchFirst && colourMenu && new URLSearchParams(location.search).has('look')
 else if (loadingLook && post instanceof InkPost) post.installColours(stage.renderer, colourMenu);
 
 let paused = false;
+// a computer that stays slow in the high look opens in `medium` from the next load on, for a day (tierFallback.ts)
+const tierWatch = createTierWatch({
+  query: new URLSearchParams(location.search),
+  activeTier: activeLook && !activeLook.fx.medium && !touchFirst ? 'high' : 'other',
+  phone: touchFirst,
+  nowMs: () => Date.now(),
+  storage,
+});
+// (a hidden tab draws no pictures: without these the slow streak would run on over the gap)
+document.addEventListener('visibilitychange', () => tierWatch.sample(0, false));
+window.addEventListener('blur', () => tierWatch.sample(0, false));
 let openingHudAlpha = 1; // the HUD fades out for the Shogun's opening scene, and back in as he has his will again
 let entranceReturnHold = false; // the one picture between an entrance's end and the next sim step
 let debugTag: HTMLDivElement | null = null;
@@ -1094,6 +1106,8 @@ const hooks: LoopHooks = {
     const wheel = input.takeWheel();
     const entering = !!sceneEntrance && (sceneEntrance.active || sceneEntrance.chaining);
     if (entering && !paused && !runEnded) entranceT += frameDt;
+    // (at a held 30 pictures a second every one is slow by design: that says nothing about the machine)
+    tierWatch.sample(frameDt * 1000, !paused && !awaitingStart && !entering && !runEnded && !loop.pace && !document.hidden && document.hasFocus());
     const worldT = t + entranceT;
     if (!runEnded && !entering) {
       cam.look(look.x, look.y); // the frozen end-of-run view and an entrance ignore look / zoom
