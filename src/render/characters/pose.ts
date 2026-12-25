@@ -3,6 +3,7 @@ import { Sorcerer } from './sorcerer';
 import { Peony } from './peonyPose';
 import { Guard } from './guard';
 import { TempleDraw } from './draw';
+import { meditate } from './meditation';
 import { PlayerAbilities } from './abilities';
 import { CampSeat } from './camp';
 import { BerserkerPose } from './berserkerPose';
@@ -184,6 +185,7 @@ export class Rig {
   private archerStep?: ArcherStep;
   private archerLean?: ArcherLean;
   private seat?: CampSeat;
+  private blendFromSeat = false;
   ambushRise = false;
   readonly heavy?: Heavy;
   readonly king?: KingStep;
@@ -674,6 +676,8 @@ export class Rig {
     const leaning = leanTarget(v);
     if (leaning) seconds = 0;
     const changed = this.active?.getClip() !== clip;
+    const seal = this.variant === 'shogun' && v.height > 2 && a === 'sit';
+    if (seal) seconds = 0;
     if (changed || this.blended) {
       for (const { bone, from, pos, raw, rawPos } of this.blend) {
         if (changed && !this.fall?.active && !this.executed) {
@@ -718,6 +722,9 @@ export class Rig {
     // A delayed render may sample the action for the first time at impact.
     if (a === 'swipe' || a === 'airSwipe' || a === 'dropAttack') this.fade = Math.max(this.fade, Math.min(1, p / 0.16));
     if (fallenMage) this.fade = 1; // never stand up into the opening of Death01 on impact
+    // He teleports between poses; never crossfade a seated pelvis into the gate guard.
+    if (seal || (this.variant === 'shogun' && v.height > 2 && changed && this.blendFromSeat)) this.fade = 1;
+    this.blendFromSeat = seal;
     if (leaning) this.fade = 1; // the lean supplies its own transition from the planted idle
     if (this.fall?.active) this.fade = this.fall.weight;
     if (this.executed) {
@@ -853,6 +860,12 @@ export class Rig {
       ? Math.max(this.disciplines.extension, this.disciplines.rushArm, this.guard?.drawFreedom ?? 0)
       : 0;
     for (const { joint, margin } of this.reach) {
+      // The long stride already plants the ankle outside the combat radius.
+      // Pulling only the knee back detaches the greave and inverts the bend.
+      if (
+        this.guard?.onMarch &&
+        (joint === this.parts.shinL || joint === this.parts.shinR || joint === this.nodes.calf_l || joint === this.nodes.calf_r)
+      ) continue;
       const limit = Math.max(0.059 * size, body - margin * size);
       const e = joint.matrixWorld.elements;
       const radius = Math.hypot(e[12], e[14]);
@@ -1416,10 +1429,16 @@ export class Rig {
     if (this.ground || this.guard) this.scene.quaternion.identity();
     // Scale armour, IK and hurt envelope, not the length of the sword.
     if (this.variant === 'shogun') this.scale = 0.975 * masterScale(v);
-    this.guard?.update(v, dt, this.scale, time);
+    this.guard?.update(v, dt, this.scale, time, this.groundSampler);
     this.scene.scale.setScalar(this.scale);
     if (a !== 'dead') this.executed = a === 'finished';
     this.animate(v, dt, right);
+    if (this.blendFromSeat) {
+      this.drawn = false;
+      this.tilt(0, 0); // save the mixer spine and head before posing
+      meditate(v, this, this.nodes, this.contacts);
+      return;
+    }
     const swept = a === 'knockdown' || a === 'getUp' || a === 'launched';
     const technique = stroke(a);
     this.drawn =
