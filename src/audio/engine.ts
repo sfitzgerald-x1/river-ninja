@@ -75,6 +75,10 @@ interface Voice {
   begins: number;
   /** Which start of all it was: many may share one tick of the audio clock. */
   nth: number;
+  /** The `nth` of the first of those that began as one: the portals of a feint. */
+  flock: number;
+  /** … and there is more than one of them. */
+  many: boolean;
   end: number;
   /** Gain as set on the node; of one that was turned down, where it glides to. */
   level: number;
@@ -286,6 +290,10 @@ export class Engine {
     if (sound.made && !bank) return;
     if (sound.openai && !BESIDE.has(cue.name) && this.hasShouted(cue.owner, now + cue.after)) return;
     const first = sound.first === true;
+    const his = cue.his ?? cue.own;
+    if (sound.apart && !his) return this.arrive([cue]);
+    /** His own arrival is always heard. */
+    const surely = sound.apart === true;
 
     const dx = cue.x - this.px;
     const dy = cue.y - this.py;
@@ -336,7 +344,6 @@ export class Engine {
       if (wait > after) after = wait;
     } else if (first) this.quieten(now);
     const begins = now + after;
-    const his = cue.his ?? cue.own;
     /** till when it has to be heard: a warning, as long as it warns */
     const needed = cue.ends === undefined ? now : now + cue.ends;
     if (sound.volley !== undefined && this.oneOfMany(cue.owner, begins)) level *= dB(sound.volley);
@@ -345,6 +352,7 @@ export class Engine {
     let free: Voice | null = null;
     let quietest: Voice | null = null;
     let quietestSame: Voice | null = null;
+    let last: Voice | null = null; // of those that are `kept`
     let leaving: Voice | null = null;
     let oldest: Voice | null = null;
     let running = 0;
@@ -352,7 +360,7 @@ export class Engine {
     for (let i = 0; i < this.voices.length; i++) {
       const v = this.voices[i];
       // (only one that still sounds can stand for another, and only a warning that lasts as long as the other's)
-      if (v.name === cue.name && v.his === his && (his || !sound.apart) && !v.leaving && now < v.end && v.end > needed - TOGETHER && Math.abs(begins - v.begins) < TOGETHER) {
+      if (v.name === cue.name && v.his === his && !v.leaving && now < v.end && v.end > needed - TOGETHER && Math.abs(begins - v.begins) < TOGETHER) {
         if (sound.calledOff && v.owner !== cue.owner && !v.others.includes(cue.owner)) v.others.push(cue.owner);
         return;
       }
@@ -367,51 +375,26 @@ export class Engine {
       running++;
       if (!oldest || v.nth < oldest.nth) oldest = v;
       // (a warning that sounds gives its place to nothing)
-      if (!(v.name && SOUNDS[v.name].first) && (!quietest || v.loud < quietest.loud)) quietest = v;
-      if (v.name !== cue.name || (sound.apart && v.his !== his)) continue; // (his own never gives way to theirs, nor theirs to his)
+      if (v.name && this.kept(v)) {
+        if (!last || v.loud < last.loud) last = v;
+      } else if (!(v.name && SOUNDS[v.name].first) && (!quietest || v.loud < quietest.loud)) quietest = v;
+      if (v.name !== cue.name || (sound.apart && !v.his)) continue; // (his own never gives way to theirs, nor theirs to his)
       same++;
       if (!quietestSame || v.loud < quietestSame.loud) quietestSame = v;
     }
+    if (first) quietest ??= last;
     const full = running >= VOICES;
     let out = same >= (sound.atOnce ?? SAME) && !first ? quietestSame : full ? quietest : null;
     if (first) {
       free ??= leaving ?? quietest ?? oldest; // (no node to spare: one that fades already, else any but a warning, else the oldest warning)
       if (out === free) out = null;
-    } else if ((full && !out) || (out && out.loud >= loud)) return;
+    } else if (surely) free ??= leaving ?? quietest;
+    else if ((full && !out) || (out && out.loud >= loud)) return;
     if (!free) return;
 
-    const src = ctx.createBufferSource();
-    src.buffer = take.buffer;
-    src.playbackRate.value = speed;
-    bank.before = bank.last;
-    bank.last = n;
-    if (out) this.cut(out, now);
-    free.src?.disconnect();
-    src.connect(free.gain);
-    const g = free.pan ? level : level * Math.SQRT1_2; // a centred panner takes 3 dB off: the same without one
-    free.gain.gain.cancelScheduledValues(0);
-    if (from > take.from) {
-      // (it begins in the middle of the take: without a fade it would knock)
-      free.gain.gain.setValueAtTime(0, now);
-      free.gain.gain.linearRampToValueAtTime(g, now + CUT);
-    } else free.gain.gain.setValueAtTime(g, now);
-    if (free.pan) {
-      const side = d > 1e-6 ? (dx * this.rx + dy * this.ry + dz * this.rz) / d : 0;
-      free.pan.pan.value = Math.min(1, Math.max(-1, side)) * (cue.own ? PAN_OWN : first ? PAN_FIRST : PAN);
-    }
-    src.start(after > 0 ? begins : 0, from);
-    free.src = src;
-    free.name = cue.name;
-    free.owner = cue.owner;
-    free.his = his;
-    free.others.length = 0;
-    free.begins = begins;
-    free.nth = ++this.starts;
-    free.end = begins + (take.buffer.duration - from) / speed;
-    free.level = g;
-    free.turnedAt = -Infinity;
-    free.loud = loud;
-    free.leaving = false;
+    if (out) this.drop(out, now);
+    if (free.many && now < free.end) this.drop(free, now);
+    this.begin(free, cue, version, n, speed, from, begins, level, loud);
     if (sound.roar) {
       // (only now: one that found no place has not roared, and keeps nobody else from it)
       this.roaredBefore = this.roaredAt;
@@ -423,8 +406,113 @@ export class Engine {
       shout.until = begins + ALONE;
     }
 
-    this.note(cue.name, version, false);
     this.fought(cue.name, now);
+  }
+
+  /** `nth` take of this version begins in this place. */
+  private begin(free: Voice, cue: Cue, version: Version, nth: number, speed: number, from: number, begins: number, level: number, loud: number): void {
+    const ctx = this.ctx!;
+    const now = ctx.currentTime;
+    const sound = SOUNDS[cue.name];
+    const bank = this.banks.get(cue.name)!;
+    const take = bank[version][nth];
+    const src = ctx.createBufferSource();
+    src.buffer = take.buffer;
+    src.playbackRate.value = speed;
+    bank.before = bank.last;
+    bank.last = nth;
+    free.src?.disconnect();
+    src.connect(free.gain);
+    const g = free.pan ? level : level * Math.SQRT1_2; // a centred panner takes 3 dB off: the same without one
+    free.gain.gain.cancelScheduledValues(0);
+    if (from > take.from) {
+      // (it begins in the middle of the take: without a fade it would knock)
+      free.gain.gain.setValueAtTime(0, now);
+      free.gain.gain.linearRampToValueAtTime(g, now + CUT);
+    } else free.gain.gain.setValueAtTime(g, now);
+    if (free.pan) {
+      const dx = cue.x - this.px, dy = cue.y - this.py, dz = cue.z - this.pz;
+      const d = Math.hypot(dx, dy, dz);
+      const side = d > 1e-6 ? (dx * this.rx + dy * this.ry + dz * this.rz) / d : 0;
+      free.pan.pan.value = Math.min(1, Math.max(-1, side)) * (cue.own ? PAN_OWN : sound.first ? PAN_FIRST : PAN);
+    }
+    src.start(begins > now ? begins : 0, from);
+    free.src = src;
+    free.name = cue.name;
+    free.owner = cue.owner;
+    free.his = cue.his ?? cue.own;
+    free.others.length = 0;
+    free.begins = begins;
+    free.nth = ++this.starts;
+    free.flock = free.nth;
+    free.many = false;
+    free.end = begins + (take.buffer.duration - from) / speed;
+    free.level = g;
+    free.turnedAt = -Infinity;
+    free.loud = loud;
+    free.leaving = false;
+    this.note(cue.name, version, false);
+  }
+
+  /** One enemy appears, in one place or, for a feint, in several at once: all of them are heard, equally loud, or none is, for a silent one
+   *  would tell which is false. Together they are as loud as one, and count as one among those who may be heard at a time. */
+  arrive(cues: readonly Cue[]): void {
+    const ctx = this.ctx;
+    if (!ctx || !this.ready || !cues.length) return;
+    const now = ctx.currentTime;
+    const { name, owner, gain, after } = cues[0];
+    const sound = SOUNDS[name];
+    const bank = this.banks.get(name);
+    if (sound.made && !bank) return;
+    if (sound.openai && !BESIDE.has(name) && this.hasShouted(owner, now + after)) return;
+    let d = Infinity;
+    for (const c of cues) d = Math.min(d, Math.hypot(c.x - this.px, c.y - this.py, c.z - this.pz));
+    if (!(d <= sound.reach)) return;
+    if (!bank) {
+      for (const c of cues) this.note(c.name, 'a', true);
+      return;
+    }
+    const wanted = this.settings.pick(name);
+    const version = bank[wanted].length ? wanted : 'a';
+    if (!bank[version].length) return;
+    const whole = gain * dB(SOFTER * (2 * this.rng.next() - 1)) * (d > NEAR ? NEAR / d : 1);
+    const loud = whole * dB(sound.level);
+
+    const running = this.voices.filter((v) => v.name !== null && !v.leaving && now < v.end);
+    const theirs = running.filter((v) => v.name === name && !v.his);
+    let goes: Voice | null = null;
+    if (new Set(theirs.map((v) => v.flock)).size >= (sound.atOnce ?? SAME)) {
+      goes = theirs.reduce((a, b) => (b.loud < a.loud ? b : a));
+      if (goes.loud >= loud) return;
+    }
+    const flock = goes?.flock;
+    const stay = running.filter((v) => v.flock !== flock);
+    const over = stay.length + cues.length - VOICES;
+    const give = stay.filter((v) => !SOUNDS[v.name!].first && !this.kept(v) && v.loud < loud).sort((a, b) => a.loud - b.loud);
+    const places = this.voices.filter((v) => now >= v.end);
+    if (over > give.length || places.length < cues.length) return;
+    if (goes) this.drop(goes, now);
+    for (let i = 0; i < over; i++) this.cut(give[i], now);
+    const id = this.starts + 1;
+    cues.forEach((c, i) => {
+      const n = this.another(bank, bank[version].length);
+      const speed = c.speed * (1 + sound.vary * (2 * this.rng.next() - 1));
+      this.begin(places[i], c, version, n, speed, bank[version][n].from, now + after, whole / Math.sqrt(cues.length), loud);
+      places[i].flock = id;
+      places[i].many = cues.length > 1;
+    });
+  }
+
+  /** Nothing but a warning takes its place, and that only if there is no other: his own arrival, and a feint, which is heard whole or not at all. */
+  private kept(v: Voice): boolean {
+    return v.many || (v.his && SOUNDS[v.name!].apart === true);
+  }
+
+  /** It leaves, and with one portal of a feint the others. */
+  private drop(v: Voice, now: number): void {
+    if (!v.many) return this.cut(v, now);
+    const { flock } = v;
+    for (const o of this.voices) if (o.many && o.flock === flock && !o.leaving && now < o.end) this.cut(o, now);
   }
 
   private fought(name: SoundName, now: number): void {
@@ -695,7 +783,7 @@ export class Engine {
         gain.connect(pan);
         pan.connect(master);
       } else gain.connect(master);
-      this.voices.push({ gain, pan, src: null, name: null, owner: 0, his: false, others: [], begins: 0, nth: 0, end: 0, level: 0, turnedAt: -Infinity, turnedFrom: 0, loud: 0, leaving: false });
+      this.voices.push({ gain, pan, src: null, name: null, owner: 0, his: false, others: [], begins: 0, nth: 0, flock: 0, many: false, end: 0, level: 0, turnedAt: -Infinity, turnedFrom: 0, loud: 0, leaving: false });
     }
     const world = ctx.createGain();
     world.connect(master);

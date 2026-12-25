@@ -730,6 +730,22 @@ describe('what the engine does with it', () => {
     expect([first.stopped, ctx.sources[2].stopped], 'group 1: its own, which sounds').toEqual([true, false]);
   });
 
+  it('the Hollow Ronin’s feint, told portal by portal, is heard as one: all three, also right after a ghost has risen near by', async () => {
+    const { events, ctx, a, names } = await play({ class: 'wisp' });
+    events.emit('groundTell', { ownerId: 501, kind: 'wispRise', a: v3(1, 0, 3), radius: 1, duration: 1.2, startTime: 0, tellId: 8 } as never);
+    ctx.currentTime = 10.1;
+    const portal = (portalId: number, actorId = 700) => events.emit('teleport', { actorId, phase: 'appear', from: v3(), to: v3(portalId * 4 - 4, 0, 5), duration: 0.6, portalId });
+    for (const k of [0, 1, 2]) portal(k);
+    a.frame(camera(), false);
+    expect(names()).toEqual(['phase-in', 'phase-in', 'phase-in', 'phase-in']);
+    expect(new Set(ctx.sources.slice(1).map((s) => s.to!.gain.value)).size).toBe(1);
+    ctx.currentTime = 15;
+    portal(0);
+    portal(0, 701); // (another one's, in the same step: not part of it)
+    a.frame(camera(), false);
+    expect(names()).toHaveLength(6);
+  });
+
   it('within two seconds after his shout his blow on the player is heard all the same, and nothing else generated of him; after them, from another one, or if he never shouted, that is too', async () => {
     const strike: GameEvents['hit'] = { attackerId: 501, targetId: ME, pos: v3(), damage: 1, kind: 'enemySlash', dir: up, killed: false, heavy: false };
     const alert: GameEvents['awareness'] = { enemyId: 501, pos: v3(3, 0, 4), level: 'alert' };

@@ -6,7 +6,7 @@ import type { PhysicsWorld } from '../core/physics';
 import { Engine } from './engine';
 import type { SnowOn } from './ground';
 import { Places, type Heard } from './lasting';
-import { LISTENED, createListener, type FootDown, type Listened, type Seen } from './listen';
+import { LISTENED, createListener, type Cue, type FootDown, type Listened, type Seen } from './listen';
 import { createSettings, type SoundSettings } from './settings';
 import type { LastingName, SoundName, Version } from './sounds';
 
@@ -69,12 +69,24 @@ export function createAudio(o: {
       engine.complain(e);
     }
   };
+  const portals: Cue[] = [];
+  const arrive = (): void => {
+    if (portals.length) engine.arrive(portals.splice(0));
+  };
   const listen = <K extends Listened>(type: K): (() => void) =>
     o.events.on(type, (e) => {
       try {
         const cue = listener.hear(type, e);
         const over = listener.over();
         if (over !== null) engine.hush(over, listener.dies());
+        // an enemy who appears may do so in several places, told one by one: they are heard once it is known how many (the first looks like any other)
+        const portal = type === 'teleport' ? (e as GameEvents['teleport']).portalId ?? 0 : 0;
+        const appears = type === 'teleport' && cue !== null && !cue.his;
+        if (!(appears && portal > 0 && portals[0]?.owner === cue.owner)) arrive();
+        if (appears) {
+          portals.push({ ...cue });
+          return;
+        }
         if (type === 'playerRespawn') engine.forget('all');
         if (type === 'battleReset') for (const s of o.level.spawns.enemies) if (s.groupId === (e as GameEvents['battleReset']).groupId) engine.forget(s.id);
         if (cue) engine.play(cue);
@@ -108,6 +120,7 @@ export function createAudio(o: {
       }
       try {
         // (feet without a view: nobody can tell what they stand on, so his events go on)
+        arrive();
         listener.look(me, me !== undefined && feet !== undefined);
         if (paused) return;
         for (let blow = listener.strike(); blow; blow = listener.strike()) engine.play(blow);
