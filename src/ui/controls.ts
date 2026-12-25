@@ -118,11 +118,11 @@ const touchPowers: Label[] = [
   ['Tap seal', 'Berserk · invincible for 5 s'], ['Tap seal', 'Dragon’s Breath · blast foes back'],
   ['Tap seal', 'Phase · move: phase jump · still: vanish'],
 ];
-/** What the sword's buttons do not say for themselves. Looking, locking on and the assassination are cued in play. */
+/** Open ground never strikes. The Attack button names the contextual move when one is ready. */
 const touchTips: Label[] = [
-  ['Tap right side', 'Strike · time it to cut an arrow or a bolt'], ['Tap', 'Strike on a gold glint to chain attacks'],
-  ['Hold', 'Release to spin'], ['Heavy', 'Pierce armour and guard'],
-  ['Tap, tap, heavy', 'Launch a light foe'], ['Shuriken', 'Throw · auto-aims'],
+  ['Open ground', 'Drag to turn the camera'], ['Tap Attack', 'Quick strike · chain on a gold glint'],
+  ['Hold Attack', 'Release for a heavy strike'], ['Full ring', 'Release to spin'],
+  ['When shown', 'Tap Silent kill, Plunge or Finish'], ['Star', 'Throw a shuriken · auto-aims'],
 ];
 /** Under the powers on either sheet: what a boss gives is news, not a control. */
 const BOSS_NOTE = 'Beat a mini-boss to win his power and full hearts';

@@ -1,0 +1,327 @@
+import * as T from 'three';
+import type { Decor, Level } from '../../core/contract';
+import { nibPass } from '../ink/nib';
+import type { WalkingPaths } from './paths';
+import { groundLimit } from './treeFit';
+import { Rng } from '../../core/math';
+import type { Heightfield } from '../../core/terrain';
+import { createInkMaterial } from '../ink/material';
+
+// Read once when building the world. The public phone meter can opt in
+// with ?woods=1; ?woods=0 gives the unmodified hills on any device.
+export function woodsOn(search=globalThis.location?.search,coarse=globalThis.matchMedia?.('(pointer: coarse)').matches,
+  visit:()=>Pick<Storage,'getItem'|'setItem'|'removeItem'>=()=>sessionStorage) {
+  // New run reloads without query parameters. Keep either explicit choice
+  // in this tab, as with ?stats. ?woods=auto restores the device default.
+  let override=new URLSearchParams(search).get('woods');
+  const key='rn-woods';
+  try {
+    const store=visit();
+    if(override===null)override=store.getItem(key);
+    else if(override==='0'||override==='1')store.setItem(key,override);
+    else store.removeItem(key);
+  } catch { /* Storage denied: the address still works for this load. */ }
+  return override==='1'||(override!=='0'&&!coarse);
+}
+
+// One loaded brush tip, not a tree image. Overlapping daubs leave a dark,
+// connected centre and a broken fringe. The white gutter carries the wood.
+function stipple() {
+  const r=new Rng(997),pixels=new Uint8Array(256*256*4);
+  for(let row=0;row<256;row++) pixels.fill(255,row*1024,row*1024+96);
+  // Several separate sprays per fold: an irregular rim of little islands
+  // around the central pool, instead of one house-sized pointed leaf.
+  for(let j=0;j<1980;j++) {
+    const tuft=j%33,angle=tuft*2.4,radius=Math.sqrt(tuft/33);
+    const a=j*2.37,d=Math.sqrt(r.next()),span=33-11*radius;
+    const x=149+Math.cos(angle)*radius*83+span*Math.cos(a)*d;
+    const y=128+Math.sin(angle)*radius*96+span*Math.sin(a)*d;
+    const s=r.range(.48,1)*(9-5*d),light=r.range(.55,1)*(.78+.22*Math.cos(angle)),tilt=r.range(-.56,.56);
+    for(let v=Math.max(0,Math.floor(y-s));v<=Math.min(255,y+s);v++) for(let u=Math.floor(x-1.6*s);u<=x+1.6*s;u++) {
+      const f=((u-x+(v-y)*tilt)**2+.85*(v-y)**2)/(s*s);
+      if(f>=1||u>255)continue;
+      const i=4*(256*v+u),shade=light*(1-.41*f)*255;
+      pixels[i]=pixels[i+1]=pixels[i+2]=shade;pixels[i+3]=255;
+    }
+  }
+  const stamp=new T.DataTexture(pixels,256,256);
+  stamp.generateMipmaps=true;stamp.minFilter=T.LinearMipmapLinearFilter;stamp.magFilter=T.LinearFilter;stamp.needsUpdate=true;
+  return stamp;
+}
+
+const pine=[0x254844,0x315541,0x193d3b,0x385543];
+const spring=[0xef94a0,0xfdb0af,0xd58593,0xffcfc7];
+const maple=[0xb43220,0xc94425,0xe66d23,0xe19a2d,0x9c2621];
+const hardwood=[0x547355,0x728e51,0x476d4e,0x8d9c55,0x336052];
+const tau=Math.PI*2;
+
+class Stand {
+  constructor(private terrain:Heightfield) {}
+  private xyz:number[]=[];
+  private color:number[]=[];
+  private uv:number[]=[];
+  private tris:number[]=[];
+  private tint=new T.Color();
+  private pt(x:number,y:number,z:number,light:number,u=.04,v=.04) {
+    this.xyz.push(x,y,z);this.uv.push(u,v);
+    this.color.push(this.tint.r*light,this.tint.g*light,this.tint.b*light);
+  }
+  // Three-sided timber, the root buried on the low side of the bank.
+  private stem(x:number,y:number,z:number,dx:number,h:number,dz:number,w:number,col=0x3e392f) {
+    const b=this.xyz.length/3;this.tint.setHex(col);
+    const foot=Math.min(y,groundLimit(this.terrain,x-w,x+w,z-w,z+w,false)-.12);
+    for(let i=0;i<3;i++) {
+      const a=i*tau/3,c=w*Math.cos(a),s=w*Math.sin(a),k=b+i*2,n=b+(i+1)%3*2;
+      this.pt(x+c,foot,z+s,.4);this.pt(x+dx+c*.22,y+h,z+dz+s*.22,1);
+      this.tris.push(k,k+1,n,n,k+1,n+1);
+    }
+  }
+  // Alternate four-sided caps with cheaper two-sided folds. Both carry
+  // the same brush impression; neither is a flat camera-facing card.
+  private fold=false;
+  private dab(x:number,y:number,z:number,a:number,w:number,h:number,rise:number,light:number,brush=false) {
+    const b=this.xyz.length/3,c=Math.cos(a),s=Math.sin(a);
+    light*=1+.22*s-.11*c;
+    this.fold=brush||!this.fold;
+    if(this.fold)this.tris.push(b,b+1,b+2,b+2,b+3,b);
+    else this.pt(x,y+.77*h,z,light,.58,.5);
+    for(let i=0;i<4;i++) {
+      const p=i<2?-1:1,q=i===1||i===2?1:-1;
+      const lift=this.fold&&i%2===0?.62*h:0;
+      this.pt(x+p*c*w-q*s*w*.82,y+p*rise+q*h*.44+lift,z+p*s*w+q*c*w*.82,light*(q<0?.53:1.56),p<0?.16:1,q<0?0:1);
+      if(!this.fold)this.tris.push(b,b+1+i,b+1+(i+1)%4);
+    }
+  }
+  evergreen(r:Rng,x:number,y:number,z:number,h:number,snow=false) {
+    const dx=r.range(-.13,.13)*h,dz=r.range(-.08,.08)*h,w=h*r.range(.18,.29);
+    this.stem(x,y-1.3,z,dx,h+1,dz,.024*h);
+    this.tint.setHex(r.pick(pine));
+    const start=r.range(.2,.4);
+    const needles=snow?this.tint.getHex():0;
+    for(let j=0;j<5;j++) {
+      const t=start+(.96-start)*j/4,span=w*(1.21-t)*r.range(.85,1.2),roll=r.next()*tau;
+      for(let k=0;k<4;k++) {
+        const a=roll+k*tau/4,d=span*r.range(.31,.68);
+        if(snow)this.tint.setHex(k%3!==0||j===4?0xeff6fc:needles);
+        this.dab(x+dx*t+Math.cos(a)*d,y+h*(t+r.range(-.025,.025)),z+dz*t+Math.sin(a)*d,a,span*.79,h*(j<4?.164:.12),-span*(snow?.32:.17),.64+t);
+      }
+    }
+  }
+  cloud(r:Rng,x:number,y:number,z:number,h:number,colors:number[],wood=true) {
+    const dx=r.range(-.14,.14)*h,dz=r.range(-.14,.14)*h,w=h*r.range(.32,.49);
+    if(wood)this.stem(x,y-1.2,z,dx,.86*h+1.2,dz,.032*h);
+    this.tint.setHex(r.pick(colors));
+    const count=wood?23:10;
+    for(let j=0;j<count;j++) {
+      const a=2.4*j+x,t=j/count,d=w*(1.05-t)*r.range(.63,1.08),s=w*r.range(.36,.61);
+      this.dab(x+dx+Math.cos(a)*d,y+h*(.45+.44*t+r.range(-.09,.09)),z+dz+Math.sin(a)*d,a,s,h*r.range(.15,.24),r.range(-.34,.33)*s,.68+1.5*t,!wood);
+    }
+  }
+  cane(r:Rng,x:number,y:number,z:number,h:number) {
+    const dx=r.range(-.12,.12)*h,dz=r.range(-.12,.12)*h;
+    this.stem(x,y-.5,z,dx,h+.5,dz,.105,0x748347);
+    this.tint.setHex(r.pick(hardwood));
+    for(let j=0;j<7;j++) {
+      const a=2.4*j+z,t=.45+j*.088,d=h*.068;
+      this.dab(x+dx*t+Math.cos(a)*d,y+h*t,z+dz*t+Math.sin(a)*d,a,d*1.65,h*.08,-d,.74+t*.82);
+    }
+  }
+  mesh(ink:T.Material) {
+    const g=new T.BufferGeometry();g.setAttribute('position',new T.Float32BufferAttribute(this.xyz,3));
+    g.setAttribute('uv',new T.Float32BufferAttribute(this.uv,2));g.setAttribute('color',new T.Float32BufferAttribute(this.color,3));
+    g.setAttribute('fanWash',new T.BufferAttribute(new Uint8Array(this.xyz.length/3),1));g.setIndex(this.tris);g.computeVertexNormals();
+    const m=new T.Mesh(g,ink);m.name='Mountain grove';return m;
+  }
+}
+
+// The ink runs out before the CPU stops submitting the stand.
+export const hillsideEnd=138;
+export const hillsideCull=hillsideEnd+5;
+
+// Only steep slide faces can take a bole below the upper shoulder.
+// The three dense stands share a seed; the lighter stretches each have
+// their own so editing a pass can't move trees elsewhere in the valley.
+interface Reach {
+  lo:number; hi:number; left:number; right:number; foot:number; crest:number;
+  season:'cherry'|'bamboo'|'autumn'|'pine'|'snow';
+  seed?:number; spacing?:number; maxSlope?:number;
+}
+const reaches:Reach[]=[
+  {lo:-266,hi:-163,left:-83,right:46,foot:16,crest:45,season:'cherry'},
+  {lo:-443,hi:-321,left:5,right:112,foot:23,crest:45,season:'bamboo'},
+  {lo:264,hi:386,left:-67,right:0,foot:60,crest:87,season:'autumn'},
+  // Sakura's outer wall, then the high bank beyond its last clearing.
+  {lo:-213,hi:-67,left:72,right:137,foot:21,crest:53,season:'cherry',seed:9168,spacing:3.5},
+  {lo:-75,hi:-31,left:15,right:88,foot:34,crest:62,season:'cherry',seed:8683,spacing:3.7},
+  // Bandit fort and pond.
+  {lo:-181,hi:-65,left:-141,right:-65,foot:26,crest:58,season:'cherry',seed:2538,spacing:4.25},
+  {lo:-69,hi:43,left:-134,right:-36,foot:39,crest:66,season:'pine',seed:3457,spacing:4.2},
+  {lo:-42,hi:70,left:11,right:86,foot:39,crest:65,season:'pine',seed:3588,spacing:4.2},
+  // Pines flank the break in the lip behind the waterfall.
+  {lo:-92,hi:-28,left:-119,right:-76,foot:48,crest:54,season:'pine',seed:3137,spacing:2.3},
+  // Bamboo defile and approach to the cliffs.
+  {lo:-330,hi:-206,left:68,right:125,foot:21,crest:48,season:'bamboo',seed:1190,spacing:4.15},
+  {lo:-330,hi:-261,left:-12,right:46,foot:20,crest:47,season:'bamboo',seed:8730,spacing:4.65},
+  {lo:25,hi:159,left:-114,right:-30,foot:39,crest:62,season:'bamboo',seed:7453,spacing:4.2},
+  {lo:58,hi:165,left:63,right:122,foot:40,crest:65,season:'bamboo',seed:2212,spacing:4.5},
+  // Far bank and the autumn pass.
+  {lo:258,hi:530,left:107,right:150,foot:65,crest:91,season:'autumn',seed:4336,spacing:3.85},
+  {lo:375,hi:438,left:-62,right:7,foot:66,crest:91,season:'autumn',seed:1608,spacing:3.75},
+  {lo:428,hi:510,left:-50,right:33,foot:75,crest:99,season:'pine',seed:9158,spacing:3.8},
+  {lo:508,hi:558,left:-53,right:106,foot:75,crest:95,season:'pine',seed:4741,spacing:4.3},
+  // The upper far bank is a much steeper face. Follow the creases
+  // above the maple trail; leave the rim broken against the sky.
+  {lo:287,hi:383,left:125,right:149,foot:91,crest:117,season:'autumn',seed:2350,spacing:2.05,maxSlope:78},
+  // Lantern court.
+  {lo:153,hi:279,left:-108,right:-38,foot:46,crest:72,season:'pine',seed:4337,spacing:4.1},
+  {lo:144,hi:232,left:-8,right:97,foot:47,crest:73,season:'pine',seed:4487,spacing:4.3},
+  {lo:200,hi:275,left:69,right:131,foot:47,crest:74,season:'autumn',seed:7933,spacing:4.3},
+  // Snow forest, temple and castle.
+  {lo:541,hi:701,left:-106,right:-46,foot:94,crest:114,season:'snow',seed:5743,spacing:3.9},
+  {lo:548,hi:725,left:106,right:149,foot:94,crest:118,season:'snow',seed:8801,spacing:3.7},
+  {lo:693,hi:802,left:-99,right:-27,foot:98,crest:120,season:'snow',seed:3861,spacing:3.9},
+  {lo:716,hi:900,left:89,right:149,foot:100,crest:126,season:'snow',seed:6139,spacing:3.6},
+  {lo:788,hi:945,left:-119,right:-47,foot:104,crest:126,season:'snow',seed:6491,spacing:3.8},
+  {lo:879,hi:966,left:20,right:102,foot:108,crest:128,season:'snow',seed:3315,spacing:3.8},
+  {lo:944,hi:988,left:-114,right:19,foot:109,crest:130,season:'snow',seed:5842,spacing:3.8},
+];
+
+// Only the loose slope marks within a wooded reach. Never filter the floor's
+// canes, physical trunks, stealth thickets, undergrowth or garden plants.
+export function looseSlope(d:Decor) {
+  if(d.tag!=='slope'||(d.kind!=='bamboo'&&d.kind!=='maple'))return false;
+  const {x,y,z}=d.pos;
+  return reaches.some(b=>z>b.lo&&z<b.hi&&x>b.left&&x<b.right&&y>=b.foot&&y<=b.crest+19);
+}
+
+export function mountainside(level:Level,terrain:Heightfield,paths:WalkingPaths) {
+  if(!level.paths?.some(p=>p.id==='sakura-maze'))return [];
+  const keep=level.solids.filter(s=>s.tag!=='trunk'&&(s.climbable||s.runSide||s.runLineId||s.tag==='king-wall')).map(s=>s.box);
+  for(const zone of level.zones) if(zone.kind==='climb')keep.push(zone.box);
+  const stands=new Map<string,Stand>();
+  function stand(x:number,z:number) {
+    // Offset the grid so that the narrow banks mostly occupy one tile across.
+    // Share the last six metres at the eastern map edge with the bank below.
+    const key=`${Math.min(1,Math.floor((x+4)/74))} ${Math.floor((z+20)/72)}`;
+    let s=stands.get(key);if(!s)stands.set(key,s=new Stand(terrain));
+    return s;
+  }
+  const clear=(x:number,y:number,z:number)=>!keep.some(({min,max})=>
+    x>min.x-7&&x<max.x+7&&z>min.z-7&&z<max.z+7&&y<max.y+5)
+    && !level.forts.some(({bounds:{min,max}})=>x>min.x-9&&x<max.x+9&&z>min.z-9&&z<max.z+9);
+  // Authored trunks, including trees on the high shoulders, own their
+  // footing. Index only once, not once per planting candidate.
+  const trunks=new Map<number,Level['solids']>();
+  const key=(x:number,z:number)=>Math.floor(x/4)+65536*Math.floor(z/4);
+  for(const s of level.solids) if(s.tag==='trunk') {
+    const {min,max}=s.box;
+    for(let i=Math.floor((min.x-2)/4);i<=Math.floor((max.x+2)/4);i++)
+      for(let j=Math.floor((min.z-2)/4);j<=Math.floor((max.z+2)/4);j++) {
+        const k=i+j*65536,bin=trunks.get(k);
+        if(bin)bin.push(s);else trunks.set(k,[s]);
+      }
+  }
+  const occupied=(x:number,z:number)=>trunks.get(key(x,z))?.some(({box:{min,max}})=>
+    x>=min.x-2&&x<=max.x+2&&z>=min.z-2&&z<=max.z+2);
+  const nearPath=paths.localMask(9);
+  // These benches rise well above the road. Leave a jump's headroom
+  // above them even on a slide face. Low brush is still fine there.
+  const aboveShelf=(x:number,y:number,z:number)=>{
+    if(z>278&&z<392&&x<0)return y>=66; // west switchback
+    if(z>-160&&z<-110&&x>78)return y>=26; // outer cherry wall
+    if(z>-192&&z<-160&&x<-40)return y>=19; // west camp spur
+    return true;
+  };
+  // The original three banks share a random stream. If an existing
+  // trunk wins a spot, consume that tuft offstage so later trees don't move.
+  const omitted=new Stand(terrain);
+  const original=new Rng(60609),sin=Math.sin;
+  for(const {lo,hi,left,right,foot,crest,season,seed,spacing=2.9,maxSlope=season==='snow'?80:73} of reaches) {
+    const r=seed?new Rng(seed):original;
+    for(let row=lo;row<hi;row+=spacing)for(let col=left;col<right;col+=spacing) {
+      const x=col+r.range(-1.22,1.22),z=row+r.range(-1.22,1.22),y=terrain.height(x,z);
+      if(y<foot||y>crest+19)continue;
+      const slope=terrain.slopeDeg(x,z);
+      // No lower benches. Leave room for a complete crown outside of
+      // paths, climb faces, running walls and the top of the fort.
+      if(slope>maxSlope||(slope<52&&y<crest-7)||nearPath(x,z)||!clear(x,y,z))continue;
+      const ridge=y>crest-6 && slope<59;
+      if(ridge&&slope<12&&r.chance(.82))continue;
+      const run=.19*z+.085*x+.7*sin(.21*x),fold=sin(run)+.56*sin(.127*x-.086*z)+.38*sin(.38*z+.24*x);
+      const fringe=Math.max(0,1-Math.min(x-left,right-x,z-lo,hi-z)/14);
+      if(fold+r.range(-.55,.55)<(ridge?.22:-1.19)+fringe*2.45)continue;
+      const s=occupied(x,z)||!aboveShelf(x,y,z)?omitted:stand(x,z);
+      const h=(ridge?6.9:7.4)*r.range(.74,1.27)*(1+.16*fold)*(1-.48*fringe);
+      const red=season==='autumn',sakura=season==='cherry';
+      if(season==='snow') {
+        s.evergreen(r,x,y,z,h*(ridge?1.39:1.66),true);
+        continue;
+      }
+      if(season==='pine'&&r.chance(.74)) {
+        s.evergreen(r,x,y,z,h*1.15);
+        continue;
+      }
+      const swale=sin(.143*z-.12*x)+.53*sin(.29*z+.2*x);
+      if(!red&&!ridge&&swale<-.72&&slope<=65) {
+        for(let j=0;j<(seed?3:5);j++) {
+          const u=x+r.range(-1,1),v=z+r.range(-1,1),alt=terrain.height(u,v);
+          // A stand may straddle the lip. Pull stray shoots back to
+          // the tested centre rather than spilling onto a lower shelf.
+          const angle=terrain.slopeDeg(u,v),height=h*r.range(.81,1.45);
+          if(alt<foot||angle<52||angle>65||nearPath(u,v)||occupied(u,v)||!aboveShelf(u,alt,v)||!clear(u,alt,v))s.cane(r,x,y,z,height);
+          else s.cane(r,u,alt,v,height);
+        }
+      } else if(r.chance(ridge?.72:red?.15:.31)) s.evergreen(r,x,y,z,h*1.14);
+      else s.cloud(r,x,y,z,h,red&&swale>-.85?maple:sakura&&swale>.92&&!ridge?spring:hardwood);
+      if(!ridge&&!seed) s.cloud(r,x,y,z,h*.51,hardwood,false);
+    }
+  }
+  // On the lower bank, tie the isolated marks together with low, soft
+  // brush. No boles or collision on the fringe below the timber line.
+  for(const d of level.decor) {
+    if(d.tag!=='slope')continue;
+    const {x,z}=d.pos,y=terrain.height(x,z);
+    if(!reaches.some(b=>!b.seed&&z>b.lo&&z<b.hi&&x>b.left&&x<b.right&&y>b.foot-8&&y<b.foot+9))continue;
+    if(terrain.slopeDeg(x,z)<54||paths.overlaps(x,z,5)||!clear(x,y,z))continue;
+    stand(x,z).cloud(original,x,y-.45,z,original.range(1.6,3.6),hardwood,false);
+  }
+  if(!stands.size)return [];
+  const ink=createInkMaterial({color:0xffffff,vertexColors:true,side:T.DoubleSide,foliage:true,scale:.52});
+  const stamp=ink.map=stipple();ink.alphaTest=.38;
+  ink.addEventListener('dispose',()=>stamp.dispose());
+  const brush=ink.onBeforeCompile,inkPass=nibPass(ink);
+  ink.onBeforeCompile=(shader,renderer)=>{
+    brush.call(ink,shader,renderer);
+    shader.uniforms.inkPass=inkPass;
+    shader.fragmentShader='uniform bool inkPass;\n'+shader.fragmentShader.replace('#include <alphatest_fragment>',`
+      float valleyDistance=length(vViewPosition);
+      // Keep the near brush opaque. Dissolve into the paper over 34 m,
+      // finishing before the stand drops out of the submission list.
+      if(valleyDistance>104.) {
+        float grain=fract(52.982*fract(dot(gl_FragCoord.xy,vec2(.06711,.00584))));
+        if(grain<smoothstep(104.,${hillsideEnd}.,valleyDistance))discard;
+      }
+      #include <alphatest_fragment>`).replace('#include <opaque_fragment>',`
+      float wash=smoothstep(12.,130.,valleyDistance);
+      float air=smoothstep(15.,76.,valleyDistance);
+      // Layer the same dry pigment from dark tips to the celadon mist in
+      // hollows. No transparent shells or eye-facing quads over the valley.
+      vec3 grey=mix(vec3(.29,.37,.41),vec3(.46,.56,.65),smoothstep(515.,565.,inkPos.z));
+      // Blend the floor height through each pass, never across a hard
+      // latitude that can cut a single canopy in two.
+      float basin=inkPos.y-4.-19.*smoothstep(-42.,22.,inkPos.z)
+        -19.*smoothstep(222.,277.,inkPos.z)-34.*smoothstep(510.,575.,inkPos.z);
+      float bank=texture2D(inkMap,inkPos.xz*.014).r;
+      float mist=(1.-smoothstep(12.,44.,basin+bank*10.))*(.10+.13*bank);
+      outgoingLight=mix(outgoingLight,grey,.04+.25*wash+.16*air+mist);
+      outgoingLight+=vec3(.22,.24,.26)*smoothstep(535.,560.,inkPos.z)*smoothstep(.38,.8,vColor.r);
+      #include <opaque_fragment>
+      if(inkPass) {
+        // High reserves pressure byte 53 for a different surface.
+        float id=floor(mix(.34,.13,air)*255.+.5);
+        gl_FragColor.a=(id==53.?52.:id)/255.;
+      }
+    `);
+  };
+  return Array.from(stands.values(),s=>s.mesh(ink));
+}

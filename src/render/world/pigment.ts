@@ -482,7 +482,14 @@ export function washMaterial(field: T.Texture, b: Backdrop, terrain = false, spi
             // the equally steep, unpainted hills beside them to stone.
             bool cherryCliff=(plane.y<.258819 || (plane.y<.707107 && surfaceMix.b>.01))
               && p.x>=-4. && p.x<=116. && p.z>=-190. && p.z<=-74.;
-            if(cherryCliff) cliff=1.;
+            #ifdef WOODED_BANK
+              // Feather the high shoulder with mineral grain instead of exposing triangle edges.
+              float brushEdge=smoothstep(13.,23.,p.y);
+              float outcrop=smoothstep(.025,.54,surfaceMix.b+.52*(f.g-.5)+.24*(fine.r-.5));
+              if(cherryCliff) cliff=max(cliff,plane.y<.258819?1.:mix(1.,outcrop,brushEdge));
+            #else
+              if(cherryCliff) cliff=1.;
+            #endif
           #endif
           #ifdef MOAT_BANKS
             // The hill eases to 40 degrees below its 4.35 m ledge. Include
@@ -1207,7 +1214,7 @@ export function washMaterial(field: T.Texture, b: Backdrop, terrain = false, spi
                 if(cherryCliff) {
                   float luma=dot(paperInk,vec3(.28,.60,.12));
                   vec3 slate=luma*vec3(.81,.98,1.03);
-                  paperInk=mix(paperInk,slate,.65-.38*fern)/(1.+1.65*max(luma,0.));
+                  paperInk=mix(paperInk,slate,cliff*(.65-.38*fern))/(1.+cliff*1.65*max(luma,0.));
                 }
               #endif
               #ifdef MOAT_BANKS
