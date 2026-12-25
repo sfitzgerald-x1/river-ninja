@@ -1727,7 +1727,7 @@ export class SorcererActor implements EnemyActor, PressureArcher {
       if (!wholeOnScreen(ctx, P)) return no('sight');
       // Step 3: ONLY ground-painted spells ('fan' rain storm, 'ring', 'cage') — NEVER 'bolts'!
       picks = picks.filter((c) => c.spell === 'fan' || c.spell === 'ring' || c.spell === 'cage');
-      if (!picks.length && this.mayStorm(ctx, P)) picks = [{ spell: 'fan' }];
+      if (!picks.length && !this.fire.ring && !this.fire.cage && !Number.isFinite(this.ground!.room(ctx, P.x, P.z))) picks = [{ spell: 'fan' }];
       if (!picks.length) {
         const rg = this.ringGround(ctx, P);
         if (rg !== null) picks = [{ spell: 'ring', ground: rg }];
