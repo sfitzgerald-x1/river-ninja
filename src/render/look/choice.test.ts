@@ -10,6 +10,7 @@ it('keeps a cold Today boot on touch-first devices unless explicitly selected', 
   }
 });
 
-it('keeps initial desktop rollout opt-in', () => {
-  expect(chooseLook(new URLSearchParams(), false)).toBe(false);
+it('is what a computer opens with, unless the old look is asked for', () => {
+  expect(chooseLook(new URLSearchParams(), false)).toBe(true);
+  expect(chooseLook(new URLSearchParams('look=today'), false)).toBe(false);
 });
