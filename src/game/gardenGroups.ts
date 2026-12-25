@@ -29,6 +29,7 @@ import type { HeartBattles } from './battles';
 import { BossEntrance, type BossEntranceSpec, type EntranceBeat } from './bossEntrance';
 import { DROP_S, KEEPER_HEAL_PIPS, SHOT_S, type GardenBattle } from './gardenBattle';
 import { SPRING_GATE_RETURN_S, openingFromPlan } from './gardenOpening';
+import { GARDEN_SEAL_XZ } from './gardenSeasonSave';
 
 export type Season = 1 | 2 | 3 | 4;
 /** Only `false` and 'waiting' (shut, and it rattles) are solid. `true` and 'closing' let everybody through: its leaves are still moving, or gone. */
@@ -160,6 +161,8 @@ export interface GardenGroupsBattle extends GardenBattle {
   readonly wonSeasons: number;
   readonly shutterDown: boolean;
   readonly pagodaOpen: boolean | 'closing';
+  /** Non-null after a live garden restart (`onReset` while alive) until the player steps back on the seal/mark; null after death, reload, during any entrance, or once all four seasons are won (Garrison deb03081). */
+  readonly returnToSeal: { pos: Vec3 } | null;
   doorState(group: Season): DoorState;
   /** After a death has put the level's people back (worldReset.ts does so AFTER `rewind`): the keepers of the seasons he has won go again. */
   settle(): void;
@@ -193,6 +196,13 @@ export function createGardenGroupsBattle(opts: GardenGroupsOptions): GardenGroup
   let pagodaState: boolean | 'closing' = false;
   let pagodaWanted = false;
   let pagodaCloseLeft = 0;
+  /** Seal center for `HudView.battleReturn` ("Return to the seal") after a live restart while alive (Garrison deb03081). */
+  const sealPos: Vec3 = {
+    x: GARDEN_SEAL_XZ.x,
+    y: sim.physics.groundHeight(GARDEN_SEAL_XZ.x, GARDEN_SEAL_XZ.z, openingFromPlan(sim.level).seal.y + 1).y,
+    z: GARDEN_SEAL_XZ.z,
+  };
+  let needReturn = false;
   const battle = sim.level.battles?.find((b) => b.groupId === groupId);
   if (!battle?.acts || battle.acts.length !== SEASONS.length) throw new Error("the garden's groups: their battle is not on this level (placeGardenGroups comes first)");
   const acts = battle.acts;
@@ -774,6 +784,7 @@ export function createGardenGroupsBattle(opts: GardenGroupsOptions): GardenGroup
     if (act <= wonSeasons) return;
     wonSeasons = act;
     if (act === 3) pagodaWanted = false;
+    if (wonSeasons >= SEASONS.length) needReturn = false;
     battles.setClearedActs(groupId, wonSeasons);
     opts.onSeasonWon?.(act);
   }
@@ -1058,6 +1069,7 @@ export function createGardenGroupsBattle(opts: GardenGroupsOptions): GardenGroup
   });
   /** A season opens: its first keeper comes in, its door opens if he or any of them comes through it, and `called`, whoever the runner lets in with him. */
   function begin(act: Season, called: readonly { ids: readonly number[]; caster?: number }[]): void {
+    needReturn = false;
     if (act === 3) {
       pagodaWanted = true;
       pagodaCloseLeft = 0;
@@ -1084,6 +1096,7 @@ export function createGardenGroupsBattle(opts: GardenGroupsOptions): GardenGroup
    *  Shot 2 (1.50..3.05 s): glides along cherry walk up to Butcher in his niche; during 2.50..3.05 s (0.55 s) he crouches with cleavers spread (one shot, not shown twice).
    *  Shot 3 (3.05..6.10 s): exact 61-step derived parabolic flight (1.30 s) -> heavy landing at 4.35 s + jolt + THE BLOSSOM BUTCHER title card + roar/scrape hold -> hard cut back at 6.10 s. */
   function openSpring(called: readonly { ids: readonly number[]; caster?: number }[]): void {
+    needReturn = false;
     springOpened = true;
     openDoor(1);
     for (const { ids, caster } of called) arrive(1, ids.filter((id) => id !== butcher.id), caster, undefined, true);
@@ -1453,9 +1466,10 @@ export function createGardenGroupsBattle(opts: GardenGroupsOptions): GardenGroup
     }
     composeSolids(); // (also where nothing has changed: somebody else may have made the list anew)
   }
-  /** As before the first season he has not won. */
-  function startOver(): void {
+  /** As before the first season he has not won. `liveRestart`: true when the player left the ground while alive (`onReset`); false on death/rewind. */
+  function startOver(liveRestart = false): void {
     cancelEntrance();
+    needReturn = liveRestart && !!sim.player?.alive() && wonSeasons < SEASONS.length;
     signs = [];
     leads.clear();
     choosing = [];
@@ -1507,6 +1521,9 @@ export function createGardenGroupsBattle(opts: GardenGroupsOptions): GardenGroup
     },
     get pagodaOpen() {
       return pagodaState;
+    },
+    get returnToSeal() {
+      return needReturn && !entrance.active && !entrance.chaining && wonSeasons < SEASONS.length && !!sim.player?.alive() ? { pos: copy3(sealPos) } : null;
     },
     get pagodaLit() {
       return lit;
@@ -1608,8 +1625,8 @@ export function createGardenGroupsBattle(opts: GardenGroupsOptions): GardenGroup
       if (d && d.man.hp() > 0) Object.assign(v, { anim: 'fall', animTime: d.t, animProgress: 0, grounded: false });
     },
     onReset(id) {
-      if (id === groupId) startOver();
+      if (id === groupId) startOver(true);
     },
-    rewind: startOver,
+    rewind: () => startOver(false),
   };
 }
