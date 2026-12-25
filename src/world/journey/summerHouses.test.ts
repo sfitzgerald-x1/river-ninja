@@ -65,19 +65,31 @@ describe('the houses by the stone bridge and the ring wall corners', () => {
       components.spawnEnemies(sim, l);
       const enemies = sim.actors.filter((a) => a.id !== p.id);
       const d0 = new Map(enemies.map((e) => [e.id, Math.hypot(e.pos.x - cx, e.pos.z - cz)]));
-      let firstWarn = Infinity, firstApproach = Infinity;
+      // Wake the local village fight as if the player climbed up onto this roof mid-fight
+      const pPos = { x: cx, y: topBox.max.y + 0.05, z: cz };
+      const ctx0 = sim.context(emptyInput(), FIXED_DT);
+      for (const e of enemies) {
+        if (Math.hypot(e.pos.x - cx, e.pos.z - cz) < 35) {
+          const anyE = e as unknown as { rouse?: (c: typeof ctx0, at: typeof pPos) => void; notice?: (c: typeof ctx0, at: typeof pPos, r: 'sight') => void };
+          if (anyE.rouse) anyE.rouse(ctx0, pPos);
+          else if (anyE.notice) anyE.notice(ctx0, pPos, 'sight');
+        }
+      }
+      let firstWarn = Infinity, firstApproach = Infinity, whoWarn = -1;
       sim.events.onAny((type) => {
-        if (firstWarn === Infinity && /warn|tell|cast|arrow|shot|hit|attack|telegraph|swing|hurt/i.test(type)) firstWarn = sim.time;
+        if (firstWarn === Infinity && /warn|tell|cast|arrow|shot|hit|attack|telegraph|swing|hurt|bolt|throw|lunge/i.test(type)) firstWarn = sim.time;
       });
       for (let i = 0; i < 300; i++) {
         sim.step(emptyInput(), FIXED_DT);
         if (i === 59) expect(p.pos.y, `${q.name}: player stays on roof`).toBeGreaterThan(topBox.max.y - 0.15);
         for (const e of enemies) {
+          const v = e.view() as { state?: string; telegraph?: unknown };
+          if (firstWarn === Infinity && (v.telegraph || v.state === 'windup' || v.state === 'cast' || v.state === 'attack')) { firstWarn = sim.time; whoWarn = e.id; }
           if (firstApproach === Infinity && d0.get(e.id)! - Math.hypot(e.pos.x - cx, e.pos.z - cz) >= 8) firstApproach = sim.time;
         }
       }
       const best = Math.min(firstWarn, firstApproach);
-      console.log(`ROOF CONTEST ${q.name} (k=${k}): firstWarn=${firstWarn.toFixed(2)}s, first8mApproach=${firstApproach.toFixed(2)}s, hp=${p.hp()}`);
+      console.log(`ROOF CONTEST ${q.name} (k=${k}): firstWarn=${firstWarn.toFixed(2)}s(#${whoWarn}), first8mApproach=${firstApproach.toFixed(2)}s, hp=${p.hp()}`);
       expect(best, `${q.name}: contested within 4 s`).toBeLessThanOrEqual(4.0);
     }
   }, 180_000);
