@@ -28,12 +28,13 @@ function buildCourt(): { level: Level; battle: Battle } {
   } finally { switches.forEach((s, i) => { s.on = before[i]; }); }
 }
 
-let level: Level, top: Vec3, terrace: Vec3, lawn: Vec3;
+let level: Level, summer: Battle, top: Vec3, terrace: Vec3, lawn: Vec3;
 beforeAll(() => {
   if (NO_COURT) return;
   const built = buildCourt();
   level = built.level;
-  const b = built.battle;
+  summer = built.battle;
+  const b = { ...summer };
   level.battles = [b];
   const leaps = b.leaps!;
   top = leaps[2].high;
@@ -43,7 +44,7 @@ beforeAll(() => {
     const { min, max } = level.solids.find(s => s.tag === 'summer-tower' && s.box.max.y === q.y)!.box;
     return box3(min.x, q.y - 0.5, min.z, max.x, q.y + 3, max.z);
   };
-  b.towerHold ??= { id: 3110, top: drum(top), terrace: drum(terrace), belowSec: 25 };
+  b.towerHold = { ...(b.towerHold ?? { id: 3110, top: drum(top), terrace: drum(terrace) }), belowSec: 25 }; // (these rows' own number: the garden's may change)
 }, 120_000);
 
 function watch(start = top) {
