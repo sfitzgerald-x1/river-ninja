@@ -267,7 +267,10 @@ export function placeGardenGroups(level: Level): Battle {
    *  are always still there as the next three set out from the wood, 10 to 16 m off, and he is never left alone meanwhile. As the first of the two mains falls, whoever of the wood's first six has fallen comes back: 28
    *  in all at most, where the first count had 27 to 30 (e5204391). With all twelve it would be 34, for by then all twelve have fallen */
   const eight = SUMMER_ROW.map((r) => r.id), woodFrom = M.hides.map((h) => h.id);
-  const wood = threes(M.siege.reds).map((ids, i) => ({ ids, from: woodFrom, when: { kind: 'fallenCount' as const, ids: [...eight, ...M.siege.reds.slice(0, 3 * i)], count: 6 + 3 * i } }));
+  /** EACH THREE OUT OF ANOTHER HIDING PLACE than the one before (west, southwest, north, west again; the others only if that one is taken): the runner takes the first that is free, and with one list for all of them
+   *  he stood 2 to 4 m from the only door and felled 28 of 60 threes before one of them could begin anything */
+  const woodOf = (i: number): string[] => [woodFrom[i % 3], ...woodFrom.filter((_, k) => k !== i % 3)];
+  const wood = threes(M.siege.reds).map((ids, i) => ({ ids, from: woodOf(i), when: { kind: 'fallenCount' as const, ids: [...eight, ...M.siege.reds.slice(0, 3 * i)], count: 6 + 3 * i } }));
   const fallen = (count: number) => ({ kind: 'fallenCount' as const, ids: W.crowd.map((m) => m.id), count });
   const battle: Battle = {
     groupId: GARDEN_GROUP, gap: 0.4, starts: stage.mark, strip: 4,
