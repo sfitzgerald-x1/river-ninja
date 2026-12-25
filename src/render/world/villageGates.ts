@@ -1,4 +1,5 @@
 import * as T from 'three';
+import { lightWash } from '../look/wash';
 import type { Box3 } from '../../core/math';
 import type { BarredGate, GameEvents } from '../../core/contract';
 import type { EventBus } from '../../core/events';
@@ -231,7 +232,7 @@ class GateMotion {
 }
 
 function timberMaterial(field: T.Texture) {
-  return new T.ShaderMaterial({
+  const material=new T.ShaderMaterial({
     name: 'Village gates', side: T.DoubleSide, fog: true,
     // Per doorway: fraction open, seal height progress, signed visibility
     // (red lock positive, a green check negative, zero when fully open).
@@ -333,4 +334,6 @@ function timberMaterial(field: T.Texture) {
         #include <fog_fragment>
       }`,
   });
+  lightWash(material,'gate');
+  return material;
 }
