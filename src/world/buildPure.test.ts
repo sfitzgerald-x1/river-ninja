@@ -7,9 +7,11 @@
 // every terrain height.
 //  - default: the pair the bug showed (the journey's seed 2 after today's seed 1, the journey's seed 1 and today's seed 2), and
 //    the shipped prebuild's order (`vite.config.ts`: the journey's seed 1, then today's seed 1 — the shipped ascent asset is
-//    the level built second) both ways;
-//  - the long form: seeds 1, 2 and 3, both layouts, each after the other five in two orders.
-// (`ascent/buildOrder.test.ts` compared seed 1's solids and decor COUNTS only: it could not see this.)
+//    the level built second) both ways; the journey's row then builds today's seed 1 again in the same modules (today → the
+//    journey → today);
+//  - the long form: seeds 1, 2 and 3, both layouts, each after the other five in two orders, plus the seed-1 round trip.
+// (The today → journey → today chain was `ascent/buildOrder.test.ts`, folded in here: that file built seed 1 only and
+// compared decor and enemies by COUNT, so it could not see #451.)
 import { describe, expect, it, vi } from 'vitest';
 import type { Level } from '../core/contract';
 import { longForm } from './journey/mode';
@@ -24,10 +26,13 @@ const name = (j: Job) => `${j.kind === 'ascent' ? 'today' : 'the journey'} ${j.s
 const run = (m: Builds, j: Job) => (j.kind === 'ascent' ? m.buildAscent(j.seed) : m.buildJourney(j.seed));
 
 const f3 = (v: number) => v.toFixed(4);
-const bx = (b: { min: { x: number; y: number; z: number }; max: { x: number; y: number; z: number } }) => [b.min.x, b.min.y, b.min.z, b.max.x, b.max.y, b.max.z].map(f3).join(',');
+const boxCoords = (b: { min: { x: number; y: number; z: number }; max: { x: number; y: number; z: number } }) =>
+  [b.min.x, b.min.y, b.min.z, b.max.x, b.max.y, b.max.z];
+const bx = (b: Parameters<typeof boxCoords>[0]) => boxCoords(b).map(f3).join(',');
 function records(l: Level): Record<string, string[]> {
   return {
-    solids: l.solids.map((s) => `#${s.id} ${s.tag ?? ''} ${s.material ?? ''} ${bx(s.box)}`),
+    // An extra decimal place still lets some pairs straddle the old three-place rounding boundary unnoticed.
+    solids: l.solids.map((s) => `#${s.id} ${s.tag ?? ''} ${s.material ?? ''} ${boxCoords(s.box).join(',')}`),
     decor: l.decor.map((d) => JSON.stringify(d)),
     zones: l.zones.map((z) => `#${z.id} ${z.kind} ${bx(z.box)}`),
     enemies: l.spawns.enemies.map((e) => JSON.stringify(e)),
@@ -56,31 +61,45 @@ function diff(a: Record<string, string[]>, b: Record<string, string[]>): string[
 
 const J = (seed: number): Job => ({ kind: 'journey', seed });
 const A = (seed: number): Job => ({ kind: 'ascent', seed });
-const CASES: { target: Job; before: Job[] }[] = longForm()
-  ? [1, 2, 3].flatMap((s) =>
-      [J(s), A(s)].flatMap((target) => {
-        const others = [1, 2, 3].flatMap((q) => [A(q), J(q)]).filter((o) => !(o.kind === target.kind && o.seed === target.seed));
-        return [{ target, before: others }, { target, before: others.slice().reverse() }];
-      }),
-    )
+/** `then`: built after the target in the same modules, and held to its own cold build too */
+type BuildOrder = { target: Job; before: Job[]; then?: Job };
+const seedOneRoundTrip: BuildOrder = { target: J(1), before: [A(1)], then: A(1) };
+const CASES: BuildOrder[] = longForm()
+  ? [
+      ...[1, 2, 3].flatMap((s) =>
+        [J(s), A(s)].flatMap((target) => {
+          const others = [1, 2, 3].flatMap((q) => [A(q), J(q)]).filter((o) => !(o.kind === target.kind && o.seed === target.seed));
+          return [{ target, before: others }, { target, before: others.slice().reverse() }];
+        }),
+      ),
+      seedOneRoundTrip,
+    ]
   : [
       { target: J(2), before: [A(1), J(1), A(2)] },
       { target: J(2), before: [A(2), J(1), A(1)] },
       { target: A(1), before: [J(1)] }, // (the shipped prebuild's order: `vite.config.ts`)
-      { target: J(1), before: [A(1)] },
+      seedOneRoundTrip,
     ];
 
 describe('a level is a function of its seed and options only', () => {
   const cold = new Map<string, Record<string, string[]>>();
   for (const c of CASES)
-    it(`${name(c.target)} after ${c.before.map(name).join(', ')}`, { timeout: 3_600_000 }, async () => {
+    it(c.then ? 'seed 1: Ascent → Journey → Ascent matches independent cold builds' : `${name(c.target)} after ${c.before.map(name).join(', ')}`, { timeout: 3_600_000 }, async () => {
       const key = name(c.target);
-      if (!cold.has(key)) cold.set(key, records(run(await fresh(), c.target)));
+      // cold builds first, each in modules of its own, before the shared modules `m`: the same records whichever row fills the
+      // cache, and with one row run alone (`-t`)
+      for (const j of c.then ? [c.target, c.then] : [c.target])
+        if (!cold.has(name(j))) cold.set(name(j), records(run(await fresh(), j)));
       const m = await fresh();
       for (const b of c.before) run(m, b);
       const d = diff(cold.get(key)!, records(run(m, c.target)));
       console.log(`BUILD ORDER ${key} after ${c.before.map(name).join(', ')}: ${d.length ? d.join('; ') : 'identical'}`);
       expect(d).toEqual([]);
+      if (!c.then) return;
+      const again = name(c.then);
+      const d2 = diff(cold.get(again)!, records(run(m, c.then)));
+      console.log(`BUILD ORDER ${again} after ${[...c.before, c.target].map(name).join(', ')}: ${d2.length ? d2.join('; ') : 'identical'}`);
+      expect(d2).toEqual([]);
     });
 });
 

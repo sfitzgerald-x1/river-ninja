@@ -71,10 +71,10 @@ const preview: AbilityView[] | undefined = params.has('abilities') ? ABILITY_ORD
 const guide = document.getElementById('guide')!;
 const help = pocOverlay('Touch controls', [
   'Left: drag to move. Push to the rim or push twice to sprint.',
-  'Right: drag to look, tap to slash or hold and release to spin.',
-  'Sword: tap for a quick blow, hold for a heavy one.',
+  'Open ground on the right: drag to look. Tapping there never attacks.',
+  'Attack: tap for a quick blow. Hold and release for Heavy; fill the ring for Spin.',
   'Arrows: jump ↑ and dodge →. Tap the numbered star to throw a shuriken.',
-  'Closed eye: toggle sneak. Target: lock on. Tap the right side to assassinate when prompted.',
+  'Tap Silent kill, Finish or Plunge when it replaces Attack.',
   "Gold seals: Berserk protects for 5 s. Tap Dragon's Breath for a blast (3 charges).",
   'Tap Phase while moving to jump for free. Stand still to vanish (1 charge). Preview shows timers only.',
 ]);
@@ -116,7 +116,7 @@ const loop = new Loop({
         phase.active = 5;
         phase.cooldown = phase.cooldownMax;
       }
-      if (state.pressed.attack || state.pressed.throw || state.pressed.ability2) phase.active = 0;
+      if (state.pressed.attack || state.pressed.chargeAttack || state.pressed.throw || state.pressed.ability2) phase.active = 0;
     }
     const vector = `${state.move.x.toFixed(2)}, ${state.move.y.toFixed(2)}`;
     if (move.textContent !== vector) move.textContent = vector;

@@ -25,23 +25,19 @@ const SOURCES = {
 /** Clips kept from each library — everything a parkour ninja, red ninjas and a shogun need. */
 export const KEEP = {
   'UAL1.glb': [
-    'Idle_Loop', 'Idle_LookAround_Loop', 'Walk_Loop', 'Jog_Fwd_Loop', 'Jog_Fwd_LeanL_Loop', 'Jog_Fwd_LeanR_Loop',
-    'Sprint_Enter', 'Sprint_Loop', 'Sprint_Exit', 'Jump_Start', 'Jump_Loop', 'Jump_Land', 'BackFlip', 'Roll',
-    'Dodge_Left', 'Dodge_Right', 'Crouch_Enter', 'Crouch_Idle_Loop', 'Crouch_Fwd_Loop', 'Crouch_Exit',
-    'GroundSit_Idle_Loop', 'GroundSit_Exit',
-    'Climb_Enter', 'Climb_Idle_Loop', 'Climb_Up_Loop', 'Climb_Down_Loop', 'Climb_Left_Loop', 'Climb_Right_Loop',
-    'Climb_Exit', 'ClimbLedge', 'Swim_Fwd_Loop', 'Swim_Idle_Loop', 'Hit_Chest', 'Hit_Head', 'Hit_Stomach',
-    'Death01', 'Death02', 'Kick', 'Sword_Idle', 'Sword_Attack', 'Sword_Attack_Standing', 'Turn90_L', 'Turn90_R',
+    'Idle_Loop', 'Idle_LookAround_Loop', 'Walk_Loop', 'Jog_Fwd_Loop', 'Sprint_Loop', 'Sprint_Exit',
+    'Roll', 'Dodge_Right', 'Crouch_Idle_Loop', 'Crouch_Fwd_Loop', 'GroundSit_Idle_Loop', 'GroundSit_Exit',
+    'Climb_Idle_Loop', 'Climb_Up_Loop', 'Climb_Down_Loop', 'Climb_Left_Loop', 'Climb_Right_Loop',
+    'ClimbLedge', 'Swim_Fwd_Loop', 'Hit_Chest', 'Death01', 'Death02', 'Sword_Idle',
   ],
   'UAL2.glb': [
-    'NinjaJump_Start', 'NinjaJump_Idle_Loop', 'NinjaJump_Double', 'NinjaJump_Land', 'DoubleJump', 'JogToFlip',
-    'WallRun_L_Loop', 'WallRun_R_Loop', 'WallRun_Jump_L', 'WallRun_Jump_R', 'ClimbUp_1m', 'ClimbUp_2m',
-    'GetOffWall_2m', 'SafetyVault', 'StepUp', 'Slide_Start', 'Slide_Loop', 'Slide_Exit', 'KipUp',
-    'Sword_Light_A', 'Sword_Light_A_Rec', 'Sword_Light_B', 'Sword_Light_B_Rec', 'Sword_Light_C', 'Sword_Light_C_Rec',
-    'Sword_Light_D', 'Sword_Light_Combo', 'Sword_Regular_A', 'Sword_Regular_B', 'Sword_Regular_C',
-    'Sword_Heavy_A', 'Sword_Heavy_A_Rec', 'Sword_Heavy_B', 'Sword_Heavy_C', 'Sword_Heavy_D', 'Sword_Heavy_Combo',
-    'Sword_Aerial_A', 'Sword_Aerial_B', 'Sword_Aerial_Combo_Loop', 'Sword_Dash', 'Sword_GroundPound', 'Sword_UpperCut',
-    'OverhandThrow', 'Hit_Knockback', 'Turn180_L', 'Turn180_R', 'Walk_Fwd_Loop',
+    'NinjaJump_Start', 'NinjaJump_Idle_Loop', 'NinjaJump_Double', 'NinjaJump_Land',
+    // Rig.choose builds all four wall names from the contact side at runtime.
+    'WallRun_L_Loop', 'WallRun_R_Loop', 'WallRun_Jump_L', 'WallRun_Jump_R',
+    'SafetyVault', 'Slide_Loop', 'Slide_Exit', 'KipUp',
+    'Sword_Light_A', 'Sword_Light_B', 'Sword_Light_C', 'Sword_Regular_C', 'Sword_Heavy_A',
+    'Sword_Aerial_A', 'Sword_Aerial_B', 'Sword_Dash', 'Sword_GroundPound', 'Sword_UpperCut',
+    'OverhandThrow', 'Hit_Knockback',
     'Bow_Aim_Neutral', 'Bow_Aim_Up', 'Bow_Aim_Down', 'Bow_Notch', 'Bow_Shoot', 'Bow_RapidShoot_Loop',
   ],
 };
