@@ -4,7 +4,7 @@
 //   node scripts/shot.mjs <url-or-path> [out.png] [--wait ms] [--keys "Right:1500,Space:100"] [--size 1280x720]
 // Examples:
 //   npm run dev &   # serves http://127.0.0.1:5173
-//   node scripts/shot.mjs pages/movement.html shots/movement.png --keys "KeyD:1200,Space:200" --wait 500
+//   node scripts/shot.mjs pages/sound.html shots/movement.png --keys "KeyD:1200,Space:200" --wait 500
 // --keys holds each key for the given ms, in sequence (Playwright key names: KeyD, Space, ShiftLeft, ArrowRight…).
 // Keys joined with + are held together ("ShiftLeft+KeyW:4000"). --until "<js>" shoots the moment that page expression is
 // true, with the keys still held (an error if it never is).
