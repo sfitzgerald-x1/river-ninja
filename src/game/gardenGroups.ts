@@ -1309,8 +1309,8 @@ export function createGardenGroupsBattle(opts: GardenGroupsOptions): GardenGroup
         { until: 2.75, camPos: [{ x: gx, y: gy + 1.05, z: outZ + 6.0 }, { x: gx, y: gy + 1.25, z: outZ + 6.4 }], lookAt: [{ x: gx, y: gy + 1.5, z: outZ + 2.2 }, { x: gx, y: gy + 2.35, z: outZ + 2.2 }], fov: 48 },
         // Shot 3 (2.75..4.25 s): low garden view of the thinning leaf wave & reds pouring out behind it
         { until: 4.25, camPos: [{ x: gx + 2.0, y: gy + 1.15, z: outZ + 7.2 }, { x: gx + 2.0, y: gy + 1.2, z: outZ + 7.8 }], lookAt: [{ x: gx + 0.3, y: gy + 2.05, z: outZ + 1.8 }, { x: gx + 0.3, y: gy + 2.05, z: outZ + 3.6 }], fov: 54 },
-        // Shot 4 (4.25..5.75 s): elevated SE garden view over the maples, slow pan along the pagoda balcony archers before cutting back
-        { until: 5.75, camPos: [{ x: px + 17.5, y: by + 2.2, z: pz + 14.5 }, { x: px + 14.0, y: by + 2.2, z: pz + 16.5 }], lookAt: [{ x: px + 8.5, y: by + 1.1, z: pz + 3.5 }, { x: px + 5.2, y: by + 1.1, z: pz + 7.3 }], fov: 46 },
+        // Shot 4 (4.25..5.75 s): Garrison's measured maple-free gap at (12.4, by+1.9, 858.6), fov 60, with a slow turn of the look along all four balcony archers (Garrison d97dbe09)
+        { until: 5.75, camPos: [{ x: px + 12.4, y: by + 1.9, z: pz + 8.6 }, { x: px + 12.2, y: by + 1.9, z: pz + 8.8 }], lookAt: [{ x: px + 8.0, y: by + 1.1, z: pz + 4.2 }, { x: px + 5.6, y: by + 1.1, z: pz + 7.0 }], fov: 60 },
       ];
       const duration = 5.75;
       const cues: EntranceCue[] = [{ at: 2.3, cue: 'wave', seconds: 1.5, pos: wavePos }];
