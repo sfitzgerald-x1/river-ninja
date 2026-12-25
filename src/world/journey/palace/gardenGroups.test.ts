@@ -2,7 +2,7 @@
 import { beforeAll, describe, expect, it } from 'vitest';
 import type { Battle, Level, Solid } from '../../../core/contract';
 import { box3, type Box3, type Vec3 } from '../../../core/math';
-import { PhysicsWorld } from '../../../core/physics';
+import { isOpenRail, PhysicsWorld } from '../../../core/physics';
 import { gardenProblems, type GardenAct } from '../../../mechanics/enemies/battle';
 import { battleProblems, onGround } from '../../../mechanics/shared/battle';
 import { buildJourney } from '../../ascent/journey';
@@ -314,6 +314,25 @@ describe('the four groups of the garden', () => {
       for (const [x, z] of GARDEN_PLAN.wispsRise) expect(Math.hypot(x - q.x, z - q.z), `${at} from the pond's places`).toBeGreaterThan(6);
     }
   });
+  it('autumn’s four archers stand where the entrance shows them, and each has her own piece of the balcony: apart from the others’, with a shot at the lawn from it, and two of them at the west', () => {
+    // GUARDS palace/gardenGroups.ts `stands` (the approved picture) and `pieces`
+    const bows: readonly number[] = C[3].posted, four = S.arrivals[3].filter((c) => bows.includes(c.id)), [ax, az] = GARDEN_PLAN.pagoda;
+    expect(four.map((c) => [c.id, c.to.x - ax, c.to.z - az].map((v) => Math.round(v * 10) / 10))).toEqual([[3085, 4, 7.3], [3086, 6.4, 7.3], [3087, 8.7, 5], [3114, 8.7, 1.6]]);
+    expect(GROUPS.flatMap((g) => all(g).filter((c) => c.guardBox).map((c) => c.id)), 'nobody else has one').toEqual(four.map((c) => c.id));
+    const R = 0.35, box = four.map((c) => c.guardBox!), gap = (a: Box3, b: Box3): number => Math.hypot(Math.max(0, a.min.x - b.max.x, b.min.x - a.max.x) + 2 * R * +(a.min.x > b.max.x || b.min.x > a.max.x), Math.max(0, a.min.z - b.max.z, b.min.z - a.max.z) + 2 * R * +(a.min.z > b.max.z || b.min.z > a.max.z));
+    for (let i = 0; i < 4; i++) for (let k = i + 1; k < 4; k++) expect(gap(box[i], box[k]), `${four[i].id} and ${four[k].id}, m between their middles at the nearest`).toBeGreaterThan(3);
+    /** from anywhere in her piece: is her arrow's straight line to his chest there free? (the door and the shutters are open in autumn; she shoots through railings) */
+    const shot = (b: Box3, x: number, z: number): boolean => {
+      const deck = four[0].to.y, chest = { x, y: ph.groundHeight(x, z, deck - 3.8).y + 1, z };
+      for (let q = b.min.x + R; q <= b.max.x - R + 1e-6; q += 0.5) for (let w = b.min.z + R; w <= b.max.z - R + 1e-6; w += 0.5) if (ph.lineOfSight({ x: q, y: deck + 1.35, z: w }, chest, (o) => isOpenRail(o) || (!!o.tag && leaves.has(o.tag)))) return true;
+      return false;
+    };
+    const { x0, z0, x1, z1 } = AUTUMN_GHOST_AREAS[0], lawn: [number, number][] = [];
+    for (let x = x0; x <= x1; x += 2.5) for (let z = z0; z <= z1; z += 2.5) lawn.push([x, z]);
+    for (const c of four) expect(lawn.filter(([x, z]) => shot(c.guardBox!, x, z)).length / lawn.length, `${c.id}, the share of the lawn she commands`).toBeGreaterThan(0.08);
+    expect(four.filter((c) => shot(c.guardBox!, -17, 844)).map((c) => c.id), 'at the maple wood').toEqual([3085, 3114]);
+  });
+
   it('autumn’s act: six reds and a white behind the gate as it opens; fifteen more reds through it in threes by the fallen, the first six also as the pagoda’s archers are down; five more whites by the fallen reds; she stands by until nine reds are down; it ends when she and every blade are down; and the pagoda is ordinary ground', () => {
     const A = B.acts![2], cls = (id: number) => S.classOf(id), bows: number[] = [...C[3].posted], reds = A.company!.filter((id) => cls(id) === 'blade');
     expect([A.keeper, A.mains, A.maxAlive, A.refill, B.waves![2].ids]).toEqual([3084, [3084], 12, undefined, []]);

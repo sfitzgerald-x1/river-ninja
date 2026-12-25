@@ -733,8 +733,8 @@ describe("the garden's four seasons in the game (seed 1)", () => {
     // GUARDS enemies/battle.ts Garden.holdLeader, wisp/battleWisp.ts `keeperWaits`, palace/gardenWaves.ts AUTUMN_IDS on the finished level, in the game's own order of steps
     const p = page(emptySave({ gardenSeasons: 2 })), { sim, garden, player } = p, LADY = C[3].keepers[0], I = AUTUMN_IDS;
     const reds: number[] = [...I.reds, ...I.second.reds.flat()], whites: number[] = [...I.whites, I.next, ...I.second.whites], others = new Set<number>([1, 2, 4].flatMap((g) => [...C[g as Season].keepers]));
-    const shown: boolean[] = [];
-    sim.events.on('teleport', (e) => void (e.actorId === C[3].keepers[0] && e.phase === 'appear' && down() >= I.ladyAt && shown.push(wholeOnScreen(p.picture(), e.to))));
+    const shown: boolean[][] = [];
+    sim.events.on('teleport', (e) => void (e.actorId === C[3].keepers[0] && e.phase === 'appear' && down() >= I.ladyAt && shown.push([wholeOnScreen(p.picture(), e.to), p.warned.includes(LADY)])));
     const rises: number[] = [], firstSeen = new Map<number, number>(), down = (): number => reds.filter((id) => firstSeen.has(id) && !((p.enemy(id)?.hp() ?? 0) > 0)).length;
     sim.events.on('groundTell', (e) => void (e.kind === 'wispRise' && rises.push(sim.time)));
     let most = 0;
@@ -765,7 +765,7 @@ describe("the garden's four seasons in the game (seed 1)", () => {
     expect([down(), waits()], 'the ninth: free in that step').toEqual([I.ladyAt, false]);
     // (and he learns of it: she shows herself by the warp whose sound he knows, before her first spell)
     p.until(() => shown.length > 0, 2, 'she shows herself within two seconds');
-    expect([shown[0], p.warned.includes(LADY)]).toEqual([true, false]);
+    expect(shown[0], 'whole in his picture, and no warning of hers before it').toEqual([true, false]);
     p.until(() => (blow(), lady().hp() < whole), 5, 'and she can be hurt');
     p.until(() => rises.length >= 3, 10, 'her wisps rise');
     p.until(() => p.warned.includes(LADY), 20, 'she casts');
@@ -775,6 +775,28 @@ describe("the garden's four seasons in the game (seed 1)", () => {
     I.second.reds.forEach((ids, i) => ids.forEach((id) => expect(firstSeen.get(id), `red ${id}`).toBeGreaterThanOrEqual(I.second.redsAt[i])));
     [I.next, ...I.second.whites].forEach((id, i) => expect(firstSeen.get(id), `white ${id}`).toBeGreaterThanOrEqual(I.second.whitesAt[i]));
     expect(most).toBeLessThanOrEqual(16);
+  }, T);
+
+  it('AUTUMN: the pagoda’s archers keep their places while the entrance runs, are each in her own piece of the balcony before her first warning, and never leave it', () => {
+    // GUARDS palace/gardenGroups.ts `pieces`, the shell's comeIn passing `guardBox` on, archer/archer.ts comeIn
+    const p = page(emptySave({ gardenSeasons: 2 })), { garden } = p, bows: readonly number[] = C[3].posted, four = p.stage.arrivals[3].filter((c) => bows.includes(c.id));
+    const at = (id: number) => p.enemy(id)!.pos, inside = (c: (typeof four)[number]): boolean => { const b = c.guardBox!, q = at(c.id); return q.x > b.min.x - 0.02 && q.x < b.max.x + 0.02 && q.z > b.min.z - 0.02 && q.z < b.max.z + 0.02; };
+    p.go(p.foot);
+    p.until(() => garden.entrance.active, 0.5, 'autumn opens');
+    let seen = 0;
+    p.until(() => {
+      if (garden.entrance.active) for (const c of four) if (p.enemy(c.id)) { seen++; expect(Math.hypot(at(c.id).x - c.to.x, at(c.id).z - c.to.z), `${c.id} in the picture`).toBeLessThan(0.01); }
+      return !garden.entrance.active;
+    }, 12, 'its entrance ends');
+    expect(seen, 'and they were looked at').toBeGreaterThan(100);
+    p.go({ x: 16, y: P.floor + palaceLift(p.level) + 0.05, z: 846 }, -Math.PI / 2);
+    p.until(() => four.every(inside), 2, 'each in her piece');
+    expect(p.warned.filter((id) => bows.includes(id)), 'no warning before that').toEqual([]);
+    for (let n = 0; n < 20 / FIXED_DT; n++) {
+      p.step();
+      for (const c of four) if ((p.enemy(c.id)?.hp() ?? 0) > 0 && !inside(c)) throw new Error(`${c.id} left her piece after ${(n * FIXED_DT).toFixed(2)} s`);
+    }
+    expect(new Set(p.warned.filter((id) => bows.includes(id))).size, 'and they shoot from there').toBeGreaterThan(1);
   }, T);
 
   it('autumn pagoda: shut in spring/summer/winter, opens in autumn, solids match picture every step, and after autumn win waits while player is inside then closes in 1.2 s (Garrison 45caba5c)', () => {
