@@ -1,7 +1,7 @@
 import { ABILITY_ORDER, type AbilityView, type HudView } from '../core/contract';
 import { clamp, smoothstep } from '../core/math';
 import { PALETTE as P } from '../core/palette';
-import { crescent, streak } from '../render/vfx/brush';
+import { crescent, streak } from './still';
 import type { ControlCue, CueQueue } from './cues';
 import { earnedFrom, powers } from './run';
 import { drawSecrets, secretsBand } from './secrets';
