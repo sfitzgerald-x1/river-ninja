@@ -1236,7 +1236,7 @@ export class SorcererActor implements EnemyActor, PressureArcher {
       if (P && (ctx.time < this.dartUntil || distXZ(this.pos, P) < (SORCERER.close ? SORCERER.keepMin : SORCERER.keepMin) || (SORCERER.close && this.ground!.bank(ctx, this.pos.x, this.pos.z)))) this.keepAway(ctx, P);
     } else if (!this.struck) {
       if (!this.astray) this.astrayStuckFor = 0;
-      if (this.astray && this.aware !== 'unaware') {
+      if (this.windowLeft <= 0 && this.astray && this.aware !== 'unaware') {
         if (this.deckY !== null) this.returnToDeck(ctx);
         else this.flyTo(ctx, this.fightAt ?? this.post, SORCERER.fly, 0.5);
       }
@@ -2114,7 +2114,7 @@ export class SorcererActor implements EnemyActor, PressureArcher {
       const d = distXZ(this.pos, spot);
       if (d > 0.2) {
         const spd = Math.min(SORCERER.fly, Math.sqrt(2 * SORCERER_AI.accel * Math.max(0, d - 0.1)));
-        this.flyTo(ctx, spot, Math.max(spd, 0.8), 0.15);
+        this.go({ x: (spot.x - this.pos.x) / d, z: (spot.z - this.pos.z) / d }, Math.max(spd, 0.8));
         return true;
       }
     }
