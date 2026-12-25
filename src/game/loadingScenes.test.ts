@@ -71,8 +71,12 @@ describe('the scene before the game module', () => {
       for (const shrine of group) expect(boot({ raw: save(shrine) }).still.src).toBe(`./loading/${ids[i]}.webp`);
     }
     const raw = save(22, 855);
-    for (const query of ['?newrun', '?newrun=1', '?at=start', '?at=nowhere', '?at=1,,3', '?opening=1&skip=3&newrun', '?level=ascent', '?level=ascent&at=0,900', '?seed=2', '?test', '?skip=2', '?bosshp=1']) {
+    for (const query of ['?newrun', '?newrun=1', '?at=start', '?at=nowhere', '?at=1,,3', '?opening=1&skip=3&newrun', '?seed=2', '?test', '?skip=2', '?bosshp=1']) {
       expect(boot({ raw, query }).still.src).toBe('./loading/sakura.webp');
+    }
+    // an old link to another level lands on the journey: its save, its places
+    for (const query of ['?level=ascent', '?level=valley', '?level=ascent&at=0,900']) {
+      expect(boot({ raw, query }).still.src, query).toBe('./loading/winter.webp');
     }
     // the game carries on saves of every map edition, so they keep their season
     for (const old of [edition - 1, 1, undefined, edition + 1]) {

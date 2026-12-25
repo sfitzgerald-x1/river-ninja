@@ -217,7 +217,7 @@ const fire = fireField(sim.physics);
 // The run (user: "You defeat the following bosses in a run without dying."): timer + kills + bosses; a death ends it.
 // The leaderboard is descoped: the end screen offers "Share on X" with the score + a link to the game. The public link
 // is the published River artifact: set VITE_GAME_URL at build time (defaults to this page).
-// A scored ascent run links to the ascent (and its seed), so a reader plays the same level; practice params never travel.
+// A scored run's link carries its seed, so a reader plays the same level; practice params never travel.
 const GAME_URL = levelLink((import.meta.env.VITE_GAME_URL as string | undefined) || location.origin + location.pathname, params);
 // Death beat (user: "you should watch your character fall / ragdoll from the final hit and then 'Fallen' comes over the
 // screen"): after the killing blow the world keeps running for FALL_BEAT s (sim time) and the camera follows the body;

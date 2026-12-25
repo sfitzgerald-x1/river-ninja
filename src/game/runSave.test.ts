@@ -165,8 +165,8 @@ describe('run save', () => {
   it('the key follows the level and seed the page loads', () => {
     expect(levelKey(new URLSearchParams(''))).toEqual({ level: 'journey', seed: 1 }); // the journey is the default
     expect(levelKey(new URLSearchParams('level=valley'))).toEqual({ level: 'journey', seed: 1 }); // (a stale param)
-    expect(levelKey(new URLSearchParams('level=ascent'))).toEqual({ level: 'ascent', seed: 1 });
-    expect(levelKey(new URLSearchParams('level=ascent&seed=5'))).toEqual({ level: 'ascent', seed: 5 });
+    expect(levelKey(new URLSearchParams('level=ascent'))).toEqual({ level: 'journey', seed: 1 }); // (an old link)
+    expect(levelKey(new URLSearchParams('level=ascent&seed=5'))).toEqual({ level: 'journey', seed: 5 });
     expect(levelKey(new URLSearchParams('test=1'))).toEqual({ level: 'test', seed: 0 });
     expect(saveKey({ level: 'ascent', seed: 5 })).not.toBe(saveKey({ level: 'ascent', seed: 6 }));
   });
