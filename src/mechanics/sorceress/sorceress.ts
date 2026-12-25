@@ -1507,7 +1507,12 @@ export class SorceressActor implements EnemyActor, PressureArcher {
           if (ctx.physics.querySolids(bodyBox({ pos: c, radius: R, height: H })).length > 0) continue;
           physQ++;
           if (!ctx.physics.lineOfSight({ x, y: y + SORCERESS.mirror.up, z }, chestP)) continue;
-          if (requireInPic && !wholeOnScreen(ctx, c)) continue;
+          if (requireInPic && !wholeOnScreen(ctx, c)) {
+            const cam = ctx.input.cameraPos;
+            // Only try lower height if a solid lintel actually blocked camera LOS to yTop's head!
+            if (y === yTop && cam && !ctx.physics.lineOfSight(cam, { x, y: y + H, z })) continue;
+            break;
+          }
           cand = c;
           break;
         }
