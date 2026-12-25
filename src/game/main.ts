@@ -12,7 +12,7 @@ import { ThirdPersonCamera, cameraPasses, tunnelHeadroom } from '../core/camera'
 import { pocOverlay } from '../core/canvas';
 import type { Actor, CharacterView, EnemySpawn, GameEvents, GroundSampler, HudView, InputState, RunView, SimContext, Solid } from '../core/contract';
 import type { Vec2, Vec3 } from '../core/math';
-import { FIXED_DT } from '../core/contract';
+import { BODY_SIZE, CROUCH_HEIGHT, FIXED_DT } from '../core/contract';
 import { angleDiff, boxCenter, yawOf } from '../core/math';
 import { AttackSwing, swingTarget } from './attackSwing';
 import { Input, emptyInput } from '../core/input';
@@ -31,6 +31,8 @@ import { isEnemyActor } from '../mechanics/shared/enemy';
 import { rememberAuthoredZones } from '../mechanics/archer';
 import { fireField } from '../mechanics/shared/fire';
 import { denseDepth } from '../mechanics/shared/growth';
+import { concealment } from '../mechanics/shared/perception';
+import { bodyBox } from '../core/physics';
 import { frames, warmUp, type WarmExtra, type WarmVariant } from '../perf/warmup';
 import { components } from './registry';
 import { EndClock, RunTracker, formatRunTime, levelLink } from './run';
@@ -498,7 +500,7 @@ hud?.attach(sim.events, () => sim.time + stepDt, () => sim.time); // events stam
 let drawn: readonly CharacterView[] = []; // everybody as in the picture now drawn: a knight's blow from above and his steps are heard from it
 // only listens; opens the device once this stretch of the boot is done (≈ 0.3 s of main thread, better spent while the driver links
 // the shaders started below); fetches nothing before load() (after the first picture, at the end of the boot)
-const sound = createAudio({ seen: (id) => { for (const v of drawn) if (v.id === id) return v; return undefined; }, events: sim.events, level, physics: sim.physics, playerId: () => player.id, growth: (p) => denseDepth(sim, p), overWater: () => (player.view().motorAnim ?? player.view().anim) === 'waterSkim', snowOn: (x, y, z) => world.snowOnSurface?.(x, y, z) ?? false, openLater: true });
+const sound = createAudio({ seen: (id) => { for (const v of drawn) if (v.id === id) return v; return undefined; }, events: sim.events, level, physics: sim.physics, playerId: () => player.id, hides: (p) => concealment(sim.physics, bodyBox({ pos: p, radius: BODY_SIZE.player.radius, height: CROUCH_HEIGHT }), true, denseDepth(sim, p)) !== null, overWater: () => (player.view().motorAnim ?? player.view().anim) === 'waterSkim', snowOn: (x, y, z) => world.snowOnSurface?.(x, y, z) ?? false, openLater: true });
 const post = components.createPost();
 stage.onResize((w, h, dpr) => post?.setSize(w, h, dpr));
 // PARALLEL SHADER COMPILE (perf, load time: the first frames behind the boot veil compiled every program synchronously,
