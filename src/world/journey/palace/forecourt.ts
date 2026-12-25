@@ -98,11 +98,6 @@ export function splinterTorii(level: Level): Solid | null {
 }
 
 const BELL_TAG = 'forecourt-bell-dome';
-/** the bell's dome, by its authored identity (the validator's allowlist entry): the palace's bell record at its own spot */
-export const isForecourtBell = (s: Solid): boolean => {
-  const B = FORECOURT.bell;
-  return s.tag === BELL_TAG && s.shape === 'cylinder' && Math.abs((s.box.min.x + s.box.max.x) / 2 - B.x) < 1e-6 && Math.abs((s.box.min.z + s.box.max.z) / 2 - B.z) < 1e-6;
-};
 
 export function buildForecourt(level: Level): Solid[] {
   const F = FORECOURT;
@@ -158,27 +153,4 @@ export function buildForecourt(level: Level): Solid[] {
   const gate: BarredGate = { id: g.id, bar: [box3(g.bar.x0 - lap, g.bar.y0, g.bar.z0, g.bar.x1 + lap, g.bar.y1 + lap, g.bar.z1)], court: box3(g.court.x0, g.court.y0, g.court.z0, g.court.x1, g.court.y1, g.court.z1), groups: [...g.groups], courtName: 'the forecourt', look: 'doors', heal: box3(F.heal.x0, F.heal.y0, F.heal.z0, F.heal.x1, F.heal.y1, F.heal.z1) };
   if (!gateStands(level, "G8, his doors' beam,", g.id, g.groups, gate.bar[0])) (level.barredGates ??= []).push(gate);
   return b.added;
-}
-
-/** THE FORECOURT AS BUILT, for the combat coder's last-watch fixture (the lead: measure its rows on what is built, not on typed
- *  coordinates): every solid standing in his court or on its walls (box, tag, the slide-off flag, its shape), the eighth gate's bar,
- *  the patio and the heal box, the two entries, and the five's posts (the enemies coder's garrison pin: the reds of group 513 at the
- *  ruined gate, the whites of group 514 at the doors; placed at I-3). Stretched coordinates. */
-export function forecourtData(level: Level) {
-  const F = FORECOURT, C = F.court;
-  const solids = level.solids
-    .filter((s) => s.box.max.x > C.x0 - 0.8 && s.box.min.x < C.x1 + 0.8 && s.box.max.z > C.z0 - 0.8 && s.box.min.z < C.z1 + 1.2 && s.box.max.y > F.floor - 0.5)
-    .map((s) => ({ id: s.id, tag: s.tag ?? '', box: s.box, ...(s.slideTop ? { slideTop: true } : {}), ...(s.shape ? { shape: s.shape } : {}) }));
-  const gate = (level.barredGates ?? []).find((g) => g.id === F.gate.id);
-  return {
-    floor: F.floor,
-    court: C,
-    patio: F.patio,
-    heal: F.heal,
-    bar: gate?.bar ?? [],
-    entries: { westGap: { x: -21.4, z0: 909, z1: 912 }, eastDoorway: { x: 21.4, z0: 917.5, z1: 922.5 } },
-    posts: F.posts.map(([x, z, group, cls]) => ({ group, class: cls, x, z })),
-    shrine: F.shrine,
-    solids,
-  };
 }

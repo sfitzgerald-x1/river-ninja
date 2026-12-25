@@ -24,11 +24,13 @@ export interface Cue {
   after: number;
   /** s from now at which it is to be over, whichever take is played: it begins inside the take, or later. */
   ends?: number;
+  /** s from now at which the thud inside the take is to fall (`Sound.thud`), at whatever pitch: it begins inside the take, or later. */
+  falls?: number;
 }
 
 export const LISTENED = [
   'footstep', 'dodge', 'jump', 'land', 'swipe', 'chargeRelease', 'hit', 'deflect', 'throw', 'projectileImpact',
-  'enemyTelegraph', 'barredGate', 'barredGateShut', 'gate', 'abilityUsed', 'teleport',
+  'enemyTelegraph', 'awareness', 'battleReset', 'playerRespawn', 'barredGate', 'barredGateShut', 'gate', 'abilityUsed', 'teleport',
   'groundTell', 'groundTellMove', 'groundTellLit', 'checkpoint', 'heal', 'bossPhase',
 ] as const satisfies readonly (keyof GameEvents)[];
 export type Listened = (typeof LISTENED)[number];
@@ -36,6 +38,9 @@ export type Listened = (typeof LISTENED)[number];
 const STEP: Record<Footing, SoundName> = { earth: 'step-earth', wood: 'step-wood', stone: 'step-stone', snow: 'step-snow', water: 'step-water' };
 /** How he sets his foot down while he sneaks: made softer already */
 const SOFTLY: Record<Exclude<Footing, 'water'>, SoundName> = { earth: 'sneak-earth', wood: 'sneak-wood', stone: 'sneak-stone', snow: 'sneak-snow' };
+
+/** A knight in armour. (On snow and in water: as everybody.) */
+const ARMOURED: Partial<Record<Footing, SoundName>> = { earth: 'heavy-step-earth', wood: 'heavy-step-wood', stone: 'heavy-step-stone' };
 
 /** Every kind of hit: 'near' = a blade or a body at arm's length, 'thrown' = a blade that flew, 'none' = no sound yet. A new kind must be sorted here. */
 const HIT: Record<HitKind, 'near' | 'thrown' | 'none'> = {
@@ -91,6 +96,10 @@ export const SLAM_IN_RAGE = 0.8;
 /** s. The sorceress announces every spell as 'fire'. Her wave costs two hearts and is announced for just so long; her burst (0.8 s) and her
  *  lights (1.2 s, less when a warp sets them back) cost one. */
 export const WAVE_WARNS = 1;
+/** Who roars as he goes for the player */
+const ROAR: Partial<Record<Who, SoundName>> = { berserker: 'berserker-roar', heavy: 'heavy-roar' };
+const STRUCK = 0.08; // s from the frame in which a knight's blade is seen to come down to its thud: it cuts for 0.12 s
+const RAISED = 8; // knights with the blade over the head at a time
 /** What an enemy's swing sounds of: the weapon in his hand. A new class must be sorted here. */
 const SWING: Record<Who, SoundName> = {
   blade: 'foe-swing',
@@ -129,12 +138,17 @@ const UNSEEN = -5; // a kill from behind, against an ordinary blow
 const WET = 0.05; // m: water counts up to so far under his feet, as in the player's motor (groundTick)
 const LIFT = 0.2; // m: he is drawn between two steps of the simulation, so a stair may lie a little over his feet
 
-/** The player's feet that touched down in this frame, as the character renderer posed them (the source of the footprints in the snow). `landing`: both feet after a fall. */
+/** A foot that touched down in this frame, as the character renderer posed it (the source of the footprints in the snow). `landing`: both feet after a fall.
+ *  `x`, `z`: where; the player's steps do not ask for it. */
 export interface FootDown {
   landing: boolean;
+  x?: number;
+  z?: number;
 }
 /** As much of the player's view as his steps need. */
 export type Walker = Pick<CharacterView, 'pos' | 'anim' | 'motorAnim'>;
+/** An actor as he is drawn in this frame. */
+export type Seen = (id: number) => Pick<CharacterView, 'pos' | 'anim'> | undefined;
 
 export interface Listener {
   hear<K extends Listened>(type: K, e: GameEvents[K]): Cue | null;
@@ -142,21 +156,27 @@ export interface Listener {
   next(): Cue | null;
   /** Whose announced sounds (`calledOff`) the last event ends: ask before its own are played. Null: nobody's. */
   over(): number | null;
+  /** … and is he dead? That ends his roar too, which his own next warning only turns down. */
+  dies(): boolean;
   /** Every frame, before `tread`. `feet`: the frame says which feet touched down, if any. From the first such frame on, his own `footstep` events are silent, but over water. */
   look(me: Walker | undefined, feet: boolean): void;
   /** One foot of his has touched down: the step, by what he stands on now. */
   tread(me: Walker): Cue | null;
+  /** Every frame that is not paused, until it says null: a knight's blade is seen to come down from above. No event tells of it, nor of a blow that was stopped. */
+  strike(): Cue | null;
+  /** A foot of this one has touched down: the step of a knight, whose events tell of none; null for everybody else. */
+  stamp(id: number, foot: FootDown): Cue | null;
   /** Every frame that is not paused: he brushes through plants */
   brush(me: Walker): Cue | null;
   /** Every frame that is not paused, for each projectile drawn in it: an enemy's arrow has just flown past him */
   pass(p: ProjectileView, me: Pick<Walker, 'pos'>): Cue | null;
 }
 
-export function createListener(o: { level: Level; physics: Pick<PhysicsWorld, 'raycast'> & Partial<Pick<PhysicsWorld, 'waterAt' | 'groundHeight'>>; playerId: () => number; growth?: (pos: Vec3) => number; overWater?: () => boolean; snowOn?: SnowOn; all?: boolean }): Listener {
+export function createListener(o: { level: Level; physics: Pick<PhysicsWorld, 'raycast'> & Partial<Pick<PhysicsWorld, 'waterAt' | 'groundHeight'>>; playerId: () => number; growth?: (pos: Vec3) => number; overWater?: () => boolean; snowOn?: SnowOn; seen?: Seen; quiet?: () => boolean; all?: boolean }): Listener {
   const footing = createFooting(o.level, o.snowOn);
   const rustle = new Rustle(o.level, o.growth);
   const struck = createFooting(o.level); // a star goes through the snow and rings on what is under it
-  const out: Cue = { name: 'step-earth', x: 0, y: 0, z: 0, owner: 0, his: false, own: false, gain: 1, speed: 1, after: 0, ends: undefined };
+  const out: Cue = { name: 'step-earth', x: 0, y: 0, z: 0, owner: 0, his: false, own: false, gain: 1, speed: 1, after: 0, ends: undefined, falls: undefined };
   const ids = new Float64Array(RING).fill(NaN);
   const throwers = new Float64Array(RING);
   let next = 0;
@@ -164,6 +184,11 @@ export function createListener(o: { level: Level; physics: Pick<PhysicsWorld, 'r
   const more: Cue = { ...out };
   let another = false;
   let ended: number | null = null;
+  let fell = false;
+  const roared = new Set<number>(); // who has roared in this fight
+  const raised = new Float64Array(RAISED).fill(NaN); // knights who have announced the blow from above and are not yet seen to strike
+  let nextRaised = 0;
+  const boot: GameEvents['footstep'] = { id: 0, pos: { x: 0, y: 0, z: 0 }, run: false, surface: 'terrain' };
   // fires announced and not yet lit
   const tells = Array.from({ length: TELLS }, () => ({ owner: NaN, id: NaN, name: 'fire-ring' as SoundName, at: { x: 0, y: 0, z: 0 } }));
   let nextTell = 0;
@@ -192,6 +217,7 @@ export function createListener(o: { level: Level; physics: Pick<PhysicsWorld, 'r
     out.speed = speed;
     out.after = 0;
     out.ends = undefined;
+    out.falls = undefined;
     return out;
   };
   /** A warning that is over when the announced time is. */
@@ -215,6 +241,16 @@ export function createListener(o: { level: Level; physics: Pick<PhysicsWorld, 'r
   const who = (id: number): Who => {
     for (const s of o.level.spawns.enemies) if (s.id === id) return s.kind === 'ninja' ? (s.class ?? 'blade') : (s.boss ?? 'oldShogun');
     return 'stranger';
+  };
+  /** No blow from above is awaited of him any more. */
+  const lower = (id: number): void => {
+    for (let i = 0; i < RAISED; i++) if (raised[i] === id) raised[i] = NaN;
+  };
+  /** What lies under a foot there. */
+  const surfaceAt = (x: number, y: number, z: number): SurfaceKind => {
+    const w = o.physics.waterAt?.(x, z, water);
+    if (w && w.surfaceY >= y - WET) return 'water';
+    return o.physics.groundHeight?.(x, z, y + LIFT, under).solid?.material ?? 'terrain';
   };
   const tellOf = (owner: number, id: number | undefined): (typeof tells)[number] | null => {
     for (const t of tells) if (t.owner === owner && t.id === id) return t;
@@ -260,6 +296,8 @@ export function createListener(o: { level: Level; physics: Pick<PhysicsWorld, 'r
       const slow = e.run ? 0 : own && sneaks ? SNEAK : WALK;
       const on = footing(e.surface, e.pos.x, e.pos.y, e.pos.z);
       if (own && sneaks && !e.run && on !== 'water') return cue(SOFTLY[on], e.pos, e.id, true);
+      const plate = !own && who(e.id) === 'heavy' ? ARMOURED[on] : undefined;
+      if (plate) return cue(plate, e.pos, e.id, false);
       return cue(STEP[on], e.pos, e.id, own, slow + (own ? 0 : threatens(e.id) ? THREAT : OTHERS));
     },
     dodge: (e) => (e.air ? null : cue('roll', e.pos, e.id, e.id === o.playerId())),
@@ -278,7 +316,11 @@ export function createListener(o: { level: Level; physics: Pick<PhysicsWorld, 'r
     // (the spin says no `swipe`: this is its only sound in the air)
     chargeRelease: (e) => cue('sword-swish-heavy', e.pos, e.ownerId, e.ownerId === o.playerId()),
     hit(e) {
-      if (e.killed) ended = e.targetId;
+      if (e.killed) {
+        ended = e.targetId;
+        fell = true;
+        lower(e.targetId); // (he is still drawn striking if it was in that very step)
+      }
       if (who(e.targetId) === 'banditKing') sawKing(e.targetId, e.pos); // (the blow that takes him over a threshold comes just before his `bossPhase`)
       const how = HIT[e.kind];
       if (how === 'none') return null;
@@ -335,19 +377,39 @@ export function createListener(o: { level: Level; physics: Pick<PhysicsWorld, 'r
     enemyTelegraph(e) {
       ended = e.enemyId; // called off, struck "now" or replaced: what he announced before is over in each case
       const by = who(e.enemyId);
+      lower(e.enemyId);
       if (by === 'banditKing') sawKing(e.enemyId, e.pos);
       if (!(e.duration > TOO_LATE)) return null;
       const big = isHeavy(by, e.kind, e.duration);
       // ONE warning, and who has one of his own has no other beside it
       if (by === 'wanderer' && (e.kind === 'rush' || e.kind === 'slash')) return until('ronin-draw', e);
       if (by === 'archer' && e.kind === 'shoot') return cue('bow-draw', e.pos, e.enemyId, false);
-      if (by === 'berserker' && e.kind === 'rush') return cue('cry-berserker', e.pos, e.enemyId, false);
       if (by === 'sorceress' && big) {
         also('petal-wave', e.pos, e.enemyId, false, e.duration);
         return until('petal-swell', e);
       }
+      if (by === 'heavy' && e.kind === 'slam') {
+        raised[nextRaised] = e.enemyId;
+        nextRaised = (nextRaised + 1) % RAISED;
+      }
       if (e.kind === 'fire') return until(by === 'sorceress' ? 'cast-light' : 'cast-charge', e);
       return cue(big ? 'warn-heavy' : 'warn-light', e.pos, e.enemyId, false);
+    },
+    // the moment he first goes for the player: once in a fight, and again only when it begins anew
+    awareness(e) {
+      if (e.level !== 'alert' || roared.has(e.enemyId) || o.quiet?.()) return null;
+      const roar = ROAR[who(e.enemyId)];
+      if (!roar) return null;
+      roared.add(e.enemyId);
+      return cue(roar, e.pos, e.enemyId, false);
+    },
+    battleReset(e) {
+      for (const s of o.level.spawns.enemies) if (s.groupId === e.groupId) roared.delete(s.id);
+      return null;
+    },
+    playerRespawn() {
+      roared.clear();
+      return null;
     },
     groundTell(e) {
       if ((e.kind !== 'fireRing' && e.kind !== 'fireCage') || e.tellId === undefined) return null;
@@ -442,6 +504,7 @@ export function createListener(o: { level: Level; physics: Pick<PhysicsWorld, 'r
     hear(type, e) {
       another = false;
       ended = null;
+      fell = false;
       const c = hears[type](e);
       return c && (o.all || SOUNDS[c.name].game) ? c : null;
     },
@@ -451,6 +514,7 @@ export function createListener(o: { level: Level; physics: Pick<PhysicsWorld, 'r
       return o.all || SOUNDS[more.name].game ? more : null;
     },
     over: () => ended,
+    dies: () => fell,
     look(me, feet) {
       const anim = me && (me.motorAnim ?? me.anim);
       skims = anim === 'waterSkim';
@@ -462,6 +526,33 @@ export function createListener(o: { level: Level; physics: Pick<PhysicsWorld, 'r
         seat.z = me.pos.z;
       }
       if (feet) told = true;
+    },
+    strike() {
+      for (let i = 0; i < RAISED; i++) {
+        const id = raised[i];
+        if (Number.isNaN(id)) continue;
+        const him = o.seen?.(id);
+        if (him?.anim === 'windup') continue;
+        raised[i] = NaN; // he strikes, or was stopped, or is gone
+        if (him?.anim !== 'slam') continue;
+        const c = cue('foe-overhead', him.pos, id, false);
+        c.falls = STRUCK;
+        return c;
+      }
+      return null;
+    },
+    stamp(id, foot) {
+      // (a landing is silent: the renderer reports one of everybody who is put into the world, too, and does not say which it is)
+      if (foot.landing || id === o.playerId() || who(id) !== 'heavy') return null;
+      const him = o.seen?.(id);
+      if (!him) return null;
+      const { pos } = boot;
+      boot.id = id;
+      pos.x = foot.x ?? him.pos.x;
+      pos.y = him.pos.y;
+      pos.z = foot.z ?? him.pos.z;
+      boot.surface = surfaceAt(pos.x, pos.y, pos.z);
+      return hears.footstep(boot);
     },
     brush(me) {
       if (!rustle.step(me.pos)) return null;
@@ -509,11 +600,7 @@ export function createListener(o: { level: Level; physics: Pick<PhysicsWorld, 'r
       const anim = me.motorAnim ?? me.anim;
       if (anim === 'waterSkim') return null; // there his events count
       const { x, y, z } = me.pos;
-      const w = o.physics.waterAt?.(x, z, water);
-      let surface: SurfaceKind = 'terrain';
-      if (w && w.surfaceY >= y - WET) surface = 'water';
-      else surface = o.physics.groundHeight?.(x, z, y + LIFT, under).solid?.material ?? 'terrain';
-      const on = footing(surface, x, y, z);
+      const on = footing(surfaceAt(x, y, z), x, y, z);
       if (anim === 'sneak' && on !== 'water') return cue(SOFTLY[on], me.pos, o.playerId(), true);
       return cue(STEP[on], me.pos, o.playerId(), true, anim === 'sneak' ? SNEAK : anim === 'walk' ? WALK : 0);
     },

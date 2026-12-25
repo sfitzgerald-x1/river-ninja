@@ -4,8 +4,9 @@ import { Rng } from './math';
 import { PhysicsWorld, riverSample } from './physics';
 import { makeTestLevel } from './testLevel';
 
-// Review #101: waterAt must see in-place edits to a river's points and widths (no stale broad-phase cache).
-describe('waterAt reads river geometry live', () => {
+// The rule for rivers (contract.ts, River): a point or width written in place is seen once `riversChanged` has been called; a new array, another
+// length, another river and any surface height at once. (Review #101 asked for all of it live, at the price of every river for every question.)
+describe('waterAt sees a river that is changed', () => {
   const setup = (x0: number) => {
     const base = makeTestLevel();
     const probe = new PhysicsWorld({ ...base, rivers: [] });
@@ -14,12 +15,13 @@ describe('waterAt reads river geometry live', () => {
     const level: Level = { ...base, rivers: [river] };
     return { level, river };
   };
-  it('widening a river in place makes the new area wet (warm world and fresh world)', () => {
+  it('widened in place: wet there in a fresh world, and in one that has been asked before once it is told', () => {
     const { level, river } = setup(0);
     const w = new PhysicsWorld(level);
     expect(w.waterAt(3, 0)).toBeNull();
     river.widths[0] = 10;
     river.widths[1] = 10;
+    w.riversChanged();
     expect(w.waterAt(3, 0)).not.toBeNull();
     expect(new PhysicsWorld(level).waterAt(3, 0)).not.toBeNull();
   });
@@ -29,6 +31,34 @@ describe('waterAt reads river geometry live', () => {
     expect(w.waterAt(20, 0)).toBeNull();
     river.points = [{ x: 20, y: -50 }, { x: 20, y: 50 }];
     expect(w.waterAt(20, 0)).not.toBeNull();
+  });
+  it('a point moved in place: seen once it is told, there and where the water was', () => {
+    const { level, river } = setup(0);
+    const w = new PhysicsWorld(level);
+    expect([w.waterAt(0, 0), w.waterAt(20, 0)].map((q) => !!q)).toEqual([true, false]);
+    for (const p of river.points) p.x = 20;
+    w.riversChanged();
+    expect([w.waterAt(0, 0), w.waterAt(20, 0)].map((q) => !!q)).toEqual([false, true]);
+  });
+  it('seen without a word: new widths, a longer line, another river, a higher or a lower surface', () => {
+    const { level, river } = setup(0), w = new PhysicsWorld(level), surface = river.surfaceY[0];
+    expect([w.waterAt(0, 0)?.surfaceY, w.waterAt(3, 0)]).toEqual([surface, null]);
+    river.surfaceY[0] = river.surfaceY[1] = surface + 2;
+    expect(w.waterAt(0, 0)?.surfaceY).toBe(surface + 2);
+    river.surfaceY[0] = river.surfaceY[1] = -1000;
+    expect(w.waterAt(0, 0)).toBeNull();
+    river.surfaceY[0] = river.surfaceY[1] = surface;
+    river.widths = [10, 10];
+    expect(w.waterAt(3, 0)).not.toBeNull();
+    expect(w.waterAt(0, 60)).toBeNull();
+    river.points.push({ x: 0, y: 80 });
+    river.widths.push(10);
+    river.surfaceY.push(1000);
+    expect(w.waterAt(0, 60)).not.toBeNull();
+    level.rivers.length = 0;
+    expect(w.waterAt(0, 0)).toBeNull();
+    level.rivers.push(river);
+    expect(w.waterAt(0, 0)).not.toBeNull();
   });
 });
 
@@ -62,10 +92,11 @@ describe('waterAt answers as if every river were worked out', () => {
       for (let i = 0; i < 1500; i++) same(rng.range(-110, 110), rng.range(-110, 110));
       // exactly as far from a point as the river is wide there, and a hair to either side: along the axes the box is no wider than that
       for (const r of rivers) r.points.forEach((p, i) => { for (const e of [0, 1e-9, -1e-9]) for (const [dx, dz] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) same(p.x + dx * (r.widths[i] / 2 + e), p.y + dz * (r.widths[i] / 2 + e)); });
-      // the next round asks the same world about rivers that have moved and widened in place
+      // the next round asks the same world about rivers that have moved and widened in place, and tells it
       const r = rng.pick(rivers), i = rng.int(0, r.points.length - 1);
       r.points[i].x += 30;
       r.widths[i] = 25;
+      w.riversChanged();
     }
     for (const [x, z] of [[NaN, 0], [0, NaN], [Infinity, 0], [1e300, 1e300]]) expect(w.waterAt(x, z)).toEqual(plain(x, z));
     expect(Math.min(wet, dry)).toBeGreaterThan(500);

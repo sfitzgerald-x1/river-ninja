@@ -218,5 +218,5 @@ export function firstBridge(solids:readonly Solid[]) {
   const wood=new T.Mesh(timber.finish(),new T.MeshLambertMaterial({vertexColors:true,side:T.DoubleSide}));
   wood.castShadow=wood.receiveShadow=true;
   const lamps=new T.Mesh(paper.finish(),new T.MeshBasicMaterial({vertexColors:true,side:T.DoubleSide}));
-  return {meshes:[wood,lamps,lamplight(lights)],parts:new Set([...spans,...boards])};
+  return {lamps,meshes:[wood,lamps,lamplight(lights)],parts:new Set([...spans,...boards])};
 }

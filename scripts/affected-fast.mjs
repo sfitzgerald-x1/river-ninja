@@ -116,9 +116,19 @@ const levelBuilders = new Set([
   'src/world/ascent/journey.ts',
   'src/world/riverValley.ts',
 ]);
-// Cross-folder proofs audited from actual missed PR failures. These select one
-// proof, not its directory or every test behind a helper or factory barrel.
+// The Watch's seed-1 gallery, deck roster and guard alarm all read the finished map (#1010).
+const watchMapInputs = [
+  'src/world/journey/watchV2On.ts', 'src/world/journey/watchV2.ts',
+  'src/world/journey/watchV2Fight.ts', 'src/world/journey/watchV2Woods.ts',
+  'src/world/watchCrags.ts', 'src/world/relief.ts',
+  'src/world/journey/leg4.ts', 'src/world/ascent/journey.ts',
+];
+// Cross-folder proofs audited from actual missed PR failures. These select named
+// proofs, not their directory or every test behind a helper or factory barrel.
 const proofWatches = new Map([
+  ['src/mechanics/phantom/loneguard.test.ts', [...watchMapInputs, 'src/world/journey/leg3.ts']], // the two Phantom posts
+  ['src/mechanics/sorcerer/highFloor.test.ts', watchMapInputs],
+  ['src/mechanics/sorcerer/watchGallery.test.ts', watchMapInputs],
   ['src/game/sakuraFence.test.ts', ['src/world/journey/sakura*.ts', 'src/world/sakuraGround.ts', 'src/world/sakuraBank.ts']], // first-post wall run and run–leap–strike (#821)
   // The camp row builds a real Archer; the Phantom fixture's world imports mask the direct check (#895).
   ['src/mechanics/phantom/pursuearea.test.ts', ['src/mechanics/archer/archer.ts', 'src/mechanics/archer/index.ts']],

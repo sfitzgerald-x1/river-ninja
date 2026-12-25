@@ -238,7 +238,8 @@ async function build(): Promise<void> {
   const { level } = await loadLevel(new URLSearchParams(), () => buildJourney(1), PREBUILT);
   const show = new SceneStage(level);
   const { sim, player } = show;
-  audio = createAudio({ events: sim.events, level, physics: sim.physics, playerId: () => player.id, growth: (p) => denseDepth(sim, p), overWater: () => (player.view().motorAnim ?? player.view().anim) === 'waterSkim', snowOn: (x, y, z) => world.snowOnSurface?.(x, y, z) ?? false, all: true });
+  let drawn: readonly CharacterView[] = [];
+  audio = createAudio({ seen: (id) => drawn.find((v) => v.id === id), quiet: () => !SCENES[current]?.sounds.some((n) => n.endsWith('-roar')), events: sim.events, level, physics: sim.physics, playerId: () => player.id, growth: (p) => denseDepth(sim, p), overWater: () => (player.view().motorAnim ?? player.view().anim) === 'waterSkim', snowOn: (x, y, z) => world.snowOnSurface?.(x, y, z) ?? false, all: true });
   audio.settings.onChange(showSettings);
   showSettings();
   void showLoudness();
@@ -335,8 +336,10 @@ async function build(): Promise<void> {
     // are then the simulation's events.
     const contacts = stage.scene.userData.snowContacts as Map<number, readonly SnowContact[]> | undefined;
     const feet = !contacts || (pv?.motorAnim ?? pv?.anim) === 'waterSkim' ? undefined : (contacts.get(player.id) ?? null);
+    if (contacts && !held) show.bootDown(contacts);
+    drawn = views;
     // (the held charge is the HUD's field: the player's view has none)
-    audio!.frame(stage.camera.matrixWorld.elements, held, pv && Object.assign(pv, { fireCharge: (player.hud() as Partial<HudView>).fireCharge }), fires, feet, flying);
+    audio!.frame(stage.camera.matrixWorld.elements, held, pv && Object.assign(pv, { fireCharge: (player.hud() as Partial<HudView>).fireCharge }), fires, feet, flying, contacts);
     showLasting(audio!.lasting);
   };
 

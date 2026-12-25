@@ -374,8 +374,8 @@ describe('independent touch identifiers', () => {
     expect(g.down.throw).toBe(false);
   });
 
-  it('keeps stealth on at the rim until jump, dodge or another toggle', () => {
-    const { g } = setup();
+  it('keeps Sneak at the rim through Dodge until the motor breaks crouch', () => {
+    const { g, input } = setup();
     g.start(1, 80, 200, 'stick');
     g.start(2, 300, 300, 'sneak');
     g.end(2, 300, 300, false);
@@ -383,8 +383,12 @@ describe('independent touch identifiers', () => {
     expect(g.down.sneak).toBe(true);
     expect(g.down.sprint).toBe(false);
     g.start(3, 300, 200, 'dodge');
-    expect(g.down.sneak).toBe(false);
-    expect(g.down.sprint).toBe(true);
+    expect(g.down).toMatchObject({ sneak: true, sprint: false, dodge: true });
+    input.setVirtual.mockClear();
+    expect(g.clearSneak()).toBe(true);
+    expect(g.down).toMatchObject({ sneak: false, sprint: true, dodge: true });
+    expect(g.clearSneak()).toBe(false);
+    expect(input.setVirtual).toHaveBeenCalledOnce();
   });
 
   it('clears held actions, stick, pending charge and owners on reset', () => {

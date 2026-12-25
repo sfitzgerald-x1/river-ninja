@@ -1,3 +1,4 @@
+import type { BufferAttribute } from 'three';
 import { expect, it } from 'vitest';
 import type { Decor, EnemySpawn, GameEvents } from '../../core/contract';
 import { EventBus } from '../../core/events';
@@ -42,4 +43,20 @@ it('only moves the seven strips, once per alarm, restoring every bit after one s
   art.update(.88); expect(still()).toBe(true);
   ring(); art.update(.02); expect(still()).toBe(false);
   art.dispose(); ring(); art.update(.1); expect(still()).toBe(true);
+});
+
+it('queues its range for the GPU once however long nothing is drawn, and leaves other ranges alone',()=>{
+  const events=new EventBus<GameEvents>(), art=alarmPapers({decor,spawns},events)!;
+  const f=new Waymarks(); f.paperRanges=art.ranges;
+  for(const d of decor) f.decor(d);
+  const ends=art.ranges.get(decor[1])!.slice(), own={start:ends[0],count:ends[7]-ends[0]};
+  const g=f.geometry(), p=g.getAttribute('position') as BufferAttribute;
+  art.bind(g);
+  p.addUpdateRange(0,3); // someone else's, still waiting
+  events.emit('gateAlarm',{groupId:33,gate,from:enemies[0].pos});
+  for(let i=0;i<30;i++) art.update(.02);
+  expect(p.updateRanges).toEqual([{start:0,count:3},own]);
+  p.clearUpdateRanges(); // drawn
+  art.update(.02);
+  expect(p.updateRanges).toEqual([own]);
 });

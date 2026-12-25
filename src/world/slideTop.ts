@@ -34,7 +34,8 @@ export function pagodaRoofs(level: Level): Solid[] {
 const pagodaRoof = (k: number, name: string) => ({
   name,
   why: "a pagoda's pitched roof above its archer's ring: drawn as a sloping eave, never flat footing (the user kept main's pagoda; the lead's ruling)",
-  is: (s: Solid, level: Level) => pagodaRoofs(level).length === 6 && pagodaRoofs(level)[k] === s,
+  // (six, or five with the temple's court built: there the lowest is a balcony's floor. Counted from the top, so each entry stays the same roof)
+  is: (s: Solid, level: Level) => { const R = pagodaRoofs(level); return (R.length === 6 || R.length === 5) && R[R.length - 6 + k] === s; },
 });
 
 /** one of a heart's well's two pieces: its tag, round, and exactly its radius and height (within 2 mm) */

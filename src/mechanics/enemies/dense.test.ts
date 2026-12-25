@@ -209,13 +209,19 @@ describe('a waiting red ambush in dense growth', () => {
       for (let i = 0; i < 40; i++) w.step(toward(w, at(20, 0, -from), gait));
       expect(sprung(w)).toBe(springs ? 1 : 0);
     });
-  it('a ROLL within 12 m springs it', () => {
-    const w = build([waiting(3142, 0, 0, 0, { ambush: { at: at(0, 0, 25), radius: 2 } })], at(-3, 0, -9), true);
-    for (let i = 0; i < 10; i++) w.step(scriptedInput(['sneak']));
-    expect(sprung(w)).toBe(0);
-    w.step(toward(w, at(20, 0, -9), 'walk', ['dodge']));
-    for (let i = 0; i < 10; i++) w.step(emptyInput());
-    expect(sprung(w)).toBe(1);
+  it('a ROLL standing up within 12 m springs it; one out of the crouch does not (the user: it stays stealthy)', () => {
+    for (const quiet of [false, true]) {
+      const w = build([waiting(3142, 0, 0, 0, { ambush: { at: at(0, 0, 25), radius: 2 } })], at(-3, 0, -9), true);
+      for (let i = 0; i < 10; i++) w.step(scriptedInput(['sneak']));
+      for (let i = 0; i < 10; i++) w.step(quiet ? scriptedInput(['sneak']) : emptyInput());
+      expect(sprung(w)).toBe(0);
+      expect(stealthOf(w.player).sneaking).toBe(quiet);
+      const x = w.player.pos.x;
+      w.step(toward(w, at(20, 0, -9), quiet ? 'sneak' : 'walk', ['dodge']));
+      for (let i = 0; i < 10; i++) w.step(quiet ? scriptedInput(['sneak']) : emptyInput());
+      expect(w.player.pos.x - x, 'he rolled').toBeGreaterThan(0.8);
+      expect(sprung(w)).toBe(quiet ? 0 : 1);
+    }
   });
   it('the answer does not depend on the order the members update in', () => {
     const members = [waiting(3151, 0, 0), waiting(3152, 3, 1), waiting(3153, -3, 1)];

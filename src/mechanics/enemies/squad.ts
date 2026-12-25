@@ -444,6 +444,10 @@ export class Squad {
     const asked = this.takeoffAskers(linkId, time);
     return !asked || (asked.size === 1 && asked.has(id));
   }
+  /** No need to look up a bystander's surface when there are no claims. */
+  hasTakeoffs(): boolean {
+    return this.takeoffs.size > 0;
+  }
   /** A take-off held by another than `id`, on `surface` and within PURSUIT.takeoffClear of `pos`. */
   takeoffHeldNear(id: number, pos: Vec3, surface: number, time: number): NavLink | null {
     for (const [linkId, t] of this.takeoffs) {
