@@ -962,8 +962,8 @@ const hooks: LoopHooks = {
     }
   },
 };
-// ?pace=30: even pictures for a slow phone (src/perf/mobile/paceOn.ts); the phone display has a button for it
-const pacing = { on: paceOn(location.search) !== null, set(on: boolean) { this.on = on; loop.pace = on ? PACE_30 : null; } };
+// 30 even pictures a second on a phone, ?pace=off without them (src/perf/mobile/paceOn.ts); the phone display has a button for it
+const pacing = { on: paceOn(location.search, touchFirst) !== null, set(on: boolean) { this.on = on; loop.pace = on ? PACE_30 : null; } };
 // ?stats=1: the display for measuring on a phone (src/perf/mobile/meter.ts). Without it nothing of it is loaded
 const stats = statsOn(location.search)
   ? await import('../perf/mobile/meter').then((m) => m.mountMeter({ pacing, stage, post: post ?? null, chars, world, vfx: vfx ?? null, hud: hud ?? null, speed: () => Math.hypot(player.vel.x, player.vel.z), playing: () => !paused && !runEnded && !awaitingStart })).catch(() => null)
