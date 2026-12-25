@@ -230,8 +230,9 @@ describe('T1: two-tier throw targeting through the real Player and kit', () => {
     return out;
   };
   it('T1.4 (1) MOVING LEAD: #50 crossing at 5 m/s, #51 standing in the led path — mark #51; E, R and E + R hit #51', () => {
+    // (#51 at -18.13 is 1.87 m east of the unled line x=-20 and squarely in the led path across the 3-step preview cadence)
     const o = pressAll(() => {
-      const w = arena([dummy(51, AT(-18.03, 8), ALERT)]);
+      const w = arena([dummy(51, AT(-18.13, 8), ALERT)]);
       const d = new MovingDummy(dummy(50, AT(-20, 18), ALERT) as never, { x: 5, z: 0 });
       w.sim.add(d);
       (w as unknown as { ds: TrainingDummy[] }).ds.push(d);
