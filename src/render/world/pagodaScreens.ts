@@ -1,6 +1,6 @@
 import * as T from 'three';
 import type { Solid } from '../../core/contract';
-import { PAGODA } from '../../world/journey/palace/courtPagoda';
+import { PAGODA } from '../../world/journey/palace/courtData';
 import { GARDEN_PLAN } from '../../world/journey/palace/gardenPlan';
 import { WatchBrush, type Point } from './watchBrush';
 

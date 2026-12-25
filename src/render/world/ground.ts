@@ -1,7 +1,5 @@
 import * as T from 'three';
-import { joinedCourses } from './gardenWater';
-import { GARDEN_PLAN } from '../../world/journey/palace/gardenPlan';
-import { WATER_BOX } from '../../world/journey/palace/gardenWaters';
+import type * as GardenBundle from './gardenBundle';
 import type { Level, LevelPath, River, Solid, TerrainData } from '../../core/contract';
 
 // A 4 m side skips every other post of the playable 2 m rim. Split only
@@ -127,7 +125,8 @@ function shore(data:TerrainData,rivers:readonly River[]) {
  * non-planar term is twist*u*v. On an n×n grid the maximum vertical error is
  * |twist|/(4*n²), also for triangles in a stitched subcell (bounded covariance).
  * Use dyadic steps so the coarse side of a seam can reuse every finer vertex. */
-export function ground(data: TerrainData, material: T.Material, solids: readonly Solid[] = [], rivers?:readonly River[], scarp?:Uint8Array, garden?:{x:number;z:number}, deck?:LevelPath) {
+export function ground(data: TerrainData, material: T.Material, solids: readonly Solid[] = [], rivers?:readonly River[], scarp?:Uint8Array, garden?:{x:number;z:number}, deck?:LevelPath,
+  water?:Pick<typeof GardenBundle,'GARDEN_PLAN'|'WATER_BOX'|'joinedCourses'>) {
   const damp=rivers ? Array.from(shore(data,rivers)) : undefined;
   const { cols, rows, heights, cellSize, paint } = data;
   const positions: number[] = [], colors: number[] = [], index: number[] = [];
@@ -185,11 +184,11 @@ export function ground(data: TerrainData, material: T.Material, solids: readonly
 
   // Only split cells crossing the live palace waterline. Use the ordinary
   // terrain fans to stitch them, including the dry side of each bend.
-  const line = rivers && joinedCourses(rivers)?.[0].surfaceY[0];
+  const line = rivers && water?.joinedCourses(rivers)?.[0].surfaceY[0];
   const banks = new Set<number>();
-  if (line !== undefined) {
-    const {x,z,rx,rz} = GARDEN_PLAN.shallow;
-    for (const box of [WATER_BOX, {x0:x-rx, x1:x+rx, z0:z-rz, z1:z+rz}]) {
+  if (water && line !== undefined) {
+    const {x,z,rx,rz} = water.GARDEN_PLAN.shallow;
+    for (const box of [water.WATER_BOX, {x0:x-rx, x1:x+rx, z0:z-rz, z1:z+rz}]) {
       const left = Math.max(1, Math.floor((box.x0-data.originX)/cellSize));
       const right = Math.min(cols-3, Math.floor((box.x1-data.originX)/cellSize));
       const top = Math.max(1, Math.floor((box.z0-data.originZ)/cellSize));

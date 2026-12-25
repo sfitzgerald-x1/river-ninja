@@ -4,7 +4,7 @@ import { Rng } from '../../core/math';
 import { Strokes } from './trees';
 import type { Forms } from './forms';
 import { GARDEN_PLAN as plan } from '../../world/journey/palace/gardenPlan';
-import { gardenPaths } from '../../world/journey/palace/gardenParts';
+import { gardenPaths } from '../../world/journey/palace/gardenPartsData';
 import { gardenWeight, type GardenSeasons } from './gardenSeasons';
 
 const arc=(a:number,d:number,y:number)=>new V(d*Math.cos(a),y,d*Math.sin(a));

@@ -3,10 +3,12 @@ import type { CharacterView, Level, Solid } from '../../core/contract';
 import { box3, type Box3, type Vec3 } from '../../core/math';
 import { PhysicsWorld, type WaterHit } from '../../core/physics';
 import { snowAt } from '../../core/snow';
-import { gravelAt, winterGravel } from './gardenGravel';
-import { gardenWeight, type GardenSeasons } from './gardenSeasons';
 import { paintedMap } from './blankMap';
+import type * as GardenBundle from './gardenBundle';
+import type { GardenSeasons } from './gardenSeasons';
 import { lanternDecks } from './winterBridges';
+
+type GardenArt=Pick<typeof GardenBundle,'gardenWeight'|'gravelAt'|'winterGravel'>;
 
 // Borrowed from scene.userData.snowContacts for this sync only. The character
 // renderer reuses both the arrays and the records. Never keep a pose alive.
@@ -14,7 +16,7 @@ type Plant = { x:number; z:number; yaw:number; side:-1|1; landing?:boolean };
 type Contacts = ReadonlyMap<number,readonly Plant[]>;
 const CAP = 256, LIFE = 46, HIDE = .5; // the shader fades by the same LIFE and HIDE
 // A mark's floats, in attribute order: origin (w = when it was made), axes, pressure, hiddenAt.
-const STRIDE = 13, BORN = 3, GRAVEL = 11, HIDDEN = 12; // (GRAVEL: 2 and more = a mark in raked gravel)
+const STRIDE = 13, BORN = 3, KIND = 11, HIDDEN = 12;
 
 /** A two-cell wash: a sole (mirrored for the other foot), and brushed snow
  * dragged under a shoulder or thigh. R = hollow, G = lip, B = fresh pressure. */
@@ -62,7 +64,9 @@ function trackMesh() {
       attribute float hiddenAt;
       uniform float clock, elapsed;
       varying vec4 stamp;
-      varying float sand;
+      #ifdef RAKED_GRAVEL
+        varying float sand;
+      #endif
       varying vec2 yardUV;
       void main(){
         vec2 q=position.xz;
@@ -72,9 +76,13 @@ function trackMesh() {
         float alpha=abs(pressure.z)*(1.-smoothstep(0.,${LIFE}.,age));
         alpha*=1.-smoothstep(0.,.5,elapsed-hiddenAt);
         alpha*=1.-smoothstep(14.,24.,distance(p,cameraPosition));
-        // One instanced ring: 0/1 sole/drag in snow, 2/3 in gravel.
-        sand=step(2.,pressure.w);
-        stamp=vec4((q.x*sign(pressure.z)+1.)*.25+.5*(pressure.w-2.*sand),q.y*.5+.5,alpha,1.-smoothstep(1.,6.,age));
+        float smear=pressure.w;
+        #ifdef RAKED_GRAVEL
+          // One instanced ring: 0/1 sole/drag in snow, 2/3 in gravel.
+          sand=step(2.,smear);
+          smear-=2.*sand;
+        #endif
+        stamp=vec4((q.x*sign(pressure.z)+1.)*.25+.5*smear,q.y*.5+.5,alpha,1.-smoothstep(1.,6.,age));
         // Same yard rectangle and alpha test as Timber.yard in stables.ts.
         yardUV=(p.xz-vec2(-6.,677.))/vec2(54.,60.);
         gl_Position=projectionMatrix*viewMatrix*vec4(p,1.);
@@ -83,7 +91,9 @@ function trackMesh() {
       uniform sampler2D brush, yard;
       uniform bool hasYard;
       varying vec4 stamp;
-      varying float sand;
+      #ifdef RAKED_GRAVEL
+        varying float sand;
+      #endif
       varying vec2 yardUV;
       void main(){
         vec3 ink=texture2D(brush,stamp.xy).rgb;
@@ -94,11 +104,13 @@ function trackMesh() {
         float hollow=ink.r+.25*ink.b*stamp.w;
         float lip=ink.g*(.82+.74*stamp.w);
         vec3 color=mix(vec3(.028,.05,.09),vec3(1.,.995,.948),lip/(.001+lip+hollow));
-        if(sand>.5) {
-          // Packed grit in the hollow, displaced pale stones on the lip.
-          hollow*=1.36;
-          color=mix(vec3(.079,.054,.035),vec3(.96,.82,.61),lip/(.001+lip+hollow));
-        }
+        #ifdef RAKED_GRAVEL
+          if(sand>.5) {
+            // Packed grit in the hollow, displaced pale stones on the lip.
+            hollow*=1.36;
+            color=mix(vec3(.079,.054,.035),vec3(.96,.82,.61),lip/(.001+lip+hollow));
+          }
+        #endif
         gl_FragColor=vec4(color,min(.94,stamp.z*(hollow+lip)));
         #include <colorspace_fragment>
       }`,
@@ -117,15 +129,15 @@ function trackMesh() {
 class SnowBed {
   private readonly probe=box3(0,0,0,0,0,0);
   private readonly field:PhysicsWorld;
-  private readonly raked:boolean;
+  readonly raked:boolean;
   private readonly candidates:Solid[]=[];
   private readonly decks:Set<Solid>;
   private readonly support={y:0,solid:null as Solid|null};
   private readonly water:Partial<WaterHit>={};
   constructor(private readonly level:Level,private readonly paths:T.DataTexture|undefined,
-    cover:readonly Box3[], bare:readonly Box3[],private readonly seasons?:GardenSeasons) {
+    cover:readonly Box3[], bare:readonly Box3[],private readonly seasons?:GardenSeasons,private readonly garden?:GardenArt) {
     const line=level.backdrop.snow!.line;
-    this.raked=level.solids.some(s=>s.tag==='garden-set-rock');
+    this.raked=!!garden && level.solids.some(s=>s.tag==='garden-set-rock');
     // Index the drawn eaves alongside the snowy solids in this private grid.
     // Never scan several thousand roof strips per footfall or add them to play.
     const solids=level.solids.filter(s=>s.box.max.y>=line);
@@ -166,13 +178,13 @@ class SnowBed {
     if(solid && this.decks.has(solid) && Math.abs(solid.box.max.y-y)<=.035) return solid;
   }
 
-  /** Point contact or a full brush which must fit on a single surface. */
   gravel(x:number,z:number,r:number) {
-    return this.raked && winterGravel().contains(x,z,r+.15,true);
+    return this.raked && this.garden!.winterGravel().contains(x,z,r+.15,true);
   }
 
+  /** Point contact or a full brush which must fit on a single surface. */
   snowOnSurface(x:number,y:number,z:number,r=0,deck?:Solid,sand=false) {
-    if(!Number.isFinite(y) || (!sand && snowAt(this.level,y)*gardenWeight(this.seasons,x,z,3)<.45)) return false;
+    if(!Number.isFinite(y) || (!sand && snowAt(this.level,y)*(this.garden?.gardenWeight(this.seasons,x,z,3)??1)<.45)) return false;
     const {min,max}=this.probe, pad=Math.max(r,.001);
     min.x=x-pad; min.y=y-.035; min.z=z-pad;
     max.x=x+pad; max.y=Infinity; max.z=z+pad;
@@ -197,7 +209,7 @@ class SnowBed {
     if(cap || deck) return cap;
     // Powder between the teeth is too thin to hold footprints. The exposed
     // stone crowns above it and airborne flakes still use ordinary snow.
-    if(!sand && this.raked && gravelAt(x,z,r+.15)) return false;
+    if(!sand && this.raked && this.garden!.gravelAt(x,z,r+.15)) return false;
     // A stamp already used height() for its centre; the blade supplies an
     // independent physics height, which may differ by a terrain subdivision.
     return !this.field.waterAt(x,z,this.water) && (r>0 || Math.abs(this.height(x,z)-y)<.08);
@@ -232,8 +244,9 @@ export class SnowTracks {
   private next=0;
   private last=Infinity; // the newest mark's time; Infinity = none since the ring was emptied
   constructor(level:Level,private readonly scene:T.Scene,paths?:T.DataTexture,private readonly yard?:T.MeshBasicMaterial,
-    cover:readonly Box3[]=[],bare:readonly Box3[]=[],seasons?:GardenSeasons) {
-    this.bed=new SnowBed(level,paths,cover,bare,seasons);
+    cover:readonly Box3[]=[],bare:readonly Box3[]=[],seasons?:GardenSeasons,garden?:GardenArt) {
+    this.bed=new SnowBed(level,paths,cover,bare,seasons,garden);
+    if(this.bed.raked) this.mesh.material.defines.RAKED_GRAVEL=1;
   }
 
   snowOnSurface(x:number,y:number,z:number) { return this.bed.snowOnSurface(x,y,z); }
@@ -327,8 +340,8 @@ export class SnowTracks {
     const reset=this.scene.userData.gravelReset??0;
     if(reset!==this.gravelReset) {
       this.gravelReset=reset;
-      // (a spent slot: `pack` closes the gap)
-      for(let i=0;i<CAP;i++) if(this.state[i] && this.ring[i*STRIDE+GRAVEL]>=2) { this.state[i]=0; this.whites.delete(i); }
+      // Free the slot and forget its maker, or a hiding white would revive it. pack() closes the gap.
+      for(let i=0;i<CAP;i++) if(this.state[i] && this.ring[i*STRIDE+KIND]>=2) { this.state[i]=0; this.whites.delete(i); }
     }
     u.clock.value=time;
     u.elapsed.value+=dt;

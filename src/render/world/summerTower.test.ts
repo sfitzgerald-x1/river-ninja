@@ -6,6 +6,7 @@ import { GARDEN_PLAN as plan } from '../../world/journey/palace/gardenPlan';
 import { gardenTower, TOWER_PARTS as K } from '../../world/journey/palace/gardenTower';
 import { PalaceBuilder } from '../../world/journey/palace/kit';
 import { Waymarks } from './waymarks';
+import * as gardenArt from './gardenBundle';
 import { summerTower } from './summerTower';
 
 const level=makeTestLevel();
@@ -57,7 +58,7 @@ it('supports the lip and meets the circular face on every bearing, with no doubl
 
 it('keeps a clear twelve-metre fight and fades only the cedar beyond the breach',()=>{
   const f=new Waymarks(true),{at:[x,z],top}=plan.tower.platforms[2];
-  f.dressTempleCourt(walls);
+  f.dressTempleCourt(walls,gardenArt);
   for(const s of walls) f.solid(s);
   const g=f.geometry(),p=g.attributes.position;
   expect(f.props).toHaveLength(1);

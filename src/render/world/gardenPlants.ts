@@ -1,7 +1,7 @@
 import { DynamicDrawUsage, type BufferAttribute, type Material, type Mesh, type Object3D, type Scene, type Vector3 } from 'three';
 import type { CharacterView, Level } from '../../core/contract';
 import type { Heightfield } from '../../core/terrain';
-import { courtStands } from '../../world/journey/palace/templeCourt';
+import { courtStands } from '../../world/journey/palace/courtData';
 import type { Sight } from '../ink/sight';
 import type { FoliageFade } from './foliageFade';
 import type { BodyCover } from './bodyCover';

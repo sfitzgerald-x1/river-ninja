@@ -2,7 +2,7 @@ import { MeshBasicMaterial, Raycaster, Vector3 } from 'three';
 import { expect, it } from 'vitest';
 import type { Solid } from '../../core/contract';
 import { box3 } from '../../core/math';
-import { PAGODA } from '../../world/journey/palace/courtPagoda';
+import { PAGODA } from '../../world/journey/palace/courtData';
 import { Sight } from '../ink/sight';
 import { GardenCues } from './gardenCues';
 import { Waymarks } from './waymarks';
