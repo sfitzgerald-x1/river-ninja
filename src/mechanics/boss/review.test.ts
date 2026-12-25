@@ -1,5 +1,5 @@
-// Regression tests for the Astra review of shogun v1 (B1–B3 blockers, S1–S4 should-fix, N1 nit). S5 lives in
-// src/poc/boss/teleports.test.ts.
+// Regression tests for the Astra review of shogun v1 (B1–B3 blockers, S1–S4 should-fix, N1 nit). S5, the POC
+// page's teleport points, is retired (scripts/retired-proofs.json).
 import { describe, expect, it } from 'vitest';
 import type { HitInfo } from '../../core/contract';
 import { FIXED_DT } from '../../core/contract';

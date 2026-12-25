@@ -39,9 +39,9 @@ await build({
 const read = (p) => readFileSync(join(tmp, p));
 let html = read('game.html').toString('utf8');
 
-// Images and video do not go through the fetch shim. Only embed the four landscape posters.
+// Images and video do not go through the fetch shim. Only embed the landscape posters.
 const posters = {};
-for (const id of ['sakura', 'ridge', 'maple', 'winter']) {
+for (const id of ['sakura', 'ridge', 'maple', 'bamboo', 'winter']) {
   posters[id] = `data:image/webp;base64,${read(`loading/${id}.webp`).toString('base64')}`;
 }
 const marker = 'var offline = null;';

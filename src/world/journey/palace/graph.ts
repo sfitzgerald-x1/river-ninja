@@ -15,6 +15,7 @@ import { FORECOURT } from './forecourt';
 import { GARDEN, GARDEN_COURT } from './garden';
 import { HALL_FIRST, hallIsFirst } from './hallIsFirst';
 import { LADDER } from './kit';
+import { COURT_GATE, COURT_SPACE, courtStands } from './templeCourt';
 import { WEST } from './westWing';
 
 export type FortSpaceKind = 'court' | 'corridor' | 'hall' | 'stair' | 'walk' | 'yard';
@@ -199,14 +200,35 @@ const raised = (b: Box3, dy: number): Box3 => box3(b.min.x, b.min.y + dy, b.min.
 /** How far the level stands over the heights the palace was built at: 0 without the new valley and during the build. Read from what is built (every
  *  wall-walk's deck is built at `LADDER.deck`, the landing before gate 11's door lower: so the highest of them), not from the lift's own record: a
  *  copied level has lost that record, and every height would be the old one without anybody noticing. */
-export function palaceLift(level: Level): number {
-  let top = -Infinity;
-  for (const s of level.solids) if (s.tag === 'walk-deck') top = Math.max(top, s.box.max.y);
-  return top > -Infinity ? Math.round((top - LADDER.deck) * 1000) / 1000 : 0;
-}
+import { palaceLift } from './courtData';
+export { palaceLift };
 
 /** The palace as a graph, on the stretched journey. Empty where the palace is not built (today's layout). */
 export function fortGraph(level: Level): FortGraph {
+  const g = palaceGraph(level);
+  return g.spaces.length && courtStands(level) ? withCourt(g, hallIsFirst(level)) : g;
+}
+
+/** WITH THE TEMPLE's COURT BUILT (`templeCourt.ts`; read from the level itself): K5 is the court, its grille leads straight into his court, and what
+ *  the court shuts off is no space any more: nobody gets in there, so nothing may look for a way in. The audience hall stays where it comes
+ *  before the lane; the room before the stair, S3 and the alleys come back when their doorway from the court is opened. */
+const SHUT_BY_COURT = ['STAIRHALL', 'S3', 'TERRACE', 'K6', 'NW', 'K7', 'K9', 'W4'];
+function withCourt(g: FortGraph, hallFirst: boolean): FortGraph {
+  const C = COURT_SPACE, bar = COURT_GATE.bar[0], shut = new Set(hallFirst ? SHUT_BY_COURT : [...SHUT_BY_COURT, 'HALL', 'W5']);
+  const court: FortSpace = { id: 'K5', name: "the temple's court", kind: 'court', box: box3(C.x0, C.y0, C.z0, C.x1, C.y1, C.z1) };
+  const open = (id: string) => !shut.has(id), way = (ids: string[]) => ids.filter(open);
+  return {
+    spaces: g.spaces.filter((s) => open(s.id)).map((s) => (s.id === 'K5' ? court : s)),
+    links: [
+      ...g.links.filter((l) => open(l.a) && open(l.b)),
+      { a: 'K5', b: 'K8', kind: 'gate', at: box3(bar.min.x, bar.min.y, bar.min.z, bar.max.x, bar.max.y, 900), enemies: true, barred: { gate: 'G-COURT', opensWith: 'K5' }, note: "the grille before the great stair: up when the court's three keepers are down" },
+    ],
+    ways: { main: way(g.ways.main), walks: way(g.ways.walks), gorge: [], terrace: [] },
+  };
+}
+
+/** The palace without the temple's court. */
+function palaceGraph(level: Level): FortGraph {
   if (!level.solids.some((s) => s.tag === 'walk-deck')) return { spaces: [], links: [], ways: { main: [], walks: [], gorge: [], terrace: [] } };
   const first = hallIsFirst(level), lift = palaceLift(level), low = spaces(first), under = fixedLinks(first);
   const all = lift ? low.map((s) => ({ ...s, box: raised(s.box, lift), ...(s.parts ? { parts: s.parts.map((b) => raised(b, lift)) } : {}) })) : low;

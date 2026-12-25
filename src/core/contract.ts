@@ -323,6 +323,8 @@ export interface Zone {
  * The river: a centreline polyline in x/z with a width per point and a water surface height per point.
  * Shallow water (depth < 0.8 m) slows the player and splashes; sprinting across it skims. Deeper parts are also
  * covered by 'deepWater' zones. The terrain heightfield carves the riverbed below the surface.
+ * Whoever changes a point or a width IN PLACE after a `PhysicsWorld` has been asked about the level calls its `riversChanged()`:
+ * it files the rivers in squares. A new river, a new or longer or shorter array and any surface height are seen without it.
  */
 export interface River {
   /** Journey leg this belongs to (Level.chunks). Absent on levels without chunks. Never read by physics, AI or
@@ -2523,8 +2525,9 @@ export interface GameEvents {
   /** An ability was used by the player (Berserk / Fire / Phase). Berserk: `pos` only (the aura follows
    *  CharacterView.berserk). Fire: the shot also emits `throw` with kind 'fireBolt'. Phase: DIRECTIONAL when `to` is set
    *  (also emits `teleport` vanish/appear from `pos` to `to`); STATIONARY invisibility when `to` is absent (live state in
-   *  CharacterView.phased). Bosses' own moves use their telegraphs / teleport / fireZone events. */
-  abilityUsed: { ownerId: number; id: AbilityId; pos: Vec3; dir: Vec3; to?: Vec3 };
+   *  CharacterView.phased). Bosses' own moves use their telegraphs / teleport / fireZone events.
+   *  `level`: how many charges the Dragon's Breath was released with. */
+  abilityUsed: { ownerId: number; id: AbilityId; pos: Vec3; dir: Vec3; to?: Vec3; level?: 1 | 2 | 3 };
   /** The player executed a finishable enemy (emitted only when the receiver accepted the execution). */
   finisher: { attackerId: number; targetId: number; pos: Vec3 };
   /** The player's health rose by `amount` whole pips (never emitted when nothing was healed). */

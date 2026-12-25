@@ -189,11 +189,6 @@ export function fixtureNever(rise: number, phase: boolean): number {
   if (rise >= 7) return 0;
   return interp(rise, GAP_FIXTURE.rise, phase ? GAP_FIXTURE.never.phase : GAP_FIXTURE.never.base);
 }
-/** The fixture's COMPETENT distance (m): the "crossed" verdict and the layout's parkour lines. */
-export function fixtureCompetent(rise: number, phase: boolean): number {
-  if (rise >= 7) return 0;
-  return interp(rise, GAP_FIXTURE.rise, phase ? GAP_FIXTURE.competent.phase : GAP_FIXTURE.competent.base);
-}
 /** The fixture's highest top (m over the launch) reached at `dist` m: its rows inverted (6.5 m out to 6 m / 10 m with
  *  Phase; linear between rows beyond; −Infinity past the last). */
 export function fixtureLip(dist: number, phase: boolean): number {

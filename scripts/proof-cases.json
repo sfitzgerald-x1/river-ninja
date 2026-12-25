@@ -18,6 +18,9 @@
     "src/mechanics/enemies/battleLevels.test.ts": {
       "the journey's battles > seed 1: nothing is wrong with them": [2, 3]
     },
+    "src/mechanics/player/returnSide.test.ts": {
+      "a door that has shut over his last safe ground: he goes back on HIS side of it > seed 1: the fallback to the start of the journey is never needed: every resume pose of the level gives valid anchors": [2, 3]
+    },
     "src/mechanics/player/vineMap.test.ts": {
       "every vine takes hold of a runner > seed 1": [2, 3]
     },
@@ -591,6 +594,45 @@
       "8b. set back, broken, killed, retired, called off, the player fallen, put back by a hazard: every tell is settled once, and nothing of his is left",
       "10. who only runs on, round him or straight, is caught and does not get out: it takes a roll, Phase, a double jump or waiting; and it costs him two hearts at most"
     ],
+    "src/mechanics/player/returnSide.test.ts": [
+      "a door that has shut over his last safe ground: he goes back on HIS side of it > a bar 0.5 m thick, he on the east: every 5 cm across it",
+      "a door that has shut over his last safe ground: he goes back on HIS side of it > a bar 0.5 m thick, he on the west: every 5 cm across it",
+      "a door that has shut over his last safe ground: he goes back on HIS side of it > a bar 1 m thick, he on the east: every 5 cm across it",
+      "a door that has shut over his last safe ground: he goes back on HIS side of it > a bar 1 m thick, he on the west: every 5 cm across it",
+      "a door that has shut over his last safe ground: he goes back on HIS side of it > in each boss arena, doors shut, his last safe ground anywhere in the doorway: every return's search puts him inside",
+      "a door that has shut over his last safe ground: he goes back on HIS side of it > seed 1: the fallback to the start of the journey is never needed: every resume pose of the level gives valid anchors",
+      "a door that has shut over his last safe ground: he goes back on HIS side of it > seed 2: the fallback to the start of the journey is never needed: every resume pose of the level gives valid anchors",
+      "a door that has shut over his last safe ground: he goes back on HIS side of it > seed 3: the fallback to the start of the journey is never needed: every resume pose of the level gives valid anchors",
+      "a return never crosses a barrier > a base his body no longer fits (half in a wall): the ground on its own side, never the wall's far side",
+      "a return never crosses a barrier > a shut barred gate beside the taken spot: not past it",
+      "a return never crosses a barrier > a shut boss seal beside the taken spot: not past it",
+      "a return never crosses a barrier > a wall 0.3 m thick beside the taken spot: back to his checkpoint, not behind the wall",
+      "a return never crosses a barrier > a wall 1 m thick beside the taken spot: back to his checkpoint, not behind the wall",
+      "a return never crosses a barrier > a wall 2.3 m thick beside the taken spot: back to his checkpoint, not behind the wall",
+      "a return never crosses a barrier > a wall as terrain, and a gap 2 m wide with water in it: not past either",
+      "a return never crosses a barrier > and there it cannot loop: two returns to one spot within 3 s, then the checkpoint; once he has stood on safe ground, as ever",
+      "a return never crosses a barrier > he last stood at the very edge of a bridge, his middle past it: back onto the bridge beside that spot, not to the place before it",
+      "a return never crosses a barrier > on a gatehouse's top right beside the water (the audit, at the palace's gate 2): never down into the lane behind it",
+      "a return never crosses a barrier > on level ground, his last place refused by the water beside it (the audit): never behind the wall at his back",
+      "a return never crosses a barrier > past a sill under a roof too low to step onto it, or through a rut narrower than he is: he is not put there",
+      "a return never crosses a barrier > put where nothing valid lies near, over a kill volume: goes to the checkpoint the caller gave with the placement; never back behind the wall he stood behind before",
+      "a return never crosses a barrier > put where nothing valid lies near, over a kill volume: with NO checkpoint given, to the level spawn (the start of the journey: not the intended path, a caller that knows a shrine passes it); never back behind the wall he stood behind before",
+      "a return never crosses a barrier > put where nothing valid lies near, over water: goes to the checkpoint the caller gave with the placement; never back behind the wall he stood behind before",
+      "a return never crosses a barrier > put where nothing valid lies near, over water: with NO checkpoint given, to the level spawn (the start of the journey: not the intended path, a caller that knows a shrine passes it); never back behind the wall he stood behind before",
+      "a return never crosses a barrier > the free ground lies under a low roof and up a ramp, a shut gate across the ramp: not past it",
+      "a return never crosses a barrier > the free ground lies under a low roof and up a ramp: he goes there, not back to his checkpoint",
+      "a return never crosses a barrier > the spot itself, when it is free, is where he goes, wall or no wall",
+      "a return never crosses a barrier > with room on his own side he goes there: beside the body on the spot, and further along when the first 3 m are taken",
+      "on the real journey, nothing staged but where he stands > at that fort, its wall 1.2 m thick: the search ends on his side of it",
+      "on the real journey, nothing staged but where he stands > at the Bandit King's fort, its shut seal: the search ends on his side of it",
+      "on the real journey, nothing staged but where he stands > at the palace, a shut gate's bar beside him: the search ends on his side of it",
+      "on the real journey, nothing staged but where he stands > outside the gate behind the start: the search ends on his side of it",
+      "put on a slide-off top (a respawn): the spot beside it is one his body fits, on his own side > beside a lower shut gate with a higher shelf behind it (Sol): never crosses the gate onto the shelf",
+      "put on a slide-off top (a respawn): the spot beside it is one his body fits, on his own side > beside a shut gate, the free ground nearest to him past it: he stays on his side",
+      "put on a slide-off top (a respawn): the spot beside it is one his body fits, on his own side > beside a taller stone: never inside it, on the first tick or 2.5 s later",
+      "put on a slide-off top (a respawn): the spot beside it is one his body fits, on his own side > walled in all round, nothing free within 3 m: left on the top, inside nothing, and sent back to safe ground",
+      "put on a slide-off top (a respawn): the spot beside it is one his body fits, on his own side > walled in under a low roof with an unusable ledge beside the cap (Sol): stays at the cap height, never lifted into the roof"
+    ],
     "src/mechanics/player/vineMap.test.ts": [
       "every vine takes hold of a runner > seed 1",
       "every vine takes hold of a runner > seed 2",
@@ -980,14 +1022,6 @@
       "the Shogun on the palace level > decent, all three powers: 20 fights at 7 hearts": "Fight outcome measurements run in the nightly diagnostic form, not on pull requests.",
       "the Shogun on the palace level > skilled, no powers: 20 fights at 7 hearts": "Fight outcome measurements run in the nightly diagnostic form, not on pull requests.",
       "the Shogun on the palace level > skilled, all three powers: 20 fights at 7 hearts": "Fight outcome measurements run in the nightly diagnostic form, not on pull requests."
-    },
-    "src/world/journey/stables.test.ts": {
-      "the stables, seed 1 > the archer: on his board, both watch points in range and in view from anywhere on it; clear of the shrine": "The stables' archer has made way for the four gatekeepers (STABLES_ARCHER is off); his two rows run only with him.",
-      "the stables, seed 1 > the archer switched off: he is gone and nothing else has changed": "The stables' archer has made way for the four gatekeepers (STABLES_ARCHER is off); his two rows run only with him.",
-      "the stables, seed 2 > the archer: on his board, both watch points in range and in view from anywhere on it; clear of the shrine": "The stables' archer has made way for the four gatekeepers (STABLES_ARCHER is off); his two rows run only with him.",
-      "the stables, seed 2 > the archer switched off: he is gone and nothing else has changed": "The stables' archer has made way for the four gatekeepers (STABLES_ARCHER is off); his two rows run only with him.",
-      "the stables, seed 3 > the archer: on his board, both watch points in range and in view from anywhere on it; clear of the shrine": "The stables' archer has made way for the four gatekeepers (STABLES_ARCHER is off); his two rows run only with him.",
-      "the stables, seed 3 > the archer switched off: he is gone and nothing else has changed": "The stables' archer has made way for the four gatekeepers (STABLES_ARCHER is off); his two rows run only with him."
     }
   },
   "longSearch": {

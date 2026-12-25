@@ -6,7 +6,7 @@ import type { PhysicsWorld } from '../core/physics';
 import { Engine } from './engine';
 import type { SnowOn } from './ground';
 import { Places, type Heard } from './lasting';
-import { LISTENED, createListener, type FootDown, type Listened } from './listen';
+import { LISTENED, createListener, type FootDown, type Listened, type Seen } from './listen';
 import { createSettings, type SoundSettings } from './settings';
 import type { LastingName, SoundName, Version } from './sounds';
 
@@ -22,8 +22,9 @@ export interface GameAudio {
    *  CharacterView; with the HUD's `fireCharge` on it the held charge is heard too), `fires`: the burning ground, both as the game
    *  draws them this frame. `feet`: which of his feet touched down in this frame; null or an empty list: none. Once it is given, his
    *  steps come from it; left out, from his `footstep` events. `flying`: the projectiles
-   *  the game draws this frame; left out, no arrow is heard flying past him. */
-  frame(m: ArrayLike<number>, paused: boolean, me?: Heard, fires?: readonly FireZoneView[], feet?: readonly FootDown[] | null, flying?: readonly ProjectileView[]): void;
+   *  the game draws this frame; left out, no arrow is heard flying past him. `boots`: the feet of everybody that touched down in this
+   *  frame, by actor; a knight's steps come from them (needs `seen`), nobody else's. */
+  frame(m: ArrayLike<number>, paused: boolean, me?: Heard, fires?: readonly FireZoneView[], feet?: readonly FootDown[] | null, flying?: readonly ProjectileView[], boots?: ReadonlyMap<number, readonly FootDown[]>): void;
   readonly settings: SoundSettings;
   /** true once the files are decoded and the context runs */
   readonly ready: boolean;
@@ -46,6 +47,10 @@ export function createAudio(o: {
   snowOn?: SnowOn;
   /** how deep (m) he stands in dense growth, 0 when clear: it rustles there too */
   growth?: (pos: Vec3) => number;
+  /** an actor as he is drawn in this frame, asked only within `frame`: a knight's blow from above and his steps are told by nothing else */
+  seen?: Seen;
+  /** nobody shouts as the fight begins (asked each time): on the page, a scene about something else */
+  quiet?: () => boolean;
   /** also the sounds the game does not use yet (the page) */
   all?: boolean;
   /** open the sound device in a task of its own right after this one, not inside this call (the game's boot) */
@@ -69,13 +74,21 @@ export function createAudio(o: {
       try {
         const cue = listener.hear(type, e);
         const over = listener.over();
-        if (over !== null) engine.hush(over);
+        if (over !== null) engine.hush(over, listener.dies());
+        if (type === 'playerRespawn') engine.forget('all');
+        if (type === 'battleReset') for (const s of o.level.spawns.enemies) if (s.groupId === (e as GameEvents['battleReset']).groupId) engine.forget(s.id);
         if (cue) engine.play(cue);
         for (let more = listener.next(); more; more = listener.next()) engine.play(more);
       } catch (err) {
         engine.complain(err);
       }
     });
+  const stamp = (feet: readonly FootDown[], id: number): void => {
+    for (let i = 0; i < feet.length; i++) {
+      const cue = listener.stamp(id, feet[i]);
+      if (cue) engine.play(cue);
+    }
+  };
   const offs = LISTENED.map((type) => listen(type));
   safely(() => engine.arm(o.openLater));
 
@@ -87,7 +100,7 @@ export function createAudio(o: {
       return engine.ready;
     },
     load: () => safely(() => engine.load()),
-    frame(m, paused, me, fires, feet, flying) {
+    frame(m, paused, me, fires, feet, flying, boots) {
       try {
         engine.frame(m, paused, me, fires);
       } catch (e) {
@@ -96,7 +109,10 @@ export function createAudio(o: {
       try {
         // (feet without a view: nobody can tell what they stand on, so his events go on)
         listener.look(me, me !== undefined && feet !== undefined);
-        if (paused || !me) return;
+        if (paused) return;
+        for (let blow = listener.strike(); blow; blow = listener.strike()) engine.play(blow);
+        boots?.forEach(stamp);
+        if (!me) return;
         const leaves = listener.brush(me);
         if (leaves) engine.play(leaves);
         if (flying) for (let i = 0; i < flying.length; i++) {
