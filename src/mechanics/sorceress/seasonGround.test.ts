@@ -153,4 +153,75 @@ describe('Lady of the Leaves — stay on her season ground (Lead 5b7f3187)', { t
     expect(backInAt, 'returns round the wall within 3.5 s').toBeGreaterThan(0);
     expect(backInAt).toBeLessThanOrEqual(3.5);
   });
+
+  it('5. Start 25 NE pocket bounded on north by season edge (Lead 1aeeab60): red on d12d6411, casts <= 9.3 s & never leaves season ground on cure', () => {
+    const ROOM_Y = 4.8;
+    const UPPER = box3(-4.88, ROOM_Y - 0.1, -3.95, 4.88, ROOM_Y + 5.0, 3.95);
+    const AUTUMN_BOX = box3(-20, -2, -20, 26, 18, 15.5); // north edge caps NE detour (as autumn's z=863 does!)
+    const OTHER_BOX = box3(-20, -2, 15.5, 26, 18, 40);
+    const lv = flat({
+      solids: [
+        solid(box3(-5.2, ROOM_Y - 0.4, -4.3, 5.2, ROOM_Y, 4.3), { tag: 'pagoda-floor' }),
+        solid(box3(-5.6, ROOM_Y + 4.8, -4.7, 5.6, ROOM_Y + 5.3, 4.7), { tag: 'pagoda-roof' }),
+        solid(box3(-5.2, 0, -4.3, -4.88, ROOM_Y + 4.8, 4.3), { tag: 'pagoda-w' }),
+        solid(box3(-5.2, 0, -4.3, 5.2, ROOM_Y + 4.8, -3.95), { tag: 'pagoda-s' }),
+        solid(box3(-5.2, 0, 3.95, 5.2, ROOM_Y + 4.8, 4.3), { tag: 'pagoda-n' }),
+        solid(box3(4.88, 0, -4.3, 5.2, ROOM_Y + 4.8, -1.0), { tag: 'pagoda-es' }),
+        solid(box3(4.88, 0, 1.0, 5.2, ROOM_Y + 4.8, 4.3), { tag: 'pagoda-en' }),
+        solid(box3(4.88, ROOM_Y + 3.2, -1.0, 5.2, ROOM_Y + 4.8, 1.0), { tag: 'pagoda-lintel' }),
+        // NE maple/wall pocket between Lady (12, 13.5) and east doorway, with AUTUMN_BOX ending at z=15.5 behind her!
+        solid(box3(5.5, 0, 10.5, 16.5, 10, 11.5), { tag: 'ne-pocket-s' }),
+        solid(box3(5.5, 0, 11.5, 6.5, 10, 15.4), { tag: 'ne-pocket-w' }),
+        solid(box3(15.5, 0, 11.5, 16.5, 10, 15.4), { tag: 'ne-pocket-e' }),
+      ],
+      extra: {
+        battles: [
+          {
+            groupId: G,
+            gap: 0.4,
+            ground: [AUTUMN_BOX],
+            strip: 4,
+            sorceressCastsUp: true,
+            indoorRooms: [UPPER],
+            acts: [{ ground: [AUTUMN_BOX] }, { ground: [OTHER_BOX] }],
+          },
+        ],
+      },
+    });
+    const P = at(2.0, ROOM_Y, 0.0);
+    const d = duel(P, at(7, ROOM_Y, 0), {
+      level: lv,
+      id: 3084,
+      hearts: 5000,
+      extra: { groupId: G, sorceressSeason: 'autumn', fightAt: at(12, 0, 13.5) },
+    });
+    const bat = lv.battles![0];
+    squadFor(d.w.sim.physics, G).turn = new SharedTurn({ gap: 0.4 });
+    const s = d.she;
+    d.step();
+    const c0 = d.w.sim.context(scriptedInput(), FIXED_DT);
+    s.enter(c0, at(7, ROOM_Y, 0), at(12, 0, 13.5));
+    s.skipEnter(c0);
+    s.notice(c0, P, 'group');
+    let firstWarn = -1, lastWarn = 0, maxGap = 0, casts = 0, outsideSteps = 0, wasCharge = false;
+    for (let k = 0; k < Math.round(45 / FIXED_DT); k++) {
+      Object.assign(d.w.player.pos, P);
+      d.step();
+      if (!onActiveGround(d.w.sim.physics, bat, s.pos.x, s.pos.z, undefined, false)) outsideSteps++;
+      const ch = s.debug().act === 'charge';
+      if (ch && !wasCharge) {
+        casts++;
+        if (firstWarn < 0) firstWarn = d.w.sim.time;
+        else maxGap = Math.max(maxGap, d.w.sim.time - lastWarn);
+        lastWarn = d.w.sim.time;
+      }
+      wasCharge = ch;
+    }
+    console.log(`[seasonGround] 5. Start 25 NE pocket + north season edge (45 s): firstWarn=${firstWarn.toFixed(2)}s, maxGap=${maxGap.toFixed(2)}s, casts=${casts}, outsideSteps=${outsideSteps}, fallbackWarps=${s.stats.indoorFallbackWarps}, flightArrivals=${s.stats.indoorFlightArrivals}`);
+    expect(outsideSteps, 'never leaves autumn ground').toBe(0);
+    expect(firstWarn, 'first warning <= 9.3 s').toBeGreaterThan(0);
+    expect(firstWarn).toBeLessThanOrEqual(9.3);
+    expect(maxGap, 'never > 9.3 s between warnings').toBeLessThanOrEqual(9.3);
+    expect(casts).toBeGreaterThanOrEqual(5);
+  });
 });
