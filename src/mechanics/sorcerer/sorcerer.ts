@@ -1208,9 +1208,17 @@ export class SorcererActor implements EnemyActor, PressureArcher {
       const baseY = this.windowSpot ? this.windowSpot.y : this.floor(ctx, this.pos.x, this.pos.z);
       const atSpot = !this.windowSpot || distXZ(this.pos, this.windowSpot) <= 1.0;
       const reached = atSpot && this.pos.y - baseY <= 0.85;
-      if (!reached && this.windowTotal >= 4.0 && !this.windowCapped) { this.windowCapped = true; this.stats.windowCapUses++; }
-      if (reached || this.windowTotal >= 4.0) this.windowLeft = Math.max(0, this.windowLeft - dt);
-      if (this.windowHpStart - this.health.hp >= this.health.max / 3 - 1e-6) this.windowLeft = 0;
+      if (!reached && this.windowSpot) {
+        const dSpot = distXZ(this.pos, this.windowSpot);
+        if (dSpot < this.windowBestDist - 0.15) { this.windowBestDist = dSpot; this.windowStallFor = 0; }
+        else if (dSpot > 0.6) { this.windowStallFor += dt; }
+        if (this.windowStallFor >= 0.5 - 1e-6) this.windowLeft = 0;
+      }
+      if (this.windowLeft > 0) {
+        if (!reached && this.windowTotal >= 4.0 && !this.windowCapped) { this.windowCapped = true; this.stats.windowCapUses++; }
+        if (reached || this.windowTotal >= 4.0) this.windowLeft = Math.max(0, this.windowLeft - dt);
+        if (this.windowHpStart - this.health.hp >= this.health.max / 3 - 1e-6) this.windowLeft = 0;
+      }
       if (this.windowLeft <= 0) { this.deckCastSpot = { ...this.pos }; this.windowSpot = null; this.windowTotal = 0; this.deckRelocFor = 0; }
     }
     this.stateT += dt;
@@ -1676,6 +1684,7 @@ export class SorcererActor implements EnemyActor, PressureArcher {
     if (!ctx.physics.lineOfSight({ x: this.pos.x, y: this.pos.y + PALM, z: this.pos.z }, chestOf(p))) return no('line');
     if (this.windowLeft > 0) return no('window');
     const need85 = this.deckY === null && this.deckRelocFor < 1.5 - 1e-6 ? 8.5 : 4.5;
+    if (this.movesOn && this.deckY === null && distXZ(this.pos, P) < 4.5 - 1e-6) return no('move');
     if (this.movesOn && this.deckCastSpot && (distXZ(this.pos, this.deckCastSpot) < 3.0 - 1e-6 || (this.deckY === null && distXZ(this.pos, P) < need85 - 1e-6))) return no('move');
     if (this.deckY !== null && !this.nearDeck(ctx, this.pos.x, this.pos.z)) return no('sight');
     if (this.deckY !== null && (distXZ(this.pos, p.pos) > 20 || !ctx.physics.lineOfSight(chestOf(p), { x: this.pos.x, y: this.pos.y + PALM, z: this.pos.z }))) return no('line');
@@ -2104,13 +2113,15 @@ export class SorcererActor implements EnemyActor, PressureArcher {
     const checks = cands * patches.length;
     if (checks > this.stats.windowFireChecksMax) this.stats.windowFireChecksMax = checks;
     if (physQ > this.stats.windowPhysQueriesMax) this.stats.windowPhysQueriesMax = physQ;
-    if (!best) {
+    if (!best || distXZ(this.pos, best) > 12.0 + 1e-6) {
       this.stats.windowSkipped++;
       return;
     }
     this.windowLeft = 2.0;
     this.windowTotal = 0;
     this.windowCapped = false;
+    this.windowBestDist = distXZ(this.pos, best);
+    this.windowStallFor = 0;
     this.windowHpStart = this.health.hp;
     this.windowSpot = { x: best.x, y: best.y, z: best.z };
   }
@@ -2121,7 +2132,11 @@ export class SorcererActor implements EnemyActor, PressureArcher {
       const d = distXZ(this.pos, spot);
       if (d > 0.2) {
         const spd = Math.min(SORCERER.fly, Math.sqrt(2 * SORCERER_AI.accel * Math.max(0, d - 0.1)));
-        this.go({ x: (spot.x - this.pos.x) / d, z: (spot.z - this.pos.z) / d }, Math.max(spd, 0.8));
+        if (spot.y > this.floor(ctx, this.pos.x, this.pos.z) + 2.0) {
+          this.go({ x: (spot.x - this.pos.x) / d, z: (spot.z - this.pos.z) / d }, Math.max(spd, 0.8));
+        } else {
+          this.flyTo(ctx, spot, Math.max(spd, 0.8), 0.15);
+        }
         return true;
       }
     }
@@ -2604,7 +2619,7 @@ export class SorcererActor implements EnemyActor, PressureArcher {
       const nx = this.pos.x + this.vel.x * dt, nz = this.pos.z + this.vel.z * dt;
       const backOnDeck = this.deckY === null || G.at(ctx, nx, nz) !== null || Math.hypot(nx - this.post.x, nz - this.post.z) < Math.hypot(this.pos.x - this.post.x, this.pos.z - this.post.z);
       const crossesOut = !this.offSeason(ctx, this.pos.x, this.pos.z) && this.offSeason(ctx, nx, nz);
-      const may = !crossesOut && ((this.windowLeft > 0 && ctx.physics.querySolids(bodyBox({ pos: { x: nx, y: Math.max(this.pos.y, (this.windowSpot?.y ?? this.pos.y) + 0.15), z: nz }, radius: R, height: H })).length === 0) || G.reach(ctx, this.pos, dir, step) >= step - 1e-9 || (this.astray && backOnDeck && ctx.physics.querySolids(bodyBox({ pos: { x: nx, y: this.pos.y, z: nz }, radius: R, height: H })).length === 0) || (G.at(ctx, this.pos.x, this.pos.z) === null && this.aware === 'unaware'));
+      const may = !crossesOut && ((this.windowLeft > 0 && ctx.physics.querySolids(bodyBox({ pos: { x: nx, y: this.pos.y, z: nz }, radius: R, height: H })).length === 0) || G.reach(ctx, this.pos, dir, step) >= step - 1e-9 || (this.astray && backOnDeck && ctx.physics.querySolids(bodyBox({ pos: { x: nx, y: this.pos.y, z: nz }, radius: R, height: H })).length === 0) || (G.at(ctx, this.pos.x, this.pos.z) === null && this.aware === 'unaware'));
       if (may) {
         this.pos.x += this.vel.x * dt;
         this.pos.z += this.vel.z * dt;
@@ -2661,6 +2676,8 @@ export class SorcererActor implements EnemyActor, PressureArcher {
   private windowTotal = 0;
   private windowHpStart = 0;
   private windowCapped = false;
+  private windowBestDist = Infinity;
+  private windowStallFor = 0;
   /** (Lead 126e337f, deckY only) s blocked (vel < 0.3) while holding a heading -> pick fresh deckGlide bearing at 0.6 s. */
   private deckBlockedFor = 0;
   private deckCruiseUntil = -Infinity;
@@ -2718,11 +2735,12 @@ export class SorcererActor implements EnemyActor, PressureArcher {
           { x: this.pos.x, y: this.windowSpot.y + 0.9, z: this.pos.z },
           { x: this.windowSpot.x, y: this.windowSpot.y + 0.9, z: this.windowSpot.z },
         ));
-    const free = this.windowLeft > 0 ? (this.windowSpot ? this.windowSpot.y : g) + (winApproach ? 1.8 : 0.5) : g + this.raised + this.lift - this.dip;
+    const free = this.windowLeft > 0 ? Math.max(g, this.windowSpot ? this.windowSpot.y : g) + (winApproach ? 1.8 : 0.5) : g + this.raised + this.lift - this.dip;
     const ceilBase = this.windowLeft > 0 && this.windowSpot ? Math.max(g, this.windowSpot.y) : g;
     const y = Math.min(free, this.ceiling(ctx, ceilBase));
     this.under = free - y;
-    const rise = clamp(y - this.pos.y, -SORCERER_AI.climb * dt, SORCERER.takeOff * dt);
+    let rise = clamp(y - this.pos.y, -SORCERER_AI.climb * dt, SORCERER.takeOff * dt);
+    if (this.windowLeft > 0 && rise < 0 && ctx.physics.querySolids(bodyBox({ pos: { x: this.pos.x, y: this.pos.y + rise, z: this.pos.z }, radius: R, height: H })).length > 0) rise = 0;
     this.pos.y += rise;
     this.vel.y = Math.abs(rise) < 1e-9 ? 0 : rise / dt;
   }

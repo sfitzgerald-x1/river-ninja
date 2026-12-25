@@ -1,4 +1,7 @@
-import { buildRiverValley } from '../../world/riverValley';
+import { buildJourney } from '../../world/ascent/journey';
+import { TEMPLE_COURT_ON } from '../../world/journey/palace/templeCourt';
+import { HALL_FIRST_ON } from '../../world/journey/palace/hallIsFirst';
+import { TEMPLE_COURT_GROUND_ON } from '../../world/palaceGround';
 // GARDEN POST-CAST SWORD WINDOW (Lead 25027a43):
 // In a garden battle (`acts`) over open ground (`deckY === null`), after every cast's last bolt leaves,
 // the sorcerer sinks to <= 0.8 m over walkable ground within 12 m of the player (and >= 2 m clear of his own fire)
@@ -473,36 +476,72 @@ describe('garden post-cast sword window (Lead 25027a43)', { timeout: 90_000 }, (
     expect(freeStepsInWin, 'far lane is free during window once balls land').toBeGreaterThanOrEqual(60);
   });
 
-  it('(n) real riverValley(1) summer tower top at (93, 90.5, 843) (Garrison dc76bdc8): 0 steps inside battlements, 0 capUses, lands cleanly on top', () => {
-    const raw = buildRiverValley(1);
+  it('(n) real buildJourney(1) summer tower top at (93, 90.5, 843) for 60 s (Lead 544f1c13): low at spot in >= 2/3 windows, 0 steps inside ANY solid, 0 capUses', () => {
+    const shipped = [TEMPLE_COURT_ON.on, TEMPLE_COURT_GROUND_ON.on, HALL_FIRST_ON.on];
+    [TEMPLE_COURT_ON.on, TEMPLE_COURT_GROUND_ON.on, HALL_FIRST_ON.on] = [true, true, true];
+    let raw;
+    try { raw = buildJourney(1); } finally { [TEMPLE_COURT_ON.on, TEMPLE_COURT_GROUND_ON.on, HALL_FIRST_ON.on] = shipped; }
     const lv = { ...raw, battles: [{ groupId: 3100, gap: 0.4, acts: [{}] }] };
-    const w = arena([spawn(3105, at(76, 80.5, 843), 0, { groupId: 3100 })], at(93, 90.5, 843), {
+    const w = arena([spawn(3105, at(82, 82.0, 843), 0, { groupId: 3100 })], at(93, 90.5, 843), {
       level: lv,
       maxHp: 5000,
     });
     const s = w.sorcerers[0];
     w.step();
     w.alertAll();
-    let stoneSteps = 0, windows = 0, wasWin = false, reachedLow = 0, winLowSec = 0;
-    for (let k = 0; k < Math.round(45 / FIXED_DT); k++) {
+    let solidSteps = 0, windows = 0, wasWin = false, reachedLow = 0, winLowSec = 0;
+    for (let k = 0; k < Math.round(60 / FIXED_DT); k++) {
       const yaw = yawOf({ x: s.pos.x - w.player.pos.x, y: 0, z: s.pos.z - w.player.pos.z });
       const inWin = s.view().castPhase === 'land';
       if (inWin && !wasWin) { windows++; winLowSec = 0; }
       if (inWin && Math.abs(s.pos.y - 91.0) <= 0.45 && distXZ(w.player.pos, s.pos) <= 5.5) winLowSec += FIXED_DT;
       if (!inWin && wasWin && winLowSec >= 0.8) reachedLow++;
       wasWin = inWin;
-      // Keep player holding the tower top near (93, 90.5, 843)
       w.step(scriptedInput([], [], [], yaw));
       const hits = w.sim.physics.querySolids({
         min: { x: s.pos.x - 0.25, y: s.pos.y, z: s.pos.z - 0.25 },
         max: { x: s.pos.x + 0.25, y: s.pos.y + 1.7, z: s.pos.z + 0.25 },
       });
-      if (hits.some((h) => String((h as { tag?: string }).tag ?? '').includes('battlement') || h.box.max.y > 90.6)) stoneSteps++;
+      if (hits.length > 0) solidSteps++;
     }
-    console.log(`[gardenWindow] (n) real summer tower (93,90.5,843): windows=${windows}, reachedLow=${reachedLow}/${windows}, stoneSteps=${stoneSteps}, capUses=${s.stats.windowCapUses}`);
+    console.log(`[gardenWindow] (n) real summer tower (93,90.5,843) 60s: windows=${windows}, reachedLow=${reachedLow}/${windows}, solidSteps=${solidSteps}, capUses=${s.stats.windowCapUses}, skipped=${s.stats.windowSkipped}`);
     expect(windows).toBeGreaterThanOrEqual(2);
-    expect(stoneSteps, '0 steps overlapping summer-tower-battlement').toBe(0);
+    expect(solidSteps, '0 steps inside ANY solid on the real summer tower').toBe(0);
     expect(s.stats.windowCapUses, '0 safety-cap timeouts on real tower').toBe(0);
     expect(reachedLow * 3, '>= 2/3 of windows reach low on the real tower top').toBeGreaterThanOrEqual(windows * 2);
-  });
+  }, 30_000);
+
+  it('(o) real buildJourney(1) summer lawn rock & tree between sorcerer and spot (Lead 544f1c13): goes round or aborts within 0.5 s, no window > 4 s, 0 solid overlap', () => {
+    const shipped = [TEMPLE_COURT_ON.on, TEMPLE_COURT_GROUND_ON.on, HALL_FIRST_ON.on];
+    [TEMPLE_COURT_ON.on, TEMPLE_COURT_GROUND_ON.on, HALL_FIRST_ON.on] = [true, true, true];
+    let raw;
+    try { raw = buildJourney(1); } finally { [TEMPLE_COURT_ON.on, TEMPLE_COURT_GROUND_ON.on, HALL_FIRST_ON.on] = shipped; }
+    const lv = { ...raw, battles: [{ groupId: 3100, gap: 0.4, acts: [{}] }] };
+    // Garrison's rock (47.2, 858.0) & tree (61.0, 844.7) on the real summer lawn!
+    for (const [label, sPos, pPos] of [
+      ['rock', at(42, 80.5, 860), at(52, 80.5, 856)],
+      ['tree', at(56, 80.5, 843), at(66, 80.5, 846)],
+    ] as const) {
+      const w = arena([spawn(3105, sPos, 0, { groupId: 3100 })], pPos, { level: lv, maxHp: 5000 });
+      const s = w.sorcerers[0];
+      w.step();
+      w.alertAll();
+      let winT = 0, maxWinT = 0, solidSteps = 0;
+      for (let k = 0; k < Math.round(30 / FIXED_DT); k++) {
+        const yaw = yawOf({ x: s.pos.x - w.player.pos.x, y: 0, z: s.pos.z - w.player.pos.z });
+        w.step(scriptedInput([], [], [], yaw));
+        if (s.view().castPhase === 'land') { winT += FIXED_DT; if (winT > maxWinT) maxWinT = winT; }
+        else winT = 0;
+        const hits = w.sim.physics.querySolids({
+          min: { x: s.pos.x - 0.25, y: s.pos.y, z: s.pos.z - 0.25 },
+          max: { x: s.pos.x + 0.25, y: s.pos.y + 1.7, z: s.pos.z + 0.25 },
+        });
+        if (hits.length > 0) solidSteps++;
+      }
+      console.log(`[gardenWindow] (o) real lawn (${label}): maxWinT=${maxWinT.toFixed(2)}s (bar <=4.0s), solidSteps=${solidSteps}, capUses=${s.stats.windowCapUses}`);
+      expect(maxWinT, `${label}: no window lasts > 4 s`).toBeLessThanOrEqual(4.0);
+      expect(solidSteps, `${label}: 0 steps inside any solid`).toBe(0);
+      expect(s.stats.windowCapUses, `${label}: 0 safety-cap timeouts`).toBe(0);
+    }
+  }, 30_000);
 });
