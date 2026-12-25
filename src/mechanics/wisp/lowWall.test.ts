@@ -26,12 +26,11 @@ function lowWallLevel(withWall: boolean, withActs = true): Level {
       ]
     : [];
   const base = flatLevel(solids);
-  if (!withActs) return base;
   const battle: Battle = {
     groupId: 601,
     gap: 0.4,
     ground: GROUND,
-    acts: [{ ground: GROUND, members: [3118, 3313, 3314] }],
+    ...(withActs ? { acts: [{ ground: GROUND, members: [3118, 3313, 3314] }] } : {}),
   } as unknown as Battle;
   return { ...base, battles: [battle] };
 }
@@ -81,21 +80,26 @@ function runScene(opts: {
 
   let warnings = 0, firstWarnAt = Infinity;
   const byOwner: Record<number, number> = { 3118: 0, 3313: 0, 3314: 0 };
+  const firstWarnByOwner: Record<number, number> = {};
+  const firstRouteByOwner: Record<number, number> = {};
   w.sim.events.on('groundTell', (e) => {
     if (e.kind === 'wispStrike') {
       warnings++;
       byOwner[e.ownerId] = (byOwner[e.ownerId] ?? 0) + 1;
+      if (firstWarnByOwner[e.ownerId] === undefined) firstWarnByOwner[e.ownerId] = w.sim.time;
       if (firstWarnAt === Infinity) firstWarnAt = w.sim.time;
     }
   });
 
   // Instrument physics queries: track peak (one-time GroundPlanner build) and p99 per-step calls
-  let physCalls = 0, maxPhysCalls = 0, maxMs = 0;
+  let physCalls = 0, totalPhys = 0, maxPhysCalls = 0, maxMs = 0;
   const perStepPhys: number[] = [];
   const origG = w.sim.physics.groundHeight.bind(w.sim.physics);
   const origF = w.sim.physics.isFree.bind(w.sim.physics);
+  const origL = w.sim.physics.lineOfSight.bind(w.sim.physics);
   w.sim.physics.groundHeight = (...a: Parameters<typeof origG>) => { physCalls++; return origG(...a); };
   w.sim.physics.isFree = (...a: Parameters<typeof origF>) => { physCalls++; return origF(...a); };
+  w.sim.physics.lineOfSight = (...a: Parameters<typeof origL>) => { physCalls++; return origL(...a); };
 
   w.step(look);
   wraith.notice(w.ctx(), { ...opts.playerAt }, 'sight');
@@ -117,12 +121,15 @@ function runScene(opts: {
     const dt = performance.now() - t0;
     if (i >= 5 && dt > maxMs) maxMs = dt;
     if (physCalls > maxPhysCalls) maxPhysCalls = physCalls;
+    totalPhys += physCalls;
     perStepPhys.push(physCalls);
+    if (wraith.wallRouteUses > 0 && firstRouteByOwner[wraith.id] === undefined) firstRouteByOwner[wraith.id] = w.sim.time;
+    for (const a of wisps) if (a.wallRouteUses > 0 && firstRouteByOwner[a.id] === undefined) firstRouteByOwner[a.id] = w.sim.time;
   }
   perStepPhys.sort((a, b) => a - b);
   const p99Phys = perStepPhys[Math.floor(perStepPhys.length * 0.99)] ?? 0;
   const routeUses = wraith.wallRouteUses + wisps.reduce((s, a) => s + a.wallRouteUses, 0);
-  return { warnings, firstWarnAt, byOwner, routeUses, maxPhysCalls, p99Phys, maxMs, wraith, wisps };
+  return { warnings, firstWarnAt, byOwner, firstWarnByOwner, firstRouteByOwner, routeUses, totalPhys, maxPhysCalls, p99Phys, maxMs, wraith, wisps };
 }
 
 describe('winter low wall cure via shared ground planner (Lead e4be6b09)', () => {
@@ -159,15 +166,28 @@ describe('winter low wall cure via shared ground planner (Lead e4be6b09)', () =>
     expect(r.routeUses, 'non-act fights never invoke wallRouter').toBe(0);
   });
 
-  it('cost: 7 ghosts blocked simultaneously — before (no acts) vs after (with acts) worst-step physics calls', { timeout: 60_000 }, () => {
-    const before = runScene({ withWall: true, withActs: false, playerAt: { x: -23.8, y: 0, z: -5 }, playerYaw: -Math.PI / 2, ghostX: -25.6, secs: 8, extraWisps: 4 });
-    const after = runScene({ withWall: true, withActs: true, playerAt: { x: -23.8, y: 0, z: -5 }, playerYaw: -Math.PI / 2, ghostX: -25.6, secs: 8, extraWisps: 4 });
+  it('open ground (clear sight): zero extra physics calls (acts vs no-acts exact equal)', { timeout: 30_000 }, () => {
+    const noActs = runScene({ withWall: false, withActs: false, playerAt: { x: -23.8, y: 0, z: -5 }, playerYaw: -Math.PI / 2, ghostX: -25.6, secs: 5 });
+    const withActs = runScene({ withWall: false, withActs: true, playerAt: { x: -23.8, y: 0, z: -5 }, playerYaw: -Math.PI / 2, ghostX: -25.6, secs: 5 });
+    console.log(`[low-wall open-ground] noActs totalPhys=${noActs.totalPhys} | withActs totalPhys=${withActs.totalPhys} (routeUses=${withActs.routeUses})`);
+    expect(withActs.routeUses).toBe(0);
+    expect(withActs.totalPhys, 'exact equal physics calls on open ground with clear sight').toBe(noActs.totalPhys);
+  });
+
+  it('cost & per-ghost timing: 7 ghosts blocked simultaneously — route/warning times for each and bounded physics delta', { timeout: 60_000 }, () => {
+    const before = runScene({ withWall: true, withActs: false, playerAt: { x: -23.8, y: 0, z: -5 }, playerYaw: -Math.PI / 2, ghostX: -25.6, secs: 12, extraWisps: 4 });
+    const after = runScene({ withWall: true, withActs: true, playerAt: { x: -23.8, y: 0, z: -5 }, playerYaw: -Math.PI / 2, ghostX: -25.6, secs: 12, extraWisps: 4 });
+    const ids = [3118, 3313, 3314, 3315, 3316, 3317, 3318];
+    const perGhost = ids.map((id) => `#${id}(route=${after.firstRouteByOwner[id]?.toFixed(2) ?? '-'}s,warn=${after.firstWarnByOwner[id]?.toFixed(2) ?? '-'}s)`).join(' ');
+    const routed = ids.filter((id) => after.firstRouteByOwner[id] !== undefined);
+    const maxRouteAt = routed.length ? Math.max(...routed.map((id) => after.firstRouteByOwner[id]!)) : Infinity;
     console.log(
-      `[low-wall 7-ghosts] BEFORE(today): peakPhys=${before.maxPhysCalls} p99Phys=${before.p99Phys} maxMs=${before.maxMs.toFixed(2)} | ` +
-      `AFTER(wayOnFoot): warnings=${after.warnings} firstWarnAt=${after.firstWarnAt.toFixed(2)}s routeUses=${after.routeUses} peakPhys=${after.maxPhysCalls} p99Phys=${after.p99Phys} maxMs=${after.maxMs.toFixed(2)}`,
+      `[low-wall 7-ghosts] BEFORE: peakPhys=${before.maxPhysCalls} p99Phys=${before.p99Phys} maxMs=${before.maxMs.toFixed(2)} | ` +
+      `AFTER: warnings=${after.warnings} firstWarnAt=${after.firstWarnAt.toFixed(2)}s routed=${routed.length}/7 maxRouteAt=${maxRouteAt.toFixed(2)}s peakPhys=${after.maxPhysCalls} p99Phys=${after.p99Phys} maxMs=${after.maxMs.toFixed(2)}`,
     );
+    console.log(`[low-wall 7-ghosts-each] ${perGhost}`);
     expect(after.warnings).toBeGreaterThan(0);
-    // Steady-state delta over today's baseline stays small (one shared gentle footPlanner, <= 1 ghost ask / 3 ticks)
+    expect(routed.length, 'at least 6 of 7 blocked ghosts obtain a route without starving').toBeGreaterThanOrEqual(6);
     expect(after.maxPhysCalls - before.maxPhysCalls, 'worst-step physics delta vs today stays bounded').toBeLessThanOrEqual(1500);
   });
 
