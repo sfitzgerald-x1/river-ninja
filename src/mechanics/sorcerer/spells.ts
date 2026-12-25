@@ -343,6 +343,10 @@ export class Fire {
   inAir(): boolean {
     return this.balls.inAir() || this.ring !== null || (this.cage !== null && this.cage.fans > 0);
   }
+  /** True while any ball can still hit P, or a ring/cage fan is active (Lead 82d987bf #1). */
+  canStillHit(P: Vec3 | null): boolean {
+    return this.balls.canStillHit(P) || this.ring !== null || (this.cage !== null && this.cage.fans > 0);
+  }
   /** Anything of his that can still act on the world (he does not sleep while it can). */
   live(): boolean {
     return this.inAir() || this.cage !== null || this.patches.size > 0;
