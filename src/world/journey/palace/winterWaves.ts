@@ -17,8 +17,8 @@ type Later = NonNullable<Act['later']>[number];
 /** (the two blades and the wraith are `GARDEN_COMPANY`'s too: its keepers and its ghost) */
 export const WINTER_IDS = {
   blades: [3080, 3115], wraith: 3118,
-  /** the first three out of the door, the next three down the walls; the two whites of the sand, one after the other */
-  door: [3300, 3301, 3302], wall: [3303, 3304, 3305], sand: [3103, 3104],
+  /** the first six out of the door (two threes, 2 s apart), the next three down the walls as three of them fall; the two whites of the sand, one after the other */
+  door: [3300, 3301, 3302], door2: [3319, 3320, 3321], wall: [3303, 3304, 3305], sand: [3103, 3104],
   /** the first restore */
   back: { reds: [3306, 3307, 3308], white: 3309 },
   lake: { whites: [3116, 3117, 3310, 3311, 3312], wisps: [3313, 3314, 3315] },
@@ -27,7 +27,7 @@ export const WINTER_IDS = {
 } as const;
 /** by class, for `classOfGroups` (the blades and the wraith have their own lines there) */
 export const WINTER_CLASS = {
-  blade: [...WINTER_IDS.door, ...WINTER_IDS.wall, ...WINTER_IDS.back.reds],
+  blade: [...WINTER_IDS.door, ...WINTER_IDS.door2, ...WINTER_IDS.wall, ...WINTER_IDS.back.reds],
   phantom: [...WINTER_IDS.sand, WINTER_IDS.back.white, ...WINTER_IDS.lake.whites, ...WINTER_IDS.last.whites],
   wisp: [...WINTER_IDS.lake.wisps, WINTER_IDS.last.wisp],
 } as const;
@@ -66,10 +66,11 @@ export function winterCrowd(level: Level): WinterCrowd | null {
     mains: [...I.blades, I.wraith],
     later: [
       { ids: [...I.door], from: ['winter-door'], when: start },
+      { ids: [...I.door2], from: ['winter-door'], after: 2, when: start },
       one(I.sand[0], sand, start),
       one(I.sand[1], sand, { kind: 'allFallen', ids: [I.sand[0]] }),
       // (without a hiding place: reds who have no way of their own come down the season's walls, W1 and W2)
-      { ids: [...I.wall], when: { kind: 'fallenCount', ids: [...I.door], count: 2 } },
+      { ids: [...I.wall], when: { kind: 'fallenCount', ids: [...I.door, ...I.door2], count: 3 } },
       { ids: [...I.back.reds], from: ['winter-door'], when: bladeDown },
       one(I.back.white, sand, bladeDown),
       // (THE BREATH is `after`; the wraith's own rise is its sign, the others show theirs from then on)

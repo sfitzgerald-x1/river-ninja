@@ -35,7 +35,7 @@ describe("winter's crowd", () => {
     expect(winterCrowd({ ...L, solids: [] }), 'the control: no garden').toBeNull();
     const mine = [act().keeper!, ...act().company!, ...act().later!.flatMap((l) => l.ids)];
     expect(new Set(mine).size).toBe(mine.length);
-    expect(tally(mine)).toEqual({ wanderer: 2, blade: 9, phantom: 10, wisp: 5 });
+    expect(tally(mine)).toEqual({ wanderer: 2, blade: 12, phantom: 10, wisp: 5 });
     const others = B.acts!.slice(0, 3).flatMap((a) => [a.keeper!, ...a.company!, ...(a.later ?? []).flatMap((l) => l.ids), ...(a.refill?.ids ?? [])]);
     expect(mine.filter((id) => others.includes(id))).toEqual([]);
     expect(L.spawns.enemies.filter((e) => mine.includes(e.id)).map((e) => e.id), 'nobody else has one of these').toEqual([3080]);
@@ -46,12 +46,12 @@ describe("winter's crowd", () => {
     expect([act().keeper, act().company, S.arrivals[4], B.waves![3].ids, act().second, act().refill]).toEqual([3080, [3115], [], [], undefined, undefined]);
   });
 
-  it('the first half: three reds out of the door, three down the walls as two of them are down, two whites one after the other, and one restore', () => {
-    const [door, white, next, wall] = act().later!;
-    expect([door.ids, door.from, white.ids]).toEqual([[3300, 3301, 3302], ['winter-door'], [3103]]);
-    for (const l of [door, white]) expect(l.when, 'at once').toMatchObject({ kind: 'engagedOn', id: 3080, anywaySec: 0 });
+  it('the first half: six reds out of the door (two threes, 2 s apart), three down the walls as three of them are down, two whites one after the other, and one restore', () => {
+    const [door, door2, white, next, wall] = act().later!;
+    expect([door.ids, door.from, door2.ids, door2.from, door2.after, white.ids]).toEqual([[3300, 3301, 3302], ['winter-door'], [3319, 3320, 3321], ['winter-door'], 2, [3103]]);
+    for (const l of [door, door2, white]) expect(l.when, 'at once').toMatchObject({ kind: 'engagedOn', id: 3080, anywaySec: 0 });
     expect([next.ids, next.when]).toEqual([[3104], { kind: 'allFallen', ids: [3103] }]);
-    expect([wall.ids, wall.from, wall.when]).toEqual([[3303, 3304, 3305], undefined, { kind: 'fallenCount', ids: [3300, 3301, 3302], count: 2 }]);
+    expect([wall.ids, wall.from, wall.when]).toEqual([[3303, 3304, 3305], undefined, { kind: 'fallenCount', ids: [3300, 3301, 3302, 3319, 3320, 3321], count: 3 }]);
     expect(S.descents[4].map((d) => d.name)).toEqual(['W1', 'W2']);
     expect(tally(idsWhen(FIRST))).toEqual({ blade: 3, phantom: 1 });
   });
