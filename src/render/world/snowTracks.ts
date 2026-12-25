@@ -4,9 +4,11 @@ import { box3, type Box3, type Vec3 } from '../../core/math';
 import { PhysicsWorld, type WaterHit } from '../../core/physics';
 import { snowAt } from '../../core/snow';
 import { paintedMap } from './blankMap';
-import { gravelAt, winterGravel } from './gardenGravel';
-import { gardenWeight, type GardenSeasons } from './gardenSeasons';
+import type * as GardenBundle from './gardenBundle';
+import type { GardenSeasons } from './gardenSeasons';
 import { lanternDecks } from './winterBridges';
+
+type GardenArt=Pick<typeof GardenBundle,'gardenWeight'|'gravelAt'|'winterGravel'>;
 
 // Borrowed from scene.userData.snowContacts for this sync only. The character
 // renderer reuses both the arrays and the records. Never keep a pose alive.
@@ -131,9 +133,9 @@ class SnowBed {
   private readonly support={y:0,solid:null as Solid|null};
   private readonly water:Partial<WaterHit>={};
   constructor(private readonly level:Level,private readonly paths:T.DataTexture|undefined,
-    cover:readonly Box3[], bare:readonly Box3[],private readonly seasons?:GardenSeasons) {
+    cover:readonly Box3[], bare:readonly Box3[],private readonly seasons?:GardenSeasons,private readonly garden?:GardenArt) {
     const line=level.backdrop.snow!.line;
-    this.raked=level.solids.some(s=>s.tag==='garden-set-rock');
+    this.raked=!!garden && level.solids.some(s=>s.tag==='garden-set-rock');
     // Index the drawn eaves alongside the snowy solids in this private grid.
     // Never scan several thousand roof strips per footfall or add them to play.
     const solids=level.solids.filter(s=>s.box.max.y>=line);
@@ -176,11 +178,11 @@ class SnowBed {
 
   /** Point contact or a full brush which must fit on a single surface. */
   gravel(x:number,z:number,r:number) {
-    return this.raked && winterGravel().contains(x,z,r+.15,true);
+    return this.raked && this.garden!.winterGravel().contains(x,z,r+.15,true);
   }
 
   snowOnSurface(x:number,y:number,z:number,r=0,deck?:Solid,sand=false) {
-    if(!Number.isFinite(y) || (!sand && snowAt(this.level,y)*gardenWeight(this.seasons,x,z,3)<.45)) return false;
+    if(!Number.isFinite(y) || (!sand && snowAt(this.level,y)*(this.garden?.gardenWeight(this.seasons,x,z,3)??1)<.45)) return false;
     const {min,max}=this.probe, pad=Math.max(r,.001);
     min.x=x-pad; min.y=y-.035; min.z=z-pad;
     max.x=x+pad; max.y=Infinity; max.z=z+pad;
@@ -205,7 +207,7 @@ class SnowBed {
     if(cap || deck) return cap;
     // Powder between the teeth is too thin to hold footprints. The exposed
     // stone crowns above it and airborne flakes still use ordinary snow.
-    if(!sand && this.raked && gravelAt(x,z,r+.15)) return false;
+    if(!sand && this.raked && this.garden!.gravelAt(x,z,r+.15)) return false;
     // A stamp already used height() for its centre; the blade supplies an
     // independent physics height, which may differ by a terrain subdivision.
     return !this.field.waterAt(x,z,this.water) && (r>0 || Math.abs(this.height(x,z)-y)<.08);
@@ -238,8 +240,8 @@ export class SnowTracks {
   private next=0;
   private last=-Infinity;
   constructor(level:Level,private readonly scene:T.Scene,paths?:T.DataTexture,private readonly yard?:T.MeshBasicMaterial,
-    cover:readonly Box3[]=[],bare:readonly Box3[]=[],seasons?:GardenSeasons) {
-    this.bed=new SnowBed(level,paths,cover,bare,seasons);
+    cover:readonly Box3[]=[],bare:readonly Box3[]=[],seasons?:GardenSeasons,garden?:GardenArt) {
+    this.bed=new SnowBed(level,paths,cover,bare,seasons,garden);
     if(this.bed.raked) this.mesh.material.defines.RAKED_GRAVEL=1;
   }
 

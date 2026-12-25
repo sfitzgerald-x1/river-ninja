@@ -2,7 +2,8 @@ import * as T from 'three';
 import type { Solid } from '../../core/contract';
 import { Rng } from '../../core/math';
 import { GARDEN_PLAN as plan } from '../../world/journey/palace/gardenPlan';
-import { TollKit } from './toll';
+import { gardenRock } from './courtPigments';
+import { GardenPen } from './gardenPen';
 import { cherryBinding, craneFan, springCherry } from './cherryBinding';
 import { gardenCover } from './gardenCover';
 import { mapleTransom, mapleHall, mapleLeaf } from './maplePassage';
@@ -20,7 +21,6 @@ const leafColours=[
   ['#6b422e','#82543c','#a84025','#e2ad60'],
   ['#303a49','#384654','#202a35','#c5d3df'],
 ];
-export const courtStone='#757984', gardenRock='#606571';
 
 function bankStone(s:Solid) {
   const r=new Rng(s.id),{min,max}=s.box;
@@ -50,9 +50,7 @@ function bankStone(s:Solid) {
   return {g:g.setIndex(tri),x,y,z};
 }
 
-export abstract class GardenKit extends TollKit {
-  protected abstract markProp(draw:()=>void):void;
-  protected gardenFloor:number=plan.floor;
+export abstract class GardenKit extends GardenPen {
   private readonly rocks=new Map<Solid,Solid>();
   private deck?:Solid;
   private bridgeRail?:Solid;
@@ -61,7 +59,7 @@ export abstract class GardenKit extends TollKit {
   private borderRail?:Solid;
   private borderY=0;
   private borderTree?:Solid;
-  protected fitGarden(walls:readonly Solid[]) {
+  fitGarden(walls:readonly Solid[]) {
     this.rocks.clear();
     const rocks=walls.filter(s=>s.tag==='garden-rock');
     for(const a of rocks) {

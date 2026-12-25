@@ -11,14 +11,11 @@ import { masonry } from './collapsedBridge';
 import { snowCrag } from './snowCrag';
 import { winterSpur } from './winterSpur';
 import { shrineStage, stele } from './sunken';
-import { TempleKit, limestone, warm, limewash } from './templeCourtArt';
-import { courtStone, gardenRock } from './gardenKit';
-import { summerRuin } from './summerRuin';
-import { summerTower } from './summerTower';
-import { GARDEN_PLAN } from '../../world/journey/palace/gardenPlan';
+import { courtStone, gardenRock, limestone, limewash, warm } from './courtPigments';
+import type * as GardenBundle from './gardenBundle';
 import { logPile } from './logPile';
 import { watchCloth, watchHem } from './watchCloth';
-import { boards } from './toll';
+import { boards, TollKit } from './toll';
 import { stoneCrossing } from './gateBridge';
 import { matchingPost, portalPosts } from './portal';
 import { scarpRock, type Scarp } from './escarpment';
@@ -233,9 +230,11 @@ function capShard(points:number[],first:number,field:Heightfield,x:number,z:numb
   }
 }
 
+type GardenArt=Pick<typeof GardenBundle,'GARDEN_PLAN'|'TempleKit'|'summerRuin'|'summerTower'>;
+
 /** Bake small pieces straight into a spatial batch. Geometry is in metres, no per-frame
  * object transforms or thousands of separate draws for battens, rafters and roof tiles. */
-export class Forms extends TempleKit {
+export class Forms extends TollKit {
   private plasterRun = false;
   // The original Ascent plinth shares its tag and group but has no terraces.
   sunkenCourt = false;
@@ -344,12 +343,18 @@ export class Forms extends TempleKit {
   }
 
   private templeCourt=false;
+  // Only a dressed court has these: its kit draws through this batch.
+  private garden?:GardenArt;
+  private temple?:GardenBundle.TempleKit;
+  private gardenFloor=0;
   private readonly stairRise=new Map<number,number>();
   private readonly treads=new Map<Solid,Box3>();
   private summerWalls:Solid[]=[];
-  dressTempleCourt(walls:readonly Solid[],lift=0) {
+  dressTempleCourt(walls:readonly Solid[],garden:GardenArt,lift=0) {
+    const {GARDEN_PLAN}=this.garden=garden;
     this.gardenFloor=GARDEN_PLAN.floor+lift;
-    this.fitGarden(walls);
+    this.temple=new garden.TempleKit(this,this.gardenFloor);
+    this.temple.fitGarden(walls);
     this.summerWalls=walls.filter(s=>s.tag?.startsWith('summer-tower')||s.tag==='garden-ledge');
     // Only the new court has this gatehouse. Its north face gives us the
     // foot of the great stair, not the entrance or the archers' flight.
@@ -729,8 +734,8 @@ export class Forms extends TempleKit {
     this.drawSolid(s,ground);
     // Only the original court roof needs a dry override. The gates have
     // no roofs of their own: the outer wall's coping runs straight across.
-    if(this.templeCourt && s.material==='roof' && s.tag==='court-roof' &&
-       s.box.min.x>=GARDEN_PLAN.berserkerGate.x && s.box.max.x<=GARDEN_PLAN.berserkerGate.back) {
+    const gate=this.templeCourt && s.material==='roof' && s.tag==='court-roof' && this.garden!.GARDEN_PLAN.berserkerGate;
+    if(gate && s.box.min.x>=gate.x && s.box.max.x<=gate.back) {
       for(let i=4*start+3;i<this.colors.length;i+=4) this.colors[i]=21;
     }
     if(looseProp(s.tag)) this.loose.add(start,this.points.length/3);
@@ -739,8 +744,8 @@ export class Forms extends TempleKit {
   private drawSolid(s: Solid, ground?:Heightfield) {
     if(s.group===2610 && s.tag?.startsWith('winter-find-')) return this.litter(winterSpur(s),true);
     if(ground && (s.tag==='waystation-cart'||s.tag==='waystation-firewood')) return this.litter(waystationLoad(s,ground),true);
-    if(s.tag?.startsWith('summer-tower')||s.tag==='garden-ledge') {
-      const g=summerTower(s,this.summerWalls,this.gardenFloor);
+    if(this.garden && (s.tag?.startsWith('summer-tower')||s.tag==='garden-ledge')) {
+      const g=this.garden.summerTower(s,this.summerWalls,this.gardenFloor);
       if(g) {
         if(s.tag==='summer-tower-tree') this.markProp(()=>this.litter(g,true));
         else this.litter(g,true);
@@ -787,7 +792,7 @@ export class Forms extends TempleKit {
     const rise=s.tag==='court-stair' && this.stairRise.get(s.id);
     if(rise) return this.stairLight(w,h,d,rise);
     if(this.templeCourt && (s.tag?.startsWith('summer-ruin')||s.tag==='garden-ledge'||s.tag==='court-stair')) {
-      const piece=summerRuin(s,w,h,d,this.gardenFloor);
+      const piece=this.garden!.summerRuin(s,w,h,d,this.gardenFloor);
       if(piece) {
         for(const g of [piece.stone,piece.growth]) {
           if(g.attributes.color) g.setAttribute('patina',g.attributes.color);
@@ -797,7 +802,7 @@ export class Forms extends TempleKit {
         return;
       }
     }
-    if(this.templeCourt && this.courtPiece(s,w,h,d)) return;
+    if(this.templeCourt && this.temple!.courtPiece(s,w,h,d)) return;
     // Draw the complete lantern from the shaft. The rim and cap only
     // supply the two landing heights of the same carved stone.
     if((s.tag==='toro-eave'||s.tag==='toro-cap') && s.shape==='cylinder') return;

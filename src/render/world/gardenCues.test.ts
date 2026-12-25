@@ -14,6 +14,7 @@ import { mapleLeaf, mapleTransom } from './maplePassage';
 import { InkWorldRenderer } from './index';
 import { dressGarden } from './keepersWash';
 import { Waymarks } from './waymarks';
+import * as gardenArt from './gardenBundle';
 
 it('opens both leaves during the frozen-sim entrance, stops on pause and resets mid-swing',()=>{
   const {x,z,head,half}=plan.berserkerGate;
@@ -21,7 +22,7 @@ it('opens both leaves during the frozen-sim entrance, stops on pause and resets 
   const leaves:Solid[]=[z,z-half].map((v,i)=>({id:2+i,tag:'berserker-gate',material:'wood',box:box3(x,67.4,v,x+.3,head,v+half)}));
   const before=structuredClone(leaves);
   const forms=new Waymarks(true), sight=new Sight(), material=new MeshBasicMaterial();
-  forms.dressTempleCourt([gate,...leaves]);
+  forms.dressTempleCourt([gate,...leaves],gardenArt);
   const cues=new GardenCues({value:1});
   const panels=leaves.map(s=>cues.addLeaf(s,forms,material,sight));
   const blocked=(dz:number)=>{
@@ -62,7 +63,7 @@ it('holds the niche for clearance, drops in half a second and resets independent
   const {x,walk:{top,z0,z1,high}}=plan.berserkerGate,y=top+12;
   const shutter:Solid={id:1,tag:DOOR_PARTS.shutter,material:'wood',box:box3(x,y,z0,x+.3,y+high,z1)};
   const before=structuredClone(shutter),forms=new Waymarks(true),sight=new Sight(),material=new MeshBasicMaterial();
-  forms.dressTempleCourt([{...shutter,tag:'temple-gatehouse',id:2},shutter],12);
+  forms.dressTempleCourt([{...shutter,tag:'temple-gatehouse',id:2},shutter],gardenArt,12);
   const cues=new GardenCues({value:1}),panels=cues.panels([shutter],forms,material,sight);
   expect(panels).toHaveLength(1);
   const [panel]=panels,world=new InkWorldRenderer(),camera=new PerspectiveCamera();
@@ -126,7 +127,7 @@ it('keeps the maple crest and moving latchwork within 15 cm of their own planes'
 
 it('opens each pair independently, with the south leaves sliding clear without reaching the rear wall',()=>{
   const forms=new Waymarks(true),sight=new Sight(),material=new MeshBasicMaterial();
-  forms.dressTempleCourt([{id:1,tag:'temple-gatehouse',material:'stone',box:box3(-9,67,895,-5,79,900)}]);
+  forms.dressTempleCourt([{id:1,tag:'temple-gatehouse',material:'stone',box:box3(-9,67,895,-5,79,900)}],gardenArt);
   const cues=new GardenCues({value:1}),world=new InkWorldRenderer();
   Object.assign(world,{gardenCues:cues});
   const pairs=doorPlaces().filter(d=>d.group!==4).map(({mid,group,into,leaf:face})=>{
@@ -214,7 +215,7 @@ it('batches only three carpets, and lifts a few stamps for their own opening onl
   const b=new PalaceBuilder(level),forms=new Waymarks(true),sight=new Sight(),material=new MeshBasicMaterial();
   gardenDoors({level,b,changed:[],removed:[],stairs:[],coped:new Set()});
   const leaves=b.added.filter(s=>doorPlaces().some(d=>s.tag===doorTag(d.group)));
-  forms.dressTempleCourt([{id:1,tag:'temple-gatehouse',material:'stone',box:box3(-9,67,895,-5,79,900)},...leaves]);
+  forms.dressTempleCourt([{id:1,tag:'temple-gatehouse',material:'stone',box:box3(-9,67,895,-5,79,900)},...leaves],gardenArt);
   const cues=new GardenCues({value:1}),all=cues.panels(leaves,forms,material,sight);
   const stamps=all.filter(p=>p.geometry.getAttribute('centre'));
   expect(stamps.map(p=>p.name)).toEqual(['Cherry petals','Wet bamboo leaves','Maple drift']);

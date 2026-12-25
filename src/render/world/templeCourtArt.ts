@@ -2,10 +2,9 @@ import * as T from 'three';
 import type { Solid } from '../../core/contract';
 import { GARDEN_PLAN as plan } from '../../world/journey/palace/gardenPlan';
 import { ARROW_WALK } from '../../world/journey/palace/courtData';
-import { courtStone as masonry } from './gardenKit';
+import { courtStone as masonry, limestone, limewash, warm } from './courtPigments';
 import { GardenEdgeKit } from './gardenEdgeArt';
 
-export const limestone='#d5c9b1', warm='#bcab93', limewash='#f8ead4';
 const ink='#23232b', beam='#4e3832', cedar='#83604a', red='#aa3022', gold='#d9a052',
   plaster='#f4eadd', tile='#414e5e', slate='#516276', amber='#ffcc82', honey='#eaa061';
 const pane=new T.PlaneGeometry();
@@ -13,7 +12,7 @@ const shade=new T.SphereGeometry(.5,10,7);
 
 /** These are faces of the court solids, not extra buildings. Stay in the
  * ordinary spatial ink batches, including the lamps, frost and door trim. */
-export abstract class TempleKit extends GardenEdgeKit {
+export class TempleKit extends GardenEdgeKit {
   private paperLamp(x:number,y:number,z:number) {
     this.add(shade,'#ffd898',x,y,z,.28,.67,.28);
     for(const sign of [-1,1]) {
@@ -229,7 +228,7 @@ export abstract class TempleKit extends GardenEdgeKit {
     return true;
   }
 
-  protected courtPiece(s:Solid,w:number,h:number,d:number) {
+  courtPiece(s:Solid,w:number,h:number,d:number) {
     const {min:a,max:b}=s.box;
     // The lane wall continues 1.5 m inside the new south wall. Its end
     // face and coping must stop at the back of that wall, not the front.
@@ -328,5 +327,4 @@ export abstract class TempleKit extends GardenEdgeKit {
     }
     return true;
   }
-  protected abstract festivalLantern(x:number,z:number):void;
 }
