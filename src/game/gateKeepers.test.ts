@@ -151,6 +151,34 @@ describe('the gatekeepers’ line and marks', () => {
     expect(r.shut()).toBe(false);
   });
 
+  it('`held`: with every keeper down it stays shut and one short, the mark over who holds it once he is there, and it lifts 1 s after the hold ends', () => {
+    let held: readonly number[] = [201, 202];
+    const level = makeLevel(), ids = [...memberIds(level, GATE)], sim = new Sim(level), warned: string[] = [];
+    const barred = new BarredGates(sim, { held: () => held, warn: (m) => void warned.push(m) }), player = man(1, { x: 0, y: 0, z: 36 }, 'player');
+    sim.add(player);
+    for (const s of level.spawns.enemies) sim.add(man(s.id, s.pos));
+    const keepers = new GateKeepers(barred.facts(), () => sim.actors, sim.physics);
+    const run = (s: number) => { for (let i = 0; i < Math.round(s / FIXED_DT); i++) { sim.step(emptyInput(), FIXED_DT); barred.step(); keepers.step({ pos: player.pos, alive: true }, FIXED_DT); } };
+    const line = () => { const v = keepers.view([])!; return [v.fallen, v.total, v.living.map((l) => l.id), v.open]; };
+    run(0.1);
+    expect(line()).toEqual([0, ids.length, ids, false]);
+    for (const id of ids) (sim.actors.find((a) => a.id === id) as Man).life = 0;
+    run(LIFT_CLEAR_S + 2);
+    expect(line(), 'nobody of them is there yet: no mark').toEqual([ids.length - 1, ids.length, [], false]);
+    const wraith = man(202, { x: 5, y: 0, z: 40 });
+    sim.add(wraith);
+    run(0.1);
+    expect(line()).toEqual([ids.length - 1, ids.length, [202], false]);
+    wraith.life = 0;
+    run(LIFT_CLEAR_S + 1);
+    expect(line(), 'others may still fight').toEqual([ids.length - 1, ids.length, [], false]);
+    held = [];
+    run(LIFT_CLEAR_S - 0.1);
+    expect(barred.isOpen(GATE.id)).toBe(false);
+    run(0.2);
+    expect([barred.isOpen(GATE.id), line(), warned]).toEqual([true, [ids.length, ids.length, [], true], []]);
+  });
+
   it('two gates of one court and group that wait for different people by `only` do not lift together', () => {
     const lv = makeLevel(3, { ...GATE, keepers: undefined, groups: [40], only: [101] });
     lv.barredGates!.push({ ...GATE, id: 8, keepers: undefined, bar: [box3(20, 0, 50, 24, 4, 50.5)], groups: [40], only: [102] });
