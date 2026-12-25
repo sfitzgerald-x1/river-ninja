@@ -419,15 +419,16 @@ describe("the garden's four seasons in the game (seed 1)", () => {
       for (const l of links) { s += off(cur, l.start) + off(l.start, l.end); cur = l.end; }
       return s + off(cur, b);
     };
-    const probe = (down: boolean) => {
+    const probe = (down: boolean, dx = 0, dz = 0) => {
       const p = page(), up = palaceLift(p.level), nav = navFor(p.sim.physics);
       p.go(p.foot);
       p.until(() => p.garden.entrance.active, 0.5, 'the entrance begins');
       p.until(() => !p.garden.entrance.active, 8, 'and ends');
       if (down) p.fell(C[1].posted);
       const t0 = p.sim.time;
-      p.go({ x: 106, y: P.floor + up, z: 880 }, -Math.PI / 2);
-      p.warned.length = 0;
+      p.go({ x: 106 + dx, y: P.floor + up, z: 880 + dz }, -Math.PI / 2);
+      const tells: { id: number; far: boolean }[] = []; // (`far`: a throw or a shot, which lands from any distance)
+      p.sim.events.on('enemyTelegraph', (e) => void tells.push({ id: e.enemyId, far: e.kind === 'throw' || e.kind === 'shoot' }));
       const startDist = new Map<number, number>();
       for (const a of p.sim.actors) if (a.faction === 'enemy' && a.hp() > 0) startDist.set(a.id, routeLen(p.sim.physics, nav, a.pos, p.player.pos));
       let firstWarnAt: number | null = null;
@@ -449,28 +450,29 @@ describe("the garden's four seasons in the game (seed 1)", () => {
             if (gain > bestApproach) { bestApproach = gain; bestApproachClass = p.stage.classOf(a.id) ?? 'unknown'; }
           }
         }
-        if (p.warned.length > prevWarns) {
-          for (let k = prevWarns; k < p.warned.length; k++) {
-            const id = p.warned[k], e = p.enemy(id);
+        if (tells.length > prevWarns) {
+          for (let k = prevWarns; k < tells.length; k++) {
+            const { id, far } = tells[k], e = p.enemy(id);
             if (!e) continue;
-            const canLand = C[1].posted.some((q) => q === id) || off(e.pos, p.player.pos) < 8;
+            const canLand = far || off(e.pos, p.player.pos) < 8;
             if (!canLand) continue;
             if (firstWarnAt === null) { firstWarnAt = elapsed; firstWarnClass = p.stage.classOf(id) ?? 'unknown'; }
             if (lastWarnAt !== null) maxGap = Math.max(maxGap, elapsed - lastWarnAt);
             lastWarnAt = elapsed;
           }
-          prevWarns = p.warned.length;
+          prevWarns = tells.length;
         }
         if (lastWarnAt !== null) maxGap = Math.max(maxGap, elapsed - lastWarnAt);
       }
-      console.log(`LAWN (${down ? 'no archers' : 'archers up'}): first warning ${firstWarnAt?.toFixed(2) ?? 'none'} s (${firstWarnClass}), best 4 s route approach ${bestApproach.toFixed(1)} m (${bestApproachClass}), max gap ${maxGap.toFixed(2)} s`);
+      console.log(`LAWN (${down ? 'no archers' : 'archers up'}, x ${106 + dx}, z ${880 + dz}): first warning ${firstWarnAt?.toFixed(2) ?? 'none'} s (${firstWarnClass}), best 4 s route approach ${bestApproach.toFixed(1)} m (${bestApproachClass}), max gap ${maxGap.toFixed(2)} s`);
       if (!down) {
         expect((firstWarnAt !== null && firstWarnAt <= 4) || bestApproach >= 8, 'first 4 s pressure (archers up)').toBe(true);
         expect(firstWarnAt, 'a warning eventually lands').not.toBeNull();
         expect(maxGap, 'never 4 s without a warning after first (archers up)').toBeLessThanOrEqual(4);
       }
     };
-    probe(false);
+    // (right before the gate, beside that, and up to 3 m farther out)
+    for (const [dx, dz] of [[0, 0], [0, 1.5], [0, -1.5], [-1, 0], [-2, 0], [-3, 1]]) probe(false, dx, dz);
     probe(true);
   }, T);
 
@@ -764,5 +766,66 @@ describe("the garden's four seasons in the game (seed 1)", () => {
     p.go(p.foot);
     p.until(() => garden.pagodaOpen === false, 2, 'seats shut in 1.2 s once player is out');
     expect(pSolids(p), 'all pagoda solids restored when shut').toBe(total);
+  }, T);
+
+  it('returnToSeal (HudView.battleReturn) for all four seasons: set on live restart until stepping back on mark; empty on load, during entrance, after death, or all four won (Garrison deb03081)', () => {
+    for (const won of [0, 1, 2, 3] as const) {
+      const p = page(won ? emptySave({ gardenSeasons: won }) : null), { garden } = p;
+      expect(garden.returnToSeal, `season ${won + 1}: empty on load`).toBeNull();
+      p.go(p.foot);
+      p.until(() => garden.entrance.active, 0.5, `season ${won + 1} opens`);
+      expect(garden.returnToSeal, `season ${won + 1}: empty during entrance`).toBeNull();
+      p.until(() => !garden.entrance.active, 10, `season ${won + 1} entrance ends`);
+      expect(garden.returnToSeal, `season ${won + 1}: empty while fighting`).toBeNull();
+      // Leave battle ground while alive until it restarts -> returnToSeal points to the seal!
+      p.go(p.outside);
+      p.until(() => p.state() === 'waiting', 16, `season ${won + 1} resets while alive`);
+      expect(garden.returnToSeal, `season ${won + 1}: set after live restart`).not.toBeNull();
+      expect(Math.hypot(garden.returnToSeal!.pos.x - GARDEN_SEAL_XZ.x, garden.returnToSeal!.pos.z - GARDEN_SEAL_XZ.z), 'seal XZ').toBeLessThan(0.1);
+      // Step back onto the mark -> entrance begins and returnToSeal clears immediately!
+      p.go(p.foot);
+      p.until(() => garden.entrance.active, 0.5, `season ${won + 1} restarts on mark`);
+      expect(garden.returnToSeal, `season ${won + 1}: cleared on mark & during entrance`).toBeNull();
+      p.until(() => !garden.entrance.active, 10, `season ${won + 1} second entrance ends`);
+      expect(garden.returnToSeal, `season ${won + 1}: stays null in fight`).toBeNull();
+      // Death -> never sets returnToSeal!
+      p.die(p.outside);
+      expect(garden.returnToSeal, `season ${won + 1}: empty after death`).toBeNull();
+    }
+    // All four seasons won -> always empty
+    const done = page(emptySave({ gardenSeasons: 4 }));
+    done.garden.onReset?.(G);
+    expect(done.garden.returnToSeal, 'empty once all four seasons are won').toBeNull();
+
+    // Solid occlusion (`hidden`, 4 Hz lineOfSight from camera ~2 m over feet to 0.3 m over seal; Garrison b3bc5310):
+    // From winter's sand garden (-40, 80, 871) looking toward the seal -> hidden: true; from (12, 79.7, 875) -> hidden: false.
+    const occ = page();
+    occ.garden.onReset?.(G);
+    const fromWinter = occ.garden.returnToSealFor({ x: -40, y: 82, z: 871 }, 1.0);
+    expect(fromWinter?.hidden, 'covered from winter sand garden (-40, 80, 871)').toBe(true);
+    // Within 0.25 s window keeps cached answer
+    expect(occ.garden.returnToSealFor({ x: 12, y: 81.7, z: 875 }, 1.1)?.hidden, '4 Hz cache holds within 0.25 s').toBe(true);
+    // Past 0.25 s refreshes -> clear line of sight from (12, 79.7, 875)
+    expect(occ.garden.returnToSealFor({ x: 12, y: 81.7, z: 875 }, 1.3)?.hidden, 'clear from (12, 79.7, 875)').toBe(false);
+  }, T);
+
+  it('stepLeaving never interrupts an active nav.pendingAsker search, and still clears the withdrawing survivor cleanly (Captain 25edbd2f)', () => {
+    const p = page(), { garden, sim } = p;
+    p.go(p.foot);
+    p.until(() => garden.entrance.active, 0.5, 'spring opens');
+    p.until(() => !garden.entrance.active, 10, 'opening ends');
+    const nav = navFor(sim.physics)!;
+    const archerId = OPEN_BOWS[0];
+    const holder = nav as unknown as { pending: { askerId: number; at: number } | null };
+    holder.pending = { askerId: 9999, at: sim.time };
+    expect(nav.pendingAsker(sim.time)).toBe(9999);
+    garden.onStep({ breakOff: [{ groupId: G, ids: [archerId] }], arrivals: [], entrance: [], waves: [], reset: [], won: [] }, sim.context(emptyInput(), FIXED_DT));
+    for (let n = 0; n < 3; n++) {
+      holder.pending = { askerId: 9999, at: sim.time };
+      garden.onStep({ arrivals: [], entrance: [], waves: [], reset: [], won: [] }, sim.context(emptyInput(), FIXED_DT));
+      expect(nav.pendingAsker(sim.time), `step ${n}: pending search survived stepLeaving`).toBe(9999);
+    }
+    holder.pending = null;
+    p.until(() => !p.enemy(archerId), 4, 'withdrawing archer clears cleanly once pending search ends');
   }, T);
 });
