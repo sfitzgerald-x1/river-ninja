@@ -8,6 +8,7 @@ import { box3 } from '../../core/math';
 import { createCombatKit } from '../combat/kit';
 import { TrainingDummy } from '../shared/testing/stubs';
 import { MOVE, STEALTH } from '../shared/tuning';
+import { buildJourney } from '../../world/ascent/journey';
 import { flatLevel } from './kickkit';
 import { STEALTH_ROLL_VARIANT } from './motor';
 import { inp, rig } from './testkit';
@@ -218,4 +219,75 @@ describe('crouch + Shift: stealth roll and fast crouched run (user, 25 Dec)', ()
       STEALTH_ROLL_VARIANT.mode = saved;
     }
   });
+
+  it('stealth roll never turns into a slide (neither physics nor anim) across all key combos on flat ground and on the torii slope at 1 s and 3 s', () => {
+    const L = buildJourney(1);
+    const saved = STEALTH_ROLL_VARIANT.mode;
+    try {
+      const check = (
+        label: string,
+        onSlope: boolean,
+        mode: 'a' | 'b',
+        shiftHoldTicks: number,
+        wAfter: boolean,
+        shiftAfter: boolean,
+        sneakAfter: boolean,
+        secondShiftAt = -1,
+      ) => {
+        STEALTH_ROLL_VARIANT.mode = mode;
+        const yaw = onSlope ? Math.PI : 0;
+        const r = onSlope
+          ? rig({ x: 27.0, y: 41.5, z: 316.5 }, { yaw, level: (lvl) => { Object.assign(lvl, L); } })
+          : rig({ x: 0, y: 0, z: 0 }, { yaw, level: flatLevel([]) });
+        for (let k = 0; k < 10; k++) r.step(inp({ yaw, down: ['sneak'] }));
+        let heldDodge = 0;
+        let stopTicks = -1;
+        let rollEndedAt = -1;
+        for (let k = 0; k < 60 * 3 + 30; k++) {
+          const inShift = k < shiftHoldTicks || (k >= 24 && shiftAfter);
+          const down: ('forward' | 'sneak' | 'dodge')[] = [];
+          if (k < 24 || wAfter) down.push('forward');
+          if (sneakAfter || k === 0) down.push('sneak');
+          if (inShift) down.push('dodge');
+          const pressed: ('dodge')[] = [];
+          if (k === 0 || k === secondShiftAt) pressed.push('dodge');
+          heldDodge = inShift ? heldDodge + 1 / 60 : 0;
+          const i = inp({ yaw, down, pressed });
+          i.held.dodge = heldDodge;
+          r.step(i);
+          if (k > 5 && rollEndedAt < 0 && r.p.motor.mode !== 'dodge') rollEndedAt = k;
+          if (rollEndedAt >= 0) {
+            expect(r.p.motor.mode, `${label} never enters slide mode`).not.toBe('slide');
+            expect(r.p.view().anim, `${label} never plays slide anim`).not.toBe('slide');
+            if (!wAfter && stopTicks < 0 && r.p.body.speedXZ() < 0.05) stopTicks = k - rollEndedAt;
+          }
+          if (k === 84 || k === 204) {
+            const sp = r.p.body.speedXZ();
+            if (!wAfter) {
+              expect(sp, `${label} @${k === 84 ? '1s' : '3s'} stands still`).toBeLessThan(0.05);
+              expect(r.p.view().anim).toBe('crouch');
+            } else if (!shiftAfter) {
+              expect(sp, `${label} @${k === 84 ? '1s' : '3s'} sneaks`).toBeCloseTo(MOVE.sneakSpeed, 1);
+              expect(r.p.view().anim).toBe('sneak');
+            } else {
+              expect(sp, `${label} @${k === 84 ? '1s' : '3s'} crouch-runs`).toBeCloseTo(4.8, 1);
+              expect(r.p.view().anim, `${label} crouch-run shows walking steps ('sneak'), never 'slide'`).toBe('sneak');
+            }
+          }
+        }
+        if (!wAfter) expect(stopTicks, `${label} stops within 0.2 s (12 ticks) after roll`).toBeLessThanOrEqual(12);
+      };
+      for (const mode of ['a', 'b'] as const) {
+        check(`flat_none_${mode}`, false, mode, 5, false, false, false);
+        check(`flat_W_${mode}`, false, mode, 5, true, false, false);
+        check(`flat_W+Shift_${mode}`, false, mode, 200, true, true, true);
+        check(`flat_Shift400ms_${mode}`, false, mode, 24, true, false, true);
+        check(`slope_none_${mode}`, true, mode, 5, false, false, false);
+        check(`slope_W+Shift_${mode}`, true, mode, 200, true, true, true);
+      }
+      check('flat_B_2ndShift_cd', false, 'b', 5, true, true, true, 45);
+    } finally {
+      STEALTH_ROLL_VARIANT.mode = saved;
+    }
+  }, 120_000);
 });

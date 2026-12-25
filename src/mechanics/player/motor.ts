@@ -1469,7 +1469,7 @@ export class Motor implements MotorView {
       this.startDodge(k);
       return this.dodgeStep(k);
     }
-    if (d.allowParkour && !this.wading && this.sneakPressT <= MOVE.jumpBuffer + EPS && input.down.sneak && this.speedXZ() >= MOVE.slideMinSpeed) {
+    if (d.allowParkour && !this.wading && !this.crouched && this.sneakPressT <= MOVE.jumpBuffer + EPS && input.down.sneak && this.speedXZ() >= MOVE.slideMinSpeed) {
       this.startSlide();
       return this.slideStep(k);
     }
@@ -6321,7 +6321,7 @@ export class Motor implements MotorView {
         if (this.landT > 0) return 'land';
         if (this.skidT > 0) return 'skid';
         if (this.skimming) return 'waterSkim';
-        if (this.crouched) return sp > MOVE.sneakSpeed + 0.5 ? 'slide' : sp > 0.3 ? 'sneak' : 'crouch'; // fast = still braking
+        if (this.crouched) return this.crouchSprinting ? 'sneak' : sp > MOVE.sneakSpeed + 0.5 ? 'slide' : sp > 0.3 ? 'sneak' : 'crouch'; // fast crouchSprint steps, never slides
         if (this.terrainBlockN) this.blockRecentT = LOCAL.blockAnimMemory;
         if (this.blockRecentT > 0) {
           // at (or just off) a terrain block: locomotion anim hysteresis — no walk ↔ idle flicker from tiny back-and-forth
