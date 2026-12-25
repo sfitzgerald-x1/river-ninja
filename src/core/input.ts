@@ -137,8 +137,11 @@ export class Input {
         this.mouseHeld[a] = false;
         this.toggled[a] = false;
         if (this.touchDown[a]) {
-          this.touchDown[a] = false;
-          if (!this.raw[a] && !this.padDown[a]) this.latchedRelease[a] = true;
+          if (a === 'chargeAttack') this.cancelTouchCharge();
+          else {
+            this.touchDown[a] = false;
+            if (!this.raw[a] && !this.padDown[a]) this.latchedRelease[a] = true;
+          }
         }
         this.refresh(a);
       }
@@ -233,6 +236,11 @@ export class Input {
     this.touchMove.x = move.x;
     this.touchMove.y = move.y;
     if (move.x || move.y) this.touchMoved = true;
+  }
+  /** A held charge that was broken off (touch cancelled, menu, blur, entrance): neither down nor released, so Combat drops the wind-up without a blow. */
+  cancelTouchCharge(): void {
+    this.touchDown.chargeAttack = this.prevDown.chargeAttack = this.latchedPress.chargeAttack = this.latchedRelease.chargeAttack = false;
+    this.held.chargeAttack = 0;
   }
   /** Add a camera look delta in pixels (touch-drag look), like mouse movement under pointer lock. */
   addLook(dx: number, dy: number): void {
