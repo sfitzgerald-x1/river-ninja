@@ -1,6 +1,7 @@
 import { EntranceWind, type Slider } from './entranceWind';
 import * as T from 'three';
 import { CalledMark } from './calledMark';
+import { BladeCover } from './bladeCover';
 import { elsewhere, OffscreenTells } from './offscreen';
 import { WellLights } from './wells';
 import type { BattleView, BossId, CharacterView, FireZoneView, GameEvents, GroundSampler, HitKind, Level, ProjectileView, ScreenProjector, Solid, VfxSystem } from '../../core/contract';
@@ -550,7 +551,11 @@ export class InkVfx implements VfxSystem {
   }
   /** Edge marks for enemy wind-ups whose source is off screen (see offscreen.ts). */
   readonly offscreen = (() => {
-    const o = new OffscreenTells();
+    const o = new OffscreenTells(), blades = new BladeCover();
+    o.bladeCovered = (id, eye, player, sign) => {
+      const actor = this.actor(id), physics = this.physics ?? this.levelPhysics();
+      return actor && physics ? blades.covered(physics, eye, actor, player, sign) : sign;
+    };
     o.hidden = id => this.portals.multiple(id) || silent(id); o.unseen = id => this.noSign.has(id); // (`silent` keeps a mark away on purpose, `unseen` puts one where nothing else warns: the first goes before)
     o.sees = (x, y, z) => { const physics = this.physics ?? this.levelPhysics(), to = this.losTo; to.x = x; to.y = y; to.z = z; return !physics || !this.camera || physics.lineOfSight(this.camera.position, to); };
     return o;
