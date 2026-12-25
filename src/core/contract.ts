@@ -1344,6 +1344,8 @@ export interface Battle {
   indoorRooms?: Box3[];
   /** After descending, the Sorceress may cast her lights at a player standing above her on this battle’s active ground. Absent: she still waits below. */
   sorceressCastsUp?: boolean;
+  /** Marked leaping places for a named ronin ('wanderer') across broken stairs (e.g. the Watch's collapsed 5th flight): he walks intact flights on two floors and leaps these marks both ways. Every other wanderer plays as today. Absent = none. */
+  wandererLeaps?: { id: number; marks: { low: Vec3; high: Vec3 }[] };
   /** Tree crowns / overhead canopies the sorcerer may neither hover nor charge with his head inside (passing below is fine). Absent = none. */
   canopies?: Box3[];
 }
@@ -2521,8 +2523,9 @@ export interface GameEvents {
   /** An ability was used by the player (Berserk / Fire / Phase). Berserk: `pos` only (the aura follows
    *  CharacterView.berserk). Fire: the shot also emits `throw` with kind 'fireBolt'. Phase: DIRECTIONAL when `to` is set
    *  (also emits `teleport` vanish/appear from `pos` to `to`); STATIONARY invisibility when `to` is absent (live state in
-   *  CharacterView.phased). Bosses' own moves use their telegraphs / teleport / fireZone events. */
-  abilityUsed: { ownerId: number; id: AbilityId; pos: Vec3; dir: Vec3; to?: Vec3 };
+   *  CharacterView.phased). Bosses' own moves use their telegraphs / teleport / fireZone events.
+   *  `level`: how many charges the Dragon's Breath was released with. */
+  abilityUsed: { ownerId: number; id: AbilityId; pos: Vec3; dir: Vec3; to?: Vec3; level?: 1 | 2 | 3 };
   /** The player executed a finishable enemy (emitted only when the receiver accepted the execution). */
   finisher: { attackerId: number; targetId: number; pos: Vec3 };
   /** The player's health rose by `amount` whole pips (never emitted when nothing was healed). */

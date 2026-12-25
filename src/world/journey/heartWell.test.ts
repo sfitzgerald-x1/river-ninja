@@ -11,12 +11,15 @@ import { EMPRESS_WOODS } from './empressWoods';
 import { HEART_WELL } from './heartWell';
 import { MOURNERS } from './mourners';
 import { GRAVEYARD } from './mournersOn';
+import { WATCH_V2 } from './watchV2';
+import { WATCH_V2_ON } from './watchV2On';
 
 /** every clearing with a well: its switch, where its well stands, and the clearing (middle, radius) */
 const CLEARINGS: { name: string; on: { on: boolean }; well: readonly [number, number]; middle: readonly [number, number]; r: number }[] = [
   { name: "the den beside the Dragon Empress's castle", on: DEN_ON, well: DEN.well.at, middle: EMPRESS_WOODS.glade.at, r: EMPRESS_WOODS.glade.r },
   { name: "the Mourners' graveyard in the bamboo valley", on: GRAVEYARD, well: [MOURNERS.well.x, MOURNERS.well.z], middle: [MOURNERS.oval.x, MOURNERS.oval.z], r: MOURNERS.oval.rx },
   { name: "the campfire's clearing behind the Bandit King's fort", on: CAMPFIRE_ON, well: CAMPFIRE.well.at, middle: CAMPFIRE.ring.at, r: CAMPFIRE.ring.r },
+  { name: "the Watch's top gallery below the waterfall", on: WATCH_V2_ON, well: [WATCH_V2.x, WATCH_V2.z], middle: [WATCH_V2.x, WATCH_V2.z], r: WATCH_V2.gallery.r },
 ];
 
 const T = 900_000;

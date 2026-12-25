@@ -1,6 +1,6 @@
 import * as T from 'three';
 import { WatchBrush, type Point, edge, gold, oak, sumi, turn } from './watchBrush';
-import { WATCH_V2_WHEEL } from '../../world/journey/watchV2';
+import { WATCH_V2_WHEEL } from '../../world/journey/watchV2On';
 import type { Solid } from '../../core/contract';
 
 /** The axle and frame are stationary. The pitched scoops

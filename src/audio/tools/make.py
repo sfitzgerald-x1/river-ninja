@@ -7,6 +7,7 @@ Needs numpy and an ffmpeg with libmp3lame. The same input gives the same bytes (
 Nothing is written if a take breaks a bound (exit 1). TABLE must agree with src/audio/sounds.ts.
 """
 import json
+import re
 import math
 import subprocess
 import sys
@@ -22,10 +23,10 @@ PEAK = -3.0  # dBFS, of the decoded file
 OFF = 1.0  # dB, how far the loudness may be off
 QUIET_START = 0.005  # s
 LONGEST = 2.3  # s (the sorcerer gathers his storm)
-ALL = 1_500_000  # bytes (fetched only once the player is there: gates, Phase, Berserk, shrine and cries are long)
+ALL = 1_700_000  # bytes (fetched only once the player is there: gates, Phase, Berserk, shrine and cries are long)
 SILENCE = 10 ** (-50 / 20)  # the game looks for the start with the same threshold …
 MARGIN = 0.25  # s of the round before and after it in the file of a loop: decoders may put silence first, and the game loops from inside it (engine.ts, LOOP_FROM)
-LOOPS_ALL = 1_500_000  # bytes
+LOOPS_ALL = 1_700_000  # bytes
 SOFT = 10 ** (-36 / 20)  # … or with this much of the peak, if that is less
 
 # folder: title, author, address, what else there is to say of the licence
@@ -225,7 +226,7 @@ GIVEN = {
     "light-throw": ("b", -13, 0.55, 0.12),
     "petal-swell": ("a", -5, 1.0, 0.02),
     "petal-wave": ("a", -8, 2.0, 0.2),
-    "breath-out": ("b", -12, 1.0, 0.2),
+    "breath-out": ("x", -9, 1.0, 0.2),
     "phase-out": ("b", -20, 0.22, 0.05),
     "phase-in": ("b", -20, 0.25, 0.06),
     "phase-still": ("b", -20, 0.65, 0.15),
@@ -234,11 +235,73 @@ GIVEN = {
     "gate-shut": ("b", -7, 0.85, 0.2),
     "gate-open": ("b", -9, 1.5, 0.3),
     "berserk-start": ("a", -14, 0.75, 0.15),
-    "breath-burst": ("a", -6, 0.9, 0.25),
+    "breath-burst": ("x", -5, 0.9, 0.25),
     "shrine": ("b", -14, 1.65, 0.4),
     "cry-player": ("b", -14, 0.65, 0.1),
     "cry-king": ("a", -6, 1.45, 0.2),
 }
+
+
+# Real men's shouts, CC0 1.0: <raw folder>/voices/<sound>/<n>.wav, each a cut out of one recording, and beside it <n>.txt with whose it is. sound: (version, n) …, dB, length, fade
+VOICES = {
+    "berserker-roar": ((("a", 1),), -7, 1.1, 0.02),
+    "heavy-roar": ((("a", 2),), -8, 1.1, 0.02),
+}
+
+# Real blades and armour, CC0 1.0, cut and levelled only: <raw folder>/real/<sound>/<letter>/<n>.wav, each with its <n>.txt. sound: letters, dB, length, fade
+REAL = {
+    "warn-light": ("b", -8, 0.75, 0.02),
+    "warn-heavy": ("b", -4, 0.95, 0.02),
+    "foe-swing": ("a", -16, 0.4, 0.02),
+    "foe-swing-long": ("a", -13, 0.5, 0.02),
+    "foe-swing-heavy": ("a", -9, 0.65, 0.02),
+    "foe-overhead": ("a", -8, 0.55, 0.02),
+    "heavy-step-earth": ("b", -16, 0.5, 0.02),
+    "heavy-step-stone": ("a", -16, 0.5, 0.02),
+    "heavy-step-wood": ("a", -16, 0.5, 0.02),
+}
+
+
+def real():
+    for sound, (letters, aim, length, fade) in REAL.items():
+        for name, v in zip("abcd", letters):
+            stems = sorted((f.stem for f in (RAW / "real" / sound / v).glob("*.wav")), key=int)
+            yield f"{sound}/{name}", (lambda i, rng, at=f"real/{sound}/{v}", stems=stems: raw(at, stems[i]), len(stems), aim, length, fade)
+
+
+def note_of(path):
+    """(title, author, page) out of the note beside a recording, which has to say that it is CC0."""
+    note = path.read_text(encoding="utf-8")
+    title = note.splitlines()[0].split(" — ", 1)[1].strip()
+    author = re.search(r"^Author: (.+)$", note, re.M)[1].strip()
+    page = re.search(r"^(?:Page|Source): (.+)$", note, re.M)[1].strip()
+    licence = re.search(r"^Licence on (?:site|Freesound): (.+)$", note, re.M)[1].strip()
+    if not re.match(r"(Creative Commons 0|CC0)\b", licence):
+        raise SystemExit(f"{path}: {licence} is not CC0")
+    if "@" in author:
+        # (his name there is an e-mail address: not repeated in here, nor in the link)
+        author, page = "see the address", re.sub(r"/people/[^/]+/sounds/", "/s/", page)
+    return title, author, page
+
+
+def voices():
+    for sound, (men, aim, length, fade) in VOICES.items():
+        for v, n in men:
+            yield f"{sound}/{v}", (lambda i, rng, at=f"voices/{sound}", n=n: raw(at, str(n)), 1, aim, length, fade)
+
+
+def named(what):
+    """Whose recordings these are, for the credits."""
+    whose = {}
+    if what == "voices":
+        files = [(f"{s}/{v}", RAW / "voices" / s / f"{n}.txt") for s, (men, *_) in VOICES.items() for v, n in men]
+    else:
+        files = [(f"{s}/{name}", f) for s, (letters, *_) in REAL.items() for name, v in zip("abcd", letters) for f in sorted((RAW / "real" / s / v).glob("[0-9]*.txt"))]
+    for key, f in files:
+        keys = whose.setdefault(note_of(f), [])
+        if key not in keys:
+            keys.append(key)
+    return whose
 
 
 # What lasts, in a file of its own that the game fetches after the first: <raw folder>/openai/<sound>/<letter>/loop.wav, exactly one round whose end runs on
@@ -246,7 +309,9 @@ GIVEN = {
 LOOPS = {
     "berserk-on": ("a", -22),
     "phase-on": ("a", -24),
-    "breath-charge": ("b", -20),
+    "breath-charge": ("c", -20),
+    "breath-charge-2": ("a", -17),
+    "breath-charge-3": ("a", -14),
     "stream": ("b", -29),
     "river": ("b", -29),
     "waterfall-near": ("b", -24),
@@ -258,6 +323,9 @@ LOOPS = {
 }
 
 
+used_at = {}  # what is generated: sound/version -> its raw folder
+
+
 def given():
     """Their rows of the table: as many takes as lie there."""
     for sound, (letters, aim, length, fade) in GIVEN.items():
@@ -265,6 +333,7 @@ def given():
             stems = sorted((f.stem for f in (RAW / OPENAI / sound / v).glob("*.wav") if f.stem.isdigit()), key=int)
             if not stems:
                 raise SystemExit(f"nothing in {OPENAI}/{sound}/{v}")
+            used_at[f"{sound}/{name}"] = f"{OPENAI}/{sound}/{v}"
             yield f"{sound}/{name}", (lambda i, rng, at=f"{OPENAI}/{sound}/{v}", stems=stems: raw(at, stems[i]), len(stems), aim, length, fade)
 
 
@@ -337,6 +406,28 @@ def settle(x, level, by, folder):
     return data, m, down
 
 
+# What can be heard within 2 s of an enemy's shout. Generated, it may not sound like a throat. (Not asked of the rest: a bell, a drop and a creaking gate have a tone too.)
+BY_A_SHOUT = ("warn-", "foe-", "heavy-", "berserker-", "butcher-", "tower-", "cry-berserker", "ronin-", "winter-")
+
+
+def throat(x):
+    """How much a sound is like a voice, 0..1: the mean height of the peak of its own repetition between 70 and 420 Hz, over the 60 ms windows within 18 dB of
+    the loudest; and its middle frequency. The user took the cleavers' scraping (0.46 at 720 Hz) for an animal's roar."""
+    f = np.fft.rfftfreq(len(x), 1 / SR)
+    whole = np.fft.rfft(x)
+    power = np.cumsum(np.abs(whole) ** 2)
+    whole[(f > 2000) | (f < 60)] = 0
+    y, n = np.fft.irfft(whole, len(x)), sec(0.06)
+    rows = [y[i : i + n] - y[i : i + n].mean() for i in range(0, len(y) - n, n // 2)]
+    top = max((float(np.sqrt((r**2).mean())) for r in rows), default=0)
+    peaks = []
+    for r in rows:
+        if np.sqrt((r**2).mean()) >= top * db(-18) and top:
+            a = np.correlate(r, r, "full")[n - 1 :]
+            peaks.append(max(a[k] / (np.sqrt((r[: n - k] ** 2).sum() * (r[k:] ** 2).sum()) + 1e-12) for k in range(SR // 420, SR // 70, 2)))
+    return float(np.mean(peaks)) if peaks else 0.0, float(f[np.searchsorted(power, power[-1] / 2)])
+
+
 def turn(x, aim, folder):
     """One round of a loop -> its file, how loud it is to the ear, and how far the end is from running on into the beginning (dB under itself)."""
     n, m = len(x), sec(MARGIN)
@@ -364,6 +455,10 @@ def credits():
             continue
         title, author, url, note = pack
         lines += [f'"{title}"', f"  Author:  {author}", f"  Address: {url}", f"  Licence: CC0 1.0{note}", "  Used in: " + ", ".join(k for k in TABLE if k in keys), ""]
+    for what, head in (("voices", "The voices of real men (cut and levelled, nothing else)"), ("real", "Real blades and armour (cut and levelled, nothing else)")):
+        lines += [head]
+        for (title, author, page), keys in named(what).items():
+            lines += [f'"{title}"', f"  Author:  {author}", f"  Address: {page}", "  Licence: CC0 1.0", "  Used in: " + ", ".join(keys), ""]
     raws = set().union(*used.values())
     apart = set().union(*(keys for folder, keys in used.items() if folder.startswith(OPENAI + "/")))
     lines += ["Synthesised by the script"]
@@ -380,6 +475,8 @@ def main():
         raise SystemExit(__doc__)
     RAW, out = Path(sys.argv[1]), Path(sys.argv[2])
     TABLE.update(given())
+    TABLE.update(voices())
+    TABLE.update(real())
     blob = b""
     index = {}
     loudness = {}
@@ -417,6 +514,11 @@ def main():
             if KEY == STEEL[0]:
                 steel = mean
             loudness[KEY] = {"db": round(mean - steel, 1) + 0.0}
+            made = sorted((RAW / used_at[KEY]).glob("*.wav")) if KEY in used_at else []
+            if made and KEY.startswith(BY_A_SHOUT):
+                like, middle = np.mean([throat(decode(f)) for f in made if f.stem.isdigit()], axis=0)
+                if like >= 0.4 and middle < 1500:
+                    wrong.append(f"{KEY}: generated, and it sounds like a throat ({like:.2f} at {middle:.0f} Hz)")
             for i, m, size, note in rows:
                 print(f"{KEY:<22}{i + 1:>5}{m['length'] * 1000:>6.0f} ms{m['peak']:>8.1f}{m['level']:>8.1f}{m['ear'] - steel:>8.1f}{m['start'] * 1000:>5.1f} ms{m['end'] * 1000:>5.0f} ms{size:>8}{note}")
     print("\nto the ear, mean of the takes")

@@ -3,6 +3,7 @@ import { pack, type Sight } from '../ink/sight';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.js';
 import { createInkMaterial } from '../ink';
+import { loadGlb } from '../loadGlb';
 import { inSun, SHADOW_LAYER, type Stem } from './stems';
 import type { Backdrop, Solid } from '../../core/contract';
 import { fitTree, hardwood, WallGrid } from './treeFit';
@@ -124,9 +125,7 @@ export async function readForest(signal?: AbortSignal, backdrop?: Backdrop, wint
   const base = import.meta.env.BASE_URL;
   const root = base === './' ? new URL(/* @vite-ignore */ '../nature/', import.meta.url).href : `${base}nature/`;
   // A superseding level must not join the old loader's stalled URL request.
-  const response = await fetch(`${root}forest.glb`, { signal });
-  if (!response.ok) throw new Error(`Forest request failed: ${response.status}`);
-  const { scene } = await loader.parseAsync(await response.arrayBuffer(), root);
+  const { scene } = await loader.parseAsync(await loadGlb(`${root}forest.glb`, signal), root);
   scene.updateMatrixWorld();
   const variants = new Map<string, Part[]>();
   const images = new Set<T.Texture>();

@@ -166,22 +166,25 @@ it.each([true,false])('keeps all three seeded silhouettes inside short columns t
   expect(far.count).toBe(3);
   expect(far.instanceColor!.array).toEqual(poses);
   expect(far.instanceMatrix.array).toEqual(near.instanceMatrix.array);
-  for(const name of ['position','straight','forks','color'])
-    expect(far.geometry.attributes[name]).toBe(near.geometry.attributes[name]);
+  // Hardwoods carry their own 54 vertices; conifers share the near buffers.
+  for(const name of ['position','straight','forks','color']) {
+    if(forked) expect(far.geometry.attributes[name].count).toBe(54);
+    else expect(far.geometry.attributes[name]).toBe(near.geometry.attributes[name]);
+  }
   expect(near.geometry.index!.count/3).toBe(forked ? 624 : 816);
   const index=far.geometry.index!;
-  expect(index.count/3).toBe(forked ? 176 : 192);
+  expect(index.count/3).toBe(forked ? 104 : 192);
   // Closed, consistently wound, and still seated on the same soil,
   // shoulder and crown rings (including the narrow pine tip).
   const edges=new Set<string>(), heights=new Set<number>();
   for(let i=0;i<index.count;i++) {
     const a=index.getX(i), b=index.getX(i%3===2 ? i-2 : i+1);
     expect(a).not.toBe(b);
-    heights.add(Math.round(position.getY(a)*1000));
+    heights.add(Math.round(far.geometry.attributes.position.getY(a)*1000));
     if(!edges.delete(`${b}:${a}`)) edges.add(`${a}:${b}`);
   }
   expect(edges.size).toBe(0);
-  expect(heights).toEqual(new Set([0,85,200,350,460,570,680,790,880,950,1000,...(forked ? [] : [1140])]));
+  expect(heights).toEqual(new Set(forked ? [0,85,350,460,570,680,790,880,1000] : [0,85,200,350,460,570,680,790,880,950,1000,1140]));
   release(batches.meshes);g.dispose();
 });
 
@@ -220,7 +223,7 @@ it('limits bent bark outline changes to 1 px at 28 m and each size-dependent han
   const screenX=(ratio:number,tan:number)=>960+focal*(ratio+tan)/(1-ratio*tan);
   const views=[-side,-Math.tan(Math.PI/6),0,Math.tan(Math.PI/6),side];
   const worst=views.map(()=>0);
-  let at28=0;
+  let at28=0, hardwood=0;
   for(const forked of [false,true]) for(const diameter of [.125,.236,.50,.84,1.38]) {
     const r=diameter/2;
     const stem=new Stem({...tree(0,0),shape:'cylinder',box:box3(-r,-.63,-r,r,1.8,r)},true);
@@ -250,6 +253,7 @@ it('limits bent bark outline changes to 1 px at 28 m and each size-dependent han
         const delta=Math.abs(screenX(a[i],views[j])-screenX(b[i],views[j]));
         if(distance===28) at28=Math.max(at28,delta);
         worst[j]=Math.max(worst[j],delta);
+        if(forked) hardwood=Math.max(hardwood,delta);
       }
     }
     release(batch.meshes);
@@ -258,6 +262,53 @@ it('limits bent bark outline changes to 1 px at 28 m and each size-dependent han
   console.info(report);
   expect(at28).toBeGreaterThan(0);
   expect(Math.max(...worst),report).toBeLessThan(1);
+  // The even hexagon is closer than the octagon it replaced (.95 px).
+  expect(hardwood).toBeLessThan(.7);
+});
+
+it('draws distant hardwoods as six even sides on the near trunk\'s own axis and mean width',()=>{
+  const stem=new Stem({...tree(0,0),shape:'cylinder',box:box3(-.25,-.6,-.25,.25,1.8,.25)},true);
+  stem.fork(0); stem.grow(0,0,0,1);
+  const batch=new StemBatches([stem],new T.MeshBasicMaterial(),new T.Vector3(0,1,0));
+  const near=batch.meshes.find(m=>m.name==='hardwood-near')!.geometry;
+  const far=batch.meshes.find(m=>m.name==='hardwood-far')!.geometry;
+  // 176 triangles before: every distant hardwood now saves 72.
+  expect(far.index!.count/3).toBe(104);
+  expect(new Set(Array.from(far.index!.array)).size).toBe(far.attributes.position.count);
+  for(const name in near.attributes) {
+    const a=near.attributes[name], b=far.attributes[name];
+    expect([b.itemSize,b.normalized,b.array.constructor]).toEqual([a.itemSize,a.normalized,a.array.constructor]);
+  }
+  const width=(points:T.Vector2[])=>{
+    let sum=0;
+    for(let k=0;k<360;k++) {
+      const a=k*Math.PI/180;
+      sum+=Math.max(...points.map(p=>p.x*Math.cos(a)+p.y*Math.sin(a)))/180;
+    }
+    return sum;
+  };
+  const rings=[0,1,5,6,7,8,9,10,12];
+  for(const [name,x,z] of [['position',0,2],['straight',0,1],['forks',0,1],['forks',2,3]] as const) {
+    const ring=(g:T.BufferGeometry,j:number,n:number)=>Array.from({length:n},(_,i)=>
+      new T.Vector2(g.attributes[name].getComponent(j*n+i,x),g.attributes[name].getComponent(j*n+i,z)));
+    const centre=(points:T.Vector2[])=>points.reduce((sum,p)=>sum.add(p),new T.Vector2()).divideScalar(points.length);
+    for(const [j,source] of rings.entries()) {
+      const a=ring(near,source,24), b=ring(far,j,6), label=`${name}.${x} ring ${source}`;
+      expect(width(b)/width(a),label).toBeCloseTo(1,2);
+      expect(centre(b).distanceTo(centre(a)),label).toBeLessThan(.01);
+      // Convex and turning one way, so the centreless caps cannot fold.
+      for(let i=0;i<6;i++) {
+        const p=b[i], q=b[(i+1)%6], r=b[(i+2)%6];
+        expect(q.clone().sub(p).cross(r.clone().sub(q)),label).toBeGreaterThan(0);
+      }
+      // Heights and the shader's metre marks are untouched.
+      for(let i=0;i<6;i++) {
+        expect(far.attributes.position.getY(j*6+i)).toBe(near.attributes.position.getY(source*24+i*4));
+        expect(far.attributes.straight.getZ(j*6+i)).toBe(near.attributes.straight.getZ(source*24+i*4));
+      }
+    }
+  }
+  release(batch.meshes);
 });
 
 it('keeps bark shading stable through jitter at either switch until the eye clears the band',()=>{
