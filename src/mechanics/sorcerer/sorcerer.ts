@@ -1211,9 +1211,8 @@ export class SorcererActor implements EnemyActor, PressureArcher {
       if (reached) this.windowReached = true;
       if (!this.windowReached && this.windowSpot) {
         const dSpot = distXZ(this.pos, this.windowSpot);
-        const climbingToRim = this.windowSpot.y > this.floor(ctx, this.pos.x, this.pos.z) + 2.0 && this.pos.y < this.windowSpot.y + 1.5;
-        if (dSpot < this.windowBestDist - 0.15 || climbingToRim) { this.windowBestDist = Math.min(this.windowBestDist, dSpot); this.windowStallFor = 0; }
-        else if (dSpot > 1.0) { this.windowStallFor += dt; }
+        if (dSpot < this.windowBestDist - 0.15) { this.windowBestDist = dSpot; this.windowStallFor = 0; }
+        else if (dSpot > 0.8 && Math.hypot(this.vel.x, this.vel.z) < 0.6) { this.windowStallFor += dt; }
         if (this.windowStallFor >= 0.5 - 1e-6) this.windowLeft = 0;
       }
       if (this.windowLeft > 0) {
@@ -2125,6 +2124,7 @@ export class SorcererActor implements EnemyActor, PressureArcher {
     this.windowBestDist = distXZ(this.pos, best);
     this.windowStallFor = 0;
     this.windowReached = false;
+    this.windowElevated = best.y > ctx.physics.terrainHeight(best.x, best.z) + 2.0;
     this.windowHpStart = this.health.hp;
     this.windowSpot = { x: best.x, y: best.y, z: best.z };
   }
@@ -2135,7 +2135,7 @@ export class SorcererActor implements EnemyActor, PressureArcher {
       const d = distXZ(this.pos, spot);
       if (d > 0.2) {
         const spd = Math.min(SORCERER.fly, Math.sqrt(2 * SORCERER_AI.accel * Math.max(0, d - 0.1)));
-        if (spot.y > this.floor(ctx, this.pos.x, this.pos.z) + 2.0) {
+        if (this.windowElevated) {
           this.go({ x: (spot.x - this.pos.x) / d, z: (spot.z - this.pos.z) / d }, Math.max(spd, 0.8));
         } else {
           this.flyTo(ctx, spot, Math.max(spd, 0.8), 0.15);
@@ -2682,6 +2682,7 @@ export class SorcererActor implements EnemyActor, PressureArcher {
   private windowBestDist = Infinity;
   private windowStallFor = 0;
   private windowReached = false;
+  private windowElevated = false;
   /** (Lead 126e337f, deckY only) s blocked (vel < 0.3) while holding a heading -> pick fresh deckGlide bearing at 0.6 s. */
   private deckBlockedFor = 0;
   private deckCruiseUntil = -Infinity;
@@ -2733,7 +2734,7 @@ export class SorcererActor implements EnemyActor, PressureArcher {
     const winApproach =
       this.windowLeft > 0 &&
       this.windowSpot !== null &&
-      this.windowSpot.y > g + 2.0 &&
+      this.windowElevated &&
       (distXZ(this.pos, this.windowSpot) > 1.2 ||
         ctx.physics.querySolids(bodyBox({ pos: { x: this.pos.x, y: this.windowSpot.y + 0.5, z: this.pos.z }, radius: R + 0.15, height: H })).length > 0);
     const free = this.windowLeft > 0 ? Math.max(g, this.windowSpot ? this.windowSpot.y : g) + (winApproach ? 1.8 : 0.5) : g + this.raised + this.lift - this.dip;
