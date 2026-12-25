@@ -252,4 +252,47 @@ describe('sorcerer on a high built floor (26.7 m deck, Lead 6122c838)', { timeou
     console.log(`[highFloor] 12. 15 m standing still looking away on deck: ringAt=${ringAt.toFixed(2)} s (bar <= 4 s)`);
     expect(ringAt, 'opens a ring within 4 s when player stands still offscreen on deck').toBeLessThanOrEqual(4);
   });
+
+  it('13. at <= 5.0 m on a tight deck (nearMin=4.5 m): throws from <= 5.0 m, rolling as charge ends takes 0 of the first three (prints flight time)', () => {
+    // 5.6 m x 5.6 m tight deck: player at x = -2.2, sorcerer at x = +2.4 -> max distance on deck is ~4.8 m (cannot back off to 10 m!)
+    const tightDeck = flat({ solids: [solid(box3(-2.8, DECK_Y - 1, -2.8, 2.8, DECK_Y, 2.8), { tag: 'deck' })] });
+    const w = arena([spawn(2168, at(2.4, DECK_Y, 0), -Math.PI / 2)], at(-2.2, DECK_Y, 0), { level: tightDeck, maxHp: 5000 });
+    const s = w.sorcerers[0];
+    w.step();
+    w.alertAll();
+    let chargeEnded = Infinity;
+    let firstThrow = Infinity;
+    let firstProjId = -1;
+    let firstImpact = Infinity;
+    let rolled = false;
+    let hitsFirstThree = 0;
+    let dAtThrow = 0;
+    w.sim.events.on('hit', (e) => {
+      if (e.targetId === w.player.id && e.attackerId === s.id && w.sim.time <= chargeEnded + 0.65) hitsFirstThree++;
+    });
+    w.sim.events.on('throw', (e) => {
+      if (e.ownerId === s.id && firstThrow === Infinity) {
+        firstThrow = w.sim.time;
+        firstProjId = e.projectileId;
+        dAtThrow = distXZ(s.pos, w.player.pos);
+      }
+    });
+    w.sim.events.on('projectileImpact', (e) => {
+      if (e.projectileId === firstProjId && firstImpact === Infinity) firstImpact = w.sim.time;
+    });
+    w.run(8, () => {
+      const base = lookAt(w.player.pos, s.pos);
+      if (s.debug().act === 'cast' && !rolled) {
+        rolled = true;
+        chargeEnded = w.sim.time;
+        return { ...scriptedInput(['right'], ['dodge'], [], base.cameraYaw), cameraPitch: base.cameraPitch };
+      }
+      return base;
+    }, () => rolled && w.sim.time > chargeEnded + 0.8);
+    const estToPlayer = Math.max(0, dAtThrow - 0.6) / SORCERER.fan.speed;
+    console.log(`[highFloor] 13. tight deck <=5m: dAtThrow=${dAtThrow.toFixed(2)} m, flightToPlayer~${estToPlayer.toFixed(2)} s, hitsInFirstThree=${hitsFirstThree}`);
+    expect(rolled, 'threw from tight deck').toBe(true);
+    expect(dAtThrow, 'actually threw from <= 5.0 m').toBeLessThanOrEqual(5.0);
+    expect(hitsFirstThree, 'rolling as charge ends takes 0 of the first three').toBe(0);
+  });
 });
