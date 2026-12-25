@@ -159,7 +159,7 @@ export class SorceressActor implements EnemyActor, PressureArcher {
   private balconyLineLostFor = 0;
   /** (Lead f11bc9c9 + b253045d, garden acts only) Shared StallClock + 1-ring-per-step Step 1/2 search state (no Step 3). */
   private stallClock = new StallClock();
-  private stallSearch: { ringIdx: number; step1: { pos: Vec3; score: number } | null; step2: { pos: Vec3; score: number } | null } | null = null;
+  private stallSearch: { cands: Array<{ r: number; a: number }>; idx: number; step1: { pos: Vec3; score: number } | null; step2: { pos: Vec3; score: number } | null } | null = null;
   /** Cached battle reference when this sorceress belongs to a battle with `acts` (looked up once, Lead ae52fff5 #3). */
   private seasonBattle: Battle | null = null;
   /** Sorted clear-flight spots from the last completed indoor search; rotated after each cast with zero new rays. */
@@ -1445,17 +1445,12 @@ export class SorceressActor implements EnemyActor, PressureArcher {
   private stepLadyStallSearch(ctx: SimContext, P: Vec3): boolean {
     const st = this.stallSearch;
     if (!st) return false;
-    const rings = [3.6, 5.5, 8.5, 11.5];
-    const r = rings[st.ringIdx++];
     const G = this.ground!;
     const camYaw = ctx.input.cameraYaw;
     const chestP = { x: P.x, y: P.y + 1.0, z: P.z };
-    const nAng = r >= 8.5 ? 24 : 16;
-    const angles: number[] = [];
-    const cf = Math.atan2(Math.cos(camYaw), Math.sin(camYaw));
-    for (const d of [0, 0.08, -0.08]) angles.push(cf + d);
-    for (let i = 0; i < nAng; i++) angles.push((i * Math.PI * 2) / nAng);
-    for (const a of angles) {
+    const end = Math.min(st.cands.length, st.idx + 12);
+    for (; st.idx < end; st.idx++) {
+      const { r, a } = st.cands[st.idx];
       const x = P.x + Math.cos(a) * r, z = P.z + Math.sin(a) * r;
       if (this.offSeason(ctx, x, z)) continue;
       const fy = G.at(ctx, x, z);
@@ -1489,7 +1484,7 @@ export class SorceressActor implements EnemyActor, PressureArcher {
       this.beginSlip(ctx, to, false);
       return true;
     }
-    if (st.ringIdx < rings.length) return false;
+    if (st.idx < st.cands.length) return false;
     const to = st.step2?.pos ?? null;
     this.stallSearch = null;
     if (to) {
@@ -1703,7 +1698,14 @@ export class SorceressActor implements EnemyActor, PressureArcher {
     if (this.seasonBattle !== null && this.stage === 'ground' && !this.upThere()) {
       const standing = !this.seen || this.waiting === 'sight' || this.waiting === 'line' || this.waiting === 'his picture';
       if (this.aware === 'alert' && !this.stallSearch && this.stallClock.step(ctx.dt, due, standing, false)) {
-        this.stallSearch = { ringIdx: 0, step1: null, step2: null };
+        const cf = Math.atan2(Math.cos(ctx.input.cameraYaw), Math.sin(ctx.input.cameraYaw));
+        const cands: Array<{ r: number; a: number }> = [];
+        for (const r of [3.6, 5.5, 8.5, 11.5]) {
+          for (const d of [0, 0.08, -0.08]) cands.push({ r, a: cf + d });
+          const nAng = r >= 8.5 ? 24 : 16;
+          for (let i = 0; i < nAng; i++) cands.push({ r, a: (i * Math.PI * 2) / nAng });
+        }
+        this.stallSearch = { cands, idx: 0, step1: null, step2: null };
       }
       if (this.stallSearch && this.stepLadyStallSearch(ctx, P)) return;
     }

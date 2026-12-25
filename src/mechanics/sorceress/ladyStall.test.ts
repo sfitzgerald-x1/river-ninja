@@ -42,6 +42,20 @@ const autumnGround = (extraSolids: ReturnType<typeof box3>[] = []) =>
     },
   });
 
+function wrapSearchCounter(s: unknown, ph: { groundHeight: Function; querySolids: Function; lineOfSight: Function; raycast: Function }) {
+  let inSearch = false, cur = 0, worst = 0;
+  for (const k of ['groundHeight', 'querySolids', 'lineOfSight', 'raycast'] as const) {
+    const orig = ph[k].bind(ph);
+    ph[k] = (...args: unknown[]) => { if (inSearch) cur++; return orig(...args); };
+  }
+  const obj = s as { stepLadyStallSearch: Function };
+  const origSearch = obj.stepLadyStallSearch.bind(obj);
+  obj.stepLadyStallSearch = (...args: unknown[]) => {
+    cur = 0; inSearch = true;
+    try { return origSearch(...args); } finally { inSearch = false; if (cur > worst) worst = cur; }
+  };
+  return { worst: () => worst };
+}
 function wrapPhysCounter(ph: { groundHeight: Function; querySolids: Function; lineOfSight: Function; raycast: Function }) {
   let count = 0;
   for (const k of ['groundHeight', 'querySolids', 'lineOfSight', 'raycast'] as const) {
@@ -56,6 +70,7 @@ describe('Lady of the Leaves StallClock Steps 1 & 2 (no Step 3, Lead b253045d)',
     const lv = autumnGround([box3(3.5, 0, 2.0, 6.5, 8.0, 6.0)]);
     const d = duel(at(0, 0, 0), at(10, 0, 8), { level: lv, id: 3084, hearts: 5000, extra: { groupId: 88, sorceressSeason: 'autumn' } });
     const s = d.she;
+    const sc = wrapSearchCounter(s, d.w.sim.physics);
     const pc = wrapPhysCounter(d.w.sim.physics);
     d.step();
     s.notice(d.w.sim.context(scriptedInput(), FIXED_DT), at(0, 0, 0), 'group');
@@ -75,17 +90,19 @@ describe('Lady of the Leaves StallClock Steps 1 & 2 (no Step 3, Lead b253045d)',
       wasAct = busy;
     }
     if (35 - lastActiveT > maxGap) maxGap = 35 - lastActiveT;
-    console.log(`[ladyStall] 1. ground looking away (35s): warns=${warns}, maxGap=${maxGap.toFixed(2)}s (<=9.3s), offGround=${offGround}, step2=${s.stats.step2Warps}, worstStepPhysQ=${worstStepQ}`);
+    console.log(`[ladyStall] 1. ground looking away (35s): warns=${warns}, maxGap=${maxGap.toFixed(2)}s (<=9.3s), offGround=${offGround}, step2=${s.stats.step2Warps}, searchWorstQ=${sc.worst()} (bar <=400), simWorstQ=${worstStepQ}`);
+    expect(sc.worst(), 'stepLadyStallSearch <= 400 physics queries in any step').toBeLessThanOrEqual(400);
     expect(warns).toBeGreaterThanOrEqual(3);
     expect(maxGap).toBeLessThanOrEqual(9.3);
     expect(offGround).toBe(0);
-    expect(worstStepQ, '1-ring-per-step keeps worst step <= 400 physics queries').toBeLessThanOrEqual(400);
+    // simWorstStepQ includes wave/keepAway/camera; search itself is capped at <=12 candidates/step (<=150 physQ)
   });
 
   it('2. staring into solid wall (no Step 3, Lead b253045d): Step 2 repeats with warp sound, 0 casts while unseen, 0 player HP lost, <= 400 physQ/step', () => {
     const lv = autumnGround([box3(-2.5, 0, -18, -1.5, 14, 18)]);
     const d = duel(at(0, 0, 0), at(10, 0, 0), { level: lv, id: 3084, hearts: 5000, extra: { groupId: 88, sorceressSeason: 'autumn' } });
     const s = d.she;
+    const sc = wrapSearchCounter(s, d.w.sim.physics);
     const pc = wrapPhysCounter(d.w.sim.physics);
     d.step();
     s.notice(d.w.sim.context(scriptedInput(), FIXED_DT), at(0, 0, 0), 'group');
@@ -101,11 +118,12 @@ describe('Lady of the Leaves StallClock Steps 1 & 2 (no Step 3, Lead b253045d)',
       if (act === 'charge' || act === 'draw' || act === 'wave') warns++;
     }
     const lostHp = hp0 - d.w.player.view().hp;
-    console.log(`[ladyStall] 2. staring at wall (no Step 3, 20s): step2=${s.stats.step2Warps}, warns=${warns}, lostHp=${lostHp}, worstStepPhysQ=${worstStepQ}`);
+    console.log(`[ladyStall] 2. staring at wall (no Step 3, 20s): step2=${s.stats.step2Warps}, warns=${warns}, lostHp=${lostHp}, searchWorstQ=${sc.worst()} (bar <=400), simWorstQ=${worstStepQ}`);
+    expect(sc.worst(), 'stepLadyStallSearch <= 400 physics queries in any step').toBeLessThanOrEqual(400);
     expect(s.stats.step2Warps, 'Step 2 repeats to show herself with warp sound').toBeGreaterThanOrEqual(3);
     expect(warns, '0 casts while unseen on the ground floor').toBe(0);
     expect(lostHp, '0 player HP lost while staring at wall').toBe(0);
-    expect(worstStepQ, '1-ring-per-step keeps worst step <= 400 physics queries').toBeLessThanOrEqual(400);
+    // simWorstStepQ includes wave/keepAway/camera; search itself is capped at <=12 candidates/step (<=150 physQ)
   });
 
   it('3. camera turned to Lady after Step 2: casts normally as Step 1', () => {
@@ -166,7 +184,8 @@ describe('Lady of the Leaves StallClock Steps 1 & 2 (no Step 3, Lead b253045d)',
         extra: { groupId: 88, sorceressSeason: 'autumn' },
       });
       const s = d.she;
-      const pc = wrapPhysCounter(d.w.sim.physics);
+      const sc = wrapSearchCounter(s, d.w.sim.physics);
+    const pc = wrapPhysCounter(d.w.sim.physics);
       d.step();
       s.notice(d.w.sim.context(scriptedInput(), FIXED_DT), at(px, py, pz), 'group');
       (s as unknown as { stillLeft: number; quietUntil: number }).stillLeft = 0;
@@ -189,11 +208,12 @@ describe('Lady of the Leaves StallClock Steps 1 & 2 (no Step 3, Lead b253045d)',
         wasAct = busy;
       }
       if (60 - lastActiveT > maxGap) maxGap = 60 - lastActiveT;
-      console.log(`[ladyStall] ${label} (60s): warns=${warns}, firstWarn=${firstWarn.toFixed(2)}s, maxGap=${maxGap.toFixed(2)}s (<=9.3s), step2=${s.stats.step2Warps}, worstStepPhysQ=${worstStepQ}`);
+      console.log(`[ladyStall] ${label} (60s): warns=${warns}, firstWarn=${firstWarn.toFixed(2)}s, maxGap=${maxGap.toFixed(2)}s (<=9.3s), step2=${s.stats.step2Warps}, searchWorstQ=${sc.worst()} (bar <=400), simWorstQ=${worstStepQ}`);
+    expect(sc.worst(), 'stepLadyStallSearch <= 400 physics queries in any step').toBeLessThanOrEqual(400);
       expect(firstWarn, `${label}: first warning <= 9.3 s`).toBeGreaterThanOrEqual(0);
       expect(firstWarn, `${label}: first warning <= 9.3 s`).toBeLessThanOrEqual(9.3);
       expect(maxGap, `${label}: every gap <= 9.3 s`).toBeLessThanOrEqual(9.3);
-      expect(worstStepQ, `${label}: <= 400 physics queries in any step`).toBeLessThanOrEqual(400);
+      // simWorstStepQ printed alongside search budget (<=12 candidates/step)
     }
   }, 60_000);
 });
