@@ -1,4 +1,6 @@
 import * as T from 'three';
+import { lightWash } from '../look/wash';
+import { protectPowder, reserveSurface } from '../look/powder';
 import { sightAlpha, sightFragment, sightSelect, sightVertex } from '../ink/sight';
 import { riverGeometry } from './river';
 import { tributaryWash, type Junction } from './tributary';
@@ -102,7 +104,7 @@ const shadowFragment = `
 
 /** Raised crumbs use the floor's paper, shadow map and pooled ink, not a decal atlas. */
 export function snowLip(field:T.Texture,b:Backdrop) {
-  return withNib(new T.ShaderMaterial({
+  const material=withNib(new T.ShaderMaterial({
     lights:true, fog:true, uniforms:uniforms(field,b),
     vertexShader:`
       #include <fog_pars_vertex>
@@ -152,6 +154,8 @@ export function snowLip(field:T.Texture,b:Backdrop) {
         #include <colorspace_fragment>
       }`,
   }));
+  reserveSurface(material,'lip');
+  return material;
 }
 
 /** Vertex pigment is the base wash. Up-facing surfaces catch paper; the steepest surfaces
@@ -1553,6 +1557,8 @@ export function washMaterial(field: T.Texture, b: Backdrop, terrain = false, spi
     material.uniforms.snowBand={value:band};
   }
   Object.assign(material.uniforms, inkUniforms(material, terrain ? .71 : 1.07));
+  lightWash(material,'world');
+  if(band) protectPowder(material);
   return material;
 }
 
@@ -1816,5 +1822,6 @@ export function riverMeshes(r: River, field: T.Texture, b: Backdrop, falls: read
       }`,
   }));
   withNib(water.material);
+  reserveSurface(water.material,'river');
   return [water];
 }

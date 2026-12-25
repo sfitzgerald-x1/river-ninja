@@ -1,4 +1,5 @@
 import * as T from 'three';
+import { lightWash } from '../look/wash';
 import { sightAlpha, sightFragment, sightSelect, sightVertex } from './sight';
 import { Rng, clamp } from '../../core/math';
 import { pigment } from './brush';
@@ -225,6 +226,7 @@ export function createInkMaterial({ color, shadowColor, bands = 3, strength = 1,
         gl_FragColor.a=.62;
       #endif
       ${sightAlpha}`);
+    lightWash(shader,'forest',nature==='bark');
   };
   return material;
 }
