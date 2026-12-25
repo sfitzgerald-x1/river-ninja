@@ -40,6 +40,7 @@ import type { Vec3 } from '../../core/math';
 import { clamp, dampAngle, dist3, distXZ, forwardFromYaw, Rng, wrapAngle, yawOf, type Box3 } from '../../core/math';
 import { bodyBox, type Body, type PhysicsWorld } from '../../core/physics';
 import { groundTop, hazardAt, JUMP_CLEARANCE, NinjaActor, Squad, squadFor, Steering, type SquadMember, type SteerResult } from '../enemies';
+import { GroundNear, type GroundAsked } from '../enemies/steer';
 import { keepOnSide } from '../enemies/edge';
 import { groundTopY, type GroundTop } from '../enemies/steer';
 import { deliverHit, Health, launchOf, makeHit, NO_HIT, type HitResultEx, type MechanicsHitInfo } from '../shared/damage';
@@ -303,7 +304,7 @@ function volleyOf(phys: object, fortId: number): FortVolley {
 }
 
 /** A 'trunk' solid's top under the body's footprint at x / z (the solid-tag rule of the blades' NO-TREE steering). */
-function trunkUnder(phys: PhysicsWorld, x: number, z: number, fromY: number): boolean {
+function trunkUnder(phys: GroundAsked, x: number, z: number, fromY: number): boolean {
   for (let i = 0; i < TRUNK_FOOT.length; i += 2) {
     const g = phys.groundHeight(x + TRUNK_FOOT[i], z + TRUNK_FOOT[i + 1], fromY);
     if (g.solid !== null && (g.solid.tag === 'trunk' || g.solid.slideTop === true)) return true;
@@ -313,6 +314,9 @@ function trunkUnder(phys: PhysicsWorld, x: number, z: number, fromY: number): bo
 
 /** walkLen's per-sample ground query result (a scratch: each sample's answer is read before the next query). */
 const WALK_GT: GroundTop = { y: 0, solid: false, trunk: false, yOther: 0, otherSolid: false };
+/** m of a walk whose solids are asked for at once, and those solids (a walk is never re-entered). */
+const WALK_STRETCH = 3;
+const WALK_NEAR = new GroundNear();
 
 /** Archer timings / geometry not in the shared tuning table (proposals for ARCHER are marked). */
 export const ARCHER_AI = {
@@ -2529,6 +2533,7 @@ export class ArcherActor implements EnemyActor, PressureArcher {
       steps.push(s);
       while (stops && si < stops.length && stops[si] <= s + 1e-6) si++;
     }
+    let until = -1;
     for (let idx = 0; idx < steps.length; idx++) {
       const s = steps[idx];
       const x = from.x + dir.x * s;
@@ -2536,13 +2541,18 @@ export class ArcherActor implements EnemyActor, PressureArcher {
       if (shut?.({ x: from.x + dir.x * ok, y: prevY, z: from.z + dir.z * ok }, x, z)) break; // (a battle's edge, or her own box)
       if (this.actGroundBat && !onActiveGround(phys, this.actGroundBat, x, z, prevY)) { this.retreatGroundRefused++; break; }
       if (budget && --budget.left < 0) break;
-      const g = groundTop(phys, x, z, prevY + JUMP_CLEARANCE + 0.05, WALK_GT); // (scratch: read before the next sample)
+      // (up to 15 points a sample, 12 bearings in one step: they look at the solids of this stretch, fetched once)
+      if (s > until) {
+        until = Math.max(s, Math.min(maxLen, s + WALK_STRETCH));
+        WALK_NEAR.fetch(phys, x, z, from.x + dir.x * until, from.z + dir.z * until, R + 0.05);
+      }
+      const g = groundTop(WALK_NEAR, x, z, prevY + JUMP_CLEARANCE + 0.05, WALK_GT); // (scratch: read before the next sample)
       // a tree TRUNK is scenery (user: "Drop tree climbing"): never jumped, never stood on — the walk ends at it, whatever
       // its height (a 1.8 m trunk column is under the jump clearance and would otherwise count as a hop onto it)
-      if (g.y > prevY + 0.05 && trunkUnder(phys, x, z, prevY + JUMP_CLEARANCE + 0.05)) break;
+      if (g.y > prevY + 0.05 && trunkUnder(WALK_NEAR, x, z, prevY + JUMP_CLEARANCE + 0.05)) break;
       const rise = g.y - prevY;
       if (prevY - g.y > ARCHER_AI.stepDown) break;
-      if (prevY - innerSupport(phys, x, z, prevY + MOVE.stepHeight + 0.05) > ARCHER_AI.stepDown) break; // never hang over an edge
+      if (prevY - innerSupport(WALK_NEAR, x, z, prevY + MOVE.stepHeight + 0.05) > ARCHER_AI.stepDown) break; // never hang over an edge
       if (rise > MOVE.stepHeight && (!g.solid ? phys.terrain.normal(x, z).y < WALK_NORMAL_Y : rise > JUMP_CLEARANCE)) break;
       if (hazardAt(phys, { x, y: g.y, z }, 0.12)) break;
       if (!phys.isFree(bodyBox({ pos: { x, y: g.y + 0.06, z }, radius: R * 0.9, height: H - 0.1 }))) break;
@@ -4265,7 +4275,7 @@ export class ArcherActor implements EnemyActor, PressureArcher {
  * Support under the body's INNER half (centre + corners at R/2): the highest ground there. A body whose inner half has
  * lost its support is about to slide off the edge (the outer corners alone do not hold it up for long).
  */
-function innerSupport(phys: PhysicsWorld, x: number, z: number, fromY: number): number {
+function innerSupport(phys: GroundAsked, x: number, z: number, fromY: number): number {
   let y = -Infinity;
   for (const [sx, sz] of [
     [0, 0],
