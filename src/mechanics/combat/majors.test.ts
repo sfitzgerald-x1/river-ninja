@@ -1,6 +1,6 @@
 // C5 — NO ASSASSINATION ON MAJORS (user: "assassination should not work on major enemies"). Shared isMajorEnemy keeps
 // the heavy samurai and every shogun / boss out of findAssassinationTarget; combat verifies it with the REAL modules:
-// no prompt behind / above a major, attack there is a normal swipe or drop attack, and those hits carry what the
+// no assassination behind / above a major (a heavy offers a backstab, a boss nothing), attack there is a swipe or drop attack, and those hits carry what the
 // receiver needs for its own AMBUSH rule (attackerId, kind, pos). Light blades are assassinated as before.
 import { describe, expect, it } from 'vitest';
 import type { EnemySpawn, Level } from '../../core/contract';
@@ -29,19 +29,20 @@ const BLADE = (w: Arena, z: number) => addEnemy(w, createNinja, { id: 320, kind:
 
 describe('C5: majors cannot be assassinated (real heavy samurai, legacy shogun); light blades still can', () => {
   useDepth(ALL_ON);
-  for (const [name, make, gap] of [
-    ['heavy samurai', HEAVY, 1.9],
-    ['legacy shogun', SHOGUN, 2.3],
+  for (const [name, make, gap, prompt] of [
+    ['heavy samurai', HEAVY, 1.9, 'Backstab'], // (the user, 25 Dec: three times the damage for one who sneaks up on him)
+    ['legacy shogun', SHOGUN, 2.3, null], // ("bosses are completely immune and do not have the prompt at all")
   ] as const) {
-    it(`${name}: no prompt sneaking behind it; attack is a normal swipe whose hit carries attackerId / kind / pos`, () => {
+    it(`${name}: sneaking behind it shows ${prompt ?? 'no prompt'}, never an assassination; attack is a swipe whose hit carries attackerId / kind / pos`, () => {
       const w = makeArena(real, AT(-20, 0), 0);
       const e = make(w, gap);
       expect(isMajorEnemy(e)).toBe(true);
       w.settle();
       for (let k = 0; k < 15; k++) {
         w.step(w.input(['sneak']));
-        expect(w.kit.combat.hud().prompt, `step ${k}`).toBeNull();
+        expect([null, prompt], `step ${k}`).toContain(w.kit.combat.hud().prompt);
       }
+      expect(w.kit.combat.hud().prompt, 'right behind it').toBe(prompt);
       expect(['unaware', 'suspicious']).toContain(e.awareness());
       w.clear();
       w.step(w.input(['sneak'], ['attack']));

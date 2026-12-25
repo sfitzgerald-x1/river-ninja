@@ -402,7 +402,7 @@ describe('a white ninja who lies in wait looks and listens', () => {
 
   // h. Rule 5. In the open he turns to a noise and may see the runner in time without the rule; behind a wall only his ears
   //    can do it: without the rule he is suspicious there, never alert.
-  it('h. on patrol: a runner behind him within 7 m alerts him within 0.5 s; a walker and a sneaker as before', () => {
+  it('h. on patrol: a runner behind him within 7 m startles him for 0.6 s and has alerted him right after; a walker and a sneaker as before', () => {
     const wall = solid(box3(-14, -1, -1.2, 14, 4, -0.9));
     const plain = () => spawn(601, at(0, 0, 0), 0, 'phantom', { groupId: G });
     const behind = (i: number, gait: Gait, near: number, far: number, walled: boolean, gate = false) => {
@@ -434,8 +434,10 @@ describe('a white ninja who lies in wait looks and listens', () => {
     });
     const nearWalk = halfSecond('walk', 1.7, 2.3, false), gated = halfSecond('run', 2, 6, true);
     console.log(`[notice] h. stirred by a walker over 3.6 m off ${walkers}, by a sneaker ${sneakers} of 20; behind a wall 0.5 s after he hears: a walk ${[...new Set(nearWalk)].join('/')}, a gate's own at a run ${[...new Set(gated)].join('/')}`);
-    expect(within(open.map((x) => x.t), 0.5)).toBeGreaterThanOrEqual(19);
-    expect(within(shut.map((x) => x.t), 0.5)).toBeGreaterThanOrEqual(19);
+    // (the user, 25 Dec: whoever runs up from behind has a small window before he is alerted; it was 0.5 s without one)
+    expect(within(open.map((x) => x.t), 0.65)).toBeGreaterThanOrEqual(19);
+    expect(within(shut.map((x) => x.t), 0.65)).toBeGreaterThanOrEqual(19);
+    expect(within(shut.map((x) => x.t), 0.55), 'the window is there').toBeLessThanOrEqual(3);
     expect(shut.filter((x) => x.why === 'noise').length).toBeGreaterThanOrEqual(19);
     expect([walkers, sneakers]).toEqual([0, 0]);
     expect(nearWalk).toContain('suspicious'); // (the others never came within 3 m of it in that time; the code before says the same)
