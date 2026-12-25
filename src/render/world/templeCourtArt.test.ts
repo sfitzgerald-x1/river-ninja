@@ -5,6 +5,7 @@ import { box3 } from '../../core/math';
 import { coplanar } from '../../perf/coplanar';
 import { CourtBars } from './palaceGates';
 import { Waymarks } from './waymarks';
+import * as gardenArt from './gardenBundle';
 
 const gate:Solid={id:1,tag:'temple-gatehouse',material:'stone',box:box3(-9,67,895,-5,79,900)};
 const eave:Solid={id:2,tag:'pagoda',material:'roof',box:box3(23,72,878,39,72.49,892)};
@@ -15,7 +16,7 @@ it('restores the court alone, with warm screens and four lamps below the intact 
   const kit=new Waymarks(true), walls=[gate,eave,storey,step], before=structuredClone(walls);
   const draw=(s:Solid)=>{kit.solid(s);return kit.geometry();};
   const old=draw(storey), roof=draw(eave);
-  kit.dressTempleCourt(walls);
+  kit.dressTempleCourt(walls,gardenArt);
   const lit=draw(storey), hung=draw(eave), stairs=draw(step);
   const count=(g:typeof old)=>Array.from(g.attributes.color.array).filter((v,i)=>i%4===3 && v===5).length;
   expect(count(old)).toBe(0);
@@ -25,7 +26,7 @@ it('restores the court alone, with warm screens and four lamps below the intact 
   hung.computeBoundingBox();
   expect(hung.boundingBox!.max.y).toBeCloseTo(eave.box.max.y);
   expect(hung.boundingBox!.min.y).toBeLessThan(eave.box.min.y-1);
-  kit.dressTempleCourt([eave,storey]);
+  kit.dressTempleCourt([eave,storey],gardenArt);
   const again=draw(storey);
   expect(again.attributes.position.array).toEqual(old.attributes.position.array);
   expect(walls).toEqual(before);
@@ -34,7 +35,7 @@ it('restores the court alone, with warm screens and four lamps below the intact 
 
 it('ends the lane wall and its coping behind the garden face and recesses the hall trim',()=>{
   const kit=new Waymarks(true);
-  kit.dressTempleCourt([gate]);
+  kit.dressTempleCourt([gate],gardenArt);
   const masonry=(tag:string,box:Solid['box'])=>{
     kit.solid({...gate,tag,box});
     const g=kit.geometry();g.computeBoundingBox();
@@ -54,7 +55,7 @@ it('ends the lane wall and its coping behind the garden face and recesses the ha
 it('leaves both openings clear, the flight on its treads and the well open beneath covering eaves',()=>{
   const cover:Box3[]=[], kit=new Waymarks(true,cover);
   const draw=(s:Solid)=>{kit.solid(s);return kit.geometry();};
-  kit.dressTempleCourt([gate]);
+  kit.dressTempleCourt([gate],gardenArt);
   const wood=(tag:string,box:Solid['box'])=>({id:25,material:'wood' as const,tag,box});
   const mat=new MeshBasicMaterial({side:DoubleSide});
   const down=new Vector3(0,-1,0),west=new Vector3(-1,0,0);
@@ -70,7 +71,7 @@ it('leaves both openings clear, the flight on its treads and the well open benea
     return wood('pagoda-stair',box3(-3.3,67.4,851.4,x,y,853.94));
   });
   const before=structuredClone(stairs);
-  kit.dressTempleCourt([gate,...stairs]);
+  kit.dressTempleCourt([gate,...stairs],gardenArt);
   for(const stair of stairs) kit.solid(stair);
   expect(stairs).toEqual(before);
   const flight=new Mesh(kit.geometry(),mat);
@@ -96,7 +97,7 @@ it('leaves both openings clear, the flight on its treads and the well open benea
 
 it('continues the deck across the shed edges and keeps posts, sill and trim below the sightline',()=>{
   const kit=new Waymarks(true);
-  kit.dressTempleCourt([gate]);
+  kit.dressTempleCourt([gate],gardenArt);
   const floor=72.765, height=.7;
   let previous:number[]|undefined;
   for(const [left,right,tag] of [[5.18,9.2,'pagoda-floor'],[9.2,9.4,'pagoda-edge']] as const) {

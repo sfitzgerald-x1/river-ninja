@@ -1,7 +1,8 @@
 import * as T from 'three';
 import type { Solid } from '../../core/contract';
 import { GARDEN_PLAN as plan } from '../../world/journey/palace/gardenPlan';
-import { GardenKit, courtStone } from './gardenKit';
+import { courtStone } from './courtPigments';
+import { GardenKit } from './gardenKit';
 
 const ink='#23232b',tile='#414e5e',slate='#516276',plaster='#f4eadd',wood='#4e3832',
   seal='#ad3725',brass='#ce9143', face=new T.PlaneGeometry();

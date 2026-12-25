@@ -33,8 +33,8 @@ import { trodden } from './trodden';
 import { forestWay } from './furrow';
 import { snowBanks } from './snowBanks';
 import { SnowTracks } from './snowTracks';
-import { gardenSeasons, bindGarden, gardenWeight, gardenRidge, type GardenSeasons } from './gardenSeasons';
-import { gardenGrass } from './gardenGrass';
+import type { GardenSeasons } from './gardenSeasons';
+import type * as GardenBundle from './gardenBundle';
 import { forestReeds } from './forestReeds';
 import { isCrag } from './snowCrag';
 import { gateBridge, naturalRock, outcrops, rockJoints } from './forms';
@@ -53,19 +53,12 @@ import { Pond, stillWater } from './pond';
 import { Koi } from './koi';
 import { cobbleBridges } from './cobbleBridge';
 import { waterfall } from './falls';
-import { borderFall } from './gardenBorder';
 import { inkCaches, Waymarks } from './waymarks';
 import { isPortalPost, matchingPost, portalPosts } from './portal';
 import { treeSight } from './foliageFade';
 import { SwingGate } from './gate';
-import { gardenSeal, type SealSeason } from './gardenSeal';
-import { GARDEN_PLAN } from '../../world/journey/palace/gardenPlan';
-import { GardenCues } from './gardenCues';
-import { PAGODA } from '../../world/journey/palace/courtData';
-import { waterGuardian } from './waterGuardian';
-import { leafGroup } from './gardenLeaves';
-import { DOOR_PARTS } from '../../world/journey/palace/gardenDoorsData';
-import { GardenView } from './gardenView';
+import type { SealSeason } from './gardenSeal';
+import { courtStands, PAGODA } from '../../world/journey/palace/courtData';
 import { SealedRooms } from './sealedRoom';
 import { CourtBars } from './palaceGates';
 import { VillageGates } from './villageGates';
@@ -100,10 +93,6 @@ import { isShoot, youngCane, mixedDrifts } from './youngCane';
 import { campfires, sakuraCamp } from './campfire';
 import { shogunCourt } from './shogunCourt';
 import { courtFloor } from './courtFloor';
-import { dressGarden } from './keepersWash';
-import { gravelCurb } from './gardenGravel';
-import { cherryWalk, drawWalk } from './cherryWalk';
-import { gravelStone } from './gravelStones';
 import { ambushRustle } from './rustle';
 import { snowAt } from '../../core/snow';
 import { createInkMaterial } from '../ink/material';
@@ -112,6 +101,8 @@ import { townWall } from './townWall';
 import { forkBridge } from './forkBridge';
 import { mountains, rearValley, skydome, mist, surveyFog } from './sky';
 import { clearElevation, wetWash } from './wetWash';
+
+type Garden=typeof GardenBundle;
 
 export class InkWorldRenderer implements WorldRenderer {
   private root = new T.Group();
@@ -133,9 +124,9 @@ export class InkWorldRenderer implements WorldRenderer {
   private slopes:{group:T.Group;bounds:T.Box3}[]=[];
   private tracks?: SnowTracks;
   private seasons?: GardenSeasons;
-  private seal?: ReturnType<typeof gardenSeal>;
-  private gardenCues?: GardenCues;
-  private guardian?: ReturnType<typeof waterGuardian>;
+  private seal?: ReturnType<Garden['gardenSeal']>;
+  private gardenCues?: GardenBundle.GardenCues;
+  private guardian?: ReturnType<Garden['waterGuardian']>;
   private gardenTrees?: (eye:T.Vector3,dt:number,actors?:readonly CharacterView[])=>void;
   private snowBanks?: ReturnType<typeof snowBanks>;
   private hearth?: ReturnType<typeof campfires>;
@@ -148,7 +139,7 @@ export class InkWorldRenderer implements WorldRenderer {
   private cover: T.Box3[] = [];
   private gates = new Map<number, SwingGate>();
   private sealed?: SealedRooms;
-  private gardenView?: GardenView;
+  private gardenView?: GardenBundle.GardenView;
   private wells?: ReturnType<typeof drinkingWells>;
   private finds?: FindStones;
   private patio?: ReturnType<typeof forecourt>;
@@ -168,10 +159,57 @@ export class InkWorldRenderer implements WorldRenderer {
   private restore?: () => void;
   /** GPU warm-up waits for this level’s forest and hall decoration. */
   ready: Promise<void> = Promise.resolve();
+  /** Defined only when courtStands(level): resolves once the lazy gardenBundle chunk is downloaded and built (retried once on failure). */
+  gardenChunk?: Promise<void>;
+  protected loadGarden: () => Promise<Garden> = () => import('./gardenBundle');
   private forestLoad?: AbortController;
 
+  /** Only while the garden's drawing is on its way. The game may already open a gate: keep each part's last cue. */
+  private arriving?: { load: AbortController; cues: Map<string, () => void> };
+
+  /** Without the court the scene stands when this returns. With it, the drawing is downloaded first (gardenBundle.ts)
+   * and the whole scene is built within `ready`, so the boot veil and the GPU warm-up wait for it. */
   init(level: Level, scene: T.Scene, renderer: T.WebGLRenderer, events?: EventBus<GameEvents>, eventTime?: () => number) {
     this.dispose();
+    if (!courtStands(level)) { this.buildScene(level, undefined, scene, renderer, events, eventTime); return; }
+    const load = new AbortController(), { signal } = load, cues = new Map<string, () => void>();
+    this.arriving = { load, cues };
+    // Take the world's place in the scene now, ahead of the characters and effects as ever.
+    scene.add(this.root);
+    const cancelled = new Promise<never>((_, reject) => {
+      signal.addEventListener('abort', () => reject(signal.reason), { once: true });
+    });
+    const fetchWithRetry = (): Promise<Garden> =>
+      this.loadGarden().catch((err) => {
+        if (signal.aborted) throw err;
+        return new Promise<void>((r) => setTimeout(r, 300)).then(() => {
+          signal.throwIfAborted();
+          return this.loadGarden();
+        });
+      });
+    const built: Promise<{ ready: Promise<void> }> = Promise.race([fetchWithRetry(), cancelled]).then(gardenArt => {
+      signal.throwIfAborted();
+      // The build chains its own loads on `ready`. Give it a fresh one: ours would wait for itself.
+      this.ready = Promise.resolve();
+      let scenery: Promise<void>;
+      try { this.buildScene(level, gardenArt, scene, renderer, events, eventTime); }
+      finally { scenery = this.ready; this.ready = ready; }
+      this.arriving = undefined;
+      for (const play of cues.values()) play();
+      return { ready: scenery };
+    });
+    const ready: Promise<void> = this.ready = built.then(scene => scene.ready);
+    void ready.catch(() => {}); // (a failed forest has its own warning and fallback in buildScene)
+    this.gardenChunk = built.then(() => {});
+    void this.gardenChunk.catch(() => {}); // handled fatally by main.ts awaitGardenChunk()
+  }
+
+  /** Now, or as soon as the scene stands. */
+  private cue(part: string, play: () => void) {
+    if (this.arriving) this.arriving.cues.set(part, play); else play();
+  }
+
+  private buildScene(level: Level, gardenArt: Garden | undefined, scene: T.Scene, renderer: T.WebGLRenderer, events?: EventBus<GameEvents>, eventTime?: () => number) {
     const b = level.backdrop, prevFog = scene.fog, prevBackground = scene.background;
     const shadows = renderer.shadowMap, enabled = shadows.enabled, type = shadows.type;
     this.restore = () => {
@@ -195,8 +233,8 @@ export class InkWorldRenderer implements WorldRenderer {
     sun.shadow.bias = -.00036; sun.shadow.normalBias = .039;
     const field = inkField(b.seed);
     this.sky = skydome(b);
-    const seasons=this.seasons=gardenSeasons(level);
-    const ridge=seasons ? gardenRidge(level) : undefined;
+    const seasons=this.seasons=gardenArt?.gardenSeasons(level);
+    const ridge=gardenArt&&seasons ? gardenArt.gardenRidge(level) : undefined;
     for(const ridge of farGround(level,field)) this.root.add(ridge);
     this.root.add(new T.HemisphereLight('#fffaf2', '#9dafc0', 1.96), sun, sun.target, this.sky, ...mountains(level,ridge));
     this.renderer=renderer;
@@ -208,7 +246,7 @@ export class InkWorldRenderer implements WorldRenderer {
     }
     const plots=paddies(level);
     const pools=level.rivers.filter(r=>stillWater(r)&&!plots.has(r));
-    this.ponds=Pond.planes(pools,field,level.rivers,terrain,level.falls,!!seasons);
+    this.ponds=Pond.planes(pools,field,level.rivers,terrain,level.falls,seasons&&gardenArt);
     const surfaces=this.ponds.flatMap(p=>p.strips);
     if(plots.size) {
       const surface=terraceWash(plots,field,b);
@@ -221,8 +259,8 @@ export class InkWorldRenderer implements WorldRenderer {
     this.koi=new Koi(this.root,pools,terrain,level.solids,events);
     const camp = sakuraCamp(level.decor);
     const spill=surfaces.find(pond=>pond.mouth?.spill)?.mouth?.spill;
-    const wash = washMaterial(field, b, true, spill);
-    bindGarden(wash,seasons);
+    const wash = washMaterial(field, b, true, spill, gardenArt?.gardenPigment);
+    gardenArt?.bindGarden(wash,seasons);
     const memorial=this.memorial=GRAVEYARD.on ? mourners(level,terrain,field) : undefined;
     if(memorial) {
       this.root.add(memorial.root);
@@ -336,7 +374,7 @@ export class InkWorldRenderer implements WorldRenderer {
     if(moat) wash.defines.MOAT_BANKS=1;
     const cherry=level.decor.find(d=>d.kind==='blossom' && d.tag==='snow-sakura');
     const floor = ground(level.terrain, wash, solids, pathMap ? level.rivers : undefined, moat??scarps.mask,
-      mountainLeg ? ridge??cherry?.pos : undefined, crossing?.deck);
+      mountainLeg ? ridge??cherry?.pos : undefined, crossing?.deck, gardenArt);
     if(floor.geometry.hasAttribute('ice')) {
       wash.defines.LAKE_ICE=1;
       // A negative scale keeps the ridge datum without painting an island.
@@ -364,7 +402,7 @@ export class InkWorldRenderer implements WorldRenderer {
       if (!batches.has(key)) batches.set(key, []);
       batches.get(key)!.push(draw);
     }
-    if(seasons && ridge) batch(ridge,f=>f.litter(gardenGrass(seasons,terrain,paths),true),true);
+    if(gardenArt && seasons && ridge) batch(ridge,f=>f.litter(gardenArt.gardenGrass(seasons,terrain,paths),true),true);
     if(toll) {
       batch(toll.bridge.box.max,f=>f.litter(tollBanks(toll,terrain,paths)),true);
       const gate=level.forts.find(f=>f.id===1)?.gate;
@@ -451,10 +489,10 @@ export class InkWorldRenderer implements WorldRenderer {
     for(const group of crags.values()) batch(group[0].box.min,f=>f.snowOutcrop(group));
     for(const d of level.drawn??[]) if(d.kind==='paving' && d.tag==='forecourt-patio') this.root.add(paving(d.box,field));
     const patio=this.patio=forecourt(level,events,eventTime);
-    const walk=cherryWalk(walls);
+    const walk=gardenArt?.cherryWalk(walls);
     const arches=cobbleBridges(walls,level.rivers);
     for(const span of arches.spans) batch(span.anchor.box.min,f=>f.litter(span.draw(),true));
-    const guardian=this.guardian=waterGuardian(walls,field);
+    const guardian=this.guardian=gardenArt?.waterGuardian(walls,field);
     if(guardian) this.root.add(guardian.body,guardian.veil);
     const gardenDoors:Solid[]=[];
     let garden=false,curb=false;
@@ -478,18 +516,18 @@ export class InkWorldRenderer implements WorldRenderer {
       // The great cherry's upper collider shares the bole in gardenWoods.
       if(s.tag==='cherry-walk-trunk') continue;
       const plank=walk?.get(s);
-      if(plank) { batch(s.box.min,f=>drawWalk(f,plank)); continue; }
+      if(gardenArt && plank) { batch(s.box.min,f=>gardenArt.drawWalk(f,plank)); continue; }
       if(shafts.has(s)) continue;
       // (the run on the gate tops: these pieces lie inside the drawn beams and only carry the player)
       if(s.tag==='torii-top'||tomb?.parts.has(s)||(memorial && isMemorial(s))||summerFork?.parts.has(s)) continue;
-      if(leafGroup(s.tag)||s.tag===DOOR_PARTS.shutter||s.tag===PAGODA.door.tag||s.tag===PAGODA.shutter.tag) {
+      if(gardenArt && (gardenArt.leafGroup(s.tag)||s.tag===gardenArt.DOOR_PARTS.shutter||s.tag===PAGODA.door.tag||s.tag===PAGODA.shutter.tag)) {
         gardenDoors.push(s); continue;
       }
       if(s.tag?.startsWith('garden-tree-')) { garden=true; continue; }
-      if(s.tag==='garden-set-rock') {
-        if(!curb) batch(s.box.min,f=>f.litter(gravelCurb(terrain),true));
+      if(gardenArt && s.tag==='garden-set-rock') {
+        if(!curb) batch(s.box.min,f=>f.litter(gardenArt.gravelCurb(terrain),true));
         curb=true;
-        batch(s.box.min,f=>f.litter(gravelStone(s),true));
+        batch(s.box.min,f=>f.litter(gardenArt.gravelStone(s),true));
         continue;
       }
       if(s.tag==='find-stone'||s.tag==='heart-well'||s.tag==='heart-well-roof') continue;
@@ -629,28 +667,28 @@ export class InkWorldRenderer implements WorldRenderer {
     if (events && this.grove.canes.length) {
       // Only a court's group carries a `leash`: the forest and every other ambush keep their leaves.
       const courts=new Set(level.spawns.enemies.filter(e=>e.ambush?.leash).map(e=>e.groupId));
-      this.rustle=ambushRustle(events,this.grove.canes,(id,pos)=>courts.has(id) && snowAt(level,pos.y)*gardenWeight(seasons,pos.x,pos.z,3)>=.5);
+      this.rustle=ambushRustle(events,this.grove.canes,(id,pos)=>courts.has(id) && snowAt(level,pos.y)*(gardenArt?.gardenWeight(seasons,pos.x,pos.z,3)??1)>=.5);
       this.root.add(this.rustle.mesh,this.rustle.flecks);
     }
     if (seasons || level.decor.some(d => d.kind==='pine'||d.kind==='bamboo'||d.kind==='maple'||d.kind==='blossom')) {
-      this.leaves = mapleLeaves(level, paths, camp, seasons);
+      this.leaves = mapleLeaves(level, paths, camp, seasons, gardenArt);
       this.root.add(this.leaves.mesh);
     }
     const finds=this.finds=new FindStones(level,events);
     finds.queue(batch,this.root);
     const hasRites = level.forts.some(f => f.seal?.length);
     const wellMarks=level.decor.filter(d=>d.kind==='routeMarker' && d.tag==='heart-well');
-    const formMaterial = this.formMaterial = watch || wellMarks.length || hasVillage || patio || batches.size || this.grove.stems.length || hasRites || level.pickups?.length || level.forts.some(f => f.gate) ? washMaterial(field, b) : null;
+    const formMaterial = this.formMaterial = watch || wellMarks.length || hasVillage || patio || batches.size || this.grove.stems.length || hasRites || level.pickups?.length || level.forts.some(f => f.gate) ? washMaterial(field, b, false, undefined, gardenArt?.gardenPigment) : null;
     const forms = new Waymarks(!!formMaterial?.defines.FROST,this.cover);
     this.papers=events && alarmPapers(level,events);
     forms.paperRanges=this.papers?.ranges;
     const hallFloor = formMaterial ? courtFloor(level, wash, formMaterial) : undefined;
     if(formMaterial) {
-      bindGarden(formMaterial,seasons);
+      gardenArt?.bindGarden(formMaterial,seasons);
       forms.hallEaves = hallFloor;
-      if(walls.some(s=>s.tag==='pagoda-stair')) {
-        forms.dressTempleCourt(walls,dressGarden(level,wash,formMaterial));
-        const cues=this.gardenCues=new GardenCues(formMaterial.uniforms.pagodaLight);
+      if(gardenArt && walls.some(s=>s.tag==='pagoda-stair')) {
+        forms.dressTempleCourt(walls,gardenArt,gardenArt.dressGarden(level,wash,formMaterial));
+        const cues=this.gardenCues=new gardenArt.GardenCues(formMaterial.uniforms.pagodaLight);
         this.root.add(...cues.panels(gardenDoors,forms,formMaterial,this.sight));
       }
       if (mountainLeg) formMaterial.defines.DRIFT_LEDGE = 1;
@@ -840,7 +878,7 @@ export class InkWorldRenderer implements WorldRenderer {
     if (b.snow) {
       hallFloor?.projectSnow?.(this.cover);
       this.tracks = new SnowTracks(level,scene,pathMap,this.stables[0]?.material as T.MeshBasicMaterial | undefined,
-        this.cover, audience?.bare,seasons);
+        this.cover, audience?.bare,seasons,gardenArt);
       this.root.add(this.tracks.mesh);
     }
     const falls=level.falls??[];
@@ -850,7 +888,7 @@ export class InkWorldRenderer implements WorldRenderer {
     const water=level.rivers.flatMap(r=>stillWater(r) ? [] : riverMeshes(r,field,b,falls,crossings,toll,
       riverMouths(r,surfaces), joins.get(r)));
     const cascade=seasons&&walls.find(s=>s.tag==='border-cascade'&&s.slideTop);
-    const spring=cascade?waterfall(borderFall(cascade),field):[];
+    const spring=gardenArt&&cascade?waterfall(gardenArt.borderFall(cascade),field):[];
     // Four soft blooms suffice for the 2 m garden spill. The broad river’s
     // fifteen overlap into solid white here. Keep every fourth spray quad.
     if(spring.length) {
@@ -862,24 +900,24 @@ export class InkWorldRenderer implements WorldRenderer {
       this.root.add(m); this.animated.push(m.material);
     }
     for(const item of this.root.children) if(item instanceof T.Light) item.layers.enable(GHOST_LAYER);
-    scene.add(this.root);
+    if (this.root.parent !== scene) scene.add(this.root);
     const grove = this.grove;
-    if(garden && seasons) {
-      const seal=this.seal=gardenSeal(terrain.height(...GARDEN_PLAN.seal.at));
+    if(gardenArt && garden && seasons) {
+      const seal=this.seal=gardenArt.gardenSeal(terrain.height(...gardenArt.GARDEN_PLAN.seal.at));
       this.root.add(seal.mesh);
       this.ready=Promise.all([this.ready,seal.ready]).then(()=>{});
     }
     if(this.snowBanks) this.ready=Promise.all([this.ready,this.snowBanks.ready]).then(()=>{});
     // Use the forest’s own cutouts for the 16 garden cultivars; no second fetch.
     const plant=(forest:Promise<Awaited<ReturnType<typeof readForest>>|undefined>)=>{
-      if(garden && formMaterial) this.ready=Promise.all([this.ready,import('./gardenPlants'),forest]).then(([,art,kit])=>{
-        if(this.grove===grove) this.gardenTrees=art.plantCourt(level,terrain,formMaterial,this.sight,grove.fade,this.root,this.rubble,seasons,kit,grove.bodyCover);
+      if(gardenArt && garden && formMaterial) this.ready=Promise.all([this.ready,forest]).then(([,trees])=>{
+        if(this.grove===grove) this.gardenTrees=gardenArt.plantCourt(level,terrain,formMaterial,this.sight,grove.fade,this.root,this.rubble,seasons,trees,grove.bodyCover);
       });
     };
     const sealed = this.sealed = new SealedRooms(level, this.gates);
     // Also after a failed load: the fallback forest is final then. Once
     // disposed the rooms are gone and a late call lists nothing.
-    const view = this.gardenView = garden ? new GardenView(level) : undefined;
+    const view = this.gardenView = gardenArt && garden ? new gardenArt.GardenView(level) : undefined;
     const list = () => {
       const planted = { sky: this.sky, grove, stems: this.stems, village: this.village };
       sealed.list(this.root, planted);
@@ -935,35 +973,40 @@ export class InkWorldRenderer implements WorldRenderer {
   warmExtras() { return this.ponds.map(p => p.warmExtra()); }
 
   endRun(_victory: boolean) {
-    this.grove?.bodyCover.reset();
-    this.loose.reset();
-    for (const gate of this.gates.values()) gate.endRun();
+    this.cue('run', () => {
+      this.grove?.bodyCover.reset();
+      this.loose.reset();
+      for (const gate of this.gates.values()) gate.endRun();
+    });
   }
 
   setGateClosing(fortId: number, seconds: number, at?: number) {
-    this.gates.get(fortId)?.closing(seconds,at);
+    this.cue(`gate ${fortId}`, () => this.gates.get(fortId)?.closing(seconds,at));
   }
 
   setGateClosed(fortId: number, closed: boolean) {
-    const gate = this.gates.get(fortId);
-    if (gate) gate.closed = closed;
+    this.cue(`gate ${fortId}`, () => {
+      const gate = this.gates.get(fortId);
+      if (gate) gate.closed = closed;
+    });
   }
 
   setBerserkerGateOpen(open:boolean) { this.setGardenDoorOpen(1,open); }
-  setGardenShutterOpen(open:boolean|'closing') { this.gardenCues?.setShutterOpen(open); }
-  setGardenDoorOpen(group:1|2|3|4,open:boolean|'waiting'|'closing') { this.gardenCues?.setGateOpen(open,group); }
-  setGardenSeal(season:SealSeason,strength:number) { this.seal?.set(season,strength); }
-  setPagodaOpen(open:boolean|'closing') { this.gardenCues?.setPagodaOpen(open); }
-  setPagodaLit(lit:boolean) { this.gardenCues?.setLit(lit); }
+  setGardenShutterOpen(open:boolean|'closing') { this.cue('shutter', () => this.gardenCues?.setShutterOpen(open)); }
+  setGardenDoorOpen(group:1|2|3|4,open:boolean|'waiting'|'closing') { this.cue(`door ${group}`, () => this.gardenCues?.setGateOpen(open,group)); }
+  setGardenSeal(season:SealSeason,strength:number) { this.cue(`season ${season}`, () => this.seal?.set(season,strength)); }
+  setPagodaOpen(open:boolean|'closing') { this.cue('pagoda', () => this.gardenCues?.setPagodaOpen(open)); }
+  setPagodaLit(lit:boolean) { this.cue('lamps', () => this.gardenCues?.setLit(lit)); }
 
   setBattles(list:readonly BattleView[]) {
     this.wells?.setBattles(list);
     this.memorial?.setBattles(list);
   }
 
-  setSealOpen(fortId: number) { this.rites?.open(fortId); }
+  setSealOpen(fortId: number) { this.cue(`seal ${fortId}`, () => this.rites?.open(fortId)); }
 
   update(camera: T.PerspectiveCamera, time: number, dt: number, actors?: readonly CharacterView[], projectiles?: readonly ProjectileView[]) {
+    if(this.arriving) return; // nothing stands yet
     this.tracks?.update(camera.position,time,dt,actors);
     if(this.opening) {
       clock.value=time;
@@ -1030,6 +1073,7 @@ export class InkWorldRenderer implements WorldRenderer {
   }
 
   dispose() {
+    this.arriving?.load.abort(); this.arriving = undefined;
     this.gardenView?.dispose(); this.gardenView = undefined;
     for(const off of this.coverListeners) off();
     this.coverListeners.length=0;
@@ -1041,6 +1085,7 @@ export class InkWorldRenderer implements WorldRenderer {
     this.forestLoad?.abort();
     this.forestLoad = undefined;
     this.ready = Promise.resolve();
+    this.gardenChunk = undefined;
     this.root.removeFromParent();
     this.wells?.dispose(); this.wells=undefined;
     this.bars?.dispose(); this.bars = undefined;
