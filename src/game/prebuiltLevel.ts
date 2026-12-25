@@ -7,10 +7,11 @@
 // as before: the fallback is today's path, so the worst case is today's load time.
 import type { Level } from '../core/contract';
 import { STRETCH_OF, type StretchRecord } from '../world/stretchRecord';
+import { packLevel, unpackLevel } from './levelPack';
 import { levelOf } from './runSave';
 
-/** Asset format version: bump when the wrapper changes. */
-export const PREBUILT_FORMAT = 2;
+/** Asset format version: bump when the wrapper or the level's packing (levelPack.ts) changes. */
+export const PREBUILT_FORMAT = 3;
 
 /** The wrapper written by the build: a header of counts checked after parsing, the level, and its stretch record (null on a
  *  level the stretch did not touch). The record lives beside the level in a WeakMap (`STRETCH_OF`), so JSON of the level
@@ -19,7 +20,8 @@ export interface PrebuiltFile {
   format: number;
   counts: PrebuiltCounts;
   stretch: StretchRecord | null;
-  level: Level;
+  /** The level in its compact form (levelPack.ts: lossless). */
+  level: object;
 }
 export interface PrebuiltCounts {
   solids: number;
@@ -44,7 +46,8 @@ export function countsOf(level: Level): PrebuiltCounts {
 /** The file the build writes for `level` (the wrapper, as JSON). `level` must come from the same module graph as this
  *  file (`prebuiltBuild.ts`): another copy of `world/stretchRecord` has its own `STRETCH_OF`, and its record is not found here. */
 export function prebuiltJson(level: Level): string {
-  const file: PrebuiltFile = { format: PREBUILT_FORMAT, counts: countsOf(level), stretch: STRETCH_OF.get(level) ?? null, level };
+  const plain = JSON.parse(JSON.stringify(level)) as Level; // what JSON keeps of it: no undefined, -0 as 0
+  const file: PrebuiltFile = { format: PREBUILT_FORMAT, counts: countsOf(level), stretch: STRETCH_OF.get(level) ?? null, level: packLevel(plain) };
   return JSON.stringify(file);
 }
 
@@ -69,8 +72,8 @@ export function parsePrebuilt(text: string): Level {
   const f = JSON.parse(text) as Partial<PrebuiltFile>;
   if (!f || typeof f !== 'object') throw new Error('not an object');
   if (f.format !== PREBUILT_FORMAT) throw new Error(`format ${String(f.format)} ≠ ${PREBUILT_FORMAT}`);
-  const L = f.level as Level | undefined;
-  if (!L || typeof L !== 'object' || !f.counts || typeof f.counts !== 'object') throw new Error('no level');
+  if (!f.level || typeof f.level !== 'object' || !f.counts || typeof f.counts !== 'object') throw new Error('no level');
+  const L = unpackLevel(f.level) as Level;
   const t = L.terrain;
   if (!t || !isNum(t.cols) || !isNum(t.rows) || !isNum(t.cellSize) || !isNum(t.originX) || !isNum(t.originZ) || !Array.isArray(t.heights)) throw new Error('terrain');
   if (t.heights.length !== t.cols * t.rows) throw new Error('terrain size');

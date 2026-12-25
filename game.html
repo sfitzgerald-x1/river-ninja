@@ -55,9 +55,9 @@
       (function () {
         try {
           // Read only the save. No game imports, no waiting for main.ts, no changes to the run.
-          // Borders are the three forts' north exits.
-          function seasonAt(z) { return z >= 521 ? 'winter' : z >= 247 ? 'autumn' : z >= -118 ? 'summer' : 'spring'; }
-          var shrines = { 8: 'summer', 10: 'summer', 15: 'autumn', 18: 'winter', 21: 'winter', 22: 'winter', 23: 'winter', 24: 'winter', 25: 'winter' };
+          // Borders: the three forts' north exits (-118, 247, 521) and the Shogun's garden gate (845, shrine 23).
+          function seasonAt(z) { return z >= 845 ? 'palace' : z >= 521 ? 'winter' : z >= 247 ? 'autumn' : z >= -118 ? 'summer' : 'spring'; }
+          var shrines = { 8: 'summer', 10: 'summer', 15: 'autumn', 18: 'winter', 21: 'winter', 22: 'winter', 23: 'palace', 24: 'palace', 25: 'palace' };
           function bootSeason() {
             try {
               var q = new URLSearchParams(location.search);
@@ -95,7 +95,8 @@
               return shrines[save.shrine] || 'spring';
             } catch (_) { return 'spring'; }
           }
-          var scenes = { spring: 'sakura', summer: 'ridge', autumn: 'maple', winter: 'winter' };
+          // `palace` keeps today's red bridge ('winter') while the Shogun's garden is switched off; flip to 'garden' when the garden goes live.
+          var scenes = { spring: 'sakura', summer: 'ridge', autumn: 'maple', winter: 'bamboo', palace: 'winter' };
           var scene = scenes[bootSeason()];
           var still = document.getElementById('boot-still');
           var offline = null; // replaced by scripts/single-file.mjs: one wide WebP per season, no video

@@ -938,32 +938,6 @@ export class Encounters {
       if (i % 3 === 0) this.brush(this.p, Stamp.Mist, 0.69, 0.94, a, steel, fade * 0.38);
     }
   }
-  /** The Ink Fire cast: a short loaded stroke of ink and his red pulled forward off the casting hand, with an ember
-   * spark at its tip, over the 0.15 s before the bolt leaves it. */
-  castFlick(hand: Vec3, dir: Vec3, t: number) {
-    const a = this.p.copy(hand).project(this.camera), b = this.w.copy(hand).addScaledVector(dir as T.Vector3, 1).project(this.camera);
-    const angle = Math.atan2(b.y - a.y, (b.x - a.x) * this.camera.aspect);
-    const reach = 0.25 + 0.75 * unit(t * 2.5), fade = unit(2.5 * (1 - t));
-    const mid = this.axis.copy(hand).addScaledVector(dir as T.Vector3, 0.35 * reach);
-    this.brush(mid, Stamp.Mist, 0.9 * reach, 0.6, angle, ink, 0.5 * fade);
-    this.brush(mid, Stamp.Brush, 0.9 * reach, 0.2, angle, ink, fade);
-    this.brush(mid, Stamp.Brush, 0.75 * reach, 0.09, angle, scarlet, fade);
-    this.p.copy(hand).addScaledVector(dir as T.Vector3, 0.7 * reach);
-    this.brush(this.p, Stamp.Star, 0.45, 0.35, angle, ember, fade);
-  }
-  /** The player's Ink Fire bolt: an ink comet with his scarf's red flame and an ember head. */
-  playerBolt(pos: Vec3, vel: Vec3) {
-    const dir = this.axis.copy(vel).normalize();
-    const angle = Math.atan2(dir.dot(this.up), dir.dot(this.right)) - Math.PI / 2;
-    for (let i = 6; i >= 0; i--) {
-      const p = this.p.copy(pos).addScaledVector(dir, -i * 0.18);
-      const s = Math.sin(14 * this.t + i * 1.15); p.y += s * i * 0.016;
-      this.brush(p, Stamp.Mist, 0.62, 0.6, i, ink, 0.9 - i * 0.1);
-      this.brush(p, Stamp.Rise, 0.66 - i * 0.08, 0.95 - i * 0.09, angle + Math.PI + 0.3 * s, i > 3 ? ink : scarlet, 1 - i * 0.1);
-    }
-    this.brush(this.p, Stamp.Spill, 0.5, 0.5, this.t * 5, scarlet);
-    this.brush(this.p, Stamp.Star, 0.7, 0.55, angle, ember);
-  }
   fireball(pos: Vec3, vel: Vec3) {
     const dir = this.axis.copy(vel).normalize();
     const angle = Math.atan2(dir.dot(this.up), dir.dot(this.right)) - Math.PI / 2;

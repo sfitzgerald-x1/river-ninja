@@ -7,7 +7,7 @@ import { snowAt } from '../core/snow';
 import { SOUNDS, type LastingName } from './sounds';
 
 export const LASTING: readonly LastingName[] = [
-  'berserk-on', 'phase-on', 'breath-charge', 'fire-zone',
+  'berserk-on', 'phase-on', 'breath-charge', 'breath-charge-2', 'breath-charge-3', 'fire-zone',
   'stream', 'river', 'waterfall-near', 'waterfall-far',
   'wind-bamboo', 'wind-leaves', 'wind-snow',
   'campfire', 'rain', 'storm',
@@ -24,7 +24,10 @@ export interface Heard extends CharacterView {
 export const GLIDE: Readonly<Record<LastingName, readonly [number, number]>> = {
   'berserk-on': [0.1 / 3, 0.25 / 3],
   'phase-on': [0.1 / 3, 0.25 / 3],
-  'breath-charge': [0.1 / 3, 0.25 / 3],
+  // (gone at once when he lets go or is hit)
+  'breath-charge': [0.12 / 3, 0.15 / 3],
+  'breath-charge-2': [0.12 / 3, 0.15 / 3],
+  'breath-charge-3': [0.12 / 3, 0.15 / 3],
   'fire-zone': [0.1, 0.25],
   stream: [0.25, 0.25],
   river: [0.25, 0.25],
@@ -95,11 +98,14 @@ interface Cell {
   leaves: number;
 }
 const each = (): Record<LastingName, number> => ({
-  'berserk-on': 0, 'phase-on': 0, 'breath-charge': 0, 'fire-zone': 0,
+  'berserk-on': 0, 'phase-on': 0, 'breath-charge': 0, 'breath-charge-2': 0, 'breath-charge-3': 0, 'fire-zone': 0,
   stream: 0, river: 0, 'waterfall-near': 0, 'waterfall-far': 0,
   'wind-bamboo': 0, 'wind-leaves': 0, 'wind-snow': 0,
   campfire: 0, rain: 0, storm: 0,
 });
+
+const BREATHS = ['breath-charge', 'breath-charge-2', 'breath-charge-3'] as const;
+const HANDS_OVER = 0.3; // s from one charge of the held breath to the next
 
 export class Places {
   /** 0..1, as of the last question. */
@@ -128,6 +134,10 @@ export class Places {
   private ry = 0;
   private rz = 0;
 
+  /** The charge that is heard, between two while one takes over; 0: he holds none. */
+  private fire = 0;
+  private heldAt = 0;
+
   constructor(
     private readonly level: Pick<Level, 'rivers' | 'falls' | 'decor' | 'backdrop'>,
     private readonly physics: Pick<PhysicsWorld, 'lineOfSight' | 'terrain'>,
@@ -148,7 +158,16 @@ export class Places {
     this.z = m[14];
     this.loud['berserk-on'] = me?.berserk ? 1 : 0;
     this.loud['phase-on'] = me?.phased ? 1 : 0;
-    this.loud['breath-charge'] = me?.fireCharge?.holding ? 1 : 0;
+    const held = me?.fireCharge?.holding ? me.fireCharge : undefined;
+    const swells = held ? 0.7 + 0.3 * unit(held.progress) : 0; // towards the next charge
+    // one line upwards: a charge begins as loud as the one before it ended, and takes over from it within HANDS_OVER, at equal power
+    const step = Math.max(0, now - this.heldAt) / HANDS_OVER;
+    this.heldAt = now;
+    this.fire = !held ? 0 : this.fire === 0 ? held.level : this.fire + Math.max(-step, Math.min(step, held.level - this.fire));
+    for (let i = 0; i < BREATHS.length; i++) {
+      const part = held ? Math.max(0, 1 - Math.abs(this.fire - i - 1)) : 0;
+      this.loud[BREATHS[i]] = Math.sin(part * Math.PI / 2) * (i + 1 === held?.level ? swells : 1);
+    }
     this.burning(fires);
     const cell = (this.cells ?? this.build()).get(key(Math.floor(this.x / CELL), Math.floor(this.z / CELL)));
     this.water(cell);
