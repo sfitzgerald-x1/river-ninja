@@ -127,12 +127,25 @@ test('shared movement dependencies trigger the short set, but type-only contract
   assert.deepEqual(makePrPlan(roster, [contractPath]).sentinels, ['movement']);
 });
 
-test('a sim-only change cannot pass without the short movement and door proofs', () => {
+const denWinCount = 'src/mechanics/bench/den.test.ts';
+
+test('core ticks and events keep the short movement proofs; simulation changes also play the live Den', () => {
   for (const name of ['sim', 'loop', 'events']) {
     const plan = makePrPlan(roster, [`src/core/${name}.ts`]);
     assert.deepEqual(plan.sentinels, ['movement'], name);
-    assert.deepEqual(plan.jobs, [], `${name}: use the short set, not full slow jobs`);
+    assert.deepEqual(tests(plan), name === 'loop' ? [] : [denWinCount], name);
   }
+});
+
+test('the unchanged full Den count is required on enrollment and on Den combat changes', () => {
+  const previous = roster.filter(({ test }) => test !== denWinCount);
+  const migration = makePrPlan(roster, ['scripts/slow-tests.tsv'], { previous });
+  assert.ok(migration.shards.some(({ tests }) => tests.includes(denWinCount)));
+  for (const source of ['src/mechanics/enemies/ninja.ts', 'src/mechanics/shared/turn.ts', 'src/mechanics/player/motor.ts',
+    'src/world/journey/denFight.ts', 'src/world/journey/apply.ts', 'src/world/relief.ts']) {
+    assert.ok(tests(makePrPlan(roster, [source])).includes(denWinCount), source);
+  }
+  assert.ok(!tests(makePrPlan(roster, ['src/render/world/gardenGrass.ts'])).includes(denWinCount));
 });
 
 test('growth-only changes run the short no-sprint proof but not the full dense-growth file', () => {
