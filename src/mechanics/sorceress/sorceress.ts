@@ -1492,7 +1492,8 @@ export class SorceressActor implements EnemyActor, PressureArcher {
         physQ++;
         const fy = G.at(ctx, x, z);
         if (fy === null || G.bank(ctx, x, z)) continue;
-        const y = fy + SORCERER.height;
+        const ceil = G.room(ctx, x, z);
+        const y = Math.max(fy + 0.5, Math.min(fy + SORCERER.height, Number.isFinite(ceil) ? ceil - H - 0.1 : Infinity));
         const cand = { x, y, z };
         physQ++;
         if (ctx.physics.querySolids(bodyBox({ pos: cand, radius: R, height: H })).length > 0) continue;
