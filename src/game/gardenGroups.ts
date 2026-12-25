@@ -1316,8 +1316,8 @@ export function createGardenGroupsBattle(opts: GardenGroupsOptions): GardenGroup
         { until: 2.15, camPos: [L(84.2, 79.6, 851.6), L(85.0, 79.1, 850.6)], lookAt: [L(89.8, 79.9, 847.0), L(88.6, 80.1, 847.8)], fov: 44 },
         // Shot 3 (2.15..3.00 s): wider low shot showing Lord + all 3 ledges as gust runs down the tower
         { until: 3.0, camPos: [L(72, 75.5, 858), L(74, 77.0, 856.5)], lookAt: [L(87.2, 79.8, 848.8)], fov: 50 },
-        // Shot 4 (3.00..6.15 s): +0.75 s longer & slightly elevated/wider (y 72.0..72.6, fov 52) so all 8 SUMMER_ROW red ninjas stream out across the 10.8 m arc without hiding each other (Garrison 1e270fbe)
-        { until: 6.15, camPos: [L(53.0, 72.0, 846.0), L(53.6, 72.4, 848.8), L(54.0, 72.6, 851.0)], lookAt: [L(54, 70.3, 834), L(54, 70.5, 837.5), L(54, 70.5, 839.5)], fov: 52 },
+        // Shot 4 (3.00..6.15 s): bamboo-free elevated path (y 71.3..72.0, z 845.6..848.0, fov 48) so all 8 SUMMER_ROW red ninjas stay clear & large without bamboo leaves (Garrison 5e3f4191)
+        { until: 6.15, camPos: [L(52.9, 71.3, 845.6), L(53.2, 71.7, 846.6), L(53.7, 72.0, 848.0)], lookAt: [L(54, 70.2, 834), L(54, 70.1, 836), L(54, 69.7, 838)], fov: 48 },
       ];
       const duration = 6.15;
       const cues: EntranceCue[] = [
