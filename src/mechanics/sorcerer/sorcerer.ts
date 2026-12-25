@@ -339,7 +339,11 @@ export class SorcererActor implements EnemyActor, PressureArcher {
     step3Hearts: 0,
     step2PhysQMax: 0,
     step3MarksInPic: 0,
-    step3MarksTotal: 0, stallWarps: 0, floorRings: 0, hiddenCharges: 0, starBlockedCharges: 0, castsBeyondRail: 0, ringsRunning: 0, volleysIntoCover: 0, volleysIntoCoverWay: 0, volleysIntoCoverCam: 0, shiftsBeforeVolley: 0, deckClearFlights: 0, deckCircles: 0, broken: 0, calledOff: 0, darts: 0, alertAt: NaN, alertFrom: NaN, chargeAt: NaN, chargeFrom: NaN, diedAt: NaN };
+    step3MarksTotal: 0,
+    hasRoomWarps: 0,
+    preChargeRoomWarps: 0,
+    roomWarpsAt: [] as number[],
+    closeCharges: 0, stallWarps: 0, floorRings: 0, hiddenCharges: 0, starBlockedCharges: 0, castsBeyondRail: 0, ringsRunning: 0, volleysIntoCover: 0, volleysIntoCoverWay: 0, volleysIntoCoverCam: 0, shiftsBeforeVolley: 0, deckClearFlights: 0, deckCircles: 0, broken: 0, calledOff: 0, darts: 0, alertAt: NaN, alertFrom: NaN, chargeAt: NaN, chargeFrom: NaN, diedAt: NaN };
 
   constructor(
     spawn: EnemySpawn,
@@ -1624,7 +1628,7 @@ export class SorcererActor implements EnemyActor, PressureArcher {
     if (dashes || this.onWay() || (begins && this.dart(ctx, P, d))) return false;
     if (!begins && this.roomFor < SORCERER.room.flies) return false;
     const to = SORCERER.close && SORCERER.warp.on ? (this.warpSpot(ctx, P, SORCERER.fan.near + 3.5) ?? (this.deckY !== null ? (this.warpSpot(ctx, P, 4.5) ?? this.deckWarpFallback(ctx, P)) : null)) : null;
-    if (to && distXZ(to, P) >= nearMin) this.vanish(ctx, to);
+    if (to && distXZ(to, P) >= nearMin) { this.stats.hasRoomWarps++; this.vanish(ctx, to); }
     return false;
   }
 
@@ -1734,6 +1738,7 @@ export class SorcererActor implements EnemyActor, PressureArcher {
     if (this.ground!.inCanopy(this.pos.x, this.pos.y, this.pos.z)) return no('canopy');
     if (!ctx.physics.lineOfSight({ x: this.pos.x, y: this.pos.y + PALM, z: this.pos.z }, chestOf(p))) return no('line');
     if (this.windowLeft > 0) return no('window');
+    const tooClose = this.movesOn && this.deckY === null && distXZ(this.pos, P) < 4.5 - 1e-6;
     const need85 = this.deckY === null && this.deckRelocFor < 1.5 - 1e-6 ? 8.5 : 4.5;
     if (this.movesOn && this.deckCastSpot && (distXZ(this.pos, this.deckCastSpot) < 3.0 - 1e-6 || (this.deckY === null && distXZ(this.pos, P) < need85 - 1e-6))) return no('move');
     if (this.deckY !== null && !this.nearDeck(ctx, this.pos.x, this.pos.z)) return no('sight');
@@ -1803,9 +1808,23 @@ export class SorcererActor implements EnemyActor, PressureArcher {
     const win = lands(pick);
     const warning = warningOf(pick.spell);
     const whole = warning + takes(pick.spell); // (s until the last of it has left him)
-    this.elig.admitAt = ctx.time;
     if (!maySlot(ctx.physics, ctx.actors, this, p.id, ctx.time, ctx.dt, false, whole + SORCERER.turnTail)) return no('turn');
     if (!sq.requestThrow(this.id)) return no('throw token');
+    if (tooClose) {
+      sq.releaseThrow(this.id);
+      if (!this.deckCastSpot && !this.warp && ctx.time >= this.roomWarpAt + 3.0 - 1e-6) {
+        const to = this.warpSpot(ctx, P, SORCERER.fan.near) ?? this.warpSpot(ctx, P, 4.5) ?? this.warpSpotNearView(ctx, P, 4.5);
+        if (to && distXZ(to, P) >= 4.5 - 1e-6) {
+          this.roomWarpAt = ctx.time;
+          this.stats.preChargeRoomWarps++;
+          if (this.stats.roomWarpsAt.length >= 64) this.stats.roomWarpsAt.shift();
+          this.stats.roomWarpsAt.push(ctx.time);
+          this.vanish(ctx, to);
+        }
+      }
+      return no('move');
+    }
+    this.elig.admitAt = ctx.time;
     if (sheltered) this.answers.shift();
     this.waiting = null;
     this.slotTo = p.id;
@@ -1827,6 +1846,7 @@ export class SorcererActor implements EnemyActor, PressureArcher {
     this.step3Hits = 0;
     this.step3Rain = step3Due && this.spell === 'fan' ? laidStep3Rain : null;
     if (step3Due) { this.stats.step3Casts++; this.stats.step3MarksTotal++; this.stats.step3MarksInPic++; this.step2At = -Infinity; }
+    if (this.movesOn && this.deckY === null && distXZ(this.pos, P) < 4.5 - 1e-6) this.stats.closeCharges++;
     this.act = 'charge';
     this.actT = this.castWarps = 0;
     // (at the latest: the warning, set back as far as blows can set it, the time he may take to make room, a few warps, and the longest flight.
@@ -2839,6 +2859,7 @@ export class SorcererActor implements EnemyActor, PressureArcher {
   private step3Cast = false;
   private step3Hits = 0;
   private step3Rain: Rain | null = null;
+  private roomWarpAt = -Infinity;
   /** (Lead 126e337f, deckY only) s blocked (vel < 0.3) while holding a heading -> pick fresh deckGlide bearing at 0.6 s. */
   private deckBlockedFor = 0;
   private deckCruiseUntil = -Infinity;

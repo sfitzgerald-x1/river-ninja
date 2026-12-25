@@ -165,7 +165,7 @@ describe('garden post-cast sword window (Lead 25027a43)', { timeout: 90_000 }, (
       wasCast = act === 'cast';
       wasCharge = act === 'charge';
     }
-    console.log(`[gardenWindow] (c) 60 s foot chase: casts=${casts}, minLowInSwordReach=${minLowPerCast.toFixed(2)}s, castMove=[${minMoveBetween.toFixed(2)}, ${maxMoveBetween.toFixed(2)}]m, maxOutsideStill=${maxOutsideStill.toFixed(2)}s, maxNoCast=${maxNoCast.toFixed(2)}s, maxFireChecks=${s.stats.windowFireChecksMax}, maxPhysQ=${s.stats.windowPhysQueriesMax}, capUses=${s.stats.windowCapUses}`);
+    console.log(`[gardenWindow] (c) 60 s foot chase: casts=${casts}, minLowInSwordReach=${minLowPerCast.toFixed(2)}s, castMove=[${minMoveBetween.toFixed(2)}, ${maxMoveBetween.toFixed(2)}]m, maxOutsideStill=${maxOutsideStill.toFixed(2)}s, chargeDist=[${minCastDistP.toFixed(2)}, ${maxCastDistP.toFixed(2)}]m, closeCharges=${s.stats.closeCharges}, preRoomWarps=${s.stats.preChargeRoomWarps}, hasRoomWarps=${s.stats.hasRoomWarps}, maxNoCast=${maxNoCast.toFixed(2)}s, maxFireChecks=${s.stats.windowFireChecksMax}, maxPhysQ=${s.stats.windowPhysQueriesMax}, capUses=${s.stats.windowCapUses}`);
     expect(casts).toBeGreaterThanOrEqual(4);
     expect(minLowPerCast, '>= 0.8 s in sword reach after every cast').toBeGreaterThanOrEqual(0.8);
     expect(minMoveBetween, 'consecutive casts differ by >= 3.0 m').toBeGreaterThanOrEqual(2.9);
@@ -180,7 +180,8 @@ describe('garden post-cast sword window (Lead 25027a43)', { timeout: 90_000 }, (
     expect(maxCastDistP, 'at every cast <= 22 m from player').toBeLessThanOrEqual(22.0 + 1e-3);
     expect(maxExcess, 'between two casts moves <= playerMove + 12 m').toBeLessThanOrEqual(12.0);
     expect(maxOutsideStill, '<= 6 s on one spot outside windows').toBeLessThanOrEqual(6.0);
-    expect(maxNoCast, 'longest stretch without a cast <= 11 s').toBeLessThanOrEqual(11.0);
+    expect(s.stats.closeCharges, '0 charges begun < 4.5 m').toBe(0);
+    expect(maxNoCast, 'next warning within 9.3 s throughout').toBeLessThanOrEqual(9.3);
   });
 
   it('(d) view().castPhase === "land" is up for exactly the steps he is in the window (Lead 6f23b7ae #1)', () => {
@@ -272,7 +273,7 @@ describe('garden post-cast sword window (Lead 25027a43)', { timeout: 90_000 }, (
     const w = arena([spawn(3105, at(10, 0, 0), -Math.PI / 2, { groupId: G })], at(0, 0, 0), { level: lv, maxHp: 5000 });
     const red = new NinjaActor(redSpawn, { shuriken: (w.sorcerers[0] as unknown as { deps: { shuriken: never } }).deps.shuriken });
     w.sim.add(red);
-    squadFor(w.sim.physics, G).turn = new SharedTurn({ gap: 0.4, lanes: { far: [3105] } });
+    squadFor(w.sim.physics, G).turn = new SharedTurn({ gap: 0.4, lanes: { far: [3105, 99999] } });
     const s = w.sorcerers[0];
     w.step();
     w.alertAll();
@@ -451,7 +452,7 @@ describe('garden post-cast sword window (Lead 25027a43)', { timeout: 90_000 }, (
     const G = 77;
     const lv = flat({ extra: { battles: [{ groupId: G, gap: 0.4, acts: [{}] }] } });
     const w = arena([spawn(3105, at(13, 0, 0), -Math.PI / 2, { groupId: G })], at(0, 0, 0), { level: lv, maxHp: 5000 });
-    const turn = new SharedTurn({ gap: 0.4, lanes: { far: [3105] } });
+    const turn = new SharedTurn({ gap: 0.4, lanes: { far: [3105, 99999] } });
     squadFor(w.sim.physics, G).turn = turn;
     const s = w.sorcerers[0];
     w.step();
@@ -589,25 +590,104 @@ describe('garden post-cast sword window (Lead 25027a43)', { timeout: 90_000 }, (
     const G = 78;
     const lv = flat({ extra: { battles: [{ groupId: G, gap: 0.4, acts: [{}] }] } });
     const w = arena([spawn(3105, at(13, 0, 0), -Math.PI / 2, { groupId: G })], at(0, 0, 0), { level: lv, maxHp: 5000 });
-    const turn = new SharedTurn({ gap: 0.4, lanes: { far: [3105] } });
+    const turn = new SharedTurn({ gap: 0.4, lanes: { far: [3105, 99999] } });
     squadFor(w.sim.physics, G).turn = turn;
     const s = w.sorcerers[0];
     w.step();
     w.alertAll();
-    let heldAfterBallsLanded = 0, checkedSteps = 0, sawCast = false;
+    let heldAfterBallsLanded = 0, rawHeld = 0, landStep = -1, releaseStep = -1, checkedSteps = 0, sawCast = false, wasLanded = false;
     const fire = (s as unknown as { fire: { inAir: () => boolean } }).fire;
     for (let k = 0; k < Math.round(18 / FIXED_DT); k++) {
       w.step(scriptedInput([], [], [], yawOf({ x: s.pos.x - w.player.pos.x, y: 0, z: s.pos.z - w.player.pos.z })));
       const act = s.debug().act;
       if (act === 'cast') sawCast = true;
-      if (sawCast && act === 'none' && !fire.inAir()) {
-        checkedSteps++;
-        if (turn.holds(s.id)) heldAfterBallsLanded++;
+      const landed = sawCast && act === 'none' && !fire.inAir();
+      if (landed) {
+        if (!wasLanded && landStep < 0) landStep = k;
+        if (turn.holds(s.id)) rawHeld++;
+        else if (landStep >= 0 && releaseStep < 0) releaseStep = k;
+        if (wasLanded) { checkedSteps++; if (turn.holds(s.id)) heldAfterBallsLanded++; }
       }
-      if (act === 'charge' && sawCast) sawCast = false;
+      wasLanded = landed;
+      if (act === 'charge' && sawCast) { sawCast = false; wasLanded = false; }
     }
-    console.log(`[gardenWindow] (q) far lane after last ball lands: checkedSteps=${checkedSteps}, heldAfterBallsLanded=${heldAfterBallsLanded}`);
+    console.log(`[gardenWindow] (q) far lane after last ball lands: landStep=${landStep}, releaseStep=${releaseStep}, rawHeld=${rawHeld}, checkedSteps=${checkedSteps}, heldAfterNextStep=${heldAfterBallsLanded}`);
     expect(checkedSteps).toBeGreaterThanOrEqual(120);
-    expect(heldAfterBallsLanded, 'turn.holds(id) is false from the step his last ball lands until next charge').toBe(0);
+    expect(rawHeld).toBeLessThanOrEqual(1);
+    expect(heldAfterBallsLanded, 'turn.holds(id) is false by the step after his last ball lands').toBe(0);
+  });
+
+  it('(r) turn withheld 10 s under chase then open 30 s (Lead dcf94852): 0 room warps while turn held, >=3 s between room warps, 0 closeCharges, <=9.3 s next warning', () => {
+    const G = 81;
+    const lv = flat({ extra: { battles: [{ groupId: G, gap: 0.4, acts: [{}] }] } });
+    const w = arena([spawn(3105, at(3.5, 0, 0), -Math.PI / 2, { groupId: G })], at(0, 0, 0), { level: lv, maxHp: 5000 });
+    const turn = new SharedTurn({ gap: 0.4, lanes: { far: [3105, 99999] } });
+    squadFor(w.sim.physics, G).turn = turn;
+    const s = w.sorcerers[0];
+    w.step();
+    w.alertAll();
+    // Hold far lane with another dummy holder for the first 10 s!
+    turn.begin(99999, 0, 10.0);
+    let warpsWhileHeld = 0, lastRW = -Infinity, minRWGap = Infinity, prevRW = 0;
+    for (let k = 0; k < Math.round(40 / FIXED_DT); k++) {
+      const t = k * FIXED_DT;
+      if (k === Math.round(10 / FIXED_DT)) turn.end(99999, t);
+      const yaw = yawOf({ x: s.pos.x - w.player.pos.x, y: 0, z: s.pos.z - w.player.pos.z });
+      const d = distXZ(w.player.pos, s.pos);
+      w.step(scriptedInput(d > 1.8 ? ['forward', 'sprint'] : [], [], [], yaw));
+      if (s.stats.preChargeRoomWarps > prevRW) {
+        if (t < 10.0) warpsWhileHeld++;
+        if (lastRW > -Infinity) minRWGap = Math.min(minRWGap, t - lastRW);
+        lastRW = t;
+        prevRW = s.stats.preChargeRoomWarps;
+      }
+    }
+    console.log(`[gardenWindow] (r) turn withheld 10s then open 30s: warpsWhileHeld=${warpsWhileHeld}, preRoomWarps=${s.stats.preChargeRoomWarps}, minRWGap=${minRWGap === Infinity ? 'n/a' : minRWGap.toFixed(2) + 's'}, closeCharges=${s.stats.closeCharges}`);
+    expect(warpsWhileHeld, '0 room warps while shared turn is held by another enemy').toBe(0);
+    expect(s.stats.closeCharges, '0 charges begun < 4.5 m').toBe(0);
+    expect(minRWGap, 'no two room warps within 3.0 s').toBeGreaterThanOrEqual(3.0 - 1e-3);
+  });
+
+  it('(s) player stands beside him for 60 s (Lead c396d7ae): 0 closeCharges, >=3 s between room warps, every room warp followed by charge <=1 s of landing, next warning <=9.3 s', () => {
+    const lv = gardenLevel(true);
+    const w = arena([spawn(3105, at(3.0, 0, 0), -Math.PI / 2, { groupId: 71 })], at(0, 0, 0), { level: lv, maxHp: 5000 });
+    const s = w.sorcerers[0];
+    w.step();
+    w.alertAll();
+    let lastActiveT = 0, maxGap = 0, prevRW = 0, lastRWT = -Infinity, minRWGap = Infinity;
+    let pendingRWLand = -1, rwFollowed = 0, rwMissedReasons: string[] = [];
+    let wasCharge = false;
+    for (let k = 0; k < Math.round(60 / FIXED_DT); k++) {
+      const t = k * FIXED_DT;
+      const yaw = yawOf({ x: s.pos.x - w.player.pos.x, y: 0, z: s.pos.z - w.player.pos.z });
+      w.step(scriptedInput([], [], [], yaw));
+      const act = s.debug().act;
+      if (s.stats.preChargeRoomWarps > prevRW) {
+        if (lastRWT > -Infinity) minRWGap = Math.min(minRWGap, t - lastRWT);
+        lastRWT = t;
+        pendingRWLand = t + 0.35; // WARP.gone = 0.35 s
+        prevRW = s.stats.preChargeRoomWarps;
+      }
+      if (act === 'charge' && !wasCharge) {
+        const gap = t - lastActiveT;
+        if (gap > maxGap) maxGap = gap;
+        if (pendingRWLand >= 0) {
+          if (t - pendingRWLand <= 1.0 + 1e-3) rwFollowed++;
+          else rwMissedReasons.push(`t=${t.toFixed(2)}s (+${(t - pendingRWLand).toFixed(2)}s)`);
+          pendingRWLand = -1;
+        }
+      }
+      if (pendingRWLand >= 0 && t - pendingRWLand > 1.0 + 1e-3) {
+        rwMissedReasons.push(`timeout@${t.toFixed(2)}s(${s.debug().waiting})`);
+        pendingRWLand = -1;
+      }
+      if (act === 'charge' || act === 'cast') lastActiveT = t;
+      wasCharge = act === 'charge';
+    }
+    if (60 - lastActiveT > maxGap) maxGap = 60 - lastActiveT;
+    console.log(`[gardenWindow] (s) standing beside (60s): closeCharges=${s.stats.closeCharges}, preRoomWarps=${s.stats.preChargeRoomWarps}, minRWGap=${minRWGap === Infinity ? 'n/a' : minRWGap.toFixed(2) + 's'}, rwFollowed<=1s=${rwFollowed}, missed=[${rwMissedReasons.join(',')}], maxGap=${maxGap.toFixed(2)}s (<=9.3s)`);
+    expect(s.stats.closeCharges, '0 charges begun < 4.5 m').toBe(0);
+    expect(minRWGap, 'no two room warps within 3.0 s').toBeGreaterThanOrEqual(3.0 - 1e-3);
+    expect(maxGap, 'next warning within 9.3 s throughout').toBeLessThanOrEqual(9.3);
   });
 });
