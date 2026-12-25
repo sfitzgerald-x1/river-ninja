@@ -20,6 +20,8 @@ export interface Metered {
   world: object;
   vfx: object | null;
   hud: object | null;
+  /** 30 even pictures a second (paceOn.ts): is it on, and switch it */
+  pacing: { readonly on: boolean; set(on: boolean): void };
   /** his speed over the ground, m/s */
   speed: () => number;
   /** false while it loads, in the pause menu and on the end screen: those pictures are not counted */
@@ -35,6 +37,7 @@ type Fn = (...a: unknown[]) => unknown;
 export function mountMeter(game: Metered): { watch(h: LoopHooks): LoopHooks } {
   const log = new MeterLog(), { stage } = game;
   const parts = PARTS.map(() => 0);
+  let frame = 0, fresh = true, paced = false;
   let work = 0, steps = 0, last = 0, choice = 0, running = false, played = false, touched = -Infinity;
   // (only listens: the game's own touch layer sees every finger as before)
   window.addEventListener('touchmove', () => { touched = performance.now(); }, { capture: true, passive: true });
@@ -64,12 +67,12 @@ export function mountMeter(game: Metered): { watch(h: LoopHooks): LoopHooks } {
   time(game.vfx, 'drawScreen', 'effects');
   time(game.hud, 'update', 'HUD');
   time(game.hud, 'draw', 'HUD');
-  const gpu = chip(stage.renderer.getContext() as WebGL2RenderingContext, (ms, tag) => log.addGpu(ms, tag.size, tag.running));
+  const gpu = chip(stage.renderer.getContext() as WebGL2RenderingContext, (ms, tag) => log.addGpu(ms, tag.size, tag.running, tag.paced));
   time(game.post, 'render', 'drawing');
   if (game.post) {
     const p = game.post as unknown as Record<string, Fn>, draw = p.render;
     p.render = function (this: unknown, ...a: unknown[]) {
-      gpu.begin({ size: size(), running });
+      gpu.begin({ size: size(), running, paced });
       try {
         return draw.apply(this, a);
       } finally {
@@ -109,6 +112,11 @@ export function mountMeter(game: Metered): { watch(h: LoopHooks): LoopHooks } {
     b.textContent = sizeLabel();
   });
   stage.onResize(() => { sizer.textContent = sizeLabel(); });
+  const paceLabel = () => (game.pacing.on ? 'Pace 30' : 'Pace off');
+  button(paceLabel(), (b) => {
+    game.pacing.set(!game.pacing.on);
+    b.textContent = paceLabel();
+  });
   button('Copy', (b) => {
     const text = log.text(about(stage, size()));
     void copy(text).then((ok) => {
@@ -121,15 +129,22 @@ export function mountMeter(game: Metered): { watch(h: LoopHooks): LoopHooks } {
   document.body.append(box);
 
   let shown = 0;
-  // (asked for before the loop asks: at each picture this runs first and closes the account of the one before)
-  const tick = (now: number) => {
-    requestAnimationFrame(tick);
-    if (last > 0 && played) log.add({ at: now, ms: now - last, work, steps, parts: parts.slice(), running, finger: performance.now() - touched < 100, size: size() });
-    last = now;
+  // A picture stands until the next one is DRAWN, not until the screen's next tick: paced, the loop lets ticks go by.
+  const open = () => {
+    if (!fresh) return;
+    fresh = false;
+    if (last > 0 && played) log.add({ at: frame, ms: frame - last, work, steps, parts: parts.slice(), running, finger: performance.now() - touched < 100, size: size(), paced });
+    last = frame;
     work = steps = 0;
     parts.fill(0);
     played = game.playing();
     running = game.speed() > RUNS;
+    paced = game.pacing.on;
+  };
+  // (asked for before the loop asks: at each tick this runs first)
+  const tick = (now: number) => {
+    requestAnimationFrame(tick);
+    frame = now;
     gpu.collect();
     if (now - shown < 500) return;
     shown = now;
@@ -143,6 +158,7 @@ export function mountMeter(game: Metered): { watch(h: LoopHooks): LoopHooks } {
   return {
     watch: (h) => ({
       step(dt) {
+        open();
         const t0 = performance.now();
         inside = true;
         try {
@@ -156,10 +172,12 @@ export function mountMeter(game: Metered): { watch(h: LoopHooks): LoopHooks } {
         }
       },
       render(alpha, frameDt) {
+        open();
         const t0 = performance.now();
         try {
           h.render(alpha, frameDt);
         } finally {
+          fresh = true;
           work += performance.now() - t0;
         }
       },
@@ -200,7 +218,7 @@ function show(text: string): void {
   field.select();
 }
 
-interface Tag { size: number; running: boolean }
+interface Tag { size: number; running: boolean; paced: boolean }
 /** The graphics chip's own time for a picture, where the browser gives it away (EXT_disjoint_timer_query_webgl2). */
 function chip(gl: WebGL2RenderingContext, done: (ms: number, tag: Tag) => void): { begin(tag: Tag): void; end(): void; collect(): void } {
   const ext = gl.getExtension('EXT_disjoint_timer_query_webgl2') as { TIME_ELAPSED_EXT: number; GPU_DISJOINT_EXT: number } | null;

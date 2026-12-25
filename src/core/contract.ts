@@ -128,8 +128,11 @@ export type Action =
   /** The second sword verb (right mouse; gamepad RB): a committed heavy stroke that pierces guard / armour. */
   | 'heavy'
   /** Drink from an open well (held, V; touch: a button that is there only beside one). Read by the game alone. */
-  | 'drink';
-export const ACTIONS: readonly Action[] = ['forward', 'back', 'left', 'right', 'jump', 'dodge', 'sprint', 'attack', 'throw', 'interact', 'sneak', 'lock', 'pause', 'debug', 'ability1', 'ability2', 'ability3', 'heavy', 'drink'];
+  | 'drink'
+  /** Touch single-button hold (layout A): held from 200 ms on to wind up without a quick blow first; letting go before
+   *  the ring fills strikes heavy (or launcher), at a full ring spins. Unbound on keyboard, mouse, and gamepad. */
+  | 'chargeAttack';
+export const ACTIONS: readonly Action[] = ['forward', 'back', 'left', 'right', 'jump', 'dodge', 'sprint', 'attack', 'throw', 'interact', 'sneak', 'lock', 'pause', 'debug', 'ability1', 'ability2', 'ability3', 'heavy', 'drink', 'chargeAttack'];
 
 /** Per-simulation-step input snapshot. Edge flags (`pressed`/`released`) are true for exactly one sim step. */
 export interface InputState {
@@ -1573,6 +1576,9 @@ export interface CharacterView {
   sorceressSeason?: 'autumn';
   /** Costume from the leader's spawn, independent of the current season. */
   gardenLeader?: EnemySpawn['gardenLeader'];
+  /** The season of the temple's garden whose battle this actor belongs to: the colours of its ninjas (user 2026-12-25). Only drawn;
+   *  the game puts it on the view. Absent = ordinary colours. A leader's own costume (`gardenLeader`) goes first. */
+  gardenSeason?: 'spring' | 'summer' | 'autumn' | 'winter';
   /** Snow-forest phantom from an ambush spawn (the white, stronger assassin variant; user 2026-12-19); retained after
    *  springing, including phase and death. Absent = an ordinary actor. */
   snowAssassin?: boolean;
@@ -1843,6 +1849,8 @@ export interface HudView {
   shurikenMax: number;
   /** Charge 0..1 while charging the spin attack. */
   charge: number;
+  /** While touch `chargeAttack` wind-up runs: 'heavy' (letting go strikes heavy/launcher) or 'spin' (letting go spins); absent otherwise. */
+  chargeStage?: 'heavy' | 'spin';
   /** Boss bar when engaged with a shogun, else null. */
   boss: {
     name: string;

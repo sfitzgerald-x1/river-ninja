@@ -119,6 +119,22 @@ const STAR_FIRST = { key: 'throw' as const, at: 5, hold: 3 };
 /** In the order of the page: a scene's number is its place in this list. An enemy's scene ends as soon as his blow has been heard: its last sound,
  *  at its slowest (6 %), is over by then, for with an enemy up the picture and the sound stop there. */
 export const SCENES: readonly Scene[] = [
+  { id: 'bar-lift', part: 'game', name: 'The bar lifts', sounds: ['bar-lift'], place: 'bars', rounds: 3, script: () => ({ steps: s(3.3) }) },
+  // (the boss leaves a second after the gate has shut, before a first blow can reach the player)
+  { id: 'gate', part: 'game', name: "The fort's gate", sounds: ['gate-swing', 'gate-shut', 'gate-open'], place: 'fort', rounds: 3, boss: { wakes: 20, leaves: 60 }, script: () => ({ steps: 400, then: { steps: 60 + s(1.8) } }) },
+  // (he comes with one heart less: what the game says at a shrine is that it heals him)
+  { id: 'shrine', part: 'game', name: 'He reaches a shrine', sounds: ['shrine'], place: 'shrine', rounds: 5, aside: 0.6, script: (p) => ({ ...walk(WALK)(p), steps: walk(WALK)(p).steps + s(1.2) }) },
+  { id: 'berserk', part: 'game', name: 'Berserk', sounds: ['berserk-start', 'cry-player', 'berserk-on'], place: 'open', rounds: 3, power: 'berserk', lasts: true,
+    script: () => ({ steps: 30 + s(4), keys: [{ key: 'ability1', at: 30, hold: 2 }, { key: 'attack', at: 80, hold: 2 }, { key: 'attack', at: 130, hold: 2 }] }) },
+  // His court is his: he takes notice at once, and is hurt before his first blow. The player runs aside while that one comes, and the picture stops
+  // when the cry (1.45 s) is over.
+  { id: 'cry-king', part: 'game', name: 'The Bandit King cries out', sounds: ['cry-king'], place: 'court', rounds: 3, aside: 0.35, boss: { wakes: 1, hurt: { at: 20, to: 0.6 } },
+    script: () => ({ steps: 120, then: { steps: 95, stick: [{ from: 36, to: 80, x: 1, y: 0 }] } }) },
+  { id: 'phase-step', part: 'game', name: 'Phase, a step', sounds: ['phase-out', 'phase-in'], place: 'level', rounds: 5, power: 'phase',
+    script: () => ({ steps: 170, stick: [{ from: 20, to: 40, x: 0, y: 1 }, { from: 90, to: 110, x: 0, y: 1 }], keys: [{ key: 'ability3', at: 30, hold: 2 }, { key: 'ability3', at: 100, hold: 2 }] }) },
+  { id: 'phase-still', part: 'game', name: 'Phase, standing', sounds: ['phase-still', 'phase-on'], place: 'open', power: 'phase', lasts: true, script: () => ({ steps: 40 + s(4), keys: [{ key: 'ability3', at: 40, hold: 2 }] }) },
+  // (1.75 s for the last level; no 'breath-out', which has a scene of its own, and no 'fire-zone': his fire leaves no burning ground, ABILITY.fire.burn is 0)
+  { id: 'breath-held', part: 'game', name: "Dragon's Breath, held", sounds: ['breath-charge', 'breath-burst'], place: 'blast', power: 'fire', script: () => ({ steps: 20 + s(1.9) + s(2.1), keys: [{ key: 'ability2', at: 20, hold: s(1.9) }] }) },
   { id: 'stream', part: 'game', name: 'Towards a small stream', sounds: ['stream'], place: 'stream', lasts: true, script: walk(WALK) },
   { id: 'river', part: 'game', name: 'Towards a river', sounds: ['river'], place: 'river', lasts: true, script: walk(WALK) },
   { id: 'waterfall', part: 'game', name: 'Towards a waterfall', sounds: ['waterfall-far', 'waterfall-near'], place: 'waterfall', lasts: true, script: walk(RUN) },
@@ -200,26 +216,10 @@ export const SCENES: readonly Scene[] = [
   // (9914's dice begin with the sweep, 0.7 s after the warning. His overhead blow says no `swipe`, so it has a warning and no swing of its own)
   { id: 'foe-heavy', part: 'next', name: 'The heavy’s wide blow', sounds: ['foe-swing-heavy'], place: 'open', rounds: 5, aside: 0.6, cast: { id: 9914, class: 'heavy', ahead: 2.6, wakes: 14 },
     script: () => ({ steps: 300, then: { steps: 78, stick: [{ from: 24, to: 40, x: 0, y: -1 }], keys: [{ key: 'dodge', at: 26, hold: 3 }] } }) },
-  { id: 'bar-lift', part: 'next', name: 'The bar lifts', sounds: ['bar-lift'], place: 'bars', rounds: 3, script: () => ({ steps: s(3.3) }) },
-  // (the boss leaves a second after the gate has shut, before a first blow can reach the player)
-  { id: 'gate', part: 'next', name: "The fort's gate", sounds: ['gate-swing', 'gate-shut', 'gate-open'], place: 'fort', rounds: 3, boss: { wakes: 20, leaves: 60 }, script: () => ({ steps: 400, then: { steps: 60 + s(1.8) } }) },
-  // (he comes with one heart less: what the game says at a shrine is that it heals him)
-  { id: 'shrine', part: 'next', name: 'He reaches a shrine', sounds: ['shrine'], place: 'shrine', rounds: 5, aside: 0.6, script: (p) => ({ ...walk(WALK)(p), steps: walk(WALK)(p).steps + s(1.2) }) },
-  { id: 'berserk', part: 'next', name: 'Berserk', sounds: ['berserk-start', 'cry-player', 'berserk-on'], place: 'open', rounds: 3, power: 'berserk', lasts: true,
-    script: () => ({ steps: 30 + s(4), keys: [{ key: 'ability1', at: 30, hold: 2 }, { key: 'attack', at: 80, hold: 2 }, { key: 'attack', at: 130, hold: 2 }] }) },
   // From 7 m his first attack is always the rush (berserker.ts, choose: "THE LESSON"). He turns onto the player for the whole 0.65 s of the warning
   // and fixes his line only as he starts: the player leaves it then, and he needs 0.4 s to get there.
   { id: 'cry-berserker', part: 'next', name: 'A berserker rushes him', sounds: ['cry-berserker'], place: 'open', rounds: 5, aside: 0.6, cast: { id: 9913, class: 'berserker', ahead: 7, wakes: 20 },
     script: () => ({ steps: 300, then: { steps: 85, stick: [{ from: 36, to: 56, x: 1, y: 0 }] } }) },
-  // His court is his: he takes notice at once, and is hurt before his first blow. The player runs aside while that one comes, and the picture stops
-  // when the cry (1.45 s) is over.
-  { id: 'cry-king', part: 'next', name: 'The Bandit King cries out', sounds: ['cry-king'], place: 'court', rounds: 3, aside: 0.35, boss: { wakes: 1, hurt: { at: 20, to: 0.6 } },
-    script: () => ({ steps: 120, then: { steps: 95, stick: [{ from: 36, to: 80, x: 1, y: 0 }] } }) },
-  { id: 'phase-step', part: 'next', name: 'Phase, a step', sounds: ['phase-out', 'phase-in'], place: 'level', rounds: 5, power: 'phase',
-    script: () => ({ steps: 170, stick: [{ from: 20, to: 40, x: 0, y: 1 }, { from: 90, to: 110, x: 0, y: 1 }], keys: [{ key: 'ability3', at: 30, hold: 2 }, { key: 'ability3', at: 100, hold: 2 }] }) },
-  { id: 'phase-still', part: 'next', name: 'Phase, standing', sounds: ['phase-still', 'phase-on'], place: 'open', power: 'phase', lasts: true, script: () => ({ steps: 40 + s(4), keys: [{ key: 'ability3', at: 40, hold: 2 }] }) },
-  // (1.75 s for the last level; no 'breath-out', which has a scene of its own, and no 'fire-zone': his fire leaves no burning ground, ABILITY.fire.burn is 0)
-  { id: 'breath-held', part: 'next', name: "Dragon's Breath, held", sounds: ['breath-charge', 'breath-burst'], place: 'blast', power: 'fire', script: () => ({ steps: 20 + s(1.9) + s(2.1), keys: [{ key: 'ability2', at: 20, hold: s(1.9) }] }) },
   // (he stands: his steps would only be in the way)
   { id: 'rain', part: 'next', name: 'Rain', sounds: ['rain'], place: 'open', weather: 'rain', lasts: true, script: () => ({ steps: s(3) }) },
   { id: 'storm', part: 'next', name: 'Storm', sounds: ['storm'], place: 'open', weather: 'storm', lasts: true, script: () => ({ steps: s(3) }) },

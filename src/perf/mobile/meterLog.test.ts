@@ -31,6 +31,45 @@ describe('MeterLog', () => {
     expect(heads.map((h) => h.slice(0, h.indexOf(']') + 1))).toEqual(['[running, size 2.00]', '[running, size 1.00]', '[other, size 2.00]']);
   });
 
+  it('keeps the even 30 apart, so that both stand side by side in one summary', () => {
+    const log = new MeterLog();
+    for (let i = 0; i < 40; i++) {
+      log.add(picture(33.3, { paced: true }));
+      log.add(picture(i % 2 ? 20 : 50));
+    }
+    const heads = log.text([]).split('\n').filter((l) => l.startsWith('['));
+    expect(heads.map((h) => h.slice(0, h.indexOf(']') + 1)).sort()).toEqual(['[running, size 2.00, pace 30]', '[running, size 2.00]']);
+  });
+
+  it('keeps the three longest pictures with all they were made of, one for each hitch', () => {
+    const log = new MeterLog(), calm = (n: number) => { for (let i = 0; i < n; i++) log.add(picture(20)); };
+    calm(100);
+    log.add(picture(192, { work: 180, steps: 5, parts: [66, 14, 7, 2, 1, 80] }));
+    log.add(picture(150)); // (the same hitch)
+    calm(200);
+    log.add(picture(90, { work: 15 }));
+    calm(200);
+    log.add(picture(60));
+    calm(200);
+    log.add(picture(70, { paced: true }));
+    calm(200);
+    const lines = log.text([]).split('\n'), at = lines.indexOf('longest pictures:');
+    expect(lines.slice(at + 1, at + 4)).toEqual([
+      '  at 2 s: 192 ms (usual then 20), work 180 (steps 66, figures 14, world 7, effects 2, HUD 1, drawing 80, other 10), 5 steps',
+      expect.stringMatching(/^  at \d+ s: 90 ms \(usual then 20\), work 15 /),
+      expect.stringMatching(/^  at \d+ s: 70 ms .*, pace 30$/),
+    ]);
+    expect(lines[at + 4]).toMatch(/^mean picture/);
+  });
+
+  it('takes the longer picture of one hitch, also when it comes second', () => {
+    const log = new MeterLog();
+    for (let i = 0; i < 100; i++) log.add(picture(20));
+    log.add(picture(80));
+    log.add(picture(140));
+    expect(log.text([]).match(/^  at .*$/gm)!.filter((l) => /: (80|140) ms/.test(l))).toEqual([expect.stringContaining(': 140 ms')]);
+  });
+
   it('forgets the time the game was not on the screen', () => {
     const log = new MeterLog();
     for (let i = 0; i < 40; i++) log.add(picture(16.7));

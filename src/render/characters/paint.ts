@@ -5,7 +5,7 @@ import { joints as sockets } from './model';
 import { lastSection, templeWash, plume, steel, stroke as templeStroke } from './shogun';
 import { masterPointZ } from './dimensions';
 import { wandererWash } from './wanderer';
-import { blossomFur, gardenWash } from './gardenInk';
+import { blossomFur, gardenWash, troopWash } from './gardenInk';
 import { shatter } from './fracture';
 import { bendRobe, robePoints } from './robe';
 import { maplePrint, peonyWash } from './peony';
@@ -517,6 +517,7 @@ export function paint(u: Washes, joints: T.Matrix4[], hull: boolean, redSkin = f
       inkWash +
       `
       uniform float tension, fury, secondHalf, gardenDye;
+      ${troopWash}
       #ifdef TEMPLE
         uniform float fractureTime;
         uniform vec3 omen;
@@ -594,6 +595,7 @@ export function paint(u: Washes, joints: T.Matrix4[], hull: boolean, redSkin = f
                     trim=vec3(.07,.124,.20)+.72*value;
                   }
                 #endif
+                if(gardenDye<0.) troopWash(base,silk,trim);
                 #ifdef BASE_SKIN
                   if(rest.y>.57 && rest.y<1.48 && abs(rest.x)<.32) wash=silk;
                 #else
@@ -606,7 +608,14 @@ export function paint(u: Washes, joints: T.Matrix4[], hull: boolean, redSkin = f
                     }
                   }
                   if(pigment==70.) wash=trim;
-                  if(pigment==8.) wash+=.08*split+vec3(.054,.045,.054);
+                  if(pigment==8.) {
+                    wash+=.08*split+vec3(.054,.045,.054);
+                    // White windings over dark undercloth, never a white hood like the assassin's.
+                    if(gardenDye==-4.) {
+                      float turn=abs(fract(st.y*4.5+st.x)-.5);
+                      wash=mix(wash,trim,tip*(1.-smoothstep(.24,.37,turn)));
+                    }
+                  }
                 #endif
               #endif
               finishInk(wash);
@@ -760,6 +769,13 @@ export function paint(u: Washes, joints: T.Matrix4[], hull: boolean, redSkin = f
           if(k==67.) col=mix(vec3(.314,.091,.038),vec3(.791,.333,.15),v);
           if(k==68.) col=mix(vec3(.641,.152,.032),vec3(1.,.468,.106),v);
           if(k==69.) col=mix(vec3(.234,.069,.038),vec3(.614,.278,.119),v);
+          #ifdef RIVAL
+            // The blade's hood and the archer's hat binding share vermilion, as do the bow and fletching.
+            if(gardenDye<0. && k==1. && socketId==${sockets.indexOf('hood')}.) {
+              vec3 trim;
+              troopWash(.24+.76*v,col,trim);
+            }
+          #endif
           ${gardenWash(sockets)}
           // Second, broken pass of a nearly dry brush. Reserve paper on the
           // leading edge and leave tiny islands in the dark half-tones.
@@ -778,13 +794,14 @@ export function paint(u: Washes, joints: T.Matrix4[], hull: boolean, redSkin = f
             col=mix(carbon,col,.28+.63*bloom);
             col+=vec3(.084,.082,.079)*bloom*(.24+.76*v)*(1.-pool);
           }
+          float joint=floor(dye.x+.5);
           if(k==1.) {
-            col*=mix(vec3(1.),vec3(.55,.32,.6),phantom);
+            // The hood has already taken its seasonal wash. Keep the phantom tint on weapon details.
+            if(gardenDye>=0. || joint!=${sockets.indexOf('hood')}.) col*=mix(vec3(1.),vec3(.55,.32,.6),phantom);
             if(echo>0.) col=mix(vec3(.09,.072,.076),vec3(.79,.68,.45),v*.8+.18*fibre)*(1.-.71*pool);
           }
           // Snow silk: cold shadows under a paper-white wash. Keep the
           // black mask, belt, wraps, split cowl and blade dyes untouched.
-          float joint=floor(dye.x+.5);
           if(snowAssassin>0. && (k==1. || (k==0. && (joint==${sockets.indexOf('hood')}. || joint==${sockets.indexOf('neck')}.)))) {
             float light=clamp(.38+.63*v+.24*stain+.31*fibre,0.,1.);
             col=mix(vec3(.42,.51,.60),vec3(1.,.995,.963),light)+.09*grain;
