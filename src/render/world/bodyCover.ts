@@ -1,4 +1,4 @@
-import { MathUtils, Vector3, type Matrix4 } from 'three';
+import { MathUtils, Vector3, type Matrix4, type Vector4 } from 'three';
 import type { CharacterView } from '../../core/contract';
 import { heights, widths, StaticCover } from '../ink/staticCover';
 import { caneFlex } from './bamboo';
@@ -13,6 +13,7 @@ const start=14, hold=10;
  * open. No GPU readback, raycast allocations or dependence on an enemy. */
 export class BodyCover {
   readonly stems=new Range<Stem>(19);
+  readonly boughs=new Range<Vector4>(18);
   readonly strength={value:0};
   readonly surfaces=new StaticCover(this.strength);
   snow?:(cover:BodyCover,eye:Vector3)=>void;
@@ -120,6 +121,15 @@ export class BodyCover {
       // The authored crescent's opaque pads sit behind the planting axis.
       const m=this.screens.nearby[i].elements;
       this.column(m[12]-.136*m[8]-eye.x,m[13]-eye.y,m[14]-.136*m[10]-eye.z,1.18*m[5],.36*m[5]);
+    }
+    if(this.boughs.nearby.length) {
+      this.boughs.pick(eye);
+      const low=Math.min(eye.y,p.y),high=Math.max(eye.y,p.y+this.height);
+      for(let i=0;i<this.boughs.count;i++) {
+        const bud=this.boughs.nearby[i];
+        if(bud.y-bud.w>high || bud.y+bud.w<low) continue;
+        this.puff(bud.x-eye.x,bud.y-eye.y,bud.z-eye.z,bud.w);
+      }
     }
     crowns?.sample(this,eye);
     this.snow?.(this,eye);
