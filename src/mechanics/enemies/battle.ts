@@ -554,7 +554,9 @@ class Garden {
     if (!all) return true;
     // (who comes for this very fall counts already)
     const soon = new Set((a.later ?? []).filter((l) => !this.setOff.has(l) && this.setOffByFall(l, fallen)).flatMap((l) => l.ids));
-    const left = this.people(k).filter((id) => !fallen.has(id) && !this.broken.has(id) && (soon.has(id) || this.queued(id) || this.coming(id, fallen) || (up.has(id) && (this.called.has(id) || !this.actOf.has(id)))));
+    // (the crowd a refill restores one for one never keeps the act open: it breaks off with the stragglers. Spring, the captain, 25 Dec: "won when the last blade of the second half is down")
+    const crowd = new Set(a.refill?.for ? [...a.refill.for, ...a.refill.ids] : []);
+    const left = this.people(k).filter((id) => !crowd.has(id) && !fallen.has(id) && !this.broken.has(id) && (soon.has(id) || this.queued(id) || this.coming(id, fallen) || (up.has(id) && (this.called.has(id) || !this.actOf.has(id)))));
     return left.length <= GARDEN.stragglers;
   }
   private areDown(ids: readonly number[], fallen: ReadonlySet<number>): boolean {
