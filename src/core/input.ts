@@ -200,9 +200,18 @@ export class Input {
     return this.toggled[a];
   }
 
-  /** Clear the sneak toggle (called by the player motor when an alerted Shift dodge/sprint breaks crouch). */
+  /** Optional touch-controls hook cleared alongside the keyboard sneak toggle (Touch `08b38836`). */
+  onClearTouchSneak?: () => void;
+
+  /** Bound callback passed in InputState so sample() allocates no closure per step. */
+  private readonly clearSneakFn = (): void => {
+    this.clearSneakToggle();
+  };
+
+  /** Clear the sneak toggle (called by the player motor when an alerted Shift dodge/sprint or sprint-slide breaks crouch). */
   clearSneakToggle(): void {
     this.setToggle('sneak', false);
+    this.onClearTouchSneak?.();
   }
 
   private setToggle(a: Action, on: boolean): void {
@@ -328,7 +337,7 @@ export class Input {
       down,
       pressed,
       released,
-      clearSneak: () => this.clearSneakToggle(),
+      clearSneak: this.clearSneakFn,
       held: { ...this.held },
       move,
       cameraYaw: cam?.yaw ?? 0,

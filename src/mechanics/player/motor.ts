@@ -1454,8 +1454,7 @@ export class Motor implements MotorView {
     if (this.jumpPending && d.allowJump && this.tryStand()) {
       this.stealthCrouchHold = false;
       this.crouchSprinting = false;
-    this.stealthRollCd = 0;
-    this.stealthRollBuf = 0;
+      this.stealthRollBuf = 0;
       this.jump(MOVE.jumpSpeed, 'ground', true);
       return this.airMove(k);
     }
@@ -1487,6 +1486,9 @@ export class Motor implements MotorView {
       } else {
         this.sneakSuppressed = false;
       }
+    } else if (input.released.sneak) {
+      this.stealthCrouchHold = false;
+      this.sneakSuppressed = false;
     } else if (!input.down.sneak) {
       this.sneakSuppressed = false;
     }
@@ -2314,7 +2316,15 @@ export class Motor implements MotorView {
     this.crawling = false;
     this.flow();
     this.setMode('ground');
-    if (!k.input.down.sneak) this.tryStand();
+    if (this.sprintHeld) {
+      // Sprint-slide exit: with Shift held out of a slide, stand up into sprint and clear the C toggle (matches main).
+      this.stealthCrouchHold = false;
+      this.sneakSuppressed = true;
+      (k.input as { clearSneak?: () => void }).clearSneak?.();
+      this.tryStand();
+    } else if (!k.input.down.sneak) {
+      this.tryStand();
+    }
     this.groundRun(k);
     this.vel.y = applyGravity(this.vel.y, this.ctx.dt, false, k.d.gravityScale);
     const c = this.move(true);
@@ -6203,7 +6213,6 @@ export class Motor implements MotorView {
     this.crouched = false;
     this.stealthRoll = false;
     this.crouchSprinting = false;
-    this.stealthRollCd = 0;
     this.stealthRollBuf = 0;
     this.stealthCrouchHold = false;
     this.sneakSuppressed = false;

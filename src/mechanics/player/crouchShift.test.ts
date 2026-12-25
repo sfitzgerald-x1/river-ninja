@@ -308,4 +308,74 @@ describe('crouch + Shift: stealth roll and fast crouched run (user, 25 Dec)', ()
     check('slope_W+Shift', true, 200, true, true, true);
     check('flat_2ndShift_cd', false, 5, true, true, true, 40);
   }, 120_000);
+
+  it('sprint + tap C (slide) + Shift held/released/pressed again: exits standing into sprint (C cleared) and matches main for 2 s', () => {
+    // 1. Shift held continuously through slide and for 2 s after: stands up into sprint, C toggle cleared
+    {
+      const r = rig({ x: 0, y: 0, z: 0 }, { yaw: 0, level: flatLevel([]) });
+      let cToggled = false;
+      const stepWith = (spec: { down?: ('forward' | 'sprint')[]; tapC?: boolean } = {}) => {
+        if (spec.tapC) cToggled = !cToggled;
+        const down: ('forward' | 'sprint' | 'sneak')[] = [...(spec.down ?? [])];
+        if (cToggled) down.push('sneak');
+        const i = inp({ down, pressed: spec.tapC ? ['sneak'] : [] });
+        (i as { clearSneak?: () => void }).clearSneak = () => { cToggled = false; };
+        r.step(i);
+      };
+      for (let k = 0; k < 30; k++) stepWith({ down: ['forward', 'sprint'] });
+      stepWith({ down: ['forward', 'sprint'], tapC: true });
+      expect(r.p.motor.mode, 'enters slide from sprint + C').toBe('slide');
+      while (r.p.motor.mode === 'slide') stepWith({ down: ['forward', 'sprint'] });
+      expect(cToggled, 'sprint-slide exit clears C toggle').toBe(false);
+      // 2 s with Shift still held: standing sprint, never crouched
+      for (let k = 0; k < 120; k++) {
+        stepWith({ down: ['forward', 'sprint'] });
+        expect(r.p.body.crouched, 'never stays crouched after sprint-slide with Shift held').toBe(false);
+      }
+      expect(r.p.body.speedXZ(), 'sprinting after slide').toBeGreaterThan(MOVE.runSpeed);
+      // Release Shift for 0.5 s then press Shift again: still standing (not crouched!)
+      for (let k = 0; k < 30; k++) stepWith({ down: ['forward'] });
+      expect(r.p.body.crouched).toBe(false);
+      for (let k = 0; k < 30; k++) stepWith({ down: ['forward', 'sprint'] });
+      expect(r.p.body.crouched, 'later Shift does not find him crouched').toBe(false);
+      expect(r.p.body.speedXZ()).toBeGreaterThan(MOVE.runSpeed);
+    }
+
+    // 2. Shift released during slide (C still toggled): ends crouched sneaking, same as main
+    {
+      const r = rig({ x: 0, y: 0, z: 0 }, { yaw: 0, level: flatLevel([]) });
+      let cToggled = false;
+      const stepWith = (spec: { down?: ('forward' | 'sprint')[]; tapC?: boolean } = {}) => {
+        if (spec.tapC) cToggled = !cToggled;
+        const down: ('forward' | 'sprint' | 'sneak')[] = [...(spec.down ?? [])];
+        if (cToggled) down.push('sneak');
+        const i = inp({ down, pressed: spec.tapC ? ['sneak'] : [] });
+        (i as { clearSneak?: () => void }).clearSneak = () => { cToggled = false; };
+        r.step(i);
+      };
+      for (let k = 0; k < 30; k++) stepWith({ down: ['forward', 'sprint'] });
+      stepWith({ down: ['forward', 'sprint'], tapC: true });
+      while (r.p.motor.mode === 'slide') stepWith({ down: ['forward'] });
+      for (let k = 0; k < 60; k++) stepWith({ down: ['forward'] });
+      expect(r.p.body.crouched, 'with Shift released and C still toggled, stays crouched').toBe(true);
+      expect(r.p.body.speedXZ()).toBeCloseTo(MOVE.sneakSpeed, 1);
+    }
+  });
+
+  it('1.25 s stealth-roll cooldown cannot be bypassed by stand/crouch (C, C) or jump', () => {
+    const r = rig({ x: 0, y: 0, z: 0 }, { yaw: 0, level: flatLevel([]) });
+    for (let k = 0; k < 5; k++) r.step(inp({ down: ['sneak'] }));
+    r.step(inp({ down: ['forward', 'sneak'], pressed: ['dodge'] }));
+    expect(r.p.body.stealthRoll).toBe(true);
+    while (r.p.motor.mode === 'dodge') r.step(inp({ down: ['forward', 'sneak'] }));
+    // Stand up (C) and crouch again (C) immediately (~0.5 s elapsed < 1.25 s)
+    r.step(inp({ pressed: ['sneak'] }));
+    r.step(inp({}));
+    expect(r.p.body.crouched).toBe(false);
+    for (let k = 0; k < 5; k++) r.step(inp({ down: ['sneak'], pressed: k === 0 ? ['sneak'] : [] }));
+    expect(r.p.body.crouched).toBe(true);
+    // Try to stealth-roll again well inside 1.25 s: MUST still be blocked!
+    r.step(inp({ down: ['forward', 'sneak'], pressed: ['dodge'] }));
+    expect(r.p.motor.mode, 'C, C cannot bypass stealthRollCd').toBe('ground');
+  });
 });
