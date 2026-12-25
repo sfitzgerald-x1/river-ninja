@@ -39,6 +39,17 @@ function rig(key = 'test.keepers') {
   return { show, bus, hud, rigged };
 }
 describe('return to the seal', () => {
+  it('points through a wall in frame, ignores brief sight changes and resets on departure', () => {
+    const { show } = rig(), eye = view(), pos = eye.at(14, 0, 0);
+    const tick = (hidden: boolean, dt: number, arrows: number) => {
+      const battleReturn = { pos, hidden };
+      expect(show(null, eye, dt, { battleReturn })).toMatchObject({ arrows, glows: 1 - arrows });
+    };
+    tick(true, 0, 1); tick(false, .25, 1); tick(true, .25, 1);
+    tick(false, .25, 1); tick(false, .25, 0);
+    tick(true, .25, 0); tick(true, .25, 1);
+    show(null, eye, 0); tick(false, 0, 0);
+  });
   it('holds the line without a clock, swaps bearing for light, then clears immediately', () => {
     const { show, bus } = rig(), eye = view();
     const back = (ahead: number) => ({ battleReturn: { pos: eye.at(ahead, 0, 0) } } as Partial<HudView>);

@@ -443,7 +443,7 @@ export class InkHud implements Hud {
     this.hideLine = this.deathBeat || hud.dead || ('bossEntrance' in hud && !!hud.bossEntrance);
     if (this.hideLine) this.keepers.clear();
     else if (!hud.paused) {
-      this.keepers.update(lineDt, hud.keepers);
+      this.keepers.update(lineDt, hud.keepers, hud.battleReturn);
       if (this.keepers.swordRead) this.cues.tell('swordOnly');
     }
     this.rewards.update(dt, hud);

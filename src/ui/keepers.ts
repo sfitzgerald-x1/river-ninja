@@ -160,9 +160,18 @@ export class KeeperMarks {
     } else b = above(parts, parts.length > 1 ? LEAST : 1) ?? plain(parts);
     this.blocks.set(id, b); return b;
   }
-  clear() { this.notices.clear(); this.last = undefined; this.alpha = 0; this.count = Infinity; this.low = 0; this.hintAge = Infinity; this.hint = false; }
+  private sealHidden?: boolean;
+  private changedFor = 0;
+  clear() { this.sealHidden = undefined; this.changedFor = 0; this.notices.clear(); this.last = undefined; this.alpha = 0; this.count = Infinity; this.low = 0; this.hintAge = Infinity; this.hint = false; }
   notice(e: GameEvents['awareness']) { if (e.level === 'unaware') this.notices.delete(e.enemyId); else this.notices.set(e.enemyId, this.clock); }
-  update(dt: number, gate: Keepers | null | undefined) {
+  update(dt: number, gate: Keepers | null | undefined, target?: { pos: Vec3; hidden?: boolean } | null) {
+    // Seed each restart immediately; require two sight intervals before changing modes.
+    const hidden = target ? !!target.hidden : undefined;
+    if (hidden === undefined || this.sealHidden === undefined || hidden === this.sealHidden) {
+      this.sealHidden = hidden; this.changedFor = 0;
+    } else if ((this.changedFor += Math.max(0, dt)) >= .5) {
+      this.sealHidden = hidden; this.changedFor = 0;
+    }
     const d = Math.max(0, dt); this.hintAge += d; const told = this.hintAge < HINT_TIME, k = gate ?? (told ? NO_GATE : null); if (told) this.hint = true; else if (gate) this.hint = false; this.clock += d; this.count += d; this.low = Math.max(0, this.low - d / RISE);
     if (k) {
       if (this.last?.gateId === k.gateId && (fewer(k, this.last) || (k.open && !this.last.open))) this.count = 0;
@@ -173,7 +182,7 @@ export class KeeperMarks {
   /** A paper-and-jade bearing, never a red danger mark. Once the stone is visible, light the stone itself. */
   private sealGuide(c: Ctx, w: number, h: number, time: number, project: ScreenProjector, player: Vec3 | undefined, seal: Vec3, s: number) {
     const { x, y, visible } = project(seal);
-    if (visible && x >= 0 && x <= w && y >= 0 && y <= h) {
+    if (!this.sealHidden && visible && x >= 0 && x <= w && y >= 0 && y <= h) {
       const above = project({ ...seal, y: seal.y + 1 });
       const radius = clamp(Math.hypot(above.x - x, above.y - y) * 1.65, 24 * s, 140 * s);
       c.save(); c.translate(x, y); c.scale(radius, radius * .46);
@@ -187,11 +196,19 @@ export class KeeperMarks {
     let r = Math.min((w / 2 - 32 * s) / Math.abs(u), (h / 2 - 98 * s) / Math.abs(v));
     // Retract along the same bearing until clear of the actual button rectangles.
     const pad = 21 * s;
-    for (const [l, t, right, bottom] of this.room.all) {
+    const retract = (l: number, t: number, right: number, bottom: number) => {
       const x1 = (l - pad - w / 2) / (u || 1e-9), x2 = (right + pad - w / 2) / (u || 1e-9);
       const y1 = (t - pad - h / 2) / (v || 1e-9), y2 = (bottom + pad - h / 2) / (v || 1e-9);
       const near = Math.max(Math.min(x1, x2), Math.min(y1, y2));
       if (near > 0 && near <= Math.min(Math.max(x1, x2), Math.max(y1, y2))) r = Math.min(r, near);
+    };
+    for (const [l, t, right, bottom] of this.room.all) retract(l, t, right, bottom);
+    // The moving thumb and knob cannot use the cached button rectangles.
+    if (this.touch && typeof document !== 'undefined') {
+      for (const el of document.querySelectorAll('.rn-touch .stick.live, .rn-touch .stick.live .knob')) {
+        const b = el.getBoundingClientRect();
+        if (b.width) retract(b.left - 4, b.top - 4, b.right + 4, b.bottom + 4);
+      }
     }
     c.save(); c.translate(w / 2 + u * r, h / 2 + v * r); c.scale(s, s); c.rotate(a);
     c.globalAlpha = .95; c.lineJoin = 'round'; c.strokeStyle = P.paper; c.lineWidth = 3;
