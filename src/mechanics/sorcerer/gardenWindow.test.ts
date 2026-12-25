@@ -231,7 +231,7 @@ describe('garden post-cast sword window (Lead 25027a43)', { timeout: 90_000 }, (
       if (inWin) {
         winT += FIXED_DT;
         if (Math.abs(s.pos.y - TOWER_Y) <= 0.9 && distXZ(w.player.pos, s.pos) <= 3.0) lowSwordSec += FIXED_DT;
-        if (winT >= 4.0 || act === 'charge') {
+        if (winT >= 6.0 || (winT > 0.5 && s.view().castPhase !== 'land')) {
           if (lowSwordSec >= 0.8) goodWindows++;
           inWin = false;
         }

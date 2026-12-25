@@ -2701,8 +2701,8 @@ export class SorcererActor implements EnemyActor, PressureArcher {
       else this.dip = Math.min(this.dip, Math.max(eased, off - SORCERER.takeOff * dt));
     }
     // (never into a roof: under one he hangs as much lower as it takes)
-    const winApproach = this.windowLeft > 0 && this.windowSpot && this.windowSpot.y > g + 2.0 && distXZ(this.pos, this.windowSpot) > 2.0;
-    const free = this.windowLeft > 0 ? (this.windowSpot ? this.windowSpot.y : g) + (winApproach ? 2.2 : 0.5) : g + this.raised + this.lift - this.dip;
+    const winApproach = this.windowLeft > 0 && this.windowSpot && this.windowSpot.y > g + 2.0 && distXZ(this.pos, this.windowSpot) > 3.0;
+    const free = this.windowLeft > 0 ? (this.windowSpot ? this.windowSpot.y : g) + (winApproach ? 1.6 : 0.5) : g + this.raised + this.lift - this.dip;
     const ceilBase = this.windowLeft > 0 && this.windowSpot ? Math.max(g, this.windowSpot.y) : g;
     const y = Math.min(free, this.ceiling(ctx, ceilBase));
     this.under = free - y;
