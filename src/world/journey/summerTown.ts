@@ -36,11 +36,11 @@ export const SUMMER_TOWN = {
   /** the gateways that stand SHUT (a plain bar in each): the closed ring the audit tries */
   shut: new Set<TownGate>(),
   thick: 1,
-  /** the wall's top (world y): ONE level top, ≥ 10.9 m (7.3 m launched-enemy reach + 3.6 m shedding margin) over the highest climbable
-   *  house roof ridge (lane house 28.93 m, bridge house 28.89 m; Mechanics Lead d94a01f0, Captain 53c93c15) */
-  top: 39.9,
-  /** the back wall: level with exit-south/exit-north (top + higher = 40.5) */
-  back: { z: 157, top: 40.5 },
+  /** the wall's top (world y): ONE level top, 3.73 m (≥ 3.60 m) over Movement Audit's measured 33.47 m peak feet across all three
+   *  climbable village roofs with Phase, Berserk, wall kicks, wall-up, and launched enemies (Mechanics Lead 347b982c, Captain a0100f3a) */
+  top: 37.2,
+  /** the back wall: level with exit-south/exit-north (top + higher = 37.8) */
+  back: { z: 157, top: 37.8 },
   /** how far a tower stands over its wall */
   towerOver: 2.5,
   towerSide: 3.6,
