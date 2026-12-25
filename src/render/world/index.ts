@@ -106,6 +106,9 @@ import { clearElevation, wetWash } from './wetWash';
 
 type Garden=typeof GardenBundle;
 
+/** What the court's bars and the village's gates go by (palaceGates.ts, villageGates.ts). */
+const GATE_NEWS = ['barredGate', 'barredGateShut', 'worldReset'] as const;
+
 export class InkWorldRenderer implements WorldRenderer {
   private root = new T.Group();
   private memorial?:ReturnType<typeof mourners>;
@@ -179,6 +182,10 @@ export class InkWorldRenderer implements WorldRenderer {
     const load = new AbortController(), { signal } = load, cues = new Map<string, () => void>();
     // (the level as it stands at this call: the game has the garden's doors in it for no longer than that, main.ts)
     const solids = [...level.solids];
+    // What the gates are told meanwhile, in order: whoever starts to listen in the late build hears it then (a gate drawn shut that stands open).
+    const missed: [string, unknown][] = [];
+    const deaf = GATE_NEWS.map((kind) => events?.on(kind, (e) => void missed.push([kind, e])));
+    signal.addEventListener('abort', () => deaf.forEach((off) => off?.()), { once: true });
     this.arriving = { load, cues };
     // Take the world's place in the scene now, ahead of the characters and effects as ever.
     scene.add(this.root);
@@ -198,11 +205,17 @@ export class InkWorldRenderer implements WorldRenderer {
       // The build chains its own loads on `ready`. Give it a fresh one: ours would wait for itself.
       this.ready = Promise.resolve();
       let scenery: Promise<void>;
+      deaf.forEach((off) => off?.());
+      const late: [string, (e: never) => void][] = [];
+      const bus = events && Object.assign(Object.create(events) as EventBus<GameEvents>, {
+        on: ((kind, heard) => { late.push([kind, heard as (e: never) => void]); return events.on(kind, heard); }) as EventBus<GameEvents>['on'],
+      });
       const now = level.solids;
       level.solids = solids;
-      try { this.buildScene(level, gardenArt, scene, renderer, events, eventTime); }
+      try { this.buildScene(level, gardenArt, scene, renderer, bus, eventTime); }
       finally { level.solids = now; scenery = this.ready; this.ready = ready; }
       this.arriving = undefined;
+      for (const [kind, e] of missed) for (const [k, heard] of late) if (k === kind) heard(e as never);
       for (const play of cues.values()) play();
       return { ready: scenery };
     });

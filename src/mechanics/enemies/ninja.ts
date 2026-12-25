@@ -3154,6 +3154,18 @@ export class NinjaActor implements EnemyActor {
       this.clearRoute();
       return false;
     }
+    // In a battle of acts, keep the sword turn across walkable seams. believedTarget
+    // borrows the player's position only for current sight or sound; still route to reports.
+    if (this.arena && !home && aim === ctx.player?.pos
+        && distXZ(this.pos, aim) <= 3 && Math.abs(aim.y - this.pos.y) <= NINJA_AI.meleeLevel
+        && canWalk(phys, this.pos, aim)) {
+      this.clearRoute();
+      if (this.unreachable) {
+        this.unreachable = false;
+        this.resetProgress();
+      }
+      return false;
+    }
     for (const [id, until] of this.rejectedLinks) if (until <= ctx.time) this.rejectedLinks.delete(id);
     // a target surface that had no route a moment ago is not searched again for PURSUIT.noRouteRetry
     if (this.noRouteTo === theirs && ctx.time < this.noRouteUntil) {
