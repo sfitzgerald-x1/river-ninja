@@ -19,12 +19,16 @@
 // TWO FLOORS (`floors` 2, opt-in): one floor a cell hides a deck over ground a body can walk on, and every way onto it. Such a planner keeps the
 // deck as the cell's second floor and searches (i, j, floor); floor 0 is the very cell a one-floor planner has, but where a roof lies over it. Such a
 // planner counts from the ground UP: of several tops over a place the LOWEST that holds the body is the floor, and a roof over it is none (`lowest`).
+// WORKED OUT AHEAD (`workAhead`): the answers for a named ground, a few in every step, in a store of their own (`Ahead`). A search FETCHES from it what it
+// would have worked out, and pays for it all the same: what is known, what is charged and what is found are as without it, only the work is done already.
 import { BODY_SIZE, MAX_WALK_SLOPE_DEG, type Level, type Solid } from '../../core/contract';
 import { box3, type Box3, type Vec3 } from '../../core/math';
 import { bodyBox, PhysicsWorld } from '../../core/physics';
 import { terrainFromFn } from '../../core/terrain';
 import { isUnstandableTop, onCapAt } from '../shared/kinematics';
-import { MOVE } from '../shared/tuning';
+import { BERSERKER, BERSERKER_AI } from '../berserker/tuning';
+import { BANDIT_KING, HEAVY, MOVE } from '../shared/tuning';
+import { WANDERER, WANDERER_AI } from '../wanderer/tuning';
 import { hazardFor, narrowSegments, RIVER_NEAR, riverSegmentsBuffer, riverSegmentsNear, waterAtNear, type RiverSegments } from './common';
 
 export const GRID = {
@@ -121,6 +125,10 @@ class Store {
   /** The dynamic solids this grid was last checked against: the physics' dynamicVersion(), and each solid's id and box. */
   dynVersion = -1;
   dynSig = new Map<string, Box3>();
+  /** What was worked out ahead for this shape, one for each named ground (`workAhead`); empty: every answer is worked out when it is needed. */
+  readonly ahead: Ahead[] = [];
+  /** Answers worked out here all the same, on a ground named for this shape (`aheadMissed`). */
+  missed = 0;
   /** Cells of the grid: a cell's second floor is kept this far behind its first. */
   readonly n: number;
   constructor(
@@ -157,6 +165,9 @@ class Store {
   }
 }
 const stores = new WeakMap<PhysicsWorld, Map<string, Store>>();
+/** The name of a body shape's store. */
+const shapeKey = (radius: number, height: number, maxDrop: number, maxWade: number, deck: number, footing: boolean, floors: 1 | 2): string =>
+  `${radius}:${height}:${maxDrop}:${maxWade}:${deck}:${footing}${floors === 2 ? ':2' : ''}`;
 /** The shared per-step sampling budget of a PhysicsWorld: time of the step, units spent, by gentle planners alone: new cells opened (`asked`) and units (`mild`). */
 const budgets = new WeakMap<object, { t: number; spent: number; asked: number; mild: number }>();
 const key = (i: number, j: number) => i * 1_000_003 + j;
@@ -205,6 +216,194 @@ const RIDGE = {
   above: 1.2, // over the higher floor the look begins: what stands taller is in the box of `passable`
   least: 0.05, // over the higher floor a top must be to count
 } as const;
+
+/** A rectangle of ground, m. */
+export interface AheadBox {
+  x0: number;
+  z0: number;
+  x1: number;
+  z1: number;
+}
+/** What the work ahead is counted in: 1 unit = 96 parts, so that a call's count is kept in whole numbers. */
+const PART = {
+  unit: 96, // a new cell, or a second floor
+  stair: 16, // one walk up a stair (`climbEnd`): six are 1 unit
+  // one probe of a passage (`probeLeg`): twelve are 1 unit. Along the same leg a stair asks for a floor AND for room every 0.25 m, a passage for room alone, every 0.3 m: about half
+  passage: 8,
+  leg: 64, // the most one pair of floors can cost (`legAhead`): two walks, four probes. It is begun only while so much is left
+  looks: 64, // …and the places a call may pass over for each unit, those outside the boxes or done before: they cost next to nothing, but not nothing
+} as const;
+/** m: a leg this near a limit of `step` is worked out as well (the search may meet either end's height rounded or not). */
+const NEAR_LIMIT = 1e-3;
+
+/**
+ * One body shape's answers for one named ground, worked out before a search asks (`workAhead`). Only the window round the ground's boxes is held. The searches never
+ * take a place in here for known: they pay as ever, and then copy the answer (`cellAhead`, `upperAhead`, `passageAhead`, `stairAhead`).
+ * WITH ONE FLOOR A CELL'S HEIGHT IS KEPT UNROUNDED: the search that samples such a cell reckons with the height as it was found, every later one with the
+ * store's, rounded to 32 bits. So a leg has two answers here, for the end it leads to as first met (`…First`) and as stored.
+ * EACH DIRECTION HAS ITS OWN ANSWER: the real store keeps the one of whoever asked first for both.
+ */
+class Ahead {
+  readonly i0: number;
+  readonly j0: number;
+  readonly ni: number;
+  readonly nj: number;
+  readonly n: number;
+  readonly y: Float64Array | Float32Array;
+  readonly off: Uint8Array;
+  /** As `Store.state` (0: not worked out). */
+  readonly state: Uint8Array;
+  readonly top: Uint8Array;
+  /** By `edge` slot, bit d of each: the passage is worked out / clear / clear to the end as first met. */
+  readonly eKnown: Uint8Array;
+  readonly eOk: Uint8Array;
+  readonly eFirst: Uint8Array;
+  /** …and the stair. */
+  readonly sKnown: Uint8Array;
+  readonly sOk: Uint8Array;
+  readonly sFirst: Uint8Array;
+  /** …and the legs dealt with, both ways at once: bits 0, 2, 4 and 6 only. */
+  readonly looked: Uint8Array;
+  /** 0: at the cells, 1: at the legs between them, 2: done; and the cell it has got to. */
+  phase = 0;
+  at = 0;
+  /** The boxes in cells: i from, i to, j from, j to. */
+  private readonly spans: Int32Array;
+  /** The world these answers are about. */
+  private dynVersion = -1;
+  private readonly dynSig = new Map<string, Box3>();
+  private solids: Level['solids'];
+  private solidCount: number;
+  private zones: Level['zones'];
+  private zoneCount: number;
+  private rivers: Level['rivers'];
+  constructor(
+    phys: PhysicsWorld,
+    S: Store,
+    boxes: readonly AheadBox[],
+    /** A gentle planner has this shape: it takes stairs down, too, and higher ones. */
+    readonly gentle: boolean,
+  ) {
+    const c = GRID.cell;
+    this.spans = new Int32Array(boxes.length * 4);
+    let [i0, i1, j0, j1] = [Infinity, -Infinity, Infinity, -Infinity];
+    for (let k = 0; k < boxes.length; k++) {
+      const b = boxes[k];
+      const span = [Math.round(b.x0 / c), Math.round(b.x1 / c), Math.round(b.z0 / c), Math.round(b.z1 / c)];
+      this.spans.set(span, k * 4);
+      i0 = Math.min(i0, span[0]);
+      i1 = Math.max(i1, span[1]);
+      j0 = Math.min(j0, span[2]);
+      j1 = Math.max(j1, span[3]);
+    }
+    this.i0 = Math.max(i0, S.i0);
+    this.j0 = Math.max(j0, S.j0);
+    this.ni = Math.max(0, Math.min(i1, S.i0 + S.ni - 1) - this.i0 + 1);
+    this.nj = Math.max(0, Math.min(j1, S.j0 + S.nj - 1) - this.j0 + 1);
+    this.n = this.ni * this.nj;
+    const F = S.floors;
+    const n = this.n * F;
+    const e = n * F;
+    // (with two floors `cell` gives the rounded height at once: one height, one answer)
+    this.y = F === 1 ? new Float64Array(n) : new Float32Array(n);
+    this.off = new Uint8Array(n);
+    this.state = new Uint8Array(n);
+    this.top = new Uint8Array(n);
+    this.eKnown = new Uint8Array(e);
+    this.eOk = new Uint8Array(e);
+    this.eFirst = F === 1 ? new Uint8Array(e) : this.eOk;
+    this.sKnown = new Uint8Array(e);
+    this.sOk = new Uint8Array(e);
+    this.sFirst = F === 1 ? new Uint8Array(e) : this.sOk;
+    this.looked = new Uint8Array(e);
+    const L = phys.level;
+    this.solids = L.solids;
+    this.solidCount = L.solids.length;
+    this.zones = L.zones;
+    this.zoneCount = L.zones.length;
+    this.rivers = L.rivers;
+  }
+  index(i: number, j: number): number {
+    const a = i - this.i0;
+    const b = j - this.j0;
+    return a < 0 || b < 0 || a >= this.ni || b >= this.nj ? -1 : a * this.nj + b;
+  }
+  edge(n: number, f: number, g: number): number {
+    return n + (f + 2 * g) * this.n;
+  }
+  /** Is cell (i, j) one of the named ground's? */
+  named(i: number, j: number): boolean {
+    const s = this.spans;
+    for (let k = 0; k < s.length; k += 4) if (i >= s[k] && i <= s[k + 1] && j >= s[k + 2] && j <= s[k + 3]) return true;
+    return false;
+  }
+  /** Bytes held: 18 a cell with one floor, 34 with two. */
+  bytes(): number {
+    return this.y.byteLength + 3 * this.state.length + (this.eFirst === this.eOk ? 5 : 7) * this.eOk.length;
+  }
+  /** Keep a leg's answer in direction `d` of slot `e`. */
+  put(known: Uint8Array, ok: Uint8Array, first: Uint8Array, e: number, d: number, yes: boolean, yesFirst: boolean): void {
+    const bit = 1 << d;
+    known[e] |= bit;
+    ok[e] = yes ? ok[e] | bit : ok[e] & ~bit;
+    first[e] = yesFirst ? first[e] | bit : first[e] & ~bit;
+  }
+  /** Is the world still the one these answers are about? (Asked before each is used: a planner looks at a cell between two `sync`s as well.) */
+  current(phys: PhysicsWorld): boolean {
+    const L = phys.level;
+    return this.dynVersion === phys.dynamicVersion() && this.solidCount === L.solids.length && this.solids === L.solids && this.zones === L.zones && this.zoneCount === L.zones.length && this.rivers === L.rivers;
+  }
+  /**
+   * `GroundPlanner.sync` for this store, with a signature of its own: the real store's must stay as it is, for when IT first looks at the gates decides which of
+   * its cells are paid for twice. A solid set up for good (`addSolid`), which the real store does not notice, drops the places round it here: what
+   * a search has not sampled yet it would sample with that solid in the world. Zones or rivers put in anew: everything.
+   */
+  sync(phys: PhysicsWorld, radius: number): void {
+    if (this.current(phys)) return;
+    const L = phys.level;
+    if (this.solids !== L.solids || this.solidCount > L.solids.length || this.zones !== L.zones || this.zoneCount !== L.zones.length || this.rivers !== L.rivers) {
+      for (const a of [this.state, this.eKnown, this.sKnown, this.looked]) a.fill(0);
+      this.phase = this.at = 0;
+    } else for (let k = this.solidCount; k < L.solids.length; k++) this.drop(L.solids[k].box, radius);
+    this.solids = L.solids;
+    this.solidCount = L.solids.length;
+    this.zones = L.zones;
+    this.zoneCount = L.zones.length;
+    this.rivers = L.rivers;
+    if (this.dynVersion === phys.dynamicVersion()) return;
+    this.dynVersion = phys.dynamicVersion();
+    const now = new Map<string, Box3>();
+    for (const { id, box: { min, max } } of phys.dynamicSolids()) now.set(`${id}:${min.x},${min.y},${min.z},${max.x},${max.y},${max.z}`, { min: { ...min }, max: { ...max } });
+    for (const [k, b] of now) if (!this.dynSig.has(k)) this.drop(b, radius);
+    for (const [k, b] of this.dynSig) if (!now.has(k)) this.drop(b, radius);
+    this.dynSig.clear();
+    for (const [k, b] of now) this.dynSig.set(k, b);
+  }
+  /** Drop what `GroundPlanner.invalidate` drops for that box, and begin again (what is still there is passed over). */
+  private drop(b: Box3, radius: number): void {
+    const c = GRID.cell;
+    const m = radius + c;
+    const i0 = Math.floor((b.min.x - m) / c) - 1;
+    const i1 = Math.ceil((b.max.x + m) / c) + 1;
+    const j0 = Math.floor((b.min.z - m) / c) - 1;
+    const j1 = Math.ceil((b.max.z + m) / c) + 1;
+    // (a leg is dealt with at one of its two ends, which may be the cell just outside)
+    for (let i = Math.max(i0 - 1, this.i0); i <= Math.min(i1 + 1, this.i0 + this.ni - 1); i++)
+      for (let j = Math.max(j0 - 1, this.j0); j <= Math.min(j1 + 1, this.j0 + this.nj - 1); j++) {
+        const n = this.index(i, j);
+        const out = i < i0 || i > i1 || j < j0 || j > j1;
+        if (!out) for (let u = n; u < this.state.length; u += this.n) this.state[u] = 0;
+        for (let e = n; e < this.looked.length; e += this.n) {
+          this.looked[e] = 0;
+          if (!out) this.eKnown[e] = this.sKnown[e] = 0;
+        }
+        this.phase = this.at = 0;
+      }
+  }
+}
+/** Scratch of `legAhead`: the lower and the higher end of a leg, as stored and as first met. */
+const newEnd = (): Cell => ({ x: 0, z: 0, y: 0, ok: true });
+const ENDS = { lo: newEnd(), loFirst: newEnd(), hi: newEnd(), hiFirst: newEnd() };
 
 /** A walking body's ground planner (one per body shape; the cell cache is shared by every planner of that shape). */
 export class GroundPlanner {
@@ -285,7 +484,7 @@ export class GroundPlanner {
   ) {
     let byShape = stores.get(phys);
     if (!byShape) stores.set(phys, (byShape = new Map()));
-    const k = `${radius}:${height}:${maxDrop}:${maxWade}:${deck}:${footing}${floors === 2 ? ':2' : ''}`;
+    const k = shapeKey(radius, height, maxDrop, maxWade, deck, footing, floors);
     let st = byShape.get(k);
     if (!st) byShape.set(k, (st = new Store(phys, floors)));
     this.store = st;
@@ -320,6 +519,7 @@ export class GroundPlanner {
       this.waiting.clear();
       this.excluded = []; // the geometry changed: every excluded leg is judged afresh
     }
+    for (let k = 0; k < S.ahead.length; k++) S.ahead[k].sync(this.phys, this.radius);
     return S.gen;
   }
   /** Re-open the cells (and their passages) a box touches, with the body's radius and a cell of margin. */
@@ -398,6 +598,24 @@ export class GroundPlanner {
     const n = S.index(i, j);
     if (n < 0) return { x: i * GRID.cell, z: j * GRID.cell, y: this.phys.terrainHeight(i * GRID.cell, j * GRID.cell), ok: false };
     if (S.state[n] !== 0) return this.stored(n, i, j);
+    const ready = this.cellAhead(n, i, j);
+    if (ready) return ready;
+    this.missed(i, j);
+    const out = this.sampleCell(i, j);
+    S.y[n] = out.y;
+    S.off[n] = this.sampledOff;
+    S.state[n] = out.ok ? (out.foot ? 3 : 2) : 1;
+    S.top[n] = out.top ? 1 : 0;
+    S.sampled++;
+    if (this.floors === 1) return out;
+    S.state[n + S.n] = this.roofed(out, i, j) ? 0 : NO_UPPER;
+    // (as the store has it, rounded: a search that is interrupted meets the cell again, and must reckon with the same height as one that is not)
+    return this.stored(n, i, j);
+  }
+  /** Index into OFFSETS of the place `sampleCell` found last. */
+  private sampledOff = 0;
+  /** Work out the first floor of cell (i, j), from the world alone: no store is read or written. */
+  private sampleCell(i: number, j: number): Cell {
     let c: Cell | null = null;
     let off = 0;
     const cx = i * GRID.cell;
@@ -482,20 +700,17 @@ export class GroundPlanner {
       break;
     }
     const out = c ?? { x: cx, z: cz, y: this.phys.terrainHeight(cx, cz), ok: false };
-    S.y[n] = out.y;
-    S.off[n] = out.ok ? off : 0;
-    S.state[n] = out.ok ? (out.foot ? 3 : 2) : 1;
-    S.top[n] = out.top ? 1 : 0;
-    S.sampled++;
-    if (this.floors === 1) return out;
-    // A second floor is possible only over a first one near the terrain (one found over ground without room is a deck already) and with a deck over
-    // the cell's middle: one look, so that open ground is not paid for twice.
+    this.sampledOff = out.ok ? off : 0;
+    return out;
+  }
+  /** May cell (i, j), its first floor just sampled, have a second one? Possible only over a first one near the terrain (one found over ground without room is a
+   *  deck already) and with a deck over the cell's middle: one look, so that open ground is not paid for twice. */
+  private roofed(out: Cell, i: number, j: number): boolean {
+    const cx = i * GRID.cell;
+    const cz = j * GRID.cell;
     const low = MOVE.stepHeight + 0.05;
     const t = this.phys.terrainHeight(cx, cz);
-    const over = out.ok && !out.foot && out.y <= this.phys.terrainHeight(out.x, out.z) + low + 0.01 && this.phys.groundHeight(cx, cz, t + this.deck).y > t + low;
-    S.state[n + S.n] = over ? 0 : NO_UPPER;
-    // (as the store has it, rounded: a search that is interrupted meets the cell again, and must reckon with the same height as one that is not)
-    return this.stored(n, i, j);
+    return out.ok && !out.foot && out.y <= this.phys.terrainHeight(out.x, out.z) + low + 0.01 && this.phys.groundHeight(cx, cz, t + this.deck).y > t + low;
   }
   /**
    * The solid tops over (x, z), from low to high: those higher than a step over the terrain and within `deck` of it. Found from above, each next
@@ -560,13 +775,12 @@ export class GroundPlanner {
     const first = this.cell(i, j);
     const u = n + S.n;
     if (S.state[u] !== 0) return this.stored(u, i, j);
+    const ready = this.upperAhead(u, i, j);
+    if (ready) return ready;
+    this.missed(i, j);
     S.state[u] = 1;
     S.sampled++;
-    const cx = i * GRID.cell;
-    const cz = j * GRID.cell;
-    const r = this.radius * GRID.bodyMul;
-    const near = this.near && this.cellBuf ? narrowSegments(this.phys, this.near, cx - 0.71, cz - 0.71, cx + 0.71, cz + 0.71, this.cellBuf) : undefined;
-    const d = this.lowest(cx, cz, r, near, first.y + this.height);
+    const d = this.sampleUpper(i, j, first.y);
     if (d) {
       S.y[u] = d.cell.y;
       S.off[u] = d.off;
@@ -574,6 +788,244 @@ export class GroundPlanner {
       S.state[u] = 2;
     }
     return this.stored(u, i, j);
+  }
+  /** Work out the second floor over a first one at height `y`, from the world alone. */
+  private sampleUpper(i: number, j: number, y: number): { cell: Cell; off: number } | null {
+    const cx = i * GRID.cell;
+    const cz = j * GRID.cell;
+    const r = this.radius * GRID.bodyMul;
+    const near = this.near && this.cellBuf ? narrowSegments(this.phys, this.near, cx - 0.71, cz - 0.71, cx + 0.71, cz + 0.71, this.cellBuf) : undefined;
+    return this.lowest(cx, cz, r, near, y + this.height);
+  }
+
+  // ---------------------------------------------------------------- what was worked out ahead (`workAhead`)
+  // Each of these four gives what the search would now work out, or null: not there, or not about the very same thing; then it is worked out as ever.
+  /** The first floor of cell (i, j), copied into the real store's place `n` with all that `cell` leaves behind. */
+  private cellAhead(n: number, i: number, j: number): Cell | null {
+    const S = this.store;
+    for (let k = 0; k < S.ahead.length; k++) {
+      const A = S.ahead[k];
+      const a = A.index(i, j);
+      if (a < 0 || A.state[a] === 0 || !A.current(this.phys)) continue;
+      const y = A.y[a];
+      S.y[n] = y;
+      S.off[n] = A.off[a];
+      S.state[n] = A.state[a];
+      S.top[n] = A.top[a];
+      S.sampled++;
+      if (this.floors === 2) {
+        // (a second floor there may be stays unknown until it is paid for, though it is worked out)
+        S.state[n + S.n] = A.state[a + A.n] === NO_UPPER ? NO_UPPER : 0;
+        return this.stored(n, i, j);
+      }
+      const [ox, oz] = OFFSETS[A.off[a]];
+      return { x: i * GRID.cell + ox, z: j * GRID.cell + oz, y, ok: A.state[a] === 2, top: A.top[a] === 1 }; // (its height unrounded, as `sampleCell` gives it)
+    }
+    return null;
+  }
+  /** …the second floor, into place `u`. */
+  private upperAhead(u: number, i: number, j: number): Cell | null {
+    const S = this.store;
+    for (let k = 0; k < S.ahead.length; k++) {
+      const A = S.ahead[k];
+      const a = A.index(i, j);
+      if (a < 0 || !A.current(this.phys) || !this.agrees(A, u - S.n, a)) continue;
+      const v = a + A.n;
+      if (A.state[v] !== 1 && A.state[v] !== 2) continue;
+      S.state[u] = A.state[v];
+      S.sampled++;
+      if (A.state[v] === 2) {
+        S.y[u] = A.y[v];
+        S.off[u] = A.off[v];
+        S.top[u] = 1;
+      }
+      return this.stored(u, i, j);
+    }
+    return null;
+  }
+  /** An answer was not there and is worked out now: count it (`aheadMissed`) if cell (i, j) is of a ground named for this shape; for a leg (`d`) its neighbour must be, too. */
+  private missed(i: number, j: number, d = -1): void {
+    const S = this.store;
+    for (let k = 0; k < S.ahead.length; k++) {
+      const A = S.ahead[k];
+      if (!A.named(i, j) || (d >= 0 && !A.named(i + DIRS[d][0], j + DIRS[d][1]))) continue;
+      S.missed++;
+      return;
+    }
+  }
+  /** Is the floor in the real store's place `s` the one worked out ahead in place `a`? */
+  private agrees(A: Ahead, s: number, a: number): boolean {
+    const S = this.store;
+    return S.state[s] === A.state[a] && S.off[s] === A.off[a] && S.y[s] === Math.fround(A.y[a]);
+  }
+  /** Is the passage in direction `d` from cell (ai, aj), its floor at height `ya` (`fa`), to its neighbour's floor at `yb` (`fb`) clear? */
+  private passageAhead(ai: number, aj: number, d: number, fa: number, fb: number, ya: number, yb: number): boolean | null {
+    const ahead = this.store.ahead;
+    for (let k = 0; k < ahead.length; k++) {
+      const A = ahead[k];
+      const ok = this.legKept(A, A.eKnown, A.eOk, A.eFirst, ai, aj, d, fa, fb, ya, yb);
+      if (ok !== null) return ok;
+    }
+    return null;
+  }
+  /** Is there a stair on this leg, from `low` to `high`? (Up it or down it: one of the two is the leg's beginning.) */
+  private stairAhead(low: Cell, high: Cell, leg: Leg): boolean | null {
+    const S = this.store;
+    if (!S.ahead.length || leg.m < 0) return null;
+    const up = low.y === S.y[leg.n + leg.f * S.n];
+    const ai = S.i0 + Math.floor(leg.n / S.nj);
+    const aj = S.j0 + (leg.n % S.nj);
+    for (let k = 0; k < S.ahead.length; k++) {
+      const A = S.ahead[k];
+      const ok = this.legKept(A, A.sKnown, A.sOk, A.sFirst, ai, aj, leg.d, leg.f, leg.g, up ? low.y : high.y, up ? high.y : low.y);
+      if (ok !== null) return ok;
+    }
+    return null;
+  }
+  /** A leg's answer out of `A`, if it is about the two floors the real store has there, and the heights the search reckons with. */
+  private legKept(A: Ahead, known: Uint8Array, ok: Uint8Array, first: Uint8Array, ai: number, aj: number, d: number, fa: number, fb: number, ya: number, yb: number): boolean | null {
+    const S = this.store;
+    const a = A.index(ai, aj);
+    const b = A.index(ai + DIRS[d][0], aj + DIRS[d][1]);
+    if (a < 0 || b < 0) return null;
+    const e = A.edge(a, fa, fb);
+    if (!(known[e] & (1 << d)) || !A.current(this.phys)) return null;
+    const sa = S.index(ai, aj) + fa * S.n;
+    const sb = S.index(ai + DIRS[d][0], aj + DIRS[d][1]) + fb * S.n;
+    if (ya !== S.y[sa] || !this.agrees(A, sa, a + fa * A.n) || !this.agrees(A, sb, b + fb * A.n)) return null;
+    if (yb === S.y[sb]) return (ok[e] & (1 << d)) !== 0;
+    return yb === A.y[b + fb * A.n] ? (first[e] & (1 << d)) !== 0 : null;
+  }
+  /** A second store for this shape, over the window round `boxes` (`workAhead`). */
+  holdAhead(boxes: readonly AheadBox[], gentle: boolean): Ahead {
+    const A = new Ahead(this.phys, this.store, boxes, gentle);
+    this.store.ahead.push(A);
+    return A;
+  }
+  /** `workAhead` for this shape: go on with `A` while the purse lasts; true when it is done. Everything comes from the world and from `A`, nothing from the real store. */
+  workOn(A: Ahead, purse: { parts: number; looks: number }): boolean {
+    A.sync(this.phys, this.radius);
+    for (; A.phase === 0; A.at++) {
+      if (A.at >= A.n) {
+        A.phase = 1;
+        A.at = 0;
+        break;
+      }
+      if (purse.looks-- <= 0) return false;
+      const a = A.at;
+      const u = a + A.n;
+      const i = A.i0 + Math.floor(a / A.nj);
+      const j = A.j0 + (a % A.nj);
+      if (A.state[a] === 0) {
+        if (!A.named(i, j)) continue;
+        if (purse.parts < PART.unit) return false;
+        purse.parts -= PART.unit;
+        const c = this.sampleCell(i, j);
+        A.y[a] = c.y;
+        A.off[a] = this.sampledOff;
+        A.state[a] = c.ok ? 2 : 1;
+        A.top[a] = c.top ? 1 : 0;
+        if (this.floors === 2) A.state[u] = this.roofed(c, i, j) ? 0 : NO_UPPER;
+      }
+      if (this.floors === 1 || A.state[u] !== 0) continue;
+      if (purse.parts < PART.unit) return false; // (it comes back to this cell for its second floor)
+      purse.parts -= PART.unit;
+      const d = this.sampleUpper(i, j, A.y[a]);
+      A.state[u] = d ? 2 : 1;
+      if (!d) continue;
+      A.y[u] = d.cell.y;
+      A.off[u] = d.off;
+      A.top[u] = 1;
+    }
+    for (; A.phase === 1; A.at++) {
+      if (A.at >= A.n) {
+        A.phase = 2;
+        break;
+      }
+      if (purse.looks-- <= 0) return false;
+      const a = A.at;
+      if (A.state[a] === 0) continue;
+      const i = A.i0 + Math.floor(a / A.nj);
+      const j = A.j0 + (a % A.nj);
+      for (let d = 0; d < DIRS.length; d += 2) {
+        const b = A.index(i + DIRS[d][0], j + DIRS[d][1]);
+        if (b < 0) continue;
+        for (let f = 0; f < this.floors; f++)
+          for (let g = 0; g < this.floors; g++) {
+            const e = A.edge(a, f, g);
+            if (A.looked[e] & (1 << d)) continue;
+            if (A.state[a + f * A.n] === 2 && A.state[b + g * A.n] === 2) {
+              if (purse.parts < PART.leg) return false;
+              purse.parts -= this.legAhead(A, a, b, f, g, d);
+            }
+            A.looked[e] |= 1 << d;
+          }
+      }
+    }
+    return A.phase === 2;
+  }
+  /** Both ways of the leg between floor `f` of place `a` and floor `g` of its neighbour `b` in direction `d`: the stair and the passage where `step` can
+   *  let a search get to them. Returns the parts it cost, PART.leg at most. */
+  private legAhead(A: Ahead, a: number, b: number, f: number, g: number, d: number): number {
+    const rises = Math.fround(A.y[a + f * A.n]) <= Math.fround(A.y[b + g * A.n]);
+    const { lo, loFirst, hi, hiFirst } = ENDS;
+    this.end(A, rises ? a : b, rises ? f : g, lo, loFirst);
+    this.end(A, rises ? b : a, rises ? g : f, hi, hiFirst);
+    // (the way up, from the lower end, and the way down)
+    const eUp = rises ? A.edge(a, f, g) : A.edge(b, g, f);
+    const eDown = rises ? A.edge(b, g, f) : A.edge(a, f, g);
+    const dUp = rises ? d : opposite(d);
+    const dDown = opposite(dUp);
+    const dy = hi.y - lo.y - NEAR_LIMIT; // (for "at most")
+    const over = hi.y - lo.y + NEAR_LIMIT; // (for "more than")
+    const solid = !!lo.top || !!hi.top;
+    const flight = A.gentle && solid && dy <= GRID.stairRise; // (a stair a gentle planner takes, however much it rises between the two)
+    let cost = 0;
+    let climbsUp = false;
+    let climbsDown = false;
+    const asksUp = solid && over > MOVE.stepHeight;
+    const asksDown = flight && over > Math.min(GRID.maxRise, this.maxDrop);
+    if (asksUp || asksDown) {
+      // (always walked from the lower to the higher, whichever way the leg leads: `step`)
+      const y = this.climbEnd(lo, hi);
+      cost += PART.stair;
+      const ok = Math.abs(y - hi.y) <= 0.1;
+      if (asksUp) {
+        const first = Math.abs(y - hiFirst.y) <= 0.1;
+        A.put(A.sKnown, A.sOk, A.sFirst, eUp, dUp, ok, first);
+        climbsUp = ok || first;
+      }
+      if (asksDown) {
+        let first = ok;
+        if (loFirst.y !== lo.y) {
+          first = this.climbs(loFirst, hi);
+          cost += PART.stair;
+        }
+        A.put(A.sKnown, A.sOk, A.sFirst, eDown, dDown, ok, first);
+        climbsDown = ok || first;
+      }
+    }
+    if ((dy <= GRID.maxRise && (dy <= MOVE.stepHeight || !solid || climbsUp)) || (flight && climbsUp)) cost += this.passageOf(A, eUp, dUp, lo, hi, hiFirst);
+    if (dy <= this.maxDrop || (flight && climbsDown)) cost += this.passageOf(A, eDown, dDown, hi, lo, loFirst);
+    return cost;
+  }
+  /** The passage from `from` to `to`, and to `toFirst`, the same place as first met. */
+  private passageOf(A: Ahead, e: number, d: number, from: Cell, to: Cell, toFirst: Cell): number {
+    const ok = this.probeLeg(from, to);
+    // (the probe looks at the higher of the two heights only)
+    const same = Math.max(from.y, to.y) === Math.max(from.y, toFirst.y);
+    A.put(A.eKnown, A.eOk, A.eFirst, e, d, ok, same ? ok : this.probeLeg(from, toFirst));
+    return same ? PART.passage : 2 * PART.passage;
+  }
+  /** Fill in floor `f` of place `n`: as stored, and as first met. */
+  private end(A: Ahead, n: number, f: number, stored: Cell, first: Cell): void {
+    const slot = n + f * A.n;
+    const at = OFFSETS[A.off[slot]];
+    stored.x = first.x = (A.i0 + Math.floor(n / A.nj)) * GRID.cell + at[0];
+    stored.z = first.z = (A.j0 + (n % A.nj)) * GRID.cell + at[1];
+    stored.y = Math.fround(A.y[slot]);
+    first.y = A.y[slot];
+    stored.top = first.top = A.top[slot] === 1;
   }
 
   /**
@@ -653,7 +1105,12 @@ export class GroundPlanner {
     const slot = this.store.edge(leg.n, leg.f, leg.g);
     const bits = kept.get(slot) ?? 0;
     if (bits & (1 << leg.d)) return (bits & (256 << leg.d)) !== 0;
-    const ok = this.climbs(low, high);
+    let ok = this.stairAhead(low, high, leg);
+    if (ok === null) {
+      const { i0, j0, nj } = this.store;
+      if (leg.m >= 0) this.missed(i0 + Math.floor(leg.n / nj), j0 + (leg.n % nj), leg.d);
+      ok = this.climbs(low, high);
+    }
     kept.set(slot, bits | (1 << leg.d) | (ok ? 256 << leg.d : 0));
     if (leg.m >= 0) {
       // (the way back is the same stair)
@@ -668,6 +1125,10 @@ export class GroundPlanner {
    *  step above his feet is found, and the last one is `b`'s (no riser on the way taller than his step). Each of them open
    *  above (`openAbove`): a flight built of slabs one on the other has a "floor" every 0.25 m inside its side wall too. */
   private climbs(a: Cell, b: Cell): boolean {
+    return Math.abs(this.climbEnd(a, b) - b.y) <= 0.1;
+  }
+  /** …the height his feet get to there; NaN: they do not get so far. */
+  private climbEnd(a: Cell, b: Cell): number {
     const n = Math.max(2, Math.ceil(Math.hypot(b.x - a.x, b.z - a.z) / 0.25));
     let y = a.y;
     for (let s = 1; s <= n; s++) {
@@ -676,11 +1137,11 @@ export class GroundPlanner {
       // (his body's own step-up limit — the motor's MOVE.stepHeight, as he passes it to moveAndCollide — with NO added
       // allowance: the planner is never more generous than his body; a refused step costs a detour, an accepted one a stall)
       const g = this.phys.groundHeight(x, z, y + MOVE.stepHeight);
-      if (!Number.isFinite(g.y)) return false;
+      if (!Number.isFinite(g.y)) return NaN;
       y = Math.max(g.y, this.phys.terrainHeight(x, z));
-      if (!this.openAbove(x, y, z)) return false;
+      if (!this.openAbove(x, y, z)) return NaN;
     }
-    return Math.abs(y - b.y) <= 0.1;
+    return y;
   }
   /** Is that point of a floor in the open, up to his height? (a line without width: a point may lie a hair before a riser, and how wide he is, is
    *  the cells' business) */
@@ -710,6 +1171,26 @@ export class GroundPlanner {
     const na = ai === null ? -1 : S.index(ai, aj);
     const ea = S.edge(na, fa, fb); // (read only where na >= 0)
     if (na >= 0 && S.eKnown[ea] & (1 << d)) return (S.eOk[ea] & (1 << d)) !== 0;
+    let ok = na >= 0 && ai !== null ? this.passageAhead(ai, aj, d, fa, fb, a.y, b.y) : null;
+    if (ok === null) {
+      if (na >= 0 && ai !== null) this.missed(ai, aj, d);
+      ok = this.probeLeg(a, b);
+    }
+    if (na >= 0 && ai !== null) {
+      const [di, dj] = DIRS[d];
+      const nb = S.index(ai + di, aj + dj);
+      S.eKnown[ea] |= 1 << d;
+      if (ok) S.eOk[ea] |= 1 << d;
+      if (nb >= 0) {
+        const eb = S.edge(nb, fb, fa); // the way back: from b's floor to a's
+        S.eKnown[eb] |= 1 << opposite(d);
+        if (ok) S.eOk[eb] |= 1 << opposite(d);
+      }
+    }
+    return ok;
+  }
+  /** The probe itself, from the world alone. */
+  private probeLeg(a: Cell, b: Cell): boolean {
     // a thin probe (half the body's radius): it catches a wall between the two points — a palisade thinner than a cell —
     // without re-judging the squeeze itself, which each cell's own body test already did
     const r = this.radius * 0.5;
@@ -723,17 +1204,6 @@ export class GroundPlanner {
       // solids only: the terrain between the points (a bank, a bump) is the cells' and the step rule's business
       const fy = Math.max(y, this.phys.terrainHeight(x, z));
       ok = this.phys.isFree(bodyBox({ pos: { x, y: fy + MOVE.stepHeight + BODY_STEP_EPS, z }, radius: r, height: this.height - MOVE.stepHeight - 0.03 }));
-    }
-    if (na >= 0 && ai !== null) {
-      const [di, dj] = DIRS[d];
-      const nb = S.index(ai + di, aj + dj);
-      S.eKnown[ea] |= 1 << d;
-      if (ok) S.eOk[ea] |= 1 << d;
-      if (nb >= 0) {
-        const eb = S.edge(nb, fb, fa); // the way back: from b's floor to a's
-        S.eKnown[eb] |= 1 << opposite(d);
-        if (ok) S.eOk[eb] |= 1 << opposite(d);
-      }
     }
     return ok;
   }
@@ -1216,6 +1686,129 @@ export function gentlePlanner(phys: PhysicsWorld, radius: number, height: number
   const p = new GroundPlanner(phys, radius, height, maxDrop, Infinity, floors === 2 ? GRID.deckTwo : high ? GRID.deckHigh : GRID.deckAbove, false, floors, backwards);
   p.gentle = true;
   return p;
+}
+
+/** A body shape with a planner in the game: what a `GroundPlanner` is made with. */
+export interface AheadShape {
+  readonly radius: number;
+  readonly height: number;
+  readonly maxDrop: number;
+  readonly maxWade: number;
+  readonly deck: number;
+  readonly floors: 1 | 2;
+  /** A gentle planner has it (it takes stairs a plain one does not ask about). */
+  readonly gentle: boolean;
+}
+const shape = (radius: number, height: number, maxDrop: number, deck: number, floors: 1 | 2 = 1, maxWade = Infinity, gentle = true): AheadShape => ({ radius, height, maxDrop, maxWade, deck, floors, gentle });
+const NINJA = BODY_SIZE.ninja;
+/** What cannot be imported here, for those files import this one: LIEUTENANT.height, BANDIT_AI.maxDrop and the reds' WAY.wade. groundPathAhead.test.ts holds them together. */
+const THEIRS = { lieutenant: 1.9, banditDrop: 1.5, redWade: 0.9 } as const;
+const STEP_DOWN = Math.max(MOVE.stepHeight, MOVE.snapDown) + 0.05; // (heavy.ts)
+/**
+ * EVERY SHAPE THE GAME'S ENEMIES PLAN WITH (each `new GroundPlanner(` and `gentlePlanner(` in src/mechanics outside the tests and the test players of bots.ts), for the
+ * `shapes` of an `AheadGround`: only those of who fights there. A shape that is missing here, or gets other numbers, is not wrong: its searches work everything out as before.
+ * Not among them: the King's second look (`footing`), which has a purse of its own.
+ */
+export const AHEAD_SHAPES = {
+  /** A bandit's way to the player: he near the ground, high over it, and on a deck over ground that can be walked on. */
+  banditWay: shape(NINJA.radius, NINJA.height, GRID.maxRise, GRID.deckAbove),
+  banditHigh: shape(NINJA.radius, NINJA.height, GRID.maxRise, GRID.deckHigh),
+  banditTwo: shape(NINJA.radius, NINJA.height, GRID.maxRise, GRID.deckTwo, 2),
+  /** …his way home, by the same three; the first is also the one he follows the player by, and the King's for his men. */
+  banditHome: shape(NINJA.radius, NINJA.height, THEIRS.banditDrop, GRID.deckAbove),
+  banditHomeHigh: shape(NINJA.radius, NINJA.height, THEIRS.banditDrop, GRID.deckHigh),
+  banditHomeTwo: shape(NINJA.radius, NINJA.height, THEIRS.banditDrop, GRID.deckTwo, 2),
+  /** The lieutenant: a bandit, taller. (The first is also his `wayUp`.) */
+  lieutenantWay: shape(NINJA.radius, THEIRS.lieutenant, GRID.maxRise, GRID.deckAbove),
+  lieutenantHigh: shape(NINJA.radius, THEIRS.lieutenant, GRID.maxRise, GRID.deckHigh),
+  lieutenantTwo: shape(NINJA.radius, THEIRS.lieutenant, GRID.maxRise, GRID.deckTwo, 2),
+  lieutenantHome: shape(NINJA.radius, THEIRS.lieutenant, THEIRS.banditDrop, GRID.deckAbove),
+  lieutenantHomeHigh: shape(NINJA.radius, THEIRS.lieutenant, THEIRS.banditDrop, GRID.deckHigh),
+  lieutenantHomeTwo: shape(NINJA.radius, THEIRS.lieutenant, THEIRS.banditDrop, GRID.deckTwo, 2),
+  king: shape(BANDIT_KING.radius, BANDIT_KING.height, BANDIT_KING.walkMaxDrop, GRID.deckAbove, 1, BANDIT_KING.pursuit.wadeDepth, false),
+  berserkerRoute: shape(BERSERKER.radius, BERSERKER.height, BERSERKER_AI.maxDrop, GRID.deckAbove, 1, BERSERKER_AI.wade, false),
+  berserkerTwo: shape(BERSERKER.radius, BERSERKER.height, BERSERKER_AI.maxDrop, GRID.deckTwo, 2),
+  wanderer: shape(WANDERER.radius, WANDERER.height, WANDERER_AI.maxDrop, GRID.deckAbove, 1, WANDERER_AI.wade, false),
+  heavyHigh: shape(HEAVY.radius, HEAVY.height, STEP_DOWN, GRID.deckHigh),
+  heavyTwo: shape(HEAVY.radius, HEAVY.height, STEP_DOWN, GRID.deckTwo, 2),
+  /** The reds: indoors, and on the way home. */
+  redIndoors: shape(NINJA.radius, NINJA.height, GRID.maxRise, GRID.deckTwo, 2, THEIRS.redWade),
+  redHome: shape(NINJA.radius, NINJA.height, GRID.maxRise, GRID.deckAbove, 1, THEIRS.redWade),
+} as const satisfies Record<string, AheadShape>;
+
+/** A ground to work the planners' answers out for. */
+export interface AheadGround {
+  /** It is known by this: the same name in the same PhysicsWorld is the same ground, with the boxes and shapes it was first given. */
+  readonly name: string;
+  readonly boxes: readonly AheadBox[];
+  readonly shapes: readonly AheadShape[];
+}
+interface AheadJob {
+  todo: AheadShape[];
+  work: { planner: GroundPlanner; ahead: Ahead }[];
+  /** The world it was all done in: `dynamicVersion()` and the number of solids; -1: it is not. */
+  doneAt: number;
+  solids: number;
+}
+const jobs = new WeakMap<PhysicsWorld, Map<string, AheadJob>>();
+const PURSE = { parts: 0, looks: 0 };
+/**
+ * WORK THE PLANNERS' ANSWERS OUT AHEAD for `ground`, `count` units at most: a new cell or a second floor is 1, six stairs, twelve passage probes (PART). True when all is
+ * done; then a call costs next to nothing, until a gate moves: what it touched is dropped, and worked out again by the calls that follow. What is done stays as
+ * long as the PhysicsWorld. `now`: the sim time of the calling step; nothing is done in, or right after, a step whose budget the planners have used up. Never the clock: a fight is the
+ * same on every machine. `count` Infinity: all of it, now (while loading). Less than 1: nothing.
+ * One shape after the other, in the order given: put the one the fight needs first in front. A new one is begun in a call at most (its grid is made then).
+ */
+export function workAhead(phys: PhysicsWorld, ground: AheadGround, now: number, count: number): boolean {
+  let named = jobs.get(phys);
+  let job = named?.get(ground.name);
+  if (job && job.doneAt === phys.dynamicVersion() && job.solids === phys.level.solids.length) return true;
+  const spent = budgets.get(phys);
+  // (the battles' runner calls it after the enemies' step, when the time has moved on by one: the budget of either step counts)
+  if (spent && Math.abs(now - spent.t) < 0.02 && spent.spent >= GRID.stepWork) return false;
+  if (!(count >= 1)) return false;
+  if (!named) jobs.set(phys, (named = new Map()));
+  if (!job) {
+    const byKey = new Map<string, AheadShape>();
+    for (const s of ground.shapes) {
+      const k = shapeKey(s.radius, s.height, s.maxDrop, s.maxWade, s.deck, false, s.floors);
+      byKey.set(k, { ...s, gentle: s.gentle || !!byKey.get(k)?.gentle });
+    }
+    named.set(ground.name, (job = { todo: [...byKey.values()], work: [], doneAt: -1, solids: 0 }));
+  }
+  PURSE.parts = count * PART.unit;
+  PURSE.looks = count * PART.looks;
+  let begun = false;
+  for (let k = 0; k < job.todo.length; k++) {
+    if (k === job.work.length) {
+      if (begun && count !== Infinity) return false;
+      begun = true;
+      const s = job.todo[k];
+      const planner = new GroundPlanner(phys, s.radius, s.height, s.maxDrop, s.maxWade, s.deck, false, s.floors);
+      job.work.push({ planner, ahead: planner.holdAhead(ground.boxes, s.gentle) });
+    }
+    if (!job.work[k].planner.workOn(job.work[k].ahead, PURSE)) return false;
+  }
+  job.doneAt = phys.dynamicVersion();
+  job.solids = phys.level.solids.length;
+  return true;
+}
+/** Bytes held for what was worked out ahead of that ground, all its shapes begun so far (memory report). */
+export function aheadBytes(phys: PhysicsWorld, name: string): number {
+  let sum = 0;
+  for (const w of jobs.get(phys)?.get(name)?.work ?? []) sum += w.ahead.bytes();
+  return sum;
+}
+/**
+ * HOW MANY ANSWERS THE SEARCHES OF THIS WORLD WORKED OUT THEMSELVES although their ground was named in `workAhead` for their shape: cells, second floors, stairs and
+ * passages, 1 each, from the call that first named it on. 0: all they needed there was ready. (Whoever asks a planner counts: a search, `look`, the King's `warm`.)
+ * NOT counted: the work ahead itself; what lies outside the boxes, and a leg with one end outside them; a shape the ground was not named with; what no work ahead can
+ * have ready (the legs from the very place a body starts at, the last one to the goal itself, the look for a ridge); an answer the searches have in their store already.
+ */
+export function aheadMissed(phys: PhysicsWorld): number {
+  let sum = 0;
+  for (const S of stores.get(phys)?.values() ?? []) sum += S.missed;
+  return sum;
 }
 
 let warmedUp = false;

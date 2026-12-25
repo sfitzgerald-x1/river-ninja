@@ -1026,7 +1026,10 @@ const hooks: LoopHooks = {
         if (!sceneEntrance.chaining) sceneEntrance.applyCamera(cam, sim.physics, level.bounds); // (his own camera is back before he aims with it)
         saveDue = true; // (seen: written at the end of the next step)
       }
-      if (still) return;
+      if (still) {
+        if (battles.any) battles.prepare(sim.context(i, FIXED_DT), true); // (no battle is stepped while it is shown: only the enemies' ways are prepared)
+        return;
+      }
     }
     entranceReturnHold = false;
     keysNow = i.move;
@@ -1048,6 +1051,7 @@ const hooks: LoopHooks = {
     const scene = stepOpening(stepDt, spawnT <= 0 && !run.falling); // (before the battles: his first step onto their ground begins the scene, not the fight)
     if (scene.begins) swing?.stop();
     const waits = scene.held || (!!garden && (spawnT > 0 || run.falling)); // (the garden's opens only for one who has his own will; without it all battles are stepped as ever)
+    if (garden && spawnT > 0 && !run.falling && battles.any) battles.prepare(sim.context(si, stepDt)); // (he appears after a load, and no battle is stepped yet: only the enemies' ways are prepared)
     if (!waits && battles.any && battles.step(sim.context(si, stepDt))) saveDue = true; // a battle won: saved in this very step
     lapseOpening();
     pickups.step(player, sim.events); // ink caches: heal one pip on touch (Level.pickups rule)
