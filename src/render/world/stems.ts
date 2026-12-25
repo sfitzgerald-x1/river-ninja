@@ -199,14 +199,12 @@ export function bole(forked=false) {
   return geometry.setIndex(indices);
 }
 
-// Retain the root flare, full-width ring at 1.5 m and shoulder at 1.8 m.
-// Follow the bends above it, including the return stroke of the S-curve.
-// Reuse the same profile attributes and both cap centres on all three poses.
-function distantBole(near: T.BufferGeometry, forked: boolean) {
+// Conifers. Retain the root flare, full-width ring at 1.5 m and shoulder at
+// 1.8 m, then follow the bends above. Reuse the near attributes and cap centres.
+function distantBole(near: T.BufferGeometry) {
   const g = new T.BufferGeometry(), indices: number[] = [];
   for (const name in near.attributes) g.setAttribute(name, near.attributes[name]);
-  const rings = [0,1,3,5,6,7,8,9,10,11,12];
-  if (!forked) rings.push(16);
+  const rings = [0,1,3,5,6,7,8,9,10,11,12,16];
   const bottom = near.attributes.position.count - 2, top = bottom + 1, rim = bottom - boleSides;
   const step = boleSides / 8;
   for (let i = 0; i < boleSides; i += step) {
@@ -217,6 +215,53 @@ function distantBole(near: T.BufferGeometry, forked: boolean) {
     }
     indices.push(bottom, i, next, top, rim+next, rim+i);
   }
+  return g.setIndex(indices);
+}
+
+// Broadleaf trunks. Six sides cut from the near vertices would always fall
+// inside the round bark, by over a pixel at the handoff. Instead give each
+// ring a regular hexagon of the same mean width, in all four poses, so the
+// outline error is split either side. Keep the box foot, the soil, the 1.5 m
+// contact ring, the 1.8 m shoulder, every bend of the S-curve and the fork.
+const hardwoodSides = 6, hardwoodRings = [0,1,5,6,7,8,9,10,12];
+function distantHardwood(near: T.BufferGeometry) {
+  const g = new T.BufferGeometry(), indices: number[] = [];
+  const n = hardwoodSides, step = boleSides / n;
+  const kept = hardwoodRings.flatMap(ring => Array.from({length:n}, (_,i) => ring*boleSides + i*step));
+  for (const name in near.attributes) {
+    const from = near.attributes[name] as T.BufferAttribute, size = from.itemSize;
+    const to = new T.BufferAttribute(new (from.array.constructor as Float32ArrayConstructor)(kept.length*size), size, from.normalized);
+    for (const [i,k] of kept.entries()) for (let c=0; c<size; c++) to.array[i*size+c] = from.array[k*size+c];
+    g.setAttribute(name, to);
+  }
+  // Component pairs holding x and z: the legacy sleeve, then profiles 1–3.
+  for (const [name,x,z] of [['position',0,2],['straight',0,1],['forks',0,1],['forks',2,3]] as const) {
+    const from = near.attributes[name], to = g.attributes[name];
+    for (const [j,ring] of hardwoodRings.entries()) {
+      const rim = Array.from({length:boleSides}, (_,i) =>
+        new T.Vector2(from.getComponent(ring*boleSides+i,x), from.getComponent(ring*boleSides+i,z)));
+      const centre = rim.reduce((sum,p) => sum.add(p), new T.Vector2()).divideScalar(boleSides);
+      for (const p of rim) p.sub(centre);
+      let support = 0;
+      for (let k=0; k<96; k++) {
+        const a = k*Math.PI/48, c = Math.cos(a), s = Math.sin(a);
+        support += Math.max(...rim.map(p => p.x*c+p.y*s))/96;
+      }
+      // Mean support is perimeter / 2π (Cauchy): n/π·sin(π/n) of the radius.
+      const radius = support*Math.PI/(n*Math.sin(Math.PI/n));
+      for (let i=0; i<n; i++) {
+        const p = rim[i*step].setLength(radius).add(centre);
+        to.setComponent(j*n+i,x,p.x); to.setComponent(j*n+i,z,p.y);
+      }
+    }
+  }
+  for (let j=1; j<hardwoodRings.length; j++) for (let i=0; i<n; i++) {
+    const lo = (j-1)*n, hi = j*n, next = (i+1)%n;
+    indices.push(lo+i, hi+i, lo+next, lo+next, hi+i, hi+next);
+  }
+  // A regular rim is convex, so its caps need no centre vertex.
+  const rim = (hardwoodRings.length-1)*n;
+  for (let i=1; i<n-1; i++) indices.push(0, i, i+1, rim, rim+i+1, rim+i);
   return g.setIndex(indices);
 }
 
@@ -282,7 +327,7 @@ export class StemBatches {
       const capacity=stems.filter(s => s.batch===slot).length;
       if (!capacity) continue;
       const geometry = bamboo ? caneTemplate(slot===2) : bole(slot===3);
-      const far = bamboo ? distantCane(geometry) : distantBole(geometry, slot===3);
+      const far = bamboo ? distantCane(geometry) : slot===3 ? distantHardwood(geometry) : distantBole(geometry);
       const frosted = bamboo && stems.some(s => s.batch === slot && s.frost);
       for (const near of [true, false]) {
         const mesh = new T.InstancedMesh(near ? geometry : far, material, capacity);
