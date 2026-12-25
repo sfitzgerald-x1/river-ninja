@@ -71,7 +71,7 @@ describe('the scene before the game module', () => {
       for (const shrine of group) expect(boot({ raw: save(shrine) }).still.src).toBe(`./loading/${ids[i]}.webp`);
     }
     const raw = save(22, 855);
-    for (const query of ['?newrun', '?newrun=1', '?at=arena4', '?level=ascent', '?seed=2', '?test', '?skip=2', '?bosshp=1']) {
+    for (const query of ['?newrun', '?newrun=1', '?at=start', '?at=nowhere', '?at=1,,3', '?opening=1&skip=3&newrun', '?level=ascent', '?level=ascent&at=0,900', '?seed=2', '?test', '?skip=2', '?bosshp=1']) {
       expect(boot({ raw, query }).still.src).toBe('./loading/sakura.webp');
     }
     // the game carries on saves of every map edition, so they keep their season
@@ -80,6 +80,18 @@ describe('the scene before the game module', () => {
     }
     for (const patch of [{ v: 0 }, { spent: null }, { time: 'lost' }, { level: 'ascent' }]) {
       expect(boot({ raw: JSON.stringify({ ...JSON.parse(raw), ...patch }) }).still.src).toBe('./loading/sakura.webp');
+    }
+  });
+
+  it('shows the season a link starts in, whatever the save says', () => {
+    const cases: [string, string][] = [
+      ['?spring=1&skip=3&newrun', 'sakura'], ['?summer=1&skip=3&newrun', 'ridge'], ['?autumn=1&skip=3&newrun', 'maple'], ['?winter=1&skip=3&newrun', 'winter'],
+      ['?at=28,-146', 'sakura'], ['?at=-23,60,31&yaw=0&newrun', 'ridge'], ['?at=-48,70,300', 'maple'], ['?at=32,81.6,842.5&newrun', 'winter'],
+      ['?at=boss1', 'sakura'], ['?at=arena2', 'ridge'], ['?at=boss3', 'maple'], ['?at=arena4', 'winter'], ['?at=cp15', 'maple'],
+      ['?at=some-section&skip=1', 'ridge'], ['?at=some-section&skip=9', 'winter'],
+    ];
+    for (const raw of [undefined, save(22, 855), save(1, -400)]) {
+      for (const [query, id] of cases) expect(boot({ raw, query }).still.src, query).toBe(`./loading/${id}.webp`);
     }
   });
 
