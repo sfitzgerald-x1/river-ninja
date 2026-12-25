@@ -35,6 +35,16 @@ describe.each(kinds)('GrowBuf of $name', ({ bytes, Ctor, make }) => {
     expect(buf.finish()).toEqual(new Ctor([7, 42, 3]));
   });
 
+  it('appends a whole list after what is there, and grows for it', () => {
+    const buf = make();
+    buf.push(1);
+    buf.append([2, 3, 4, 5, 6]);
+    buf.append(new Uint8Array([7, 8]));
+    buf.append([]);
+    buf.push(9);
+    expect(buf.finish()).toEqual(new Ctor([1, 2, 3, 4, 5, 6, 7, 8, 9]));
+  });
+
   it('finishes with an exact copy and keeps its own contents', () => {
     const buf = make();
     buf.push3(1, 2, 3);

@@ -56,6 +56,12 @@ export class GrowBuf<T extends Numbers> {
     d[i] = a; d[i + 1] = b; d[i + 2] = c; d[i + 3] = e; d[i + 4] = f; d[i + 5] = g;
   }
 
+  /** Appends a whole list, such as a grid that later elements are mixed from. */
+  append(values: ArrayLike<number>) {
+    const at = this.extend(values.length);
+    this.data.set(values, at);
+  }
+
   /** The elements from `start` on, without a copy. Good until the next push. */
   view(start = 0): T {
     return this.data.subarray(start, this.length) as T;
