@@ -6,6 +6,7 @@ import { reedBeds, riverMouths } from './confluence';
 import { FindStones } from './hiddenStar';
 import { tributaries } from './tributary';
 import { alarmPapers } from './alarmPapers';
+import { BehindHills } from './behindHills';
 import { drinkingWells } from './drinkingWell';
 import type { BattleView, CharacterView, GameEvents, Level, ProjectileView, Solid, WorldRenderer } from '../../core/contract';
 import type { EventBus } from '../../core/events';
@@ -130,6 +131,8 @@ export class InkWorldRenderer implements WorldRenderer {
   private sunOffset = new T.Vector3();
   private animated: T.ShaderMaterial[] = [];
   private rubble: T.Mesh[] = [];
+  /** The building batches no hill may hide are drawn, the others not. */
+  private hills?: BehindHills;
   private ponds: Pond[] = [];
   private koi?: Koi;
   private renderer?: T.WebGLRenderer;
@@ -686,6 +689,13 @@ export class InkWorldRenderer implements WorldRenderer {
       this.root.add(...door.leaves, door.impact);
     }
     let looseWash:T.ShaderMaterial|undefined;
+    // (the ground is shaped to the sills of a sloped crossing: ground.ts, `deck`)
+    const sill = crossing?.deck && new T.Box2().setFromPoints(crossing.deck.points.map(p => new T.Vector2(p.x,p.z))).expandByScalar(crossing.deck.width/2+2);
+    const hills = this.hills = new BehindHills(level.terrain, sill ? [sill] : []);
+    // The two heaviest single pieces beside the building batches. The furrows' shape comes from a worker.
+    const elder = memorial?.root.getObjectByName('Snow elder'), lips = this.root.getObjectByName('Snow furrows');
+    if (elder instanceof T.Mesh) hills.add(elder);
+    if (lips instanceof T.Mesh) void this.snowBanks?.ready.then(() => hills.add(lips));
     for (const [key, draws] of batches) {
       for (const draw of draws) draw(forms);
       const mesh = forms.mesh(formMaterial!);
@@ -720,6 +730,7 @@ export class InkWorldRenderer implements WorldRenderer {
         this.rubble.push(mesh);
       } else {
         mesh.castShadow = true;
+        this.hills!.add(mesh);
         for(const pond of this.ponds) pond.shore(mesh);
       }
       this.root.add(mesh);
@@ -854,6 +865,7 @@ export class InkWorldRenderer implements WorldRenderer {
     this.villageGates?.update(time);
     for (const mesh of this.stables) mesh.visible = mesh.geometry.boundingSphere!.distanceToPoint(camera.position) < 250;
     const simDt=this.rustle?.update(time);
+    this.hills?.update(camera.position, !!camera.userData.overview);
     for (const mesh of this.rubble) mesh.visible = mesh.geometry.boundingSphere!.distanceToPoint(camera.position) < 55;
     // Beyond the shadow receivers' range a crease is subpixel. Hysteresis
     // keeps foliage and tower detail steady near the transition radius.
@@ -935,7 +947,7 @@ export class InkWorldRenderer implements WorldRenderer {
     for (const item of resources) item.dispose();
     this.sun?.shadow.dispose(); this.sun = undefined; this.grove = undefined; this.stems = undefined;
     this.cover = [];
-    this.gates.clear(); this.root.clear(); this.animated = []; this.rubble = []; this.detailPairs = [];
+    this.gates.clear(); this.root.clear(); this.animated = []; this.rubble = []; this.hills = undefined; this.detailPairs = [];
     this.wheel=undefined;
     this.snowBanks=undefined;
     this.hearth = undefined; this.village=undefined; this.stables=[]; this.tracks=undefined;
