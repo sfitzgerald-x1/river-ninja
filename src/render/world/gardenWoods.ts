@@ -41,6 +41,12 @@ function treeInk(name:string,fade:FoliageFade,map:T.Texture) {
           float pigment=texture2D(inkMap,inkPos.xz*.5+inkPos.y*.17).r;
           vec3 wash=vColor.rgb*(.94+.35*pigment);
           outgoingLight=mix(outgoingLight,wash,.82);
+          ${shader.uniforms.newLook ? `
+          // Summer is the only yellow-green spray; leave blue pines,
+          // red and gold maples and pink cherries at their painted values.
+          if(newLook && vColor.g>vColor.r && vColor.r>vColor.b) {
+            outgoingLight=.63*outgoingLight+.10*outgoingLight.g;
+          }` : ''}
         }
         #include <opaque_fragment>
         if(spray) gl_FragColor.a=.24;

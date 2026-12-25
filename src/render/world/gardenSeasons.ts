@@ -124,6 +124,7 @@ function groundStrokes() {
 export function bindGarden(material:T.ShaderMaterial,field?:GardenSeasons) {
   if(!field) return;
   material.defines.GARDEN_SEASONS=1;
+  if(material.uniforms.newLook) material.defines.GARDEN_LIGHT=1;
   if(material.defines.TERRAIN) {
     const strokes=groundStrokes();
     if(material.uniforms.newLook) {
@@ -155,6 +156,20 @@ export const gardenGLSL=`
   uniform sampler2D gardenMap;
   uniform vec4 gardenBounds;
   vec4 gardenAt(vec2 xz) {
+    #if defined(GARDEN_LIGHT) && defined(TERRAIN)
+      // The shared field fades to winter across the last 1.25 m. Fresh
+      // powder turns that filter guard into a white stripe. On the inside
+      // face only, carry the adjoining turf all the way to the masonry.
+      const vec2 lo=vec2(${left.toFixed(1)},${near.toFixed(1)}),hi=vec2(${right.toFixed(1)},${far.toFixed(1)});
+      const vec2 notch=vec2(${hall.x.toFixed(1)},${hall.z.toFixed(1)});
+      if(newLook && all(greaterThanEqual(xz,lo)) && all(lessThanEqual(xz,hi)) && any(greaterThanEqual(xz,notch))) {
+        xz=clamp(xz,lo+1.5,hi-1.5);
+        if(all(lessThan(xz,notch+1.5))) {
+          if(xz.x-notch.x>xz.y-notch.y) xz.x=notch.x+1.5;
+          else xz.y=notch.y+1.5;
+        }
+      }
+    #endif
     vec2 uv=(xz-gardenBounds.xy)*gardenBounds.zw;
     if(any(lessThan(uv,vec2(0.))) || any(greaterThan(uv,vec2(1.)))) return vec4(0.,0.,0.,1.);
     return texture2D(gardenMap,uv);
