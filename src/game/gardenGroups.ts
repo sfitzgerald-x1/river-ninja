@@ -203,6 +203,8 @@ export interface GardenGroupsBattle extends GardenBattle {
   doorState(group: Season): DoorState;
   /** Who comes next: a new list only when it has changed (main.ts hands it to the drawing, which builds these figures one a picture). */
   upcoming(): readonly GardenNext[];
+  /** Who opens the season he stands before, wherever he is: the kinds to warm up behind the boot veil. */
+  openers(): readonly GardenNext[];
   /** After a death has put the level's people back (worldReset.ts does so AFTER `rewind`): the keepers of the seasons he has won go again. */
   settle(): void;
 }
@@ -540,6 +542,12 @@ export function createGardenGroupsBattle(opts: GardenGroupsOptions): GardenGroup
   const fewOfEach = (ids: readonly number[]): number[] => ids.filter((id, i) => ids.slice(0, i).filter((q) => stage.classOf(q) === stage.classOf(id)).length < NEXT_OF_A_KIND);
   let next: readonly GardenNext[] = [], nextFor = '';
   /** Changes nothing and decides nothing: the drawing builds these figures ahead of time, one a picture. The same list until somebody has come. */
+  const asNext = (id: number): GardenNext => {
+    const variant = stage.classOf(id);
+    return { id, kind: 'ninja', variant, armoured: variant === 'heavy', guardian: variant === 'wisp' };
+  };
+  /** The people who open the season he stands before, however far away he is (for the warm-up behind the veil). */
+  const openers = (): readonly GardenNext[] => (wonSeasons < SEASONS.length ? openersOf((wonSeasons + 1) as Season).filter((id) => !inSim(id)).map(asNext) : []);
   function upcoming(): readonly GardenNext[] {
     const p = sim.player?.pos, state = opts.battles.list().find((b) => b.groupId === groupId)?.state, fighting = state === 'fighting';
     const near = !!p && wonSeasons < SEASONS.length && Math.hypot(p.x - sealPos.x, p.z - sealPos.z) < NEXT_WITHIN_M;
@@ -552,10 +560,7 @@ export function createGardenGroupsBattle(opts: GardenGroupsOptions): GardenGroup
     // (the next season's people only once this one's opening has come in whole: until then these are enough)
     const first = out(openersOf(now)), later = fewOfEach(out(dueIn(now).filter((id) => !openersOf(now).includes(id))));
     const ids = !fighting ? first : [...first, ...later, ...(first.length || now === SEASONS.length ? [] : out(openersOf((now + 1) as Season)))];
-    return (next = ids.map((id) => {
-      const variant = stage.classOf(id);
-      return { id, kind: 'ninja' as const, variant, armoured: variant === 'heavy', guardian: variant === 'wisp' };
-    }));
+    return (next = ids.map(asNext));
   }
 
   // ---------------------------------------------------------------- who comes and goes
@@ -1612,6 +1617,7 @@ export function createGardenGroupsBattle(opts: GardenGroupsOptions): GardenGroup
     },
     doorState: (g) => doors[g],
     upcoming,
+    openers,
     settle,
     onStep(out, ctx) {
       stepLeaving(ctx.dt);

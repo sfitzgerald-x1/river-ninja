@@ -19,6 +19,7 @@ import { WINTER_CLASS, winterCrowd } from './winterWaves';
 import { gardenDescents, type GardenDescent } from './templeCourt';
 
 /** THE SWITCH */
+export const GARDEN_BATTLE_GROUP = 530;
 export const GARDEN_GROUPS_ON = { on: false }; // PREVIEW, never merge: on
 export const GARDEN_GROUP = 530;
 const GROUPS = [1, 2, 3, 4] as const;
