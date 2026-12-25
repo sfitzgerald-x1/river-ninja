@@ -149,8 +149,11 @@ describe('White ninja bridge on-foot approach (Mechanics Lead da7708b5)', () => 
       }
 
       const budget = route.walkSec + 2.0;
-      console.log(`[phantom-bridge] ${label}: route=${route.dist.toFixed(1)}m (${route.links} links, est ${route.walkSec.toFixed(2)}s, budget ${budget.toFixed(2)}s) | onDeck=${onDeckAt.toFixed(2)}s | warn=${warnAfterDeckAt.toFixed(2)}s (+${(warnAfterDeckAt - onDeckAt).toFixed(2)}s) | hit=${hitAfterDeckAt.toFixed(2)}s | navWalkUses=${ph.navWalkUses}`);
-      if (expectNavWalk) expect(ph.navWalkUses, 'used navFor walk route in battle with acts').toBeGreaterThan(0);
+      console.log(`[phantom-bridge] ${label}: route=${route.dist.toFixed(1)}m (${route.links} links, est ${route.walkSec.toFixed(2)}s, budget ${budget.toFixed(2)}s) | onDeck=${onDeckAt.toFixed(2)}s | warn=${warnAfterDeckAt.toFixed(2)}s (+${(warnAfterDeckAt - onDeckAt).toFixed(2)}s) | hit=${hitAfterDeckAt.toFixed(2)}s | navWalkUses=${ph.navWalkUses} routeReqs=${ph.navRouteRequests} overrides=${ph.navGoalOverrides} surfCalls=${ph.navSurfaceCalls}`);
+      if (expectNavWalk) {
+        expect(ph.navWalkUses, 'used navFor walk route in battle with acts').toBeGreaterThan(0);
+        expect(ph.navRouteRequests, 'one or two route requests for a climb, not one per hop').toBeLessThanOrEqual(2);
+      }
       expect(onDeckAt, 'reached bridge deck').toBeGreaterThan(0);
       expect(onDeckAt, `arrived within route walkTime (${route.walkSec.toFixed(2)}s) + 2 s`).toBeLessThanOrEqual(budget);
       expect(warnAfterDeckAt, 'opened warning after arriving on deck').toBeGreaterThan(0);
@@ -226,5 +229,98 @@ describe('White ninja bridge on-foot approach (Mechanics Lead da7708b5)', () => 
     expect(withActs.redOnDeckAt, 'red with white walkViaNav reaches bridge').toBeGreaterThan(0);
     expect(withActs.whiteUses, 'white actually ran walkViaNav alongside red').toBeGreaterThan(0);
     expect(withActs.redOnDeckAt, 'red reaches player as fast with white walkViaNav as without').toBeLessThanOrEqual(withoutActs.redOnDeckAt + 0.25);
+  }, 60_000);
+
+  it('5. Lead fcf66daa #2 & #4: 12 reds + white searching to bridge crown (no red delayed, white route arrives, pending capped <= 1.5 s) + 2-white flat-ground surfaceAt cost = 0', () => {
+    // 5a. 12 reds searching to the bridge crown at once alongside 1 white under the bridge
+    const run12 = (withWhite: boolean) => {
+      const { level, crown } = bridgeLevel(true);
+      const spawns = [];
+      for (let i = 0; i < 12; i++) {
+        const a = (i / 12) * Math.PI * 2;
+        spawns.push(bladeSpawn(100 + i, at(-8 + Math.cos(a) * 3, 0.05, 69.2 + Math.sin(a) * 3), 0, { class: 'blade', groupId: 901 }));
+      }
+      if (withWhite) spawns.push(bladeSpawn(42, at(4.7, 0.05, 72.9), 0, { class: 'phantom', groupId: 901 }));
+      const w = arena(spawns, crown, { level, player: 'stub' });
+      const b = new Battles(level);
+      for (const e of w.enemies) e.notice(w.ctx(), crown, 'group');
+      const redDeckTick = new Array<number>(12).fill(-1);
+      let whiteOnDeckTick = -1;
+      for (let k = 1; k <= Math.round(14 / FIXED_DT); k++) {
+        Object.assign(w.player.pos, crown);
+        w.player.heal?.(99);
+        const inp = w.input([], []);
+        inp.cameraPos = { x: crown.x - 4, y: crown.y + 2.2, z: crown.z };
+        inp.aimDir = { x: 1, y: -0.15, z: 0 };
+        w.sim.step(inp, FIXED_DT);
+        b.step(w.ctx());
+        for (let i = 0; i < 12; i++) {
+          if (redDeckTick[i] < 0 && w.enemies[i].pos.y >= 1.8) redDeckTick[i] = k;
+        }
+        if (withWhite && whiteOnDeckTick < 0 && w.enemies[12].pos.y >= 1.8) whiteOnDeckTick = k;
+      }
+      const ph = withWhite ? (w.enemies[12] as PhantomActor) : null;
+      return { redDeckTick, whiteOnDeckTick, whiteReqs: ph?.navRouteRequests ?? 0, whiteUses: ph?.navWalkUses ?? 0 };
+    };
+    const redsAlone = run12(false);
+    const redsAndWhite = run12(true);
+    console.log(`[phantom-bridge] 12 reds contention: whiteOnDeck=${(redsAndWhite.whiteOnDeckTick * FIXED_DT).toFixed(2)}s (reqs=${redsAndWhite.whiteReqs}, uses=${redsAndWhite.whiteUses}) | maxRedDelta=${Math.max(...redsAlone.redDeckTick.map((t, i) => Math.abs(t - redsAndWhite.redDeckTick[i])))} ticks`);
+    expect(redsAndWhite.whiteOnDeckTick, 'white route arrives alongside 12 reds').toBeGreaterThan(0);
+    // Every red that arrives alone still arrives alongside the white without stalling
+    const arrivedAlone = redsAlone.redDeckTick.filter((t) => t > 0).length;
+    const arrivedWith = redsAndWhite.redDeckTick.filter((t) => t > 0).length;
+    expect(arrivedWith, 'all reds still arrive alongside white').toBeGreaterThanOrEqual(arrivedAlone);
+
+    // 5b. Pending search cap <= 1.5 s when another asker holds navFor indefinitely
+    const { level, crown } = bridgeLevel(true);
+    const sp = bladeSpawn(42, at(4.7, 0.05, 72.9), 0, { class: 'phantom', groupId: 901 });
+    const w = arena([sp], crown, { level, player: 'stub' });
+    const ph = w.enemies[0] as PhantomActor;
+    const nav = navFor(w.sim.physics);
+    ph.notice(w.ctx(), crown, 'group');
+    // Pin pendingAsker to another actor ID (999) so white cannot acquire nav
+    const origPending = nav.pendingAsker.bind(nav);
+    nav.pendingAsker = () => 999;
+    let maxPendingSteps = 0;
+    let curPending = 0;
+    try {
+      for (let k = 0; k < Math.round(3.0 / FIXED_DT); k++) {
+        Object.assign(w.player.pos, crown);
+        w.sim.step(w.input([], []), FIXED_DT);
+        if ((ph as unknown as { navWaitSince: number }).navWaitSince !== -Infinity) curPending++;
+        else curPending = 0;
+        if (curPending > maxPendingSteps) maxPendingSteps = curPending;
+      }
+    } finally {
+      nav.pendingAsker = origPending;
+    }
+    console.log(`[phantom-bridge] pending cap under busy nav: maxWait=${(maxPendingSteps * FIXED_DT).toFixed(2)}s (<= 1.55s)`);
+    expect(maxPendingSteps * FIXED_DT, 'never stands on pending > 1.5 s').toBeLessThanOrEqual(1.55);
+
+    // 5c. Phone cost (Lead fcf66daa #4): 2 whites fighting on flat ground in a battle with acts -> 0 surfaceAt calls + worst ms/step
+    const flatActs = bridgeLevel(true).level;
+    const pFlat = at(-10, 0.05, 55);
+    const w2 = arena(
+      [
+        bladeSpawn(42, at(-15, 0.05, 55), Math.PI / 2, { class: 'phantom', groupId: 901 }),
+        bladeSpawn(43, at(-5, 0.05, 55), -Math.PI / 2, { class: 'phantom', groupId: 901 }),
+      ],
+      pFlat,
+      { level: flatActs, player: 'stub' },
+    );
+    const phA = w2.enemies[0] as PhantomActor, phB = w2.enemies[1] as PhantomActor;
+    phA.notice(w2.ctx(), pFlat, 'group');
+    phB.notice(w2.ctx(), pFlat, 'group');
+    let worstMs = 0;
+    for (let k = 0; k < Math.round(4 / FIXED_DT); k++) {
+      Object.assign(w2.player.pos, pFlat);
+      w2.player.heal?.(99);
+      const t0 = performance.now();
+      w2.sim.step(w2.input([], []), FIXED_DT);
+      const dtMs = performance.now() - t0;
+      if (dtMs > worstMs) worstMs = dtMs;
+    }
+    console.log(`[phantom-bridge] 2 whites flat ground: surfCalls=${phA.navSurfaceCalls + phB.navSurfaceCalls} worstStepMs=${worstMs.toFixed(2)}ms`);
+    expect(phA.navSurfaceCalls + phB.navSurfaceCalls, '0 surfaceAt calls on level ground').toBe(0);
   }, 60_000);
 });

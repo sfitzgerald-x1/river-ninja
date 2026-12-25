@@ -678,14 +678,18 @@ export class PhantomActor implements EnemyActor, Hunter {
   private takeoff: Vec3 | null = null;
   private takeoffAge = 0;
   private fallbackStall = 0;
-  // (Lead da7708b5, battles with acts only) on-foot navFor route so a white never parks under a reachable elevated player
+  // (Lead da7708b5 / fcf66daa, battles with acts only) on-foot navFor route so a white never parks under a reachable elevated player
   private navRoute: NavLink[] | null = null;
   private navTo = GROUND;
   private navPending = false;
+  private navWaitSince = -Infinity;
   private navNoRouteTo = GROUND;
   private navNoRouteUntil = -Infinity;
-  /** Counter: steps on which the battles-with-acts navFor walk branch ran (0 outside battles with acts & 0 in the Watch). */
+  /** Counters (Lead fcf66daa): steps walked on navFor, elevated ring-slot overrides, route searches started, surfaceAt calls. */
   navWalkUses = 0;
+  navGoalOverrides = 0;
+  navRouteRequests = 0;
+  navSurfaceCalls = 0;
   /** Full appear searches run (S4 accounting). */
   private searches = 0;
   private readonly fort: Fort | null;
@@ -2975,19 +2979,25 @@ export class PhantomActor implements EnemyActor, Hunter {
     this.navRoute = null;
     this.navTo = GROUND;
     this.navPending = false;
+    this.navWaitSince = -Infinity;
   }
-  /** (Lead da7708b5, battles with acts only) When the goal is on a higher solid surface (e.g. winter's red bridge) and
+  /** (Lead da7708b5 / fcf66daa, battles with acts only) When the goal is on a higher solid surface (e.g. winter's red bridge) and
    *  the shared graph (`navFor`) has a pure on-foot `'walk'` route to it, follow its links instead of parking under the deck. */
   private walkViaNav(ctx: SimContext, goal: Vec3, speed: number): SteerResult | null {
     if (!battleOf(ctx.level, this.groupId)?.acts?.length) return null;
-    if (!this.grounded || this.aware === 'unaware') {
+    if (this.aware === 'unaware') {
       this.clearNav();
       return null;
     }
+    // Brief micro-hops off the ground (e.g. stepping up a plank kerb) keep the active route instead of forcing a re-search
+    if (!this.grounded) return null;
+    // (Lead fcf66daa #4) Skip both surfaceAt calls when the goal is not above stepHeight and no route is active
+    if (goal.y - this.pos.y <= MOVE.stepHeight && this.navRoute === null) return null;
     const phys = ctx.physics;
+    this.navSurfaceCalls += 2;
     const mine = surfaceAt(phys, this.pos);
     const theirs = surfaceAt(phys, goal);
-    if (theirs === GROUND || mine === theirs || (goal.y - this.pos.y <= MOVE.stepHeight && this.navRoute === null)) {
+    if (theirs === GROUND || mine === theirs) {
       this.clearNav();
       return null;
     }
@@ -2996,20 +3006,32 @@ export class PhantomActor implements EnemyActor, Hunter {
     const due = this.navPending || this.navTo !== theirs || !this.navRoute;
     const pId = nav.pendingAsker(ctx.time);
     // (Enemies coder 6ea9697a) Never disturb a red's pending nav search and never consume routeTicket (a red's turn).
-    if (due && (pId === -1 || pId === this.id)) {
-      const res = nav.routeStep(this.id, ctx.time, this.pos, mine, goal, theirs, [], nonWalkLinks(nav));
-      if (res.status === 'pending') {
-        this.navPending = true;
-      } else {
-        this.navPending = false;
-        this.navTo = theirs;
-        const r = res.route;
-        if (r && r.length > 0 && r.every((l) => l.kind === 'walk')) {
-          this.navRoute = [...r];
+    if (due) {
+      if (this.navWaitSince === -Infinity) this.navWaitSince = ctx.time;
+      // (Lead fcf66daa #2) Never stall on a pending/blocked search longer than 1.5 s; fall back to normal rules + 2 s back-off
+      if (ctx.time - this.navWaitSince >= 1.5) {
+        this.clearNav();
+        this.navNoRouteTo = theirs;
+        this.navNoRouteUntil = ctx.time + 2.0;
+        return null;
+      }
+      if (pId === -1 || pId === this.id) {
+        if (!this.navPending) this.navRouteRequests++;
+        const res = nav.routeStep(this.id, ctx.time, this.pos, mine, goal, theirs, [], nonWalkLinks(nav));
+        if (res.status === 'pending') {
+          this.navPending = true;
         } else {
-          this.navRoute = null;
-          this.navNoRouteTo = theirs;
-          this.navNoRouteUntil = ctx.time + 2.0;
+          this.navPending = false;
+          this.navWaitSince = -Infinity;
+          this.navTo = theirs;
+          const r = res.route;
+          if (r && r.length > 0 && r.every((l) => l.kind === 'walk')) {
+            this.navRoute = [...r];
+          } else {
+            this.navRoute = null;
+            this.navNoRouteTo = theirs;
+            this.navNoRouteUntil = ctx.time + 2.0;
+          }
         }
       }
     }
@@ -3261,6 +3283,7 @@ export class PhantomActor implements EnemyActor, Hunter {
     } else goal = this.leashed(tooClose ? this.pos : (squad.ringSlot(this.id, ctx.time, ctx.physics) ?? target));
     // (battles with acts) if the player stands on a higher deck and the ring slot fell onto the ground below, steer toward the player so walkViaNav climbs up to him
     if (!!battleOf(ctx.level, this.groupId)?.acts?.length && !tooClose && target.y - this.pos.y > MOVE.stepHeight && goal.y < target.y - MOVE.stepHeight) {
+      this.navGoalOverrides++;
       goal = this.leashed(target);
     }
     // (a battle's `pressing`: no place near him on foot) it backs out of the limit, or waits outside it, facing him; its portals go on
