@@ -135,6 +135,7 @@ let running = false,
   start = 0,
   jump = -1;
 let study = '';
+let glanceRange = false;
 let snowAssassin = false;
 let role = 0,
   turn = false;
@@ -427,6 +428,24 @@ function view(kind: CharacterKind, i: number): CharacterView {
     aim: f,
     targetId: null,
   };
+  if (study === 'glance' && kind === 'ninja') {
+    // Synthetic, already eased sight bearing, just like the mechanics view.
+    // Keep real forward displacement so the feet and scarf are exercised.
+    const s = t % 4.5, jog = t % 9 >= 4.5;
+    const degrees = 60 * smoothstep(0.3, 0.85, s) + 30 * smoothstep(1.45, 1.8, s)
+      - 150 * smoothstep(2.4, 3.25, s) + 60 * smoothstep(3.75, 4.25, s);
+    v.anim = jog ? 'run' : 'walk';
+    v.animTime = s;
+    v.awareness = 'alert';
+    v.targetId = 1;
+    v.aim = null;
+    v.lookYaw = yaw + degrees * Math.PI / 180;
+    const distance = Math.floor(t / 9) * 42.75 + (jog ? 9 + s * 7.5 : s * 2);
+    v.pos.x = distance * f.x;
+    v.pos.z = distance * f.z;
+    v.vel.x = f.x * (jog ? 7.5 : 2);
+    v.vel.z = f.z * (jog ? 7.5 : 2);
+  }
   if (study === 'death') {
     // Front/back, then repeat on the incline. Keep the first 0.6 s at
     // 0.4x, matching the game's hit beat, then let the dead pose hold.
@@ -642,10 +661,12 @@ function frame(now: number) {
   // Frame the overhead cut without zooming in and out between patterns.
   const fireStudy = exhibit && role === 3 && !turn;
   if (exhibit) target.y = (fireStudy ? 0.63 : 0.49) * studyHeight[role] + views[0].pos.y;
-  camera.fov = 33;
+  const glance = study === 'glance';
+  if (glance) target.y = 0.9;
+  camera.fov = glance && glanceRange ? 60 : 33;
   camera.updateProjectionMatrix();
   const distance =
-    (exhibit
+    (glance ? (glanceRange ? 10 : 4.2) : exhibit
       ? studyHeight[role] * (fireStudy ? 3.67 : 2.92)
       : running
         ? 5.97
@@ -696,6 +717,12 @@ function frame(now: number) {
     );
   }
   views.forEach((v, i) => {
+    if (glance) {
+      c.font = '16px Georgia';
+      c.fillStyle = '#782019';
+      c.fillText(`${v.anim === 'walk' ? 'Walk' : 'Jog'}   /   ${Math.round((v.lookYaw! - v.yaw) * 180 / Math.PI)}°`, stage.width / 2, stage.height * 0.875);
+      return;
+    }
     if (paired || running || (selected && zoom < 0.93)) return;
     const p = stage.project(v.pos);
     const x = selected ? stage.width * 0.5 : p.x,
@@ -774,7 +801,14 @@ function frame(now: number) {
 function openStudy() {
   const query = new URLSearchParams(location.search);
   const key = query.get('study');
-  if (key?.toUpperCase() === 'D') deathStudy();
+  if (key === 'glance') {
+    change(states.indexOf('walk'));
+    study = 'glance';
+    focus = 1;
+    glanceRange = query.has('range');
+    orbit = glanceRange ? 0.92 : 0.42;
+    pitch = glanceRange ? 0.18 : 0.07;
+  } else if (key?.toUpperCase() === 'D') deathStudy();
   else if (key?.toUpperCase() === 'M') momentumStudy('strokes');
   else if (key?.toUpperCase() === 'L') momentumStudy();
   else if (key?.toUpperCase() === 'U') holdStudy();

@@ -1,6 +1,6 @@
 import * as T from 'three';
 import type { CharacterView } from '../../core/contract';
-import { clamp, damp, smoothstep } from '../../core/math';
+import { angleDiff, clamp, damp, smoothstep } from '../../core/math';
 import { align } from './align';
 import { wearsJacket } from './rivals';
 
@@ -21,6 +21,7 @@ export class Motion {
   private readonly pelvis: Offset;
   private readonly spine: Offset;
   private readonly head: Offset;
+  private glance?: { chest: T.Quaternion; neck: T.Quaternion; head: T.Quaternion; active: boolean; turn: number };
   private readonly limbs;
   private readonly sleeves?: { shoulder: Offset; palm: Offset }[];
   private readonly changed: Offset[];
@@ -100,8 +101,17 @@ export class Motion {
   // Cache the displayed delta, not the whole pose: the UAL mixer already
   // fades the underlying clip, and throw layers own their own envelope.
   restore(anim: CharacterView['anim'], dt: number) {
+    // Remove the gaze before the mixer or the gait crossfade samples the
+    // previous pose. It must never be baked into a windup or a hit.
+    if (this.glance?.active) {
+      this.spine.bone.quaternion.copy(this.glance.chest);
+      this.head.bone.parent!.quaternion.copy(this.glance.neck);
+      this.head.bone.quaternion.copy(this.glance.head);
+      this.glance.active = false;
+    }
     const changed = this.lastState !== anim;
     if (changed) {
+      if (this.glance && this.lastState !== 'walk' && this.lastState !== 'run') this.glance.turn = 0;
       this.slideCarry = anim === 'slide' && this.lastState === 'sprint' && dt > 0 ? 0.14 : 0;
       // A cut can brake to zero in one tick. Start its draw at the last
       // displayed arm angle, not the unmodified gait underneath it.
@@ -247,6 +257,46 @@ export class Motion {
         item.bone.quaternion.slerp(this.rot, weight);
       }
     }
+    if (v.lookYaw === undefined || v.kind !== 'ninja' || (v.ninjaClass ?? 'blade') !== 'blade' ||
+        v.awareness !== 'alert' || !v.grounded) {
+      if (this.glance) this.glance.turn = 0;
+      return;
+    }
+    if (v.anim === 'walk' || v.anim === 'run') {
+      const turn = clamp(angleDiff(v.yaw, v.lookYaw), -Math.PI / 2, Math.PI / 2);
+      if (turn) this.watch(turn);
+      if (this.glance) this.glance.turn = turn;
+    } else if (this.glance?.turn && fade < 1 && (v.anim === 'idle' || v.anim === 'windup' || v.anim === 'alerted')) {
+      // He may still be looking 90° aside when he stops. Fade only the
+      // outgoing stride; never steer the new pose by the next lookYaw.
+      this.watch(this.glance.turn * (1 - fade));
+    }
+  }
+
+  // Mechanics supplies the eased bearing (and chooses the side behind
+  // him). A second spring here would make the eyes lag behind sight.
+  private watch(turn: number) {
+    const head = this.head.bone, neck = head.parent!, chest = this.spine.bone;
+    const rest = this.glance ??= {
+      chest: new T.Quaternion(), neck: new T.Quaternion(), head: new T.Quaternion(), active: false, turn: 0,
+    };
+    rest.chest.copy(chest.quaternion);
+    rest.neck.copy(neck.quaternion);
+    rest.head.copy(head.quaternion);
+    rest.active = true;
+    // The jog pitches the entire spine. Turn about vertical, not its
+    // sloping local Y. All three rotations preserve this same up axis.
+    head.updateWorldMatrix(true, false);
+    this.turn(chest, turn / 3);
+    this.turn(neck, turn / 3);
+    this.turn(head, turn / 3);
+    // Lift the eyes out of the pursuit hunch as he looks across his shoulder.
+    if (this.intensity) head.rotateX(-0.26 * this.intensity * smoothstep(0, 1, Math.abs(turn)));
+  }
+  private turn(bone: T.Object3D, yaw: number) {
+    const m = bone.parent!.matrixWorld.elements;
+    this.axis.set(m[1], m[5], m[9]).normalize();
+    bone.quaternion.premultiply(this.rot.setFromAxisAngle(this.axis, yaw));
   }
   // Rake from vertical. The run keeps the sprint's slight elbow bend,
   // but trails lower. Move the shoulders under the fixed scarf socket.

@@ -148,6 +148,104 @@ it('shares the garden jacket palette across blades, archers and phantoms without
   }
 });
 
+describe('Red glance', () => {
+  const red = (): CharacterView => ({ ...hero(), kind: 'ninja', awareness: 'alert', yaw: 2.9, targetId: 2 });
+  const bearing = (part: T.Object3D) => Math.atan2(part.matrixWorld.elements[8], part.matrixWorld.elements[10]);
+  const grip = (rig: Rig) => rig.parts.handR.matrixWorld.clone().invert().multiply(rig.parts.sword.matrixWorld);
+
+  it.each(['walk', 'run'] as const)('keeps both feet, hips, weapon and scarf attached through a %s reversal', async anim => {
+    const renderer = new InkCharacterRenderer();
+    renderer.init(new T.Scene());
+    await renderer.ready;
+    const v = red(), speed = anim === 'walk' ? 2 : 7.5;
+    v.anim = anim;
+    v.vel = { x: speed * Math.sin(v.yaw), y: 0, z: speed * Math.cos(v.yaw) };
+    const base = { ...v, id: 3 };
+    try {
+      for (let i = 0; i <= 120; i++) {
+        v.animTime = base.animTime = i * FIXED_DT;
+        v.pos.x += v.vel.x * FIXED_DT;
+        v.pos.z += v.vel.z * FIXED_DT;
+        const target = Math.cos(i * Math.PI / 120) * 1.8;
+        const turn = T.MathUtils.clamp(target, -Math.PI / 2, Math.PI / 2);
+        v.lookYaw = T.MathUtils.euclideanModulo(v.yaw + target + Math.PI, 2 * Math.PI) - Math.PI;
+        renderer.sync([base, v], FIXED_DT, v.animTime);
+        const actor = renderer['actors'].get(v.id)!;
+        const rig = actor.rig, plain = renderer['actors'].get(base.id)!.rig;
+        expect(rig.yaw).toBe(v.yaw);
+        expect(rig.drawn).toBe(false); // sheathed in both forward gaits
+        for (const part of ['hips', 'footL', 'footR', 'sash'] as const)
+          expect(rig.parts[part].matrixWorld.equals(plain.parts[part].matrixWorld)).toBe(true);
+        expect(bearing(rig.parts.chest) - bearing(plain.parts.chest)).toBeCloseTo(turn / 3, 5);
+        expect(Math.abs(bearing(rig.parts.hood) - bearing(plain.parts.hood) - turn)).toBeLessThan(0.025);
+        const pin = new T.Vector3(0, 0, -0.24).applyMatrix4(rig.parts.neck.matrixWorld)
+          .applyQuaternion(actor.root.quaternion).add(v.pos);
+        expect(actor.scarf!.points[0].distanceTo(pin)).toBeLessThan(1e-6);
+      }
+    } finally { renderer.dispose(); }
+  });
+
+  it('ignores the bearing on non-alert blades and other jackets', () => {
+    for (const role of ['blade', 'archer', 'phantom'] as const) {
+      const rig = new Rig(library, 'ninja', role);
+      try {
+        const v = red();
+        v.ninjaClass = role;
+        v.anim = 'walk';
+        v.vel.z = 2;
+        if (role === 'blade') v.awareness = 'suspicious';
+        rig.pose(v, FIXED_DT);
+        const head = rig.parts.hood.matrixWorld.clone();
+        rig.pose({ ...v, lookYaw: v.yaw - 1.5 }, 0);
+        expect(rig.parts.hood.matrixWorld.equals(head)).toBe(true);
+      } finally { rig.dispose(); }
+    }
+  });
+
+  it('fades with the stop or tell and never steers a strike, interruption or unhinted frame', () => {
+    const a = new Rig(library, 'ninja', 'blade'), b = new Rig(library, 'ninja', 'blade');
+    try {
+      const v = red();
+      for (const anim of ['run', 'idle', 'alerted', 'windup', 'attack', 'recover', 'hurt', 'fall', 'climb'] as const) {
+        v.anim = 'run';
+        v.vel.z = 6;
+        v.grounded = true;
+        v.wallNormal = null;
+        v.animTime = 0.3;
+        for (let i = 0; i < 10; i++) {
+          a.pose({ ...v, lookYaw: v.yaw - 1.2 }, FIXED_DT);
+          b.pose(v, FIXED_DT);
+        }
+        v.anim = anim;
+        v.animTime = 0;
+        v.grounded = anim !== 'fall' && anim !== 'climb';
+        if (anim === 'climb') v.wallNormal = { x: 0, y: 0, z: 1 };
+        const dt = anim === 'run' ? 0 : FIXED_DT;
+        const hint = anim === 'run' ? v : { ...v, lookYaw: v.yaw + 1.2 };
+        a.pose(hint, dt);
+        b.pose(v, dt);
+        if (anim === 'windup' || anim === 'attack' || anim === 'alerted') {
+          expect(a.drawn).toBe(true);
+          const held = grip(a), normal = grip(b);
+          expect(held.elements.every((x, j) => Math.abs(x - normal.elements[j]) < 1e-6)).toBe(true);
+        }
+        if (anim === 'windup' || anim === 'idle' || anim === 'alerted') {
+          const remaining = bearing(a.parts.hood) - bearing(b.parts.hood);
+          expect(remaining).toBeGreaterThan(-1.2);
+          expect(remaining).toBeLessThan(-0.6);
+          for (let i = 1; i < (anim === 'windup' ? 4 : 7); i++) {
+            v.animTime = hint.animTime = i * dt;
+            a.pose(hint, dt);
+            b.pose(v, dt);
+          }
+        }
+        for (const part of ['chest', 'hood', 'neck', 'sword'] as const)
+          expect(a.parts[part].matrixWorld.equals(b.parts[part].matrixWorld), `${anim} ${part}`).toBe(true);
+      }
+    } finally { a.dispose(); b.dispose(); }
+  });
+});
+
 describe('Red star evasion', () => {
   it('meets the throw across the chest, publishes the edge, then clears on interruption', async () => {
     const scene = new T.Scene(), renderer = new InkCharacterRenderer();
