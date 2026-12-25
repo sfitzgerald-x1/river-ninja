@@ -393,3 +393,5 @@ src/world/sakuraBank.test.ts	65	src/world/sakuraBank.ts src/world/journey/sakura
 src/world/journey/mausoleum.test.ts	140	src/world/journey/mausoleum.ts src/world/journey/cemetery.ts src/world/coveRim.ts src/world/slideTop.ts	nightly
 src/world/watchCrags.test.ts	60	src/world/watchCrags.ts src/world/roninLedge.ts src/world/relief.ts	nightly
 src/core/barredGatesStill.test.ts	37	src/core/barredGates.ts src/core/walkAreas.ts src/core/physics.ts	pr	barred-gates
+src/world/gardenValley.test.ts	75	src/world/gardenValley.ts src/world/palaceGround.ts src/world/palaceRim.ts	nightly	garden-valley-ground
+src/world/templeCourtGround.test.ts	80	src/world/palaceGround.ts src/world/palaceRim.ts src/world/gardenValley.ts	nightly	temple-court-ground
