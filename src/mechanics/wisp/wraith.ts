@@ -717,22 +717,37 @@ export class WraithActor implements EnemyActor {
 
     const driftSpeed = WRAITH.drift[this.stage()];
     // Lead 09cb2dac: on its own ground with no sight or clear charge lane for 0.8 s, seek the nearest hover spot that can charge him.
-    const routeTarget = this.sightTarget ?? p.pos;
-    const rYaw = yawToward(this.pos, routeTarget);
-    const rF = forwardFromYaw(rYaw);
-    const rProbe = Math.min(3.0, distXZ(this.pos, routeTarget));
-    const straightFree = !!ghostMove(ctx, this.host, this.pos, this.pos.x + rF.x * rProbe, this.pos.z + rF.z * rProbe);
-    if (canSee && straightFree) this.wallRouter.clear();
     const wantsLine = onOwnGround && (!canSee || (ready && mayCharge));
     if (wantsLine) this.blockedSightT += ctx.dt;
     else if (this.blockedSightT < 0.8 - 1e-9) this.blockedSightT = 0;
-    // Wall-bypass via shared ground planner (Lead e4be6b09): ONLY in a battle with acts, alert/hover, no LOS >= 0.5 s, AND straight drift blocked.
-    if (this.battle?.acts?.length && onOwnGround && (!canSee || this.wallRouter.active()) && this.blockedSightT >= 0.5 - 1e-9) {
-      if (!straightFree || this.wallRouter.active()) {
-        const wp = this.wallRouter.step(ctx, this.pos, p.pos);
-        if (wp) {
-          this.drift(ctx, yawToward(this.pos, wp), driftSpeed);
-          return;
+    // Wall-bypass via shared ground planner (Lead e4be6b09 / 87cedf9d):
+    // ZERO extra ray or probe on open ground or outside a battle with acts!
+    if (this.battle?.acts?.length && onOwnGround) {
+      if (canSee && !this.wallRouter.active()) {
+        // open ground with sight: zero extra probes
+      } else if (canSee && this.wallRouter.active()) {
+        const routeTarget = this.sightTarget ?? p.pos;
+        const rYaw = yawToward(this.pos, routeTarget);
+        const rF = forwardFromYaw(rYaw);
+        const rProbe = Math.min(3.0, distXZ(this.pos, routeTarget));
+        if (ghostMove(ctx, this.host, this.pos, this.pos.x + rF.x * rProbe, this.pos.z + rF.z * rProbe)) {
+          this.wallRouter.clear();
+        } else {
+          const wp = this.wallRouter.step(ctx, this.pos, p.pos);
+          if (wp) { this.drift(ctx, yawToward(this.pos, wp), driftSpeed); return; }
+        }
+      } else if (this.blockedSightT >= 0.5 - 1e-9) {
+        const routeTarget = this.sightTarget ?? p.pos;
+        const rYaw = yawToward(this.pos, routeTarget);
+        const rF = forwardFromYaw(rYaw);
+        const rProbe = Math.min(3.0, distXZ(this.pos, routeTarget));
+        const straightFree = !!ghostMove(ctx, this.host, this.pos, this.pos.x + rF.x * rProbe, this.pos.z + rF.z * rProbe);
+        if (!straightFree || this.wallRouter.active()) {
+          const wp = this.wallRouter.step(ctx, this.pos, p.pos);
+          if (wp) {
+            this.drift(ctx, yawToward(this.pos, wp), driftSpeed);
+            return;
+          }
         }
       }
     }

@@ -403,6 +403,7 @@ export class WispActor implements Actor {
   private readonly marks = new Map<number, number>();
   private lastMarkAt = -Infinity;
   private blockedSightT = 0;
+  private sightShut = false;
   private readonly wallRouter = new GhostWallRouter();
   get wallRouteUses(): number { return this.wallRouter.uses; }
   /** where it rose: it waits there while it stands by */
@@ -640,27 +641,48 @@ export class WispActor implements Actor {
     const ready = this.cooldown <= 0 && ctx.time - this.lastMarkAt >= WISP.charge.markGap - 1e-9;
     const ring = this.host.garden ? this.askPlace(ctx, d, ready) : null;
     if (ready && !ring && this.tryWindup(ctx)) return;
-    // Wall-bypass via shared ground planner (Lead e4be6b09): ONLY in a battle with acts, alert/hover, no LOS >= 0.5 s, AND straight drift blocked.
-    const inActBattle = !!battleOf(ctx.level, this.groupId)?.acts?.length;
-    if (inActBattle) {
-      const canSee = ctx.physics.lineOfSight(
-        { x: this.pos.x, y: this.pos.y + WISP.chest, z: this.pos.z },
-        { x: p.pos.x, y: p.pos.y + 1.0, z: p.pos.z },
-      );
-      const dirYaw = yawToward(this.pos, p.pos);
-      const f = forwardFromYaw(dirYaw);
-      const probe = Math.min(3.0, d);
-      const straightFree = !!ghostMove(ctx, this.host, this.pos, this.pos.x + f.x * probe, this.pos.z + f.z * probe);
-      if (canSee && straightFree) {
+    // Wall-bypass via shared ground planner (Lead e4be6b09 / 87cedf9d):
+    // ZERO extra ray or probe on open ground! `sightShut` is set only by `tryWindup`'s own LOS check (or when `drift` fails);
+    // once shut, re-check LOS only while `sightShut` or `wallRouter.active()`, and run the 3 m probe only after >= 0.5 s.
+    if (this.sightShut || this.wallRouter.active()) {
+      const inActBattle = !!battleOf(ctx.level, this.groupId)?.acts?.length;
+      if (!inActBattle) {
+        this.sightShut = false;
         this.blockedSightT = 0;
         this.wallRouter.clear();
       } else {
-        this.blockedSightT += ctx.dt;
-        if (this.blockedSightT >= 0.5 - 1e-9 && (!straightFree || this.wallRouter.active())) {
-          const wp = this.wallRouter.step(ctx, this.pos, p.pos);
-          if (wp) {
-            this.drift(ctx, yawToward(this.pos, wp), WISP.hover.drift);
-            return;
+        const canSee = ctx.physics.lineOfSight(
+          { x: this.pos.x, y: this.pos.y + WISP.chest, z: this.pos.z },
+          { x: p.pos.x, y: p.pos.y + 1.0, z: p.pos.z },
+        );
+        if (canSee) {
+          this.sightShut = false;
+          this.blockedSightT = 0;
+          if (this.wallRouter.active()) {
+            const dirYaw = yawToward(this.pos, p.pos);
+            const f = forwardFromYaw(dirYaw);
+            const probe = Math.min(3.0, d);
+            if (ghostMove(ctx, this.host, this.pos, this.pos.x + f.x * probe, this.pos.z + f.z * probe)) {
+              this.wallRouter.clear();
+            } else {
+              const wp = this.wallRouter.step(ctx, this.pos, p.pos);
+              if (wp) { this.drift(ctx, yawToward(this.pos, wp), WISP.hover.drift); return; }
+            }
+          }
+        } else {
+          this.blockedSightT += ctx.dt;
+          if (this.blockedSightT >= 0.5 - 1e-9) {
+            const dirYaw = yawToward(this.pos, p.pos);
+            const f = forwardFromYaw(dirYaw);
+            const probe = Math.min(3.0, d);
+            const straightFree = !!ghostMove(ctx, this.host, this.pos, this.pos.x + f.x * probe, this.pos.z + f.z * probe);
+            if (!straightFree || this.wallRouter.active()) {
+              const wp = this.wallRouter.step(ctx, this.pos, p.pos);
+              if (wp) {
+                this.drift(ctx, yawToward(this.pos, wp), WISP.hover.drift);
+                return;
+              }
+            }
           }
         }
       }
@@ -698,7 +720,10 @@ export class WispActor implements Actor {
     const len = Math.hypot(wx, wz);
     if (len < 1e-6) return;
     const speed = d < min || d > max ? WISP.hover.drift : Math.min(WISP.hover.drift, WISP.hover.drift * len);
-    if (!this.drift(ctx, Math.atan2(wx, wz), speed)) this.orbitDir = this.orbitDir === 1 ? -1 : 1; // blocked: circle the other way
+    if (!this.drift(ctx, Math.atan2(wx, wz), speed)) {
+      this.orbitDir = this.orbitDir === 1 ? -1 : 1; // blocked: circle the other way
+      if (battleOf(ctx.level, this.groupId)?.acts?.length) this.sightShut = true;
+    }
   }
   /** (the garden) A PLACE AMONG THOSE WHO PRESS HIM: asked for while it is ready to charge, or is near him. Null: it has one, or there is no limit;
    *  else the ring in which it holds off. (Between two charges, out there, it asks for none: it would only keep a red from his.) */
@@ -744,7 +769,10 @@ export class WispActor implements Actor {
     if (st.untargetable || st.phased) return false;
     if (this.host.wispQuiet() || !this.coven.chargeFree(this)) return false;
     if (edgeBetween(ctx, this, p)) return false; // (a battle's: nothing begins against him while he is off its ground)
-    if (!ctx.physics.lineOfSight({ x: this.pos.x, y: this.pos.y + WISP.chest, z: this.pos.z }, { x: p.pos.x, y: p.pos.y + 1.0, z: p.pos.z })) return false;
+    if (!ctx.physics.lineOfSight({ x: this.pos.x, y: this.pos.y + WISP.chest, z: this.pos.z }, { x: p.pos.x, y: p.pos.y + 1.0, z: p.pos.z })) {
+      if (battleOf(ctx.level, this.groupId)?.acts?.length) this.sightShut = true;
+      return false;
+    }
     // the lead-aimed charge; a lead its lane cannot reach or whose wedge leaves free court floor is shortened toward
     // where he stands (4 steps); none of them → no charge
     const leadAt = this.aimPoint(ctx, p);
