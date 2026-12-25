@@ -108,7 +108,7 @@
   "db": -8.0
  },
  "breath-out/a": {
-  "db": -12.0
+  "db": -9.0
  },
  "phase-out/a": {
   "db": -20.0
@@ -135,7 +135,7 @@
   "db": -14.0
  },
  "breath-burst/a": {
-  "db": -6.0
+  "db": -4.9
  },
  "shrine/a": {
   "db": -14.0
@@ -154,6 +154,12 @@
  },
  "breath-charge/a": {
   "db": -20.0
+ },
+ "breath-charge-2/a": {
+  "db": -17.0
+ },
+ "breath-charge-3/a": {
+  "db": -14.0
  },
  "stream/a": {
   "db": -29.0

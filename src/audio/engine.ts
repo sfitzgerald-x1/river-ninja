@@ -26,6 +26,7 @@ const ONSET_SOFT = dB(-36); // … or this much of its own peak, if that is less
 const LEAD = 0.002; // … less this much (s)
 const LOOP_FROM = 0.15; // s into the file of a loop: inside its margin (tools/make.py, MARGIN), whatever silence a decoder has put first
 const KEPT = 16;
+const YIELDS = -6; // dB, of what gives way to a warning
 const EVERY = 0.1; // s: how often the lasting sounds are worked out
 const STEP = 0.01; // a smaller change is not sent
 const REST = 2; // s of silence, then a lasting voice is stopped
@@ -35,7 +36,7 @@ const BLOWS: ReadonlySet<SoundName> = new Set<SoundName>(['blade-on-blade', 'hit
 const CALM = 4; // s
 const BACK = { to: dB(-7), glide: 0.15, home: 1.2 }; // time constants (s)
 /** These last too, but are of the fight and of him: they do not step back. */
-const STAYS: ReadonlySet<LastingName> = new Set<LastingName>(['berserk-on', 'phase-on', 'breath-charge', 'fire-zone']);
+const STAYS: ReadonlySet<LastingName> = new Set<LastingName>(['berserk-on', 'phase-on', 'breath-charge', 'breath-charge-2', 'breath-charge-3', 'fire-zone']);
 /** The gestures that may start sound; iOS can interrupt a running context, so they stay subscribed. */
 const GESTURES = ['pointerup', 'touchend', 'click', 'keydown'] as const;
 
@@ -250,6 +251,8 @@ export class Engine {
       if (!(d <= sound.reach)) return;
       if (d > NEAR) level *= first ? Math.max(FAR, NEAR / d) : NEAR / d;
     }
+
+    if (sound.yields && this.voices.some((v) => v.name !== null && SOUNDS[v.name].first && !v.leaving && now < v.end)) level *= dB(YIELDS);
 
     // which take, and when it begins
     const wanted = this.settings.pick(cue.name);
