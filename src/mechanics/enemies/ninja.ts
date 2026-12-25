@@ -2918,15 +2918,16 @@ export class NinjaActor implements EnemyActor {
       else if (dxz < bandMin) goal = ringAt(Math.min(bandMin + 1, bandMax));
       else if (dxz > bandMax) goal = ringAt(Math.max(bandMax - 1, bandMin));
       // S35: a retreat never leaves the current surface (defensive moves: one rule with the back-step and the ring)
-      let cornered = false;
-      if (goal && dxz < bandMin) {
-        const c = this.onSurface(ctx, goal);
-        if (c.clipped) {
-          goal = c.goal;
-          cornered = distXZ(goal, this.pos) < 0.6; // the clipped goal is within moveTo's arrival radius: nowhere to go
-        }
+      const retreat = goal && dxz < bandMin ? this.onSurface(ctx, goal) : null;
+      if (retreat?.clipped) goal = retreat.goal;
+      if (atRing && !this.mayClose && !impossible && dxz <= bandMax) {
+        const edge = goal ?? this.pos;
+        const better = this.roomOnRim(ctx, target, edge);
+        if (better !== edge) goal = better;
       }
-      const r = goal && !cornered ? this.moveTo(ctx, goal, !this.mayClose && dxz < bandMin ? NINJA.patrolSpeed : NINJA.chaseSpeed, 0.5) : 'arrived';
+      const cornered = !!retreat?.clipped && !!goal && distXZ(goal, this.pos) < 0.6;
+      const pace = !this.mayClose && dxz < bandMin && goal !== this.rim?.at ? NINJA.patrolSpeed : NINJA.chaseSpeed;
+      const r = goal && !cornered ? this.moveTo(ctx, goal, pace, 0.5) : 'arrived';
       // he has walked up to one that holds off, and it cannot back away: its answer is owed
       if (!this.mayClose && r !== 'moving' && dxz <= slashReach() && Math.abs(dy) <= NINJA_AI.meleeLevel && this.grounded && this.seen && this.myTurn(ctx, this.slashWarning(ctx), true)) {
         this.wantYaw = yawToward(this.pos, target);
@@ -3160,6 +3161,17 @@ export class NinjaActor implements EnemyActor {
     if (!this.route) {
       squad.releaseClimb(this.id);
       return false;
+    }
+    // A terrace already in the ring is a waiting place if this route takes him straight back up.
+    if (!home && this.fodder && !this.mayClose && mine !== GROUND && navFor(phys).isWideCylinder(mine) && aim.y > this.pos.y && squad.turn?.ring(this.id)
+        && this.route.length === 1 && this.route[0].to === theirs) {
+      const band = squad.turn.ring(this.id)!, range = distXZ(this.pos, aim);
+      if (range >= band.min && range <= band.max && inPicture(ctx, { ...this.pos, y: this.pos.y + H / 2 }) && this.seen) {
+        squad.releaseClimb(this.id);
+        this.wantYaw = yawToward(this.pos, aim);
+        this.role = 'hold';
+        return true;
+      }
     }
     const link = this.route[0];
     if (this.link !== link) {
@@ -3907,7 +3919,53 @@ export class NinjaActor implements EnemyActor {
     return true;
   }
   private onSurfaceMemo: { at: number; from: Vec3; goal: Vec3; out: { goal: Vec3; clipped: boolean } } | null = null;
-  /** A steered defensive goal (throw-band retreat, ring slot) clipped so the move never leaves the current surface. */
+  /** The retreat was clipped short of the ring. Claim a bearing, not a point on the far side of a drop.
+   * Other waiters see the destination immediately so that two arriving together don't head for the same gap. */
+  private rim: { at: Vec3; until: number; surface: number } | null = null;
+  private crowdedSince = Infinity;
+  private roomOnRim(ctx: SimContext, player: Vec3, edge: Vec3): Vec3 {
+    const squad = this.squad!, turn = squad.turn, band = turn?.ring(this.id);
+    if (!band || !this.grounded) return edge;
+    const surface = this.mySurface(ctx);
+    if (surface === GROUND || surface !== surfaceAt(ctx.physics, player)) return edge;
+    const inBand = distXZ(edge, player) >= band.min;
+    if (inBand && !navFor(ctx.physics).isWideCylinder(surface)) return edge;
+    if (!inBand && this.rim && this.rim.until > ctx.time && this.rim.surface === surface) return this.rim.at;
+    const taken: Vec3[] = [];
+    let neighbor: Vec3 | undefined;
+    for (const m of squad.members.values()) {
+      if (m === this || !(m instanceof NinjaActor) || !m.alive() || !turn!.ring(m.id) || m.mySurface(ctx) !== surface) continue;
+      if (m.id < this.id && distXZ(this.pos, m.pos) < 2.2) neighbor = m.pos;
+      taken.push(m.rim && m.rim.until > ctx.time ? m.rim.at : m.pos);
+    }
+    this.crowdedSince = neighbor ? Math.min(this.crowdedSince, ctx.time) : Infinity;
+    const yieldNow = ctx.time - this.crowdedSince > 0.5;
+    // Even a waiter in band may end up shoulder to shoulder with a neighbour after a roll.
+    if (!taken.length || (inBand && ctx.time - this.crowdedSince < 1.25)) return edge;
+    // Give the current place the benefit of a small tie, so a pair won't keep changing sides.
+    const angle = (p: Vec3) => Math.atan2(p.z - player.z, p.x - player.x);
+    const occupied = taken.map(angle);
+    const gap = (a: number) => Math.min(...occupied.map(b => Math.abs(wrapAngle(b - a))));
+    let best = edge, score = yieldNow ? -Infinity : gap(angle(edge)) + (taken.every(p => distXZ(p, edge) >= 2.5) ? 0.04 : 0);
+    for (let i = 0; i < 24; i++) {
+      const a = Math.PI * i / 12, space = gap(a);
+      if (space + 0.13 < score) continue;
+      const dir = { x: Math.cos(a), y: 0, z: Math.sin(a) };
+      const d = Math.min(band.max, surfaceTravel(ctx.physics, player, dir, band.max + R, TACTICS.defensiveMaxDrop, false) - 2 * R);
+      if (d < 1.8) continue;
+      const at = { x: player.x + d * dir.x, y: this.pos.y, z: player.z + d * dir.z };
+      if (taken.some(p => distXZ(p, at) < 2.45) || this.onSurfaceNow(ctx, at).clipped) continue;
+      const offset = Math.abs(wrapAngle(a - angle(this.pos)));
+      const value = space + (inPicture(ctx, { ...at, y: at.y + H / 2 }) ? 0.13 : 0) - 0.16 * offset;
+      if (yieldNow && neighbor && distXZ(neighbor, at) < 3) continue;
+      if (value > score) { best = at; score = value; }
+    }
+    if (best === this.pos) return edge;
+    this.rim = { at: best, until: ctx.time + 0.27 + (this.id % 5) * 0.02, surface };
+    return best;
+  }
+
+  /** A steered defensive goal clipped so the move never leaves the current surface. */
   private onSurface(ctx: SimContext, goal: Vec3): { goal: Vec3; clipped: boolean } {
     // re-evaluated every 0.2 s, or when the body or the goal moved by more than 0.3 m (the sweep is the costly part)
     const m = this.onSurfaceMemo;
