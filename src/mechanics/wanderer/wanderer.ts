@@ -33,6 +33,7 @@ import { admitId, BoundsMemo, clearContact, contactAllowed, GONE_BOX, hazardFor,
 import { GroundPlanner, isPartial, PENDING } from '../bandit/groundPath';
 import { JUMP_CLEARANCE, squadFor, Steering, type Squad, type SteerResult } from '../enemies';
 import { keepOnSide } from '../enemies/edge';
+import { navFor, supportAt } from '../enemies/nav';
 import { battleOf, closedGround, edgeBetween, heldGround, onGround as inBoxes, standsBy, struckStandingBy, wrongSide } from '../shared/battle';
 import { deliverHit, Health, isThrownHit, makeHit, NO_HIT, scaledHp, type HitResultEx, type MechanicsHitInfo } from '../shared/damage';
 import { classVariance, hasCorpse, isEnemyActor, throwShuriken, type AlertReason, type EnemyActor, type EnemyDeps } from '../shared/enemy';
@@ -82,6 +83,10 @@ interface Round {
   /** m along the way before which no point can be deep in growth (see `barred`). */
   shallowTo: number;
 }
+/** (a battle in acts) s after a mate's warning in which no shuriken of his begins. */
+const MATE_WARNED = 2;
+/** (a battle in acts) m a point of his way may lie over or under his feet and still be made for past the ones before it. */
+const RAMP_RISE = 0.35;
 export type WandererAction =
   | 'none'
   | 'drawTell'
@@ -317,6 +322,17 @@ export class WandererActor implements EnemyActor {
   private quietTo = -Infinity;
   /** THE KEEPER'S ENTRANCE under way (`enter`). `t`: s into it; `speed`: his pace on the walk; `yaw`: the way he came. Null everywhere else. */
   private entrance: { from: Vec3; to: Vec3; t: number; walkDur: number; totalDur: number; speed: number; yaw: number } | null = null;
+  /** (a battle in acts) When each mate last had a warning open, by his id (`mayThrow`). */
+  private mateWarnAt = new Map<number, number>();
+  /** Cached `Battle.acts` flag: read once on first update so non-act ronins pay nothing per step. */
+  private acts: boolean | null = null;
+  /** Last `ctx.time` when `walkLinks` queried `nav.route` (throttled to at most once per second). */
+  private walkLinkAt = -Infinity;
+  /** (benches, tests) How often a way of walk links took the place of one the planner had not found (`walkLinks`): 0 outside a battle in acts. */
+  static navFallbacks = 0;
+  static resetNavFallbacks(): void {
+    WandererActor.navFallbacks = 0;
+  }
 
   private dead = false;
   private assassinated = false;
@@ -467,6 +483,8 @@ export class WandererActor implements EnemyActor {
     }
     releaseId(ctx, this);
     this.retired = this.left = true;
+    this.mateWarnAt.clear();
+    this.walkLinkAt = -Infinity;
     this.squad = null;
     this.unlisten?.();
     this.unlisten = null;
@@ -918,6 +936,7 @@ export class WandererActor implements EnemyActor {
 
   // ---------------------------------------------------------------- update
   update(ctx: SimContext): void {
+    if (!this.dead && this.inActs(ctx)) this.watchMates(ctx);
     if (this.entrance) {
       this.runEntrance(ctx);
       return;
@@ -939,6 +958,23 @@ export class WandererActor implements EnemyActor {
     this.showSign(ctx);
     this.settleTurn(ctx);
   }
+  /** Is his battle one in acts (Battle.acts)? Read once on first update. */
+  private inActs(ctx: SimContext): boolean {
+    if (this.acts === null) this.acts = !!ctx.level.battles?.some((b) => b.groupId === this.groupId && (b.acts?.length ?? 0) > 0);
+    return this.acts;
+  }
+  /** Whose warning is open on this step (`mayThrow`), limited to mates within `clearOf` on the player's level before calling `view()`. */
+  private watchMates(ctx: SimContext): void {
+    const p = ctx.player;
+    if (!p || !p.alive()) return;
+    const r = W.flee.clearOf;
+    for (const a of ctx.actors) {
+      if (a === this || !a.alive() || a.faction !== this.faction) continue;
+      if (distXZ(a.pos, p.pos) > r || Math.abs(a.pos.y - p.pos.y) > AI.sameLevel) continue;
+      const v = a.view?.() as { telegraph?: unknown } | null | undefined;
+      if (v?.telegraph) this.mateWarnAt.set(a.id, ctx.time);
+    }
+  }
   // ---- THE KEEPER'S ENTRANCE (the garden battle): a gesture and no fight. He neither hurts nor can be hurt, warns of nothing and holds no turn
   /** He comes from `from` to `to`, short of the player if he stands in the way, and draws. Returns how long it takes (s); 0: he is dead or gone. */
   enter(ctx: SimContext, from: Vec3, to: Vec3): number {
@@ -952,6 +988,8 @@ export class WandererActor implements EnemyActor {
     this.settleTurn(ctx);
     this.chase = this.hop = this.aside = this.cover = this.round = this.fury = this.spot = this.bolt = null;
     this.path = this.prog = this.plan = this.perch = this.stim = this.bodyAt = null;
+    this.mateWarnAt.clear();
+    this.walkLinkAt = -Infinity;
     this.asideDone = true; // (this is how he comes into the fight: no step aside after it)
     this.astray = this.ground !== null; // (nor a run back, if it ends outside his own boxes)
     this.pushing = this.topExit = this.jumpWish = this.signHidden = false;
@@ -2578,8 +2616,16 @@ export class WandererActor implements EnemyActor {
     const perched = this.unreachable >= F.perchAfter - 1e-9;
     const fleeing = this.running() && d >= F.minRange && this.escapeThrows < F.perEscape;
     if (this.throwReady > 0 || !this.seen || d > F.maxRange || !(perched || fleeing) || this.sheltered(ctx, at)) return false;
+    const acts = this.inActs(ctx);
     for (const a of ctx.actors) {
       if (a === this || !a.alive() || a.faction !== this.faction || distXZ(a.pos, p.pos) > F.clearOf) continue;
+      if (acts) {
+        // (IN ACTS somebody is always near him: only a mate on the player's own level whose warning is open, or was within MATE_WARNED s)
+        if (Math.abs(a.pos.y - p.pos.y) > AI.sameLevel) continue;
+        const v = a.view?.() as { telegraph?: unknown } | null | undefined;
+        if (v?.telegraph || ctx.time - (this.mateWarnAt.get(a.id) ?? -Infinity) <= MATE_WARNED) return false;
+        continue;
+      }
       if ((a as { awareness?: () => Awareness }).awareness?.() === 'alert') return false; // he is fighting someone else
     }
     if (!ctx.physics.lineOfSight(chestOf(this), chestOf(p)) || !this.warned(ctx)) return false;
@@ -3051,12 +3097,13 @@ export class WandererActor implements EnemyActor {
     if (ctx.time - this.prog.t >= AI.stuckAfter) this.routeUntil = ctx.time + AI.routeFor;
     const eye = (q: Vec3) => ({ x: q.x, y: q.y + 0.6, z: q.z });
     let wp = goal;
-    if (this.routeUntil > ctx.time || (d > 4 && !ctx.physics.lineOfSight(eye(this.pos), eye(goal)))) wp = this.routeTo(ctx, goal) ?? goal;
+    if (this.routeUntil > ctx.time || (d > 4 && !ctx.physics.lineOfSight(eye(this.pos), eye(goal))) || (this.inActs(ctx) && goal.y - this.pos.y > JUMP_CLEARANCE)) wp = this.routeTo(ctx, goal) ?? goal;
     const walls = this.refused && this.refused.until > ctx.time ? [...this.walls, { normal: { x: this.refused.nx, y: 0, z: this.refused.nz }, solid: null }] : this.walls;
     this.steer.observeWalls(walls);
     const r = this.steer.seek(ctx.physics, { pos: this.pos, vel: this.vel, grounded: this.grounded }, wp, v, wp === goal ? arrive : 0.3, ctx.dt);
     this.wish = { x: this.steer.wish.x, z: this.steer.wish.z };
     this.jumpWish = this.steer.jump;
+    if (this.inActs(ctx) && wp !== goal && this.plan?.whole) this.jumpWish = false;
     // the edge of his ground: he stops at it, whatever he is after
     const w = Math.hypot(this.wish.x, this.wish.z);
     if (w > 0.1) {
@@ -3118,15 +3165,39 @@ export class WandererActor implements EnemyActor {
       // (to a floor at the goal's own height: the ground beside a block is no way onto it)
       const floor = { x: goal.x, y: ctx.physics.groundHeight(goal.x, goal.z, goal.y + 0.3).y, z: goal.z };
       const r = this.planner.path(this.pos, floor, AI.sameLevel, ctx.time);
-      if (r !== PENDING) this.plan = { goal: { ...goal }, path: isPartial(r) ? (r.partial.length ? r.partial : null) : r, at: ctx.time, whole: !!r && !isPartial(r) };
+      if (r !== PENDING) {
+        this.plan = { goal: { ...goal }, path: isPartial(r) ? (r.partial.length ? r.partial : null) : r, at: ctx.time, whole: !!r && !isPartial(r) };
+        if (!this.plan.whole && this.inActs(ctx)) this.walkLinks(ctx, goal, floor);
+      }
     }
     const path = this.plan?.path;
     if (!path?.length) return null;
     while (path.length > 1 && distXZ(this.pos, path[0]) < 0.8) path.shift();
     let k = 0;
     for (let acc = distXZ(this.pos, path[0]); k < path.length - 1 && (acc += distXZ(path[k], path[k + 1])) <= 3; k++);
+    // (in acts: up or down a ramp from point to point. The look below goes over its foot, or through under the deck)
+    if (k > 0 && this.inActs(ctx)) for (let j = 1; j <= k; j++) if (Math.abs(path[j].y - this.pos.y) > RAMP_RISE) k = j - 1;
     for (; k > 0; k--) if (path[k].y >= this.pos.y - AI.maxDrop && ctx.physics.lineOfSight({ x: this.pos.x, y: this.pos.y + 0.5, z: this.pos.z }, { x: path[k].x, y: path[k].y + 0.5, z: path[k].z })) break;
     return path[k];
+  }
+  /** A WAY ON FOOT THE PLANNER HAS NOT FOUND (a battle in acts: up onto the winter bridge): the reds' graph from the solid he stands on to the
+   *  one under `floor`, taken only if every link of it is walked. From bare ground there is none: the graph has no walk link off the terrain. */
+  private walkLinks(ctx: SimContext, goal: Vec3, floor: Vec3): void {
+    if (ctx.time - this.walkLinkAt < 1) return;
+    const nav = navFor(ctx.physics);
+    // (never disturb a red ninja's resumable route search in progress; defer without burning the 1 s cooldown)
+    if (nav.pendingAsker(ctx.time) !== -1) return;
+    this.walkLinkAt = ctx.time;
+    const from = supportAt(ctx.physics, this.pos.x, this.pos.z, this.pos.y + 0.5).id;
+    const to = supportAt(ctx.physics, floor.x, floor.z, floor.y + 0.5).id;
+    if (from === null || to === null || from === to) return;
+    const links = nav.route(this.pos, from, floor, to);
+    if (!links?.length || !links.every((l) => l.kind === 'walk')) return;
+    const path: Vec3[] = [];
+    for (const l of links) path.push({ ...l.start }, { ...l.end });
+    path.push({ ...floor });
+    this.plan = { goal: { ...goal }, path, at: ctx.time, whole: true };
+    WandererActor.navFallbacks++;
   }
 
   private integrate(ctx: SimContext): void {
