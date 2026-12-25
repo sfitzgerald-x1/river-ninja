@@ -24,6 +24,7 @@ import { flightPath, solveShot, type ArrowParams } from './ballistics';
 import { hazardAt, Squad, squadFor, Steering, type SquadMember } from '../enemies';
 import { clearContact as clearSquadContact, contactAllowed, noteContact } from '../bandit/common';
 import { fireReachFrom, type FirePathOptions } from '../shared/firepath';
+import { FineReachJob } from './fineReach';
 import { deliverHit, Health, isThrownHit, makeHit, NO_HIT, poiseOf, type HitResultEx, type MechanicsHitInfo } from '../shared/damage';
 import { fortOf, isEnemyActor, throwShuriken, type AlertReason, type BossActor, type EnemyDeps } from '../shared/enemy';
 import { fireField, type FireField } from '../shared/fire';
@@ -443,6 +444,10 @@ export class EmpressActor implements BossActor {
   /** B6: can she reach him at all (walkable route, fire ignored)? */
   private unreachT = 0;
   private reachCheckAt = -Infinity;
+  /** Cached reachability answer keyed by 0.5 m quantized (a, b) and dynamic solid boxes. */
+  private reachCache: { key: string; ok: boolean } | null = null;
+  /** Active incremental 0.25 m reachability search spread across simulation steps. */
+  private fineJob: { key: string; job: FineReachJob } | null = null;
   private reachable = true;
   private unreachHitTaken = false;
   /** B5: the descent's landing (slid aside when a body stands under her) and how long she has held over a body. */
@@ -645,6 +650,8 @@ export class EmpressActor implements BossActor {
     this.reachable = true;
     this.unreachHitTaken = false;
     this.reachCheckAt = -Infinity;
+    this.reachCache = null;
+    this.fineJob = null;
     // her guards join the fight
     for (const a of ctx.actors) if (a !== this && a.alive() && isEnemyActor(a) && a.groupId === this.groupId) a.notice(ctx, this.lastKnown ?? this.pos, 'boss');
   }
@@ -2067,12 +2074,49 @@ export class EmpressActor implements BossActor {
    * Unreachable for unreachAnswer s → she answers at range (fan, any distance in its reach; the path rule has no route to
    * keep) and burns his shurikens out of the air after the first; for unreachReset s → she disengages and resets.
    */
+  private reachKey(ctx: SimContext, a: Vec3, b: Vec3): string {
+    const dyn = ctx.physics.dynamicSolids()
+      .map((d) => `${d.tag}:${d.box.min.x.toFixed(1)},${d.box.min.z.toFixed(1)},${d.box.max.x.toFixed(1)},${d.box.max.z.toFixed(1)}`)
+      .join(';');
+    return `${Math.round(a.x * 2)},${Math.round(a.y * 2)},${Math.round(a.z * 2)}|${Math.round(b.x * 2)},${Math.round(b.y * 2)},${Math.round(b.z * 2)}|${ctx.level.zones.length}|${dyn}`;
+  }
+  private stepFineJob(ctx: SimContext): void {
+    if (!this.fineJob) return;
+    if (this.fineJob.job.advance(ctx, 100)) {
+      const ok = this.fineJob.job.ok;
+      this.reachCache = { key: this.fineJob.key, ok };
+      this.reachable = ok;
+      this.fineJob = null;
+    }
+  }
   private refreshReach(ctx: SimContext, p: Actor): void {
     this.reachCheckAt = ctx.time + EMPRESS.unreach.reachEvery;
+    // Outside her fight area, her leash handles disengagement; never flood-fill across distant regions.
+    if (!this.inFight(p.pos, 0)) {
+      this.fineJob = null;
+      return;
+    }
     const c = this.courtRect;
     const rect = { x0: Math.min(c.x0, p.pos.x - 2), z0: Math.min(c.z0, p.pos.z - 2), x1: Math.max(c.x1, p.pos.x + 2), z1: Math.max(c.z1, p.pos.z + 2) };
     const from = { x: this.pos.x, y: this.levH > 0 ? this.baseY : this.onPillar ? this.post.y : this.pos.y, z: this.pos.z };
-    this.reachable = this.canReach(ctx, p.pos, this.onPillar ? this.reachPoint(ctx, p.pos) : from, rect);
+    const to = this.onPillar ? this.reachPoint(ctx, p.pos) : from;
+    const key = this.reachKey(ctx, p.pos, to);
+    if (this.reachCache?.key === key) {
+      this.fineJob = null;
+      this.reachable = this.reachCache.ok;
+      return;
+    }
+    if (fireReachFrom(ctx, p.pos, { rect, cell: 1, ignoreFire: true }).reaches(to)) {
+      this.fineJob = null;
+      this.reachCache = { key, ok: true };
+      this.reachable = true;
+      return;
+    }
+    if (this.fineJob?.key !== key) {
+      this.stats.fineReach++;
+      this.fineJob = { key, job: new FineReachJob(p.pos, to, rect) };
+    }
+    // Keep the previous `this.reachable` answer while the incremental 0.25 m search completes on subsequent steps.
   }
   private trackReach(ctx: SimContext): void {
     const p = ctx.player;
@@ -2088,6 +2132,7 @@ export class EmpressActor implements BossActor {
       return;
     }
     if (ctx.time >= this.reachCheckAt) this.refreshReach(ctx, p);
+    else this.stepFineJob(ctx);
     if (this.reachable) {
       this.unreachT = 0;
       this.unreachHitTaken = false;
@@ -2109,9 +2154,18 @@ export class EmpressActor implements BossActor {
    * 0.25 m one confirms (a narrow doorway the coarse grid misses never counts as a barrier).
    */
   private canReach(ctx: SimContext, a: Vec3, b: Vec3, rect: { x0: number; z0: number; x1: number; z1: number }): boolean {
-    if (fireReachFrom(ctx, a, { rect, cell: 1, ignoreFire: true }).reaches(b)) return true;
+    if (!this.inFight(a, 0)) return false;
+    const key = this.reachKey(ctx, a, b);
+    if (this.reachCache?.key === key) return this.reachCache.ok;
+    if (fireReachFrom(ctx, a, { rect, cell: 1, ignoreFire: true }).reaches(b)) {
+      this.reachCache = { key, ok: true };
+      return true;
+    }
     this.stats.fineReach++;
-    return fireReachFrom(ctx, a, { rect, cell: 0.25, ignoreFire: true }).reaches(b);
+    const job = new FineReachJob(a, b, rect);
+    while (!job.advance(ctx, 200)) { /* bounded to maxPopped cells */ }
+    this.reachCache = { key, ok: job.ok };
+    return job.ok;
   }
   private latched: number | null = null;
   private latchCheckAt = -Infinity;
