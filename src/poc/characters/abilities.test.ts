@@ -215,7 +215,7 @@ it.each(['throw', 'cancel'] as const)('keeps the raised palm on the motor throug
 it.each([1, 2, 3])('drives the planted raised palm through a level %i release without delaying fire', (level) => {
   const { sim, player, actor, combat } = range();
   const base = new Rig(renderer['library']!, 'player');
-  const at = (rig: Rig, key: 'hips' | 'handL' | 'handR' | 'footL' | 'footR' | 'hood' | 'bootR') =>
+  const at = (rig: Rig, key: 'hips' | 'upperL' | 'handL' | 'handR' | 'footL' | 'footR' | 'hood' | 'bootR') =>
     new Vector3().setFromMatrixPosition(rig.parts[key].matrixWorld);
   let tick = -40 * level - 15, fired = -1, lift = 0, returning = 0;
   sim.events.on('abilityUsed', e => { if (e.id === 'fire') fired = tick; });
@@ -243,7 +243,8 @@ it.each([1, 2, 3])('drives the planted raised palm through a level %i release wi
       const step = at(rig, 'footL').sub(at(base, 'footL'));
       if (tick < 10) lift = Math.max(lift, step.y);
       if (tick > 14) returning = Math.max(returning, step.y);
-      if (tick >= 10 && tick <= 10 + 4 * level) {
+      const planted = level === 3 ? tick >= 9 && tick <= 11 : tick >= 10 && tick <= 10 + 4 * level;
+      if (planted) {
         expect(step.z).toBeCloseTo(0.145 + 0.0925 * (level - 1), 2);
         expect(Math.abs(step.y)).toBeLessThan(0.003);
         expect(at(rig, 'hips').z - at(base, 'hips').z).toBeGreaterThan(0.04 + 0.05 * level);
@@ -251,6 +252,23 @@ it.each([1, 2, 3])('drives the planted raised palm through a level %i release wi
         expect(at(rig, 'hood').z).toBeGreaterThan(0.1 * level);
         expect(at(rig, 'handL').z).toBeGreaterThan(0.54 + level * 0.1);
         expect(at(rig, 'handR').z).toBeLessThan(-0.15);
+      }
+      if (level === 3) {
+        // Keep the full step and thrust, but take the weight off the front
+        // foot before the arm comes down. Otherwise the silhouette breaks
+        // as the scarf folds back over the shoulder during recovery.
+        if (tick === 9) {
+          expect(at(rig, 'handL').z).toBeGreaterThan(0.875);
+          expect(at(rig, 'hips').z - at(base, 'hips').z).toBeCloseTo(0.215, 2);
+        }
+        if (tick >= 10 && tick <= 22) {
+          expect(at(rig, 'handL').z - at(rig, 'upperL').z).toBeGreaterThan(0.485);
+        }
+        if (tick === 22) {
+          expect(step.length()).toBeLessThan(0.002);
+          expect(at(rig, 'hips').distanceTo(at(base, 'hips'))).toBeLessThan(0.002);
+          expect(at(rig, 'hood').z).toBeLessThan(0.15);
+        }
       }
       if (tick === 38) for (const j of ['footL', 'hips', 'handL', 'handR'] as const)
         expect(at(rig, j).distanceTo(at(base, j))).toBeLessThan(1e-5);

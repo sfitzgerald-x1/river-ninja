@@ -140,7 +140,13 @@ export class Breath {
         .sub(this.goal.setFromMatrixPosition(upperarm_r.matrixWorld));
       const wind = this.wind * (1 - thrust);
       const yaw = Math.atan2(span.z, span.x) + 0.12 + 1.6 * wind - (0.78 + 0.39 * this.power - 0.55 * dir.x) * thrust;
-      const lean = thrust * (0.16 + 0.25 * this.power) * (1 - 0.55 * dir.y);
+      // At full power unwind the deep lunge under the extended arm.
+      // Retracting hips, chest and hand together folds the trailing silk
+      // back over the neck. Let the shoulder lead the follow-through.
+      const bend = this.planted && this.power === 1
+        ? 0.27 * (1 - smoothstep(0.154, 0.245, age))
+        : 0.16 + 0.25 * this.power;
+      const lean = thrust * bend * (1 - 0.55 * dir.y);
       this.twist(spine_01, yaw);
       this.twist(spine_01, lean, across);
       this.twist(neck_01, -lean * 0.75, across);
@@ -184,7 +190,10 @@ export class Breath {
     // On movement freeze the outgoing impulse and fade just its offsets
     // over the live motor. Never finish a step after the roll has started.
     const t = Math.min(now, this.breakAt);
-    const age = t - this.exit, back = t - this.finish;
+    const age = t - this.exit;
+    // Finish the step independently of the palm hold. An interruption
+    // still freezes the actual weight transfer at the break frame.
+    const back = this.power === 1 ? age - 0.16 : t - this.finish;
     const carry = 1 - smoothstep(0, 0.09, now - this.breakAt);
     const load = smoothstep(0, 0.15, age) * (1 - smoothstep(0, 0.19, back)) * carry;
     if (!load) return 0;
@@ -211,7 +220,9 @@ export class Breath {
     this.turn.setFromAxisAngle(across, 0.52 * force);
     this.rear.add(this.heel.applyQuaternion(this.turn));
     foot_r.getWorldQuaternion(this.shoe).premultiply(this.turn);
-    rig.scene.position.add(this.goal.set(0.04, -0.118, 0.215).multiplyScalar(force));
+    // Counterbalance the full shoulder turn over the pushing leg.
+    const shift = this.power === 1 ? -0.045 : 0.04;
+    rig.scene.position.add(this.goal.set(shift, -0.118, 0.215).multiplyScalar(force));
     rig.scene.updateMatrixWorld(true);
     this.twist(pelvis, -0.46 * force);
     ik.reachJoint(foot_l, this.front, true, this.knee(foot_l, 0.28, load), this.leadShoe);
