@@ -620,6 +620,29 @@ describe('the wraith in a heart battle (wraith.ts)', () => {
     }
   });
 
+  it('the clear spot it seeks is the nearest of its ring, and its charge is not played through from any that is farther', () => {
+    // GUARDS findSightSpot() (each spot looked at costs a whole charge: 10,000 questions to the world in one step at the mourners' grave)
+    type Inner = { findSightSpot(c: SimContext, p: Actor, band: typeof WISP.hover): Vec3 | null; planCharge(c: SimContext, aim: Vec3, from: Vec3): unknown; seesFrom(c: SimContext, q: Vec3, p: Actor): boolean };
+    const tree: Level['solids'] = [{ id: 911, material: 'wood', tag: 'trunk', shape: 'cylinder', box: box3(-1.32, 0, 8.68, 1.32, 12, 11.32) }];
+    for (const from of [at(0, 0, 13), at(2, 0, 13), at(-3, 0, 12), at(0.5, 0, 16)]) {
+      const level = makeLevel(tree), w = setupReal([], at(0, 0, 7), level, 0);
+      const wr = createWraith(makeSpawn({ ground: [box3(-20, 0, -5, 20, 0, 25)] }), level) as WraithActor, inner = wr as unknown as Inner;
+      w.sim.add(wr);
+      Object.assign(wr.pos, from);
+      const c = w.ctx(), plan = inner.planCharge.bind(wr), looked: number[] = [];
+      let clear = 0;
+      inner.planCharge = (k, aim, q) => { const r = plan(k, aim, q); looked.push(distXZ(wr.pos, q)); if (r) clear++; return r; };
+      const spot = inner.findSightSpot(c, w.player, WISP.hover)!, far = distXZ(wr.pos, spot), r = distXZ(w.player.pos, spot);
+      expect(plan(c, w.player.pos, spot), 'he can charge from it').not.toBeNull();
+      expect(clear, 'clear charges played through').toBeLessThanOrEqual(2);
+      const home = yawToward(w.player.pos, wr.pos);
+      for (let k = 0; k < 24; k++) {
+        const f = forwardFromYaw(home + (k * Math.PI) / 12), q = at(w.player.pos.x + f.x * r, 0, w.player.pos.z + f.z * r);
+        if (distXZ(wr.pos, q) < far - 1e-6) expect(inner.seesFrom(c, q, w.player) && !!plan(c, w.player.pos, q), `nearer, at bearing ${k}`).toBe(false);
+      }
+    }
+  });
+
   it('player leaves its ground: still returns to post after disengageTime (8 s)', () => {
     // GUARDS runHover() !onOwnGround disengage path
     const s = stage(at(0, 0, 5), 0, { ground: [box3(-20, 0, 0, 20, 0, 25)] });
