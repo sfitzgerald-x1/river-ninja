@@ -27,7 +27,8 @@
     <meta name="twitter:description" content="One life. Four bosses. Fight your way up the valley." />
     <meta name="twitter:image" content="%SHARE_CARD_URL%" />
     <!-- the character and forest models start downloading with the page (the game asks for them only after the level
-         build, ≈ 3 s in): same URL and credentials mode as GLTFLoader / fetch, so the preloads are reused -->
+         build, ≈ 3 s in): same URL and credentials mode as GLTFLoader / fetch, so the preloads are reused; `vite build`
+         points them at the .glb.gz copies that src/render/loadGlb.ts asks for -->
     <link rel="preload" href="./models/ual-body.glb" as="fetch" crossorigin="anonymous" />
     <link rel="preload" href="./models/ual-moves.glb" as="fetch" crossorigin="anonymous" />
     <link rel="preload" href="./nature/forest.glb" as="fetch" crossorigin="anonymous" />

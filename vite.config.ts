@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
-import { existsSync, readdirSync } from 'node:fs';
+import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { resolve } from 'node:path';
+import { gzipSync } from 'node:zlib';
 import { defineConfig, type Plugin } from 'vite';
 
 // Multi-page build: index.html (build gallery), game.html (integrated game) and every pages/*.html POC.
@@ -94,8 +95,30 @@ function prebuiltLevels(): Plugin {
   };
 }
 
+// Gzipped models: the live host sends .glb files uncompressed. The build writes `<file>.glb.gz` beside every .glb of
+// public/ and points the page's model preloads at it; src/render/loadGlb.ts reads it, and falls back to the plain file,
+// which still ships. The dev server, vitest and scripts/single-file.mjs don't use this and read the plain files.
+export function glbGzip(): Plugin {
+  const dir = resolve(root, 'public');
+  return {
+    name: 'river-ninja-glb-gzip',
+    apply: 'build',
+    config: () => ({ define: { __GLB_GZ__: 'true' } }),
+    // the preload must name the URL loadGlb asks for, or the browser downloads both copies
+    transformIndexHtml: (html: string) =>
+      html.replace(/<link\b[^>]*\brel="preload"[^>]*>/g, (tag) => tag.replace(/(\bhref="[^"]*\.glb)"/, '$1.gz"')),
+    generateBundle() {
+      for (const name of readdirSync(dir, { recursive: true }) as string[]) {
+        if (!name.endsWith('.glb')) continue;
+        const source = gzipSync(readFileSync(resolve(dir, name)), { level: 9 });
+        this.emitFile({ type: 'asset', fileName: `${name.replace(/\\/g, '/')}.gz`, source });
+      }
+    },
+  };
+}
+
 export default defineConfig({
-  plugins: [shareCard(), prebuiltLevels()],
+  plugins: [shareCard(), prebuiltLevels(), glbGzip()],
   base: './',
   build: { outDir: 'dist', rollupOptions: { input } },
   // maxWorkers: locally, cap test parallelism so one full run can't take every core on the shared machine (many agents

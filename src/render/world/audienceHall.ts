@@ -4,6 +4,7 @@ import { type Box3, Rng } from '../../core/math';
 import type { Heightfield } from '../../core/terrain';
 import { HALL_FIRST, hallIsFirst } from '../../world/journey/palace/hallIsFirst';
 import { STRETCH_OF } from '../../world/stretch';
+import { openAtlas } from './atlas';
 
 // The six paintings from the approved Ash and Gold sheet. Pixel rectangles
 // exclude the gutter. Plain timber samples the white chip in the corner.
@@ -198,16 +199,13 @@ class Hall {
     const m = new T.MeshBasicMaterial({ vertexColors: true, alphaTest: .42, side: T.DoubleSide, visible: false });
     const mesh = new T.Mesh(g, m);
     mesh.name = 'Audience hall';
-    const ready = new Promise<void>(resolve => {
-      const url = new URL('./audienceHall.webp', import.meta.url);
-      const atlas = new T.TextureLoader().load(url.href, () => { m.visible = true; resolve(); }, undefined, () => {
-        console.warn('Audience hall painting unavailable; retaining the original stonework');
-        resolve();
-      });
-      atlas.colorSpace = T.SRGBColorSpace;
-      atlas.anisotropy = 4;
-      m.map = atlas;
-      m.addEventListener('dispose', () => atlas.dispose());
+    const atlas = openAtlas(new URL('./audienceHall.webp', import.meta.url).href);
+    atlas.map.colorSpace = T.SRGBColorSpace;
+    atlas.map.anisotropy = 4;
+    m.map = atlas.map;
+    m.addEventListener('dispose', () => atlas.map.dispose());
+    const ready = atlas.ready.then(() => { m.visible = true; }, () => {
+      console.warn('Audience hall painting unavailable; retaining the original stonework');
     });
     return { mesh, ready };
   }

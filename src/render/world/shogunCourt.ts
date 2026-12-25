@@ -1,5 +1,6 @@
 import * as T from 'three';
 import type { Decor, Level } from '../../core/contract';
+import { openAtlas } from './atlas';
 
 // Original ink painting, embroidered standard, lamp and arms. Pixel rectangles
 // exclude the gutters. Two cracked-stone swatches sit below the painting.
@@ -193,16 +194,13 @@ export function shogunCourt(level: Level) {
   panels.geometry.translate((min.x+max.x)/2, min.y-8.6, max.z-1);
   panels.geometry.computeBoundingSphere();
   material.visible = false;
-  const ready = new Promise<void>(resolve => {
-    const url = new URL('./court.webp', import.meta.url);
-    const atlas = new T.TextureLoader().load(url.href, () => { material.visible = true; resolve(); }, undefined, () => {
-      console.warn('Shogun court atlas unavailable; leaving the hall undressed');
-      resolve();
-    });
-    atlas.colorSpace = T.SRGBColorSpace;
-    atlas.anisotropy = 4;
-    material.map = atlas;
-    material.addEventListener('dispose', () => atlas.dispose());
+  const atlas = openAtlas(new URL('./court.webp', import.meta.url).href);
+  atlas.map.colorSpace = T.SRGBColorSpace;
+  atlas.map.anisotropy = 4;
+  material.map = atlas.map;
+  material.addEventListener('dispose', () => atlas.map.dispose());
+  const ready = atlas.ready.then(() => { material.visible = true; }, () => {
+    console.warn('Shogun court atlas unavailable; leaving the hall undressed');
   });
   const sparks = brazierSparks(level.decor.filter(({pos}) =>
     pos.x > min.x && pos.x < max.x && pos.z > min.z && pos.z < max.z));
