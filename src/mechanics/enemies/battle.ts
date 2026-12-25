@@ -474,13 +474,13 @@ class Garden {
     this.grace -= dt;
     return true;
   }
-  /** Each step he is outside: does the open act's fight go with him, so that the clock stands (GARDEN.followWithin, followWarnSec)? The strip is not its ground here: whoever has stepped out on it has followed him.
-   *  A nearby follower must still be hunting him. An open warning counts even if its author has since lost him. */
+  /** Each step he is outside: does the open act's fight go with him, so that the clock stands (GARDEN.followWithin, followWarnSec)?
+   *  Beyond a strip only a recent warning counts: a pursuer can see him there but have no legal strike. Without a strip a close, alert follower still counts. */
   follows(ctx: SimContext, left: readonly Member[]): boolean {
     const p = ctx.player;
     if (!p || this.fellT !== null || !this.acts[this.act - 1]?.ground) return false;
     return left.some((a) => this.takesPart(a.id) && (this.t - (this.warnedAt.get(a.id) ?? -Infinity) <= GARDEN.followWarnSec + 1e-9
-      || (a.awareness?.() === 'alert' && distXZ(a.pos, p.pos) <= GARDEN.followWithin && !onActiveGround(ctx.physics, this.spec, a.pos.x, a.pos.z, a.pos.y, false))));
+      || (!this.spec.strip && a.awareness?.() === 'alert' && distXZ(a.pos, p.pos) <= GARDEN.followWithin && !onActiveGround(ctx.physics, this.spec, a.pos.x, a.pos.z, a.pos.y, false))));
   }
   /** Is he in the open act's fight: one of its leaders, or called? Not who waits, stands by or has broken off. */
   private takesPart(id: number): boolean {
