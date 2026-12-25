@@ -349,7 +349,7 @@ export class SorcererActor implements EnemyActor, PressureArcher {
     this.fire.mayBurn = (at) => !SORCERER.close || !this.alive() || distXZ(at, this.pos) >= CLOSE.clean;
     this.fire.his = (at) => this.ground?.held === true || distXZ(at, this.fightAt ?? this.post) <= SORCERER.leash;
     this.fire.mostPatches = (ctx) => (this.living(ctx) > SORCERER.patch.crowd.over ? SORCERER.patch.crowd.most : undefined);
-    this.fire.admit = (ctx, victim) => victim !== ctx.player || !this.squad || this.squad.canSlash(this.id, ctx.time, ctx.time);
+    this.fire.admit = (ctx, victim) => victim !== ctx.player || !this.squad || (this.squad.canSlash(this.id, ctx.time, ctx.time) && (this.squad.turn?.mayTick(this.id, ctx.time) ?? true));
   }
 
   // ---------------------------------------------------------------- what others ask
