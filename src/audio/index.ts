@@ -45,8 +45,8 @@ export function createAudio(o: {
   overWater?: () => boolean;
   /** the renderer's answer (WorldRenderer.snowOnSurface): steps on built floors sound of the snow one sees there */
   snowOn?: SnowOn;
-  /** how deep (m) he stands in dense growth, 0 when clear: it rustles there too */
-  growth?: (pos: Vec3) => number;
+  /** would he be hidden if he crouched with his feet here? There, and only there, it rustles */
+  hides?: (pos: Vec3) => boolean;
   /** an actor as he is drawn in this frame, asked only within `frame`: a knight's blow from above and his steps are told by nothing else */
   seen?: Seen;
   /** nobody shouts as the fight begins (asked each time): on the page, a scene about something else */

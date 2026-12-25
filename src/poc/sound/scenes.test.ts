@@ -6,6 +6,7 @@ import { DRAWN_AS_STONE, createFooting } from '../../audio/ground';
 import { LASTING, Places } from '../../audio/lasting';
 import { LISTENED, SLAM_IN_RAGE, WAVE_WARNS, createListener, type Listened } from '../../audio/listen';
 import { Rustle } from '../../audio/rustle';
+import { hides } from './hides';
 import { memberIds } from '../../core/barredGates';
 import { FIXED_DT, type Action, type GameEvents, type HudView, type SolidMaterial } from '../../core/contract';
 import { emptyInput } from '../../core/input';
@@ -29,7 +30,7 @@ interface Watch {
   /** steps he sneaks, and runs on the water */
   sneaks: number;
   skims: number;
-  /** how often it rustles, by the plants of the level alone */
+  /** how often it rustles */
   rustles: number;
   /** m/s, on each step he moves in dense growth */
   growth: number[];
@@ -82,7 +83,7 @@ function play(scene: Scene): Seen[] {
   begin();
   stage.onRound = begin;
   const marks = new Map<number, string>();
-  const plants = new Rustle({ decor: stage.level.decor, zones: [] });
+  const plants = new Rustle(stage.level, (p) => hides({ level: stage.level, physics: stage.sim.physics }, p));
   const ear = createListener({ level: stage.level, physics: stage.sim.physics, playerId: () => me, seen: (id) => stage.sim.actors.find((a) => a.id === id)?.view() });
   const told = (name: SoundName): void => {
     heard.add(name);
@@ -600,6 +601,21 @@ describe('the scenes of the sound page', () => {
     expect(sounds('lights')).toEqual(['cast-light', 'light-throw']);
     expect(sounds('fan')).toEqual(['cast-charge', 'fireball']);
   });
+
+  it('on no path of the level does it rustle: not in the middle, nor half a metre inside either edge', () => {
+    const { level, sim: { physics } } = stage, heard: string[] = [];
+    for (const path of level.paths ?? []) for (const side of [0, 1, -1]) {
+      const off = side * Math.max(0, path.width / 2 - 0.5), rustle = new Rustle(level, (p) => hides({ level, physics }, p));
+      for (let i = 1; i < path.points.length; i++) {
+        const a = path.points[i - 1], b = path.points[i], l = Math.hypot(b.x - a.x, b.z - a.z);
+        for (let d = 0; d < l; d += 0.14) {
+          const x = a.x + ((b.x - a.x) * d + (b.z - a.z) * off) / l, z = a.z + ((b.z - a.z) * d - (b.x - a.x) * off) / l;
+          if (rustle.step({ x, y: physics.groundHeight(x, z, a.y + ((b.y - a.y) * d) / l + 0.6).y, z })) heard.push(`${path.id} at ${x.toFixed(1)}, ${z.toFixed(1)}`);
+        }
+      }
+    }
+    expect(heard).toEqual([]);
+  }, T);
 
   it('a round follows the one before it on the very next step, from the beginning; done is it only after the last', () => {
     const scene = SCENES.find((s) => s.id === 'breath')!;

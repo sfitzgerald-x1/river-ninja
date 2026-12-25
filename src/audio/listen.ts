@@ -172,9 +172,9 @@ export interface Listener {
   pass(p: ProjectileView, me: Pick<Walker, 'pos'>): Cue | null;
 }
 
-export function createListener(o: { level: Level; physics: Pick<PhysicsWorld, 'raycast'> & Partial<Pick<PhysicsWorld, 'waterAt' | 'groundHeight'>>; playerId: () => number; growth?: (pos: Vec3) => number; overWater?: () => boolean; snowOn?: SnowOn; seen?: Seen; quiet?: () => boolean; all?: boolean }): Listener {
+export function createListener(o: { level: Level; physics: Pick<PhysicsWorld, 'raycast'> & Partial<Pick<PhysicsWorld, 'waterAt' | 'groundHeight'>>; playerId: () => number; hides?: (pos: Vec3) => boolean; overWater?: () => boolean; snowOn?: SnowOn; seen?: Seen; quiet?: () => boolean; all?: boolean }): Listener {
   const footing = createFooting(o.level, o.snowOn);
-  const rustle = new Rustle(o.level, o.growth);
+  const rustle = new Rustle(o.level, o.hides);
   const struck = createFooting(o.level); // a star goes through the snow and rings on what is under it
   const out: Cue = { name: 'step-earth', x: 0, y: 0, z: 0, owner: 0, his: false, own: false, gain: 1, speed: 1, after: 0, ends: undefined, falls: undefined };
   const ids = new Float64Array(RING).fill(NaN);

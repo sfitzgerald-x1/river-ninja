@@ -3,6 +3,7 @@
 // and the first that passes every check is taken. Nothing found = null: the scene's button says so.
 import { createFooting } from '../../audio/ground';
 import { Rustle } from '../../audio/rustle';
+import { hides } from './hides';
 import type { BarredGate, Checkpoint, EnemySpawn, Fort, Level, LevelPath, PathSurface, River, SimContext, Solid } from '../../core/contract';
 import { FIXED_DT } from '../../core/contract';
 import { angleDiff, boxContains, boxesOverlap, box3, forwardFromYaw, inflateBox, yawOf, type Box3, type Vec3 } from '../../core/math';
@@ -418,10 +419,10 @@ export class PlaceFinder {
     return true;
   }
 
-  /** From an earth path 15 m straight through bushes and ferns that stand in the open: no thick growth, bare earth, and the plants not all at one end. */
+  /** From an earth path 15 m straight through growth that hides him, but does not slow him: no thick growth, bare earth, and not all of it at one end. */
   brush = (): Place | null => {
     const LONG = 15, list: Candidate[] = [], ctx = { level: this.level, physics: this.ph };
-    const rustle = new Rustle({ decor: this.level.decor, zones: [] });
+    const rustle = new Rustle(this.level, (p) => hides(ctx, p));
     for (const path of this.level.paths ?? []) {
       if (path.surface !== 'earth') continue;
       const pts = resample(path.points);
