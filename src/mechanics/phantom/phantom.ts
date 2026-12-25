@@ -2245,6 +2245,11 @@ export class PhantomActor implements EnemyActor, Hunter {
   /** Counters for the act-arena fence (`inArena`, Lead e6d60dc9): total queries and refusals. */
   arenaChecks = 0;
   arenaRefusals = 0;
+  /** (Lead aee46b54, battles with acts only) Next search step after an ordinary search found 0 spots may try plain-sight in-view arrival. */
+  private tryInViewNext = false;
+  /** Counters (Lead aee46b54 / 2d88dc6b): times the battles-with-acts plain-sight fallback ran, and times even it found nothing. */
+  inViewFallbackUses = 0;
+  inViewFallbackEmpty = 0;
   /** It stands by (Battle.standBy; not `standsBy`, which is the whites' own notice rule). */
   private keeps = false;
   private keptAt = -Infinity;
@@ -2516,6 +2521,7 @@ export class PhantomActor implements EnemyActor, Hunter {
     // its part in the battle
     this.keeps = this.fresh = false;
     this.keptAt = this.placeAgain = this.noneInView = -Infinity;
+    this.tryInViewNext = false;
     this.unshown = 0;
     this.mayClose = true;
     this.aimAt = null;
@@ -2820,7 +2826,22 @@ export class PhantomActor implements EnemyActor, Hunter {
    *  `placedBlind` says which it was. (`pursueArea`: a pursuer in its area as a court's once its clock is due, before that the ordinary
    *  one: its portal does not open out of his picture, startTell.) */
   private placeSearch(ctx: SimContext, p: Actor, target: Vec3, seed: number, accept: AppearFilter, blind: boolean): AppearSearch {
-    if (!this.courtSees && !(this.areaSees && blind)) return searchAppearPoint(ctx, this, p, target, seed, accept, true);
+    if (!this.courtSees && !(this.areaSees && blind)) {
+      // (Lead aee46b54, battles with acts only) When the ordinary out-of-view search finds nothing, defer ONE plain-sight
+      // in-view search to the next step (never two searches in one step; passes shownAt and inArena via accept).
+      const inActs = !!battleOf(ctx.level, this.groupId)?.acts?.length;
+      if (inActs && this.tryInViewNext) {
+        this.tryInViewNext = false;
+        this.inViewFallbackUses++;
+        const okInView = (q: Vec3) => accept(q) && this.shownAt(ctx, p, q);
+        const r = searchInFrame(ctx, this, p, target, okInView) ?? searchAppearPoint(ctx, this, p, target, seed, okInView, true, { allowView: true });
+        if (!r.chosen) this.inViewFallbackEmpty++;
+        return r;
+      }
+      const r = searchAppearPoint(ctx, this, p, target, seed, accept, true);
+      if (inActs) this.tryInViewNext = !r.chosen;
+      return r;
+    }
     this.placedBlind = false;
     if (blind) {
       const v = this.refused === 0 && !this.blindStrike ? searchInFrame(ctx, this, p, target, accept) : null;
@@ -3163,18 +3184,20 @@ export class PhantomActor implements EnemyActor, Hunter {
         const blind = this.areaSees && (this.blindStrike || this.blindDue(ctx));
         const seed = this.id * 1000 + this.searchCount++;
         const bar = this.barsWay(ctx) ? this.barPoint(ctx, ph, DECISION_TO_CUT) : null;
-        const search = (bar && this.barSearch(ctx, ph, bar)) || (blind ? this.placeSearch(ctx, ph, target, seed, this.placeFilter(target), true) : searchAppearPoint(ctx, this, ph, target, seed, this.placeFilter(target), true));
+        const inActs = !!battleOf(ctx.level, this.groupId)?.acts?.length;
+        const search = (bar && this.barSearch(ctx, ph, bar)) || (blind || inActs ? this.placeSearch(ctx, ph, target, seed, this.placeFilter(target), blind) : searchAppearPoint(ctx, this, ph, target, seed, this.placeFilter(target), true));
         this.noteSearch(ctx, !!search.chosen);
         this.lastSearch = search;
         if (search.chosen) {
           if (blind) this.blindStrike = this.placedBlind;
           this.tries = 0;
           this.fallback = false;
+          this.tryInViewNext = false;
           this.startVanish(ctx, search.chosen.pos);
           return;
         }
         this.releaseStrikeWindow();
-        this.nextTry = PHANTOM_AI.tryGap;
+        this.nextTry = this.tryInViewNext ? ctx.dt : PHANTOM_AI.tryGap;
       }
       return;
     }
@@ -3259,12 +3282,17 @@ export class PhantomActor implements EnemyActor, Hunter {
       if (search.chosen) {
         this.tries = 0;
         this.fallback = false;
+        this.tryInViewNext = false;
         this.blindStrike = blind && this.placedBlind; // (its vanish comes long before its portal)
         this.releaseMelee(); // a teleport never holds a melee token
         this.startVanish(ctx, search.chosen.pos);
         return;
       }
       this.releaseStrikeWindow();
+      if (this.tryInViewNext) {
+        this.nextTry = ctx.dt;
+        return;
+      }
       this.tries++;
       if (this.tries >= PHANTOM.maxTries) this.fallback = true;
       this.nextTry = this.fallback ? PHANTOM_AI.fallbackRetry : PHANTOM_AI.tryGap;
