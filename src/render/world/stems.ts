@@ -295,6 +295,7 @@ export class StemBatches {
       // Use one silhouette per species at every distance. Even a distant clump
       // can cast across the player's feet when the sun is low.
       const caster = bamboo ? far : new T.CylinderGeometry(.47, .5, 1, 8).translate(0, .5, 0);
+      if (!bamboo) caster.deleteAttribute('normal'); // as the cane caster: one program for both
       const proxy = new T.InstancedMesh(caster, new T.MeshBasicMaterial(), capacity);
       proxy.name = bamboo ? 'canes-shadow' : 'stem-shadow';
       if (bamboo) proxy.customDepthMaterial = caneDepth();

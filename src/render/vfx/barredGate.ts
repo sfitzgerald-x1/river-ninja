@@ -26,7 +26,7 @@ export class GateDust {
     for (const g of gates ?? []) this.bars.set(g.id, g.bar);
   }
   clear() { for (const s of this.slots) s.active = false; }
-  get active() { return this.slots.some(s => s.active); }
+  get active() { for (const s of this.slots) if (s.active) return true; return false; } // (asked every frame)
 
   /** A live lift starts its dust (once per gate: a second event for it restarts nothing); a restored one draws none. */
   begin(e: GameEvents['barredGate'], time: number) {

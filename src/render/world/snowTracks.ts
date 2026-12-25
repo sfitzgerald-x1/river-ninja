@@ -3,6 +3,7 @@ import type { CharacterView, Level, Solid } from '../../core/contract';
 import { box3, type Box3, type Vec3 } from '../../core/math';
 import { PhysicsWorld, type WaterHit } from '../../core/physics';
 import { snowAt } from '../../core/snow';
+import { paintedMap } from './blankMap';
 import { lanternDecks } from './winterBridges';
 
 // Borrowed from scene.userData.snowContacts for this sync only. The character
@@ -271,8 +272,9 @@ export class SnowTracks {
     }
     u.clock.value=time;
     u.elapsed.value+=dt;
-    u.yard.value=this.yard?.map??null;
-    u.hasYard.value=!!this.yard?.map;
+    // The placeholder is opaque: it would cut every print out of the yard.
+    u.yard.value=paintedMap(this.yard);
+    u.hasYard.value=!!u.yard.value;
     const contacts:Contacts|undefined=this.scene.userData.snowContacts;
     this.visible.clear();
     for(const d of this.drag.values()) d.seen=false;

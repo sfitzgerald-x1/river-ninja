@@ -1,4 +1,5 @@
 import * as T from 'three';
+import { look } from '../look/state';
 import { GHOST_LAYER, Sight } from '../ink/sight';
 import { LooseCover } from './looseCover';
 import { gorgeBanks, withNib } from '../ink/nib';
@@ -159,6 +160,7 @@ export class InkWorldRenderer implements WorldRenderer {
     this.updateFog = surveyFog(scene.fog);
     shadows.enabled = true; shadows.type = T.PCFShadowMap;
     const sun = this.sun = new T.DirectionalLight('#fff6ea', 2.1);
+    if(look) look.light=sun;
     this.sunOffset.copy(b.sunDir).normalize().multiplyScalar(100);
     sun.position.copy(this.sunOffset);
     sun.castShadow = true;
@@ -269,6 +271,7 @@ export class InkWorldRenderer implements WorldRenderer {
     Object.assign(wash.uniforms, contact(level, field, solids, way));
     if(way) wash.defines.DEN_WAY=1;
     if(stand) {
+      look?.plant(renderer,stand.roots);
       wash.defines.CANE_FLOOR=1;
       const apron=new T.Box2();
       for(const h of snow && 'plots' in snow ? snow.plots : level.hunts!)
@@ -539,6 +542,7 @@ export class InkWorldRenderer implements WorldRenderer {
     const stretch=STRETCH_OF.get(level);
     if(stretch) STRETCH_OF.set(forest,stretch);
     this.grove = new Grove(forest, paths, camp?.tree.pos, camp?.fire.pos, crop.cover,this.sight,events);
+    look?.lightForest(renderer,this.grove.stems,stand?.roots);
     if(events) {
       // A short Phase step or a rescue can land inside our normal frame-motion tolerance.
       const reset=()=>this.grove?.bodyCover.reset();
@@ -859,6 +863,7 @@ export class InkWorldRenderer implements WorldRenderer {
 
   update(camera: T.PerspectiveCamera, time: number, dt: number, actors?: readonly CharacterView[], projectiles?: readonly ProjectileView[]) {
     this.tracks?.update(camera.position,time,dt,actors);
+    look?.bodies(actors);
     this.bars?.update(time);
     this.wheel?.update(time);
     if(this.finds?.any) this.finds.update(camera,time);
@@ -873,6 +878,7 @@ export class InkWorldRenderer implements WorldRenderer {
     this.updateFog?.(camera.position.y, camera.userData.overview);
     this.leaves?.update(camera.position, time, actors);
     this.hearth?.update(camera.position,time);
+    look?.emitters?.sync(this.hearth?.lamp,actors,projectiles,this.root.parent?.userData.sorcererTips);
     this.village?.update(camera,time);
     this.villageGates?.update(time);
     for (const mesh of this.stables) mesh.visible = mesh.geometry.boundingSphere!.distanceToPoint(camera.position) < 250;

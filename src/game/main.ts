@@ -2,6 +2,9 @@
 //   world (Level) + mechanics (player, enemies, boss) + renderers (world, characters, VFX, HUD, ink post).
 // Components that have not landed yet fall back to stubs (see ./registry.ts), so this page always runs.
 import { PauseControl } from './pauseControl';
+import { installLookPreview, prepareLook } from '../render/look/state';
+import { chooseLook, phoneChoice } from '../render/look/choice';
+import { InkPost } from '../render/ink/post';
 import { cemeterySolids } from '../render/world/cemetery';
 import { windStartsAt } from '../render/vfx/wind';
 import { ThirdPersonCamera, cameraPasses, tunnelHeadroom } from '../core/camera';
@@ -65,7 +68,11 @@ const stage = createStage();
 await waitBootVideo(document);
 await bootStage('shaping the valley…', BOOT.level);
 // the prebuilt default level when the build shipped one (prebuiltLevel.ts), else built here as before
-const { level, source: levelSource } = await loadLevel(new URLSearchParams(gatedSearch()), components.buildLevel, PREBUILT_LEVELS);
+const loadingLevel = loadLevel(new URLSearchParams(gatedSearch()), components.buildLevel, PREBUILT_LEVELS);
+const touchFirst = matchMedia('(pointer: coarse)').matches;
+const useNewLook = chooseLook(new URLSearchParams(location.search), touchFirst);
+const loadingLook = useNewLook ? prepareLook(stage.renderer, loadingLevel.then(({level}) => level), touchFirst) : undefined;
+const { level, source: levelSource } = await loadingLevel;
 await yieldFrame();
 // the archers' no-draw zones use the AUTHORED ambush triggers (#423 review): snapshot them before a save reload or a
 // debug start prunes level.spawns.enemies (applySaveToLevel / applyDebugStart below)
@@ -279,6 +286,7 @@ cam.snap(player.pos, level.spawns.playerYaw);
 // --- renderers ---------------------------------------------------------------------------------
 // the sim time an in-step event belongs to (the end of that step; slow-motion steps are shorter than FIXED_DT)
 let stepDt = FIXED_DT;
+if (loadingLook) await loadingLook;
 const world = components.createWorldRenderer();
 world.init(level, stage.scene, stage.renderer, sim.events, () => sim.time + stepDt); // same event clock as chars / VFX
 await yieldFrame();
@@ -693,6 +701,9 @@ const menu = pauseMenu({
   },
   sound: sound.settings,
 });
+const colourMenu = document.querySelector<HTMLElement>('.rn-sound');
+if (touchFirst && colourMenu && new URLSearchParams(location.search).has('look')) phoneChoice(colourMenu, useNewLook);
+else if (loadingLook && post instanceof InkPost) post.installColours(stage.renderer, colourMenu);
 
 let paused = false;
 const prevPos = new Map<number, { x: number; y: number; z: number }>();
@@ -1015,6 +1026,7 @@ void Promise.all([bounded(charsReady), bounded(worldReady), sceneCompile])
   .catch((e) => console.warn('GPU warm-up skipped:', e))
   .then(() => frames(3)) // let the GPU drain the warm-up draw (everything unculled) before the run clock starts
   .then(() => answered) // the map-update card, when there is one
+  .then(installLookPreview)
   .then(() => playerSpawn('start'))
   .then(() => frames(2))
   .then(() => sound.load());

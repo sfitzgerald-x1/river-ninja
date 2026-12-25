@@ -172,5 +172,7 @@ export function crownShadow(reduced:T.BufferGeometry) {
   const shadow=new T.BufferGeometry();
   shadow.setAttribute('position',reduced.attributes.crownTarget);
   shadow.setAttribute('uv',reduced.attributes.uv);
+  // Never read: it only gives the light-only tier the painted tier's program key.
+  if(reduced.attributes.normal) shadow.setAttribute('normal',reduced.attributes.normal);
   return shadow.setIndex(reduced.index);
 }
