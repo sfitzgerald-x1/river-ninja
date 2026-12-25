@@ -128,7 +128,7 @@ describe('the fire cage out of the picture', () => {
 it('more rain on a deck gets more room but the same material, so its program is never let go of in the fight', () => {
   const solid = { box: { min: v3(-50, 0, -50), max: v3(50, 4, 50) } };
   const deck = { y: 4, nearby: [solid], supports: () => true, height: () => 4 } as unknown as NonNullable<FireDeck>;
-  const views = (n: number) => [{ rainMarks: Array.from({ length: n }, (_, i): RainMarkView => ({ x: i, y: 4, z: 0, radius: 1.2, left: 2, of: 2, deckY: 4 })) } as CharacterView];
+  const views = (n: number) => [{ rainMarks: Array.from({ length: n }, (_, i): RainMarkView => ({ x: i, y: 4, z: 0, radius: 1.2, left: 2, of: 2, deckY: 4 })) } as unknown as CharacterView];
   const scene = new T.Scene(), fx = new RainMarks(scene), discs = () => scene.getObjectByName('Deck rain discs') as T.Mesh<T.BufferGeometry, T.ShaderMaterial>;
   fx.update(views(3), undefined, () => deck);
   const small = discs(), { material } = small, bounds = material.uniforms.bounds.value, gone = vi.fn(); material.addEventListener('dispose', gone);
