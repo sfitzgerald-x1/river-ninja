@@ -257,7 +257,7 @@ describe('the four groups of the garden', () => {
     expect([F.ends, [...F.leaves!].sort()]).toEqual(['all', [...F.refill!.for!, ...F.refill!.ids].sort()]);
     const K = B.towerHold!, up = S.mark.min.y + 0.5 - GARDEN_PLAN.floor, [, mid, top] = GARDEN_PLAN.tower.platforms, stands = (b: Box3, y: number) => y > b.min.y && y < b.max.y;
     expect([K.id, K.belowSec, stands(K.top, top.top + up), stands(K.terrace, mid.top + up), stands(K.terrace, top.top + up), stands(K.top, mid.top + up)], 'THE KNIGHT HOLDS HIS TWO PLATFORMS').toEqual([3110, 25, true, true, false, false]);
-    for (const l of B.acts![1].later!) { const w = l.when; if (w.kind !== 'engagedOn') throw new Error('not engagedOn'); expect(w.fallbackBox).toEqual(K.top); for (const g of S.grounds[2]) expect([w.box.min.x < g.min.x, w.box.max.x > g.max.x, w.box.min.z < g.min.z, w.box.max.z > g.max.z, w.box.min.y < g.min.y, w.box.max.y > g.max.y], 'a blow anywhere').toEqual(Array(6).fill(true)); }
+    for (const l of B.acts![1].later!) { const w = l.when; if (w.kind !== 'engagedOn') throw new Error('not engagedOn'); expect([w.fallbackBox, (w as { anywaySec?: number }).anywaySec], 'five seconds on the top, or 35 s wherever he is (the captain)').toEqual([K.top, 35]); for (const g of S.grounds[2]) expect([w.box.min.x < g.min.x, w.box.max.x > g.max.x, w.box.min.z < g.min.z, w.box.max.z > g.max.z, w.box.min.y < g.min.y, w.box.max.y > g.max.y], 'a blow anywhere').toEqual(Array(6).fill(true)); }
     expect(B.standBy!.map((q) => [q.id, q.on!.length])).toEqual([[3110, 1], [3222, 2], [3223, 2]]);
     expect([whites, reds, bows].every((l) => l.from!.length > 1) && caster.from === undefined, 'all out of hiding places but him').toBe(true);
   });

@@ -124,7 +124,7 @@ export interface ActLater {
   readonly from?: readonly string[];
   readonly after?: number;
   readonly when:
-    | { readonly kind: 'engagedOn'; readonly id: number; readonly box: Box3; readonly fallbackSec?: number; readonly fallbackBox?: Box3 }
+    | { readonly kind: 'engagedOn'; readonly id: number; readonly box: Box3; readonly fallbackSec?: number; readonly fallbackBox?: Box3; /** ... and so many s after the act opened they come wherever he stands. Absent = never by themselves. */ readonly anywaySec?: number }
     | { readonly kind: 'allFallen'; readonly ids: readonly number[] }
     | { readonly kind: 'fallenCount'; readonly ids: readonly number[]; readonly count: number; readonly orAll?: { readonly ids: readonly number[]; readonly afterSec: number }; readonly orStruck?: number }
     | { readonly kind: 'healthAt'; readonly id: number; readonly fraction: number };
@@ -412,6 +412,7 @@ class Garden {
   /** the later waves that have been set off, and s he has stood on the box of each that waits for that */
   private readonly setOff = new Set<ActLater>();
   private readonly stoodOn = new Map<ActLater, number>();
+  private readonly openFor = new Map<ActLater, number>();
   private readonly lastFall = new Map<ActLater, number>();
   /** A damaging exchange in the engagement box, recorded at impact (before knockback or landing). */
   private readonly engaged = new Set<ActLater>();
@@ -535,6 +536,7 @@ class Garden {
     this.stopWatching?.();
     this.setOff.clear();
     this.stoodOn.clear();
+    this.openFor.clear();
     this.lastFall.clear();
     this.due = [];
     this.streams = [];
@@ -1054,12 +1056,15 @@ class Garden {
         const a = up.get(w.id);
         if (!fallen.has(w.id) && (!a?.hp || !a.maxHp || this.waiting.has(w.id) || a.hp() > a.maxHp() * w.fraction)) continue;
       } else if (!this.setOffByFall(l, fallen) && !this.engaged.has(l)) {
-        if (w.kind === 'allFallen' || !standsOn(ctx.player, [w.fallbackBox ?? w.box])) continue;
+        if (w.kind === 'allFallen') continue;
+        const open = (this.openFor.get(l) ?? 0) + ctx.dt, late = w.anywaySec !== undefined && open >= w.anywaySec - 1e-9;
+        this.openFor.set(l, open);
+        if (!late && !standsOn(ctx.player, [w.fallbackBox ?? w.box])) continue;
         const s = (this.stoodOn.get(l) ?? 0) + ctx.dt, he = up.get(w.id);
         this.stoodOn.set(l, s);
         // Single-box acts keep their original test: arriving there after a wound also counts.
         const struck = !w.fallbackBox && (struckStandingBy(ctx.physics, w.id) !== null || (!!he?.hp && !!he.maxHp && he.hp() < he.maxHp()));
-        if (!struck && s < (w.fallbackSec ?? GARDEN.engagedFallbackSec) - 1e-9) continue;
+        if (!late && !struck && s < (w.fallbackSec ?? GARDEN.engagedFallbackSec) - 1e-9) continue;
       }
       this.setOff.add(l);
       this.due.push({ ids: [...l.ids], from: l.from ?? [], at: this.t + (l.after ?? 0) });

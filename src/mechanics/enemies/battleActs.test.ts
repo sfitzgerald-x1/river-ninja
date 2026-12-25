@@ -2933,6 +2933,29 @@ describe('the big waves: later in the same season', () => {
     p.step();
     expect(p.state()).toBe('won');
   });
+  it('anywaySec: they come so long after the act opened wherever he stands, once; the top is still quicker, and a new attempt begins the clock again', () => {
+    // GUARDS Garden.setLater: `late`; Garden.reset: `openFor.clear()`
+    const S = 9070, wave = [S, ...RES], when = { kind: 'engagedOn' as const, id: K2, box: box3(-20, 0, 0, 20, 4, 40), fallbackBox: box3(-3, 3, 25, 3, 4, 30), anywaySec: 12 };
+    const siege = () => begin(bigPlay([{ keeper: K2, mains: [K2, S], later: [{ ids: wave, when }] }]));
+    const foot = siege();
+    foot.w.player.grounded = true;
+    const took = foot.until(() => foot.arrivals.length > 0, 30);
+    expect([took > 9, took < 12 + TICKS]).toEqual([true, true]);
+    foot.run(20);
+    expect(foot.arrivals.map((c) => c.ids), 'once').toEqual([wave]);
+    const top = siege();
+    top.w.player.grounded = true;
+    stand(top, 0, 27, 3);
+    expect(Math.abs(top.until(() => top.arrivals.length > 0, 30) - GARDEN.engagedFallbackSec)).toBeLessThan(TICKS);
+    const again = siege();
+    again.w.player.grounded = true;
+    again.run(took - 2);
+    again.b.restart(G);
+    again.enter();
+    again.run(5);
+    expect(again.arrivals, 'the seconds of the last attempt are forgotten').toEqual([]);
+    expect(again.until(() => again.arrivals.length > 0, 30)).toBeLessThan(12);
+  });
   it('summer fallbackBox: the lawn never counts; two seconds on top, ten away, then three bring the siege', () => {
     const S = 9070, wave = [S, ...RES], when = { kind: 'engagedOn' as const, id: K2,
       box: box3(-20, 0, 0, 20, 4, 40), fallbackBox: box3(-3, 3, 25, 3, 4, 30) };
