@@ -141,8 +141,8 @@ function classOfActor(a: Actor): string {
   return n;
 }
 
-beforeAll(() => {
-  L = buildJourney(1);
+function prepareFight(): void {
+  last = emptyInput();
   sim = new Sim(L, { activation: true });
   battles = new HeartBattles(L, null, { sim, spawn: (s) => components.spawnSome(sim, L, s) });
   player = components.createPlayer(sim, L) as unknown as Player;
@@ -150,6 +150,10 @@ beforeAll(() => {
   // (a fight lasts its 20 s: nothing hurts him)
   player.receiveHit = (): HitResult => ({ applied: false, damage: 0, killed: false });
   stand = new StandPoint(sim.physics, L);
+}
+beforeAll(() => {
+  L = buildJourney(1);
+  prepareFight();
 }, T);
 
 // ---------------------------------------------------------------- throws that change nothing in the world
@@ -224,10 +228,11 @@ function throwAt(ctx: SimContext, t: Actor, rng: Rng): void {
 
 // ---------------------------------------------------------------- how far a box reaches from `pos`
 /** By class: the farthest along x or z (what BODY_REACH is about), the farthest corner in space, and the poses it was seen in. */
-const reachOf = new Map<string, { flat: number; corner: number; poses: Set<string> }>();
+type ReachByClass = Map<string, { flat: number; corner: number; poses: Set<string> }>;
+const reachOf: ReachByClass = new Map();
 /** Figures whose box was nowhere. */
 const nowhere = new Set<string>();
-function measure(actors: readonly Actor[], poses = false): void {
+function measure(actors: readonly Actor[], poses = false, measured = reachOf): void {
   for (const a of actors) {
     const b = a.bounds();
     if (b.max.y < -1e5) {
@@ -235,8 +240,8 @@ function measure(actors: readonly Actor[], poses = false): void {
       continue;
     }
     const n = classOfActor(a);
-    let r = reachOf.get(n);
-    if (!r) reachOf.set(n, (r = { flat: 0, corner: 0, poses: new Set() }));
+    let r = measured.get(n);
+    if (!r) measured.set(n, (r = { flat: 0, corner: 0, poses: new Set() }));
     const x = Math.max(a.pos.x - b.min.x, b.max.x - a.pos.x);
     const y = Math.max(a.pos.y - b.min.y, b.max.y - a.pos.y);
     const z = Math.max(a.pos.z - b.min.z, b.max.z - a.pos.z);
@@ -341,7 +346,11 @@ describe('a star asks only who is near its way, and hits as if it had asked ever
     same();
   }, T);
 
-  it(`${FIGHT_S} s of fighting with every class: his stars, theirs, and throws at whoever is near in whatever he is doing`, () => {
+  const fight = (short: boolean) => () => {
+    if (short) prepareFight();
+    const before = { ...count, wrongs };
+    const nearby = new Set<string>();
+    const measured: ReachByClass = short ? new Map() : reachOf;
     // as few groups as hold every class: always the one with the most classes still missing
     const groups = new Map<number, EnemySpawn[]>();
     for (const e of L.spawns.enemies) groups.set(e.groupId, [...(groups.get(e.groupId) ?? []), e]);
@@ -352,6 +361,7 @@ describe('a star asks only who is near its way, and hits as if it had asked ever
       const group = [...groups.values()].reduce((a, b) => (fresh(b).size > fresh(a).size ? b : a));
       const now = fresh(group);
       fights.push({ group, first: group.find((e) => now.has(classOfSpawn(e)))! });
+      if (short) break;
       for (const c of now) missing.delete(c);
     }
 
@@ -371,7 +381,7 @@ describe('a star asks only who is near its way, and hits as if it had asked ever
         const d = (a: Actor) => Math.hypot(a.pos.x - player.pos.x, a.pos.y - player.pos.y, a.pos.z - player.pos.z);
         return sim.actors.filter((a) => a !== player && d(a) < 40).sort((a, b) => d(a) - d(b)).slice(0, 8);
       };
-      const steps = Math.round(FIGHT_S / FIXED_DT);
+      const steps = Math.round((short ? 6 : FIGHT_S) / FIXED_DT);
       for (let k = 0; k < steps; k++) {
         if (k % 60 === 0) for (const a of sim.actors) if (ids.has(a.id) && isEnemyActor(a) && a.alive()) a.notice(ctxNow(), { ...player.pos }, 'group');
         // he sneaks, rolls and jumps in turn
@@ -383,6 +393,7 @@ describe('a star asks only who is near its way, and hits as if it had asked ever
         if (Math.hypot(player.pos.x - spot.x, player.pos.z - spot.z) > 3 || player.pos.y < spot.y - 2) player.teleport(spot, ctxNow(), yaw);
         const them = near();
         const foes = them.filter((a) => a.alive());
+        if (short) for (const a of foes) if (ids.has(a.id)) nearby.add(classOfActor(a));
         // his own star, a real one: it staggers, is dodged, turned or sticks (and hardly hurts, so that they last)
         if (k % 20 === 0 && foes.length) {
           const from = { x: player.pos.x, y: player.pos.y + 1.2, z: player.pos.z };
@@ -400,18 +411,29 @@ describe('a star asks only who is near its way, and hits as if it had asked ever
           const ctx = ctxNow();
           for (let i = 0; i < 4 && them.length; i++) throwAt(ctx, rng.pick(them), rng);
           throwAt(ctx, player, rng);
-          measure(them, true);
+          measure(them, true, measured);
         }
-        measure(sim.actors);
+        measure(sim.actors, false, measured);
       }
       const his = Math.max(1, count.his - at.his);
       console.log(`STAR REACH group ${first.groupId} (${[...new Set(group.map(classOfSpawn))].join(', ')}): ${made - thrown} throws, ${count.found - at.found} bodies met; fully tested a star and step: ${((count.old - at.old) / his).toFixed(1)} before, ${((count.now - at.now) / his).toFixed(2)} now`);
+    }
+    if (short) {
+      expect(nearby.size, 'live group classes near the fighting player').toBeGreaterThanOrEqual(3);
+      for (const who of nearby) expect(measured.get(who)?.flat, `${who} in a live fight`).toBeLessThan(BODY_REACH);
+      expect(count.found - before.found, 'the reference actually hit nearby bodies').toBeGreaterThan(10);
+      expect(wrongs - before.wrongs, wrong.join('\n')).toBe(0);
+      expect(count.old - before.old, 'the reference asks distant bodies too').toBeGreaterThan(100);
+      expect((count.now - before.now) * 5, 'mixed fight culls far bodies before reading their boxes').toBeLessThan(count.old - before.old);
+      return;
     }
     same();
     expect(made, 'throws').toBeGreaterThan(3000);
     expect(count.found, 'bodies met').toBeGreaterThan(300);
     for (const c of new Set(L.spawns.enemies.map(classOfSpawn))) expect([...reachOf.keys()], 'every class was measured').toContain(c);
-  }, T);
+  };
+
+  it(`${FIGHT_S} s of fighting with every class: his stars, theirs, and throws at whoever is near in whatever he is doing`, fight(false), T);
 
   it('no box reaches as far from `pos` as BODY_REACH', () => {
     for (const [who, r] of [...reachOf].sort((a, b) => b[1].flat - a[1].flat)) console.log(`STAR REACH ${who}: ${r.flat.toFixed(3)} m along x or z, farthest corner ${r.corner.toFixed(3)} m; poses: ${[...r.poses].sort().join(' ')}`);
@@ -465,4 +487,6 @@ describe('a star asks only who is near its way, and hits as if it had asked ever
     expect(wrongs, wrong.join('\n')).toBe(before);
     expect(fastHits, 'fast crossing enemies hit by stars').toBe(3);
   });
+
+  it('6 s in a mixed Journey fight: nearby bodies still hit at the same t, distant bodies are not fully tested', fight(true), T);
 });
