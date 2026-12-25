@@ -119,7 +119,6 @@ src/perf/standStart.test.ts	23	src/perf/route.ts src/perf/standStart.ts	nightly
 src/poc/characters/abilities.test.ts	30	src/mechanics/combat/testing.ts src/poc/characters/ src/render/characters/paint.ts src/render/characters/pose.ts src/render/characters/scarf.ts	nightly
 src/poc/terrain/camp.health.test.ts	45	src/poc/terrain/ src/poc/terrain/flowDriver.ts src/world/relief.draft.ts src/world/relief.ts	nightly
 src/poc/terrain/containment.search.test.ts	36	src/world/ascent/layout.ts src/world/landforms.ts src/world/relief.draft.ts src/world/relief.ts	pr	terrain-containment
-src/poc/terrain/falls.test.ts	61	src/poc/terrain/ src/world/relief.draft.ts src/world/relief.ts	nightly
 src/poc/vfx/courts.test.ts	606	src/mechanics/shared/fire.ts src/render/vfx/encounters.ts src/render/vfx/fireTell.ts src/render/vfx/lowFire.ts	pr	fire-flames
 src/poc/vfx/fireWall.test.ts	63	src/mechanics/boss/master/master.ts src/mechanics/empress/empress.ts src/mechanics/shared/fire.ts src/mechanics/shared/tuning.ts src/render/vfx/encounters.ts src/render/vfx/fireTell.ts src/render/vfx/index.ts src/render/vfx/lowFire.ts	pr	fire-flames
 src/poc/world/ambush.test.ts	33	src/poc/world/ src/poc/world/sight.ts src/world/ascent/layout.ts	nightly
@@ -218,6 +217,8 @@ src/world/journey/cemetery.test.ts	44	src/world/journey/cemetery.ts src/world/jo
 src/world/journey/cemeterySurvey.test.ts	45	src/world/bodySurvey.ts src/world/journey/cemetery.ts	nightly
 src/world/journey/empressWoods.reach.test.ts	149	src/world/ascent/closure.ts src/world/ascent/reachPins.testkit.ts src/world/journey/empressWoods.ts src/world/journey/latePieces.testkit.ts src/world/journey/woodReach.testkit.ts	nightly
 src/world/journey/empressWoods.test.ts	92	src/mechanics/shared/growth.ts src/world/featureOnly.testkit.ts src/world/journey/empressWoods.ts src/world/journey/latePieces.testkit.ts src/world/relief.ts	nightly
+# fallsWall and journeySearch: seconds are placeholders, until a GitHub run has timed them.
+src/world/journey/fallsWall.test.ts	300	src/core/physics.ts src/mechanics/player/motor.ts src/mechanics/player/player.ts src/world/ascent/journey.ts src/world/journey/watchV2.ts src/world/relief.draft.ts src/world/relief.ts src/world/valleyMoves.testkit.ts src/world/water.ts	nightly
 src/world/journey/farBank.lines.test.ts	98	src/world/journey/farBank.ts src/world/journey/smoothWay.ts	nightly
 src/world/journey/farBank.only.test.ts	83	src/world/journey/farBank.ts src/world/journey/smoothWay.ts src/world/featureOnly.testkit.ts src/world/journey/latePieces.testkit.ts	nightly
 src/world/journey/farBank.test.ts	218	src/world/journey/farBank.ts src/world/journey/smoothWay.ts src/world/journey/latePieces.testkit.ts src/world/journey/quickWay.testkit.ts src/mechanics/shared/growth.ts	nightly
@@ -241,6 +242,8 @@ src/world/journey/gatesFork.test.ts	107	src/world/journey/gatesFork.ts src/world
 src/world/journey/gatesWood.test.ts	365	src/mechanics/player/jumpkit.ts src/world/ascent/closure.ts src/world/ascent/reachPins.testkit.ts src/world/journey/leg3.ts	nightly
 src/world/journey/gorgeSolids.test.ts	26	src/world/ascent/journey.ts src/world/journey/compose.ts src/world/journey/leg3.body.ts src/world/journey/leg3.ts src/world/journey/leg4.body.ts src/world/journey/leg4.ts src/world/relief.ts	pr	slot-gorge-solids
 src/world/journey/heartWell.test.ts	80	src/world/journey/den.ts src/world/journey/heartWell.ts src/world/journey/mourners.ts src/world/slideTop.ts	nightly
+src/world/journey/journeyProofs.test.ts	88	src/world/airReach.ts src/world/ascent/arena1.ts src/world/ascent/arena2.ts src/world/ascent/arenaKit.ts src/world/ascent/arenas.ts src/world/ascent/build.ts src/world/ascent/closure.ts src/world/ascent/journey.ts src/world/ascent/layout.ts src/world/ascent/validate.ts src/world/forest.ts src/world/relief.ts src/world/slideTop.ts src/world/wallReach.ts	pr	journey-map-proofs
+src/world/journey/journeySearch.test.ts	600	src/core/gates.ts src/core/physics.ts src/mechanics/player/motor.ts src/mechanics/player/player.ts src/world/ascent/closure.ts src/world/ascent/journey.ts src/world/realTries.testkit.ts src/world/relief.ts	nightly
 src/world/journey/journeySeeds.test.ts	472	src/game/runSave.ts src/world/ascent/journey.ts src/world/journey/forestLoop.ts src/world/journey/validate.ts src/world/landforms.ts src/world/terrain.ts	nightly
 src/world/journey/journeyWalk.test.ts	40	src/game/debugStart.ts src/game/resume.ts src/world/ascent/journey.ts src/world/ascent/route.ts src/world/journey/compose.ts src/world/journey/palace/shrines.ts src/world/newValley.ts src/world/stoneBridge.ts	pr	journey-live-walk
 src/world/journey/knightPosts.test.ts	30	src/world/journey/leg3.ts src/world/journey/gatesFork.ts src/world/journey/gateTops.ts src/world/realTries.testkit.ts	nightly

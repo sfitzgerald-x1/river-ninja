@@ -25,7 +25,25 @@ import { createStage } from '../../core/three';
 import { createShogun, type Shogun } from '../../mechanics/boss';
 import { buildHudView, isBossActor, spawnEnemies } from '../../mechanics/shared/enemy';
 import { SHOGUN, AMBUSH } from '../../mechanics/shared/tuning';
-import { PLAYER_START, TELEPORTS } from './teleports';
+
+// POC teleport points in the test range fort "Test Keep" (the StubPlayer cannot climb). T cycles them in this order:
+// wall top → plunge point over his head (he is still dormant: press E while falling) → courtyard → outside the gate →
+// the south wall west of the gate (a thrust bait spot).
+interface Teleport {
+  name: string;
+  pos: Vec3;
+  yaw: number;
+}
+
+const PLAYER_START: Vec3 = { x: 0, y: 0, z: 138 }; // outside the gate, facing the fort
+
+const TELEPORTS: readonly Teleport[] = [
+  { name: 'south wall top', pos: { x: -8, y: 8.02, z: 150.75 }, yaw: 0 },
+  { name: 'plunge (falling over his head — press E)', pos: { x: 0, y: 8.5, z: 176.2 }, yaw: Math.PI },
+  { name: 'courtyard', pos: { x: 0, y: 0.02, z: 158 }, yaw: 0 },
+  { name: 'outside the gate', pos: { ...PLAYER_START }, yaw: 0 },
+  { name: 'south wall, west of the gate (phase 2+: bait a thrust into the wall, roll aside)', pos: { x: -10, y: 0.02, z: 152.4 }, yaw: 0 },
+];
 
 const stage = createStage();
 const cam = new ThirdPersonCamera();
