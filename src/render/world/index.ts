@@ -47,6 +47,7 @@ import { palaceRim } from './palaceRim';
 import { firstBridge } from './firstBridge';
 import { winterBridges } from './winterBridges';
 import { timberBridges } from './timberBridges';
+import { paperLamps } from './paperLamps';
 import { Pond, stillWater } from './pond';
 import { Koi } from './koi';
 import { cobbleBridges } from './cobbleBridge';
@@ -68,7 +69,7 @@ import { watchWheel } from './watchWheel';
 import { sakuraWatch } from './sakuraWatch';
 import { bellMarker, FortRites } from './shrine';
 import { readForest } from './nature';
-import { terrainTiles } from './tiles';
+import { terrainBlocks } from './tiles';
 import { Village, runFaces, villageDecor, villageSolid } from './village';
 import { stablePieces, drawStables } from './stables';
 import { paddies, plantRice, terraceWash } from './paddies';
@@ -141,6 +142,8 @@ export class InkWorldRenderer implements WorldRenderer {
   /** The building batches no hill may hide are drawn, the others not. */
   private hills?: BehindHills;
   private ponds: Pond[] = [];
+  /** The ground tiles the ponds mirror: views into the drawn blocks. */
+  private banks: T.BufferGeometry[] = [];
   private koi?: Koi;
   private renderer?: T.WebGLRenderer;
   private detailPairs: { near: T.Mesh; far: T.Mesh; bounds: T.Box3 }[] = [];
@@ -326,10 +329,14 @@ export class InkWorldRenderer implements WorldRenderer {
     }
     const audience = audienceHall(level, terrain, floor.geometry);
     const underpaint=courtWash(level,floor.geometry);
-    for (const tile of terrainTiles(floor, 80)) {
-      tile.receiveShadow = true;
-      this.root.add(tile);
-      for(const pond of this.ponds) pond.shore(tile,true);
+    for (const { mesh, tiles } of terrainBlocks(floor, 80)) {
+      mesh.receiveShadow = true;
+      this.root.add(mesh);
+      // A mirror still takes only the 80 m tiles along its own shore.
+      for(const tile of tiles) {
+        this.banks.push(tile.geometry);
+        for(const pond of this.ponds) pond.shore(tile,true);
+      }
     }
     // Bucket references first, then expand just one cell's vertices at a time.
     const batches = new Map<string, Array<(forms: Waymarks) => void>>();
@@ -393,11 +400,12 @@ export class InkWorldRenderer implements WorldRenderer {
     const stable = stablePieces(walls);
     const hasVillage=walls.some(villageSolid)||level.decor.some(villageDecor);
     const crossingArt=firstBridge(walls);
-    if(crossingArt) this.root.add(...crossingArt.meshes);
     const timber=timberBridges(walls);
-    for(const span of timber.spans) this.root.add(...span.meshes);
     const winter=winterBridges(walls,terrain,level.rivers);
-    if(winter) this.root.add(...winter.meshes);
+    const lit=[crossingArt,...timber.spans,winter].filter(b=>b!==undefined);
+    for(const {meshes,lamps} of lit) this.root.add(...meshes.filter(m=>m!==lamps));
+    const lamps=paperLamps(lit.map(b=>b.lamps));
+    if(lamps) this.root.add(lamps);
     const fitted=rockJoints(walls);
     const tomb=mausoleum(walls,terrain);
     if(tomb) batch(tomb.origin,tomb.draw);
@@ -986,6 +994,8 @@ export class InkWorldRenderer implements WorldRenderer {
     this.root.children.forEach(collect);
     this.memorial?.root.traverse(collect);
     this.memorial=undefined;
+    for (const view of this.banks) resources.add(view);
+    this.banks = [];
     for (const item of resources) item.dispose();
     this.sun?.shadow.dispose(); this.sun = undefined; this.grove = undefined; this.stems = undefined;
     this.cover = [];
