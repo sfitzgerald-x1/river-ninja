@@ -38,7 +38,7 @@ const CLASS: ReadonlyMap<number, Class> = new Map<number, Class>([
   [3081, 'berserker'], [3110, 'heavy'], [3084, 'sorceress'], [3080, 'wanderer'], [3115, 'wanderer'], [3098, 'lieutenant'], [3105, 'sorcerer'], [3118, 'wisp'],
   ...[3094, 3095, 3096, 3097, 3120, 3121, 3122, 3123, 3124, 3141, 3142, 3143, 3144, 3145, 3146, 3147, 3148, 3149].map((id): [number, Class] => [id, 'bandit']),
   ...[3132, 3133, 3134, 3135, 3136, 3137, 3138, 3139, 3140].map((id): [number, Class] => [id, 'archer']),
-  ...[3090, 3091, 3092, 3093, ...AUTUMN_IDS.reds, ...AUTUMN_IDS.second.reds.flat(), ...SIEGE_IDS.guards, ...SIEGE_IDS.reds, ...SIEGE_IDS.back.reds, ...SPRING_REDS.gate, ...SPRING_REDS.wall, ...SPRING_REDS.half, ...SPRING_REDS.fall.flat()].map((id): [number, Class] => [id, 'blade']),
+  ...[3090, 3091, 3092, 3093, ...AUTUMN_IDS.reds, ...AUTUMN_IDS.second.reds.flat(), ...SIEGE_IDS.guards, ...SIEGE_IDS.reds, ...SIEGE_IDS.back.reds, ...SPRING_REDS.gate, ...SPRING_REDS.wall, ...SPRING_REDS.half, ...SPRING_REDS.fall.flat(), ...SPRING_REDS.last.flat()].map((id): [number, Class] => [id, 'blade']),
   ...[...SIEGE_IDS.whites, ...SIEGE_IDS.back.whites].map((id): [number, Class] => [id, 'phantom']),
   ...[...SIEGE_IDS.bows, ...SIEGE_IDS.back.bows].map((id): [number, Class] => [id, 'archer']),
   ...[3103, 3104, ...AUTUMN_IDS.whites, AUTUMN_IDS.next, ...AUTUMN_IDS.second.whites, 3116, 3117].map((id): [number, Class] => [id, 'phantom']),
@@ -280,10 +280,13 @@ export function placeGardenGroups(level: Level): Battle {
       // (AUTUMN: her fighters behind the wave, then the second wave through the same gate, once the pagoda's archers are down or a while after the first wave's last red. No refill: she is the only main, and her wisps come for the fallen. The whites each by himself: a group comes whole, and one white is up at a time)
       ...(g === 3 ? { later: [{ ids: [A.next], from: ['autumn-door'], when: { kind: 'allFallen' as const, ids: [...A.whites] } }, ...[...A.second.reds, ...A.second.whites.map((id) => [id])].map((ids) => ({ ids: [...ids], from: ['autumn-door'], when: { kind: 'fallenCount' as const, ids: [...C[3].posted], count: C[3].posted.length, orAll: { ids: [...A.reds], afterSec: A.second.afterSec } } }))] } : {}),
       // (SPRING: the Butcher leaps in as the opening's end (the user, 25 Dec) and fights from the first second; the lieutenant comes as he falls, and his fall restores the crowd once)
-      ...(g === 1 ? { mains: W.mains, maxAlive: W.maxAlive, refill: { ids: W.refill.members.map((m) => m.id), for: W.refill.for, to: W.refill.members.length, from: W.refill.from, batch: W.batch, own: W.refill.members.filter((m) => m.class === 'archer').map((m) => m.id) }, later: [
+      ...(g === 1 ? { mains: W.mains, ends: 'all' as const, maxAlive: W.maxAlive, refill: { ids: W.refill.members.map((m) => m.id), for: W.refill.for, to: W.refill.members.length, from: W.refill.from, batch: W.batch, own: W.refill.members.filter((m) => m.class === 'archer').map((m) => m.id) }, later: [
         { ids: [...SPRING_REDS.wall], when: fallen(W.reds.first) }, { ids: [...SPRING_REDS.gate], from: ['spring-door'], when: fallen(W.reds.second) },
         { ids: [...SPRING_REDS.half], when: { kind: 'healthAt' as const, id: W.mains[0], fraction: 0.5 } },
-        { ids: [W.mains[1]], when: { kind: 'allFallen' as const, ids: [W.mains[0]] } }, ...SPRING_REDS.fall.map((ids) => ({ ids: [...ids], from: ['spring-door'], when: { kind: 'allFallen' as const, ids: [W.mains[0]] } })),
+        // (the second half: the lieutenant in one group with three of his reds, so that it waits for four free places: called alone, a leader may be the seventeenth. WITHOUT `after`: with one the runner knows no direct handing over, and the walk's archers never come back; the breath is the gate's own sign, 3 s)
+        { ids: [W.mains[1], ...SPRING_REDS.fall[0]], from: ['spring-door'], when: { kind: 'allFallen' as const, ids: [W.mains[0]] } },
+        { ids: [...SPRING_REDS.fall[1]], after: W.breath, when: { kind: 'allFallen' as const, ids: [W.mains[0]] } },
+        ...SPRING_REDS.last.map((ids, i) => ({ ids: [...ids], ...(i ? {} : { from: ['spring-door'] }), when: { kind: 'fallenCount' as const, ids: SPRING_REDS.fall.flat(), count: W.reds.last } })),
       ] } : {}),
     })),
     waves: GROUPS.map((g) => ({ ids: [...C[g].wall] })),

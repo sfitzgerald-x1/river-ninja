@@ -14,7 +14,7 @@ export interface CrowdMember { id: number; class: 'bandit' | 'archer'; post: Vec
 export interface CrowdHide { id: string; at: Vec3; exit: Vec3; maxAtOnce: number; sign: 'bamboo' | 'wood' | 'sand' | 'ice' | 'door' }
 /** `crowd`: the eighteen of the walk, nine bows and nine bandits (`bandits`). `refill`: who comes back, once, as the Butcher falls: each for one of the first crowd (`for`), to his post, out of the door. `mains`: the Butcher, and the
  *  lieutenant, who comes as he falls. `reds`: at how many fallen of the crowd the first and the second three of them come */
-export interface GardenCrowd { refill: { members: CrowdMember[]; for: number[]; from: string[] }; bandits: number[]; mains: number[]; crowd: CrowdMember[]; hides: CrowdHide[]; maxAlive: number; reds: { first: number; second: number }; batch: number }
+export interface GardenCrowd { refill: { members: CrowdMember[]; for: number[]; from: string[] }; bandits: number[]; mains: number[]; crowd: CrowdMember[]; hides: CrowdHide[]; maxAlive: number; reds: { first: number; second: number; last: number }; breath: number; batch: number }
 
 const HIGH = P.tiers.high, MID = P.tiers.mid, G = P.berserkerGate, WEST = -Math.PI / 2;
 /** SPRING's NINE BOWS, each with a post of her own: five on the high stage and at the heads of its steps, four on the lower arms. One arrow in the air at a time; what nine of them change is that the lawn has no corner without
@@ -34,8 +34,9 @@ const UP_THE_STAIRS: Readonly<Record<number, { foot: P2; head: P2; post: P2 }>> 
   3094: { foot: [91.2, 869], head: [83.4, 869], post: [80, 869.2] }, 3095: { foot: [91.2, 886], head: [83.4, 886], post: [79.5, 886.3] },
 };
 /** THE RED NINJAS (the user: "more red ninjas should come in as reinforcements, I barely felt them"; the Mechanics Lead's figures): as six of the crowd have fallen three over the wall, as nine have three out of the gate, at half the Butcher's health
- *  four over the wall, at his fall six out of the gate with the lieutenant. They are fodder, do not count toward the twelve, and nobody comes back for them */
-export const SPRING_REDS = { gate: [3160, 3161, 3162], wall: [3163, 3164, 3165], half: [3166, 3167, 3168, 3169], fall: [[3170, 3171, 3172], [3173, 3174, 3175]] } as const;
+ *  four over the wall. THE SECOND HALF (the captain, 25 Dec: a season of 75 to 110 s, "at his fall a short breath, then the lieutenant with a full group of reds out of the gate"): at the Butcher's fall the gate gives its sign for
+ *  `breath` s (the runner's hideSignSec: that IS the breath) and bursts again, the lieutenant and three out of it as one group, four over the wall; as five of those seven have fallen the last eight, four and four; and the season is over when all are down. They are fodder, do not count toward the twelve, and nobody comes back for them */
+export const SPRING_REDS = { gate: [3160, 3161, 3162], wall: [3163, 3164, 3165], half: [3166, 3167, 3168, 3169], fall: [[3170, 3171, 3172], [3173, 3174, 3175, 3270]], last: [[3271, 3272, 3273, 3274], [3275, 3276, 3277, 3278]] } as const;
 /** [behind the gate's face, beside its middle, before the face, beside the middle]. SOMEBODY IS SEEN IN THE OPENING THE MOMENT IT BURSTS (the user: "The gates open with no enemies jumping out"): the first of every four stands
  *  on the middle line, right behind the leaves. These are 3 m wide each and swing inward: nearer than 1.42 m their ends would strike him, and 1.6 m beside the middle they hid whoever stood there and then went through him.
  *  The second, who runs out with him, stands beside, beyond the leaves' reach, so that both are seen; the fourth comes out behind the first */
@@ -71,7 +72,7 @@ export function springCrowd(level: Level): GardenCrowd | null {
     refill: { members: back, for: crowd.map((m) => m.id), from: ['spring-door'] },
     // (THE BUTCHER is there from the first second: the opening ends with his leap (the user, 25 Dec: "his card should show at the end of the shogun to gate opening sequence, it ends with him leaping"). The six reds who came with
     // his call come by the fallen now, three and three: sixteen may be up, he and nine bows and six bandits are, three bandits follow first)
-    reds: { first: 6, second: 9 },
+    reds: { first: 6, second: 9, last: 5 }, breath: 3,
     hides: [{ id: 'spring-door', at: { ...door.inside }, exit: { ...door.out }, maxAtOnce: 4, sign: 'door' }],
     maxAlive: 16, batch: 3,
   };

@@ -61,7 +61,7 @@ describe('the four groups of the garden', () => {
       return by;
     };
     // (the crowd, half bandits and half bows, the user on 24 Dec: "a ton of enemies"; and "more red ninjas should come in as reinforcements")
-    expect(count(1)).toEqual({ berserker: 1, bandit: 9, lieutenant: 1, archer: 9, blade: 16 });
+    expect(count(1)).toEqual({ berserker: 1, bandit: 9, lieutenant: 1, archer: 9, blade: 25 });
     // (two of the six reds stand guard on the tower's top; the sorcerer comes with the siege)
     expect(count(2)).toEqual({ heavy: 1, blade: 6, archer: 3 });
     const siege: Record<string, number> = {};
@@ -224,13 +224,16 @@ describe('the four groups of the garden', () => {
     // (sixteen are up at once: he, the nine bows and six bandits; the last three bandits as there is room)
     expect(A.company!.slice(0, 15).map(cls).filter((c) => c === 'archer').length).toBe(9);
     expect(A.later!.map((q) => [q.ids.length === 1 ? q.ids[0] : q.ids.length, q.from?.[0] ?? '-', q.when.kind])).toEqual([
-      [3, '-', 'fallenCount'], [3, 'spring-door', 'fallenCount'], [4, '-', 'healthAt'], [3098, '-', 'allFallen'], [3, 'spring-door', 'allFallen'], [3, 'spring-door', 'allFallen'],
+      [3, '-', 'fallenCount'], [3, 'spring-door', 'fallenCount'], [4, '-', 'healthAt'], [4, 'spring-door', 'allFallen'], [4, '-', 'allFallen'], [4, 'spring-door', 'fallenCount'], [4, '-', 'fallenCount'],
     ]);
+    // THE SECOND HALF: the lieutenant leads three out of the gate in one group, at once, for only so does the crowd come back (the breath is the gate's sign); four over the wall as it opens; the last eight as five of those seven are down; over when all are
+    expect([A.ends, A.later![3].ids[0], A.later![3].after, A.later![4].after]).toEqual(['all', 3098, undefined, 3]);
+    for (const q of A.later!.slice(5)) expect(q.when).toEqual({ kind: 'fallenCount', ids: [...A.later![3].ids.slice(1), ...A.later![4].ids], count: 5 });
     expect(A.later!.slice(0, 2).map((q) => q.when)).toEqual([6, 9].map((count) => ({ kind: 'fallenCount', ids: A.company, count })));
     expect(A.later![2].when).toEqual({ kind: 'healthAt', id: 3081, fraction: 0.5 });
-    for (const q of A.later!.slice(3)) expect(q.when).toEqual({ kind: 'allFallen', ids: [3081] });
+    for (const q of A.later!.slice(3, 5)) expect(q.when).toEqual({ kind: 'allFallen', ids: [3081] });
     const reds = A.later!.flatMap((q) => q.ids).filter((id) => cls(id) === 'blade');
-    expect([reds.length, new Set(reds).size, reds.some((id) => A.company!.includes(id) || A.refill!.ids.includes(id) || A.refill!.for!.includes(id))], 'sixteen, whom nobody replaces').toEqual([16, 16, false]);
+    expect([reds.length, new Set(reds).size, reds.some((id) => A.company!.includes(id) || A.refill!.ids.includes(id) || A.refill!.for!.includes(id))], 'twenty-five, whom nobody replaces').toEqual([25, 25, false]);
     for (const q of A.later!) if (q.from) expect(B.hides!.find((h) => h.id === q.from![0])!.maxAtOnce, 'a whole group through one door').toBeGreaterThanOrEqual(q.ids.length);
     const R = A.refill!;
     expect(R.ids.map(cls)).toEqual(R.for!.map(cls));
