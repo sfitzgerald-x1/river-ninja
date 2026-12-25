@@ -1489,7 +1489,8 @@ export class SorcererActor implements EnemyActor, PressureArcher {
   /** THE STORM leaves him: its map is laid round the player, and its balls climb to it one by one. */
   private releaseRain(ctx: SimContext, p: Actor): void {
     this.booked = null;
-    const rain = this.fire.layRain(ctx, p.pos, this.rng);
+    const rain = this.step3Rain ?? this.fire.layRain(ctx, p.pos, this.rng);
+    this.step3Rain = null;
     this.throwing = { left: rain.left, thrown: 0, next: 0, three: newVolley(rain.storm), storm: rain.storm, rain };
     this.sinceStorm = 0;
     this.stats.casts.fan++;
@@ -1731,22 +1732,27 @@ export class SorcererActor implements EnemyActor, PressureArcher {
     const step3Waiting = this.movesOn && this.deckY === null && this.step2At > -Infinity && ctx.time < this.step2At + 3.0 - 1e-6 && !wholeOnScreen(ctx, this.pos);
     if (step3Waiting) return no('sight');
     let picks = this.pickSpell(ctx, P);
+    let laidStep3Rain: Rain | null = null;
     if (step3Due) {
-      // Step 3 (Lead db335de8 #1 & #4): ONLY spells already in his own kit ('fan' storm via mayStorm, 'ring' via ringGround, 'cage'),
-      // NEVER 'bolts', and ONLY when the ground mark that can hit is in the player's picture!
-      picks = picks.filter((c) => c.spell === 'fan' || c.spell === 'ring' || c.spell === 'cage');
+      // Step 3 (Lead 134c1090 #1 & #2): ONLY 'ring' (ringGround) or 'fan' rain (<=50% HP via mayStorm); NEVER 'cage', NEVER 'bolts'!
+      // For 'fan' rain, lay out the rain's actual landing spots now and require EVERY mark within 2.0 m of P to be in the player's picture.
+      picks = picks.filter((c) => c.spell === 'fan' || c.spell === 'ring');
       if (!picks.length && this.mayStorm(ctx, P)) picks = [{ spell: 'fan' }];
       if (!picks.length) {
         const rg = this.ringGround(ctx, P);
         if (rg !== null) picks = [{ spell: 'ring', ground: rg }];
       }
       picks = picks.filter((c) => {
-        if (c.spell === 'ring' || c.spell === 'cage') return !!c.ground && wholeOnScreen(ctx, c.ground);
-        // For rain ('fan'), check the landing ground around P (center + 4 cardinal marks at 1.5 m)
-        return wholeOnScreen(ctx, P) && [[1.5, 0], [-1.5, 0], [0, 1.5], [0, -1.5]].some(([ox, oz]) => wholeOnScreen(ctx, { x: P.x + ox, y: P.y, z: P.z + oz }));
+        if (c.spell === 'ring') return !!c.ground && wholeOnScreen(ctx, c.ground);
+        const laid = this.fire.layRain(ctx, P, this.rng);
+        const near = laid.lights.filter((l) => distXZ(l.at, P) <= 2.0 + 1e-6);
+        if (near.length > 0 && near.every((l) => wholeOnScreen(ctx, l.at))) {
+          laidStep3Rain = laid;
+          return true;
+        }
+        return false;
       });
       if (!picks.length) {
-        // None of his own ground-painted spells qualifies -> no Step 3; StallClock fires again for a fresh Step 2!
         this.step2At = -Infinity;
         return no('no spell');
       }
@@ -1809,6 +1815,7 @@ export class SorcererActor implements EnemyActor, PressureArcher {
     if (this.deckY === null) { this.deckCastSpot = null; this.deckRelocFor = 0; }
     this.step3Cast = step3Due;
     this.step3Hits = 0;
+    this.step3Rain = step3Due && this.spell === 'fan' ? laidStep3Rain : null;
     if (step3Due) { this.stats.step3Casts++; this.stats.step3MarksTotal++; this.stats.step3MarksInPic++; this.step2At = -Infinity; }
     this.act = 'charge';
     this.actT = this.castWarps = 0;
@@ -2788,6 +2795,7 @@ export class SorcererActor implements EnemyActor, PressureArcher {
   private step2At = -Infinity;
   private step3Cast = false;
   private step3Hits = 0;
+  private step3Rain: Rain | null = null;
   /** (Lead 126e337f, deckY only) s blocked (vel < 0.3) while holding a heading -> pick fresh deckGlide bearing at 0.6 s. */
   private deckBlockedFor = 0;
   private deckCruiseUntil = -Infinity;
