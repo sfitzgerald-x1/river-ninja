@@ -2415,6 +2415,29 @@ describe('the big waves: mains', () => {
     expect(p.until(() => p.fights(K4), 10)).toBeGreaterThan(GARDEN.actGapSec - TICKS);
     expect([p.entrances.map((e) => e.act), p.resets]).toEqual([[1, 2], 0]);
   });
+  it('the walk and its own relief retire at two remaining reds, not three; an ordinary refill still counts', () => {
+    for (const walk of [true, false]) {
+      const crowd = FOD.slice(0, 3), reds = FOD.slice(3, 6), ids = RES.slice(0, 3);
+      const p = twoMains({ ends: 'all', company: [...crowd, ...reds],
+        refill: { ids, for: crowd, ...(walk ? { own: ids.slice(0, 1) } : {}), to: 3, from: ['gate'] } });
+      p.run(1);
+      p.hp(crowd[0], 0);
+      p.hp(crowd[1], 0);
+      p.hp(K2, 0);
+      p.run(GARDEN.hideSignSec + 2);
+      expect(sorted(p.company())).toEqual(sorted([crowd[2], ...reds, ...ids.slice(0, 2)]));
+      p.hp(K3, 0);
+      expect(p.step().actWon).toBeUndefined();
+      p.hp(reds[0], 0);
+      if (!walk) {
+        expect(p.step().actWon).toBeUndefined();
+        continue;
+      }
+      const out = p.step();
+      expect(out.actWon).toEqual([{ groupId: G, act: 1 }]);
+      expect(out.breakOff?.map(o => sorted(o.ids))).toEqual([sorted([crowd[2], ...reds.slice(1), ...ids.slice(0, 2)])]);
+    }
+  });
   it('with `ends: all` the mains are not enough, but two stragglers do not keep it open: they run', () => {
     // GUARDS Garden.clear: `GARDEN.stragglers`
     const p = twoMains({ ends: 'all' });
