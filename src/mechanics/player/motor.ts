@@ -3530,6 +3530,26 @@ export class Motor implements MotorView {
    * maxKicks, rearmed), else the double jump if it is unspent (pushing off a little) — exactly what the cue advertises.
    */
   private wallSpace(n: Vec3, k: Ctl): boolean {
+    // Favor climbing a valid ledge above over kicking backwards off a wall (user, 25 Dec):
+    // during a vertical `runUp`, `kickedSame` is already true so a normal `kick()` adds 0 height and only throws him
+    // backwards; if he is pushing into the wall (or neutral) and a valid ledge lies above, boost straight UP instead.
+    if (k.d.allowParkour && this.mode === 'wallRun' && this.runUp && this.wantsWallUp(n, k)) {
+      const remRise = this.airJumpAvailable
+        ? Math.min((MOVE.doubleJumpSpeed * MOVE.doubleJumpSpeed) / (2 * MOVE.gravity), Math.max(0, this.kickBaseY + LOCAL.liftCap - this.pos.y))
+        : Math.max(0.5, Math.min(2.2, this.kickBaseY + LOCAL.liftCap - this.pos.y));
+      if (remRise > 0.05 && this.ledgeAbove(n, remRise)) {
+        if (this.airJumpAvailable) {
+          this.leaveWall(n);
+          this.airJumpAvailable = false;
+          this.vel.x = -n.x * 1.2;
+          this.vel.z = -n.z * 1.2;
+          this.jump(MOVE.doubleJumpSpeed, 'double', true);
+        } else {
+          this.jumpPending = false; // let the ongoing wallRunUp finish carrying him up into the ledge
+        }
+        return true;
+      }
+    }
     // (off a run line or runSide wall he kicks as off any wall, though its pieces shed him)
     if (k.d.allowParkour && this.attachSolid && (this.activeRunLine !== null || this.stickable(this.attachSolid, n) || hasRunSide(this.attachSolid, n)) && this.kickReady()) {
       this.kick(n, this.attachSolid, k);
