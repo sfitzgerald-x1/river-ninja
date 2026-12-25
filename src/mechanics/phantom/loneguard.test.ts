@@ -92,8 +92,13 @@ describe('the lone guards of the journey, asleep far off', () => {
   for (const [where, seconds] of [['130 m off, not updated at all', 2], ['80 m off, every fourth step', 7]] as const)
     it(`alerted out of his sleep, ${where}: he stays alert, the same on every step`, { timeout: 300_000 }, () => {
       for (const id of [2100, 2107]) {
-        const at = Math.round(seconds / FIXED_DT), off = approach(id, 10, 0, false, at, 'notice'), on = approach(id, 10, 0, true, at, 'notice');
-        expect(on.away).toBeGreaterThan(seconds < 5 ? 120 : 60);
+        // (a line that ends on another battle's ground will not do: nobody is told of a player beyond its edge, awake or asleep. The Watch's lies in front of 2107)
+        const at = Math.round(seconds / FIXED_DT), far = seconds < 5 ? 120 : 60;
+        const lines = [0, Math.PI / 2, Math.PI, -Math.PI / 2].map((side) => ({ side, off: approach(id, 10, side, false, at, 'notice') }));
+        const line = lines.find(({ off }) => off.away > far && JSON.parse(off.rows[at])[3] === 'alert');
+        expect(line, `${id}: a line on which one who is awake takes the alarm`).toBeDefined();
+        const { side, off } = line!, on = approach(id, 10, side, true, at, 'notice');
+        expect(on.away).toBeGreaterThan(far);
         expect(JSON.parse(on.rows[at])[3]).toBe('alert');
         expect(JSON.parse(on.rows[at + 2])[3]).toBe('alert');
         expect(on.events).toEqual(off.events);
