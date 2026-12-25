@@ -120,7 +120,7 @@ describe('garden post-cast sword window (Lead 25027a43)', { timeout: 90_000 }, (
     let prevCastPos: Vec3 | null = null;
     const castPos: Vec3[] = [];
     const castPlayerPos: Vec3[] = [];
-    let minThrowDistP = Infinity, maxThrowDistP = 0, closeCharges = 0;
+    let minChargeDistP = Infinity, maxChargeDistP = 0, minThrowDistP = Infinity, maxThrowDistP = 0, closeCharges = 0;
     let wasCharge = false;
     let outsideAnchor = { ...s.pos }, outsideStill = 0, maxOutsideStill = 0, noCastRun = 0, maxNoCast = 0;
     for (let k = 0; k < Math.round(60 / FIXED_DT); k++) {
@@ -159,13 +159,15 @@ describe('garden post-cast sword window (Lead 25027a43)', { timeout: 90_000 }, (
         castPos.push({ ...s.pos });
         castPlayerPos.push({ ...w.player.pos });
         const dp = distXZ(s.pos, w.player.pos);
+        if (dp < minChargeDistP) minChargeDistP = dp;
+        if (dp > maxChargeDistP) maxChargeDistP = dp;
         if (dp < 4.5 - 1e-3) closeCharges++;
       }
       if (act === 'cast' && !wasCast) { const dtP = distXZ(s.pos, w.player.pos); if (dtP < minThrowDistP) minThrowDistP = dtP; if (dtP > maxThrowDistP) maxThrowDistP = dtP; }
       wasCast = act === 'cast';
       wasCharge = act === 'charge';
     }
-    console.log(`[gardenWindow] (c) 60 s foot chase: casts=${casts}, minLowInSwordReach=${minLowPerCast.toFixed(2)}s, castMove=[${minMoveBetween.toFixed(2)}, ${maxMoveBetween.toFixed(2)}]m, maxOutsideStill=${maxOutsideStill.toFixed(2)}s, throwDist=[${minThrowDistP.toFixed(2)}, ${maxThrowDistP.toFixed(2)}]m, closeCharges(<4.5m)=${closeCharges}, maxNoCast=${maxNoCast.toFixed(2)}s, maxFireChecks=${s.stats.windowFireChecksMax}, maxPhysQ=${s.stats.windowPhysQueriesMax}, capUses=${s.stats.windowCapUses}`);
+    console.log(`[gardenWindow] (c) 60 s foot chase: casts=${casts}, minLowInSwordReach=${minLowPerCast.toFixed(2)}s, castMove=[${minMoveBetween.toFixed(2)}, ${maxMoveBetween.toFixed(2)}]m, maxOutsideStill=${maxOutsideStill.toFixed(2)}s, chargeDist=[${minChargeDistP.toFixed(2)}, ${maxChargeDistP.toFixed(2)}]m, throwDist=[${minThrowDistP.toFixed(2)}, ${maxThrowDistP.toFixed(2)}]m, closeCharges(<4.5m)=${closeCharges}, hasRoomWarps=${s.stats.hasRoomWarps}, maxNoCast=${maxNoCast.toFixed(2)}s, maxFireChecks=${s.stats.windowFireChecksMax}, maxPhysQ=${s.stats.windowPhysQueriesMax}, capUses=${s.stats.windowCapUses}`);
     expect(casts).toBeGreaterThanOrEqual(4);
     expect(minLowPerCast, '>= 0.8 s in sword reach after every cast').toBeGreaterThanOrEqual(0.8);
     expect(minMoveBetween, 'consecutive casts differ by >= 3.0 m').toBeGreaterThanOrEqual(2.9);
@@ -176,7 +178,10 @@ describe('garden post-cast sword window (Lead 25027a43)', { timeout: 90_000 }, (
       const pMove = distXZ(castPlayerPos[i - 1], castPlayerPos[i]);
       if (sMove - pMove > maxExcess) maxExcess = sMove - pMove;
     }
-    expect(minThrowDistP, 'every throw leaves him >= 4.5 m from player (Lead 7af2e725)').toBeGreaterThanOrEqual(4.5 - 1e-3);
+    expect(minChargeDistP, 'no charge begins nearer than 4.5 m (Lead 78881341)').toBeGreaterThanOrEqual(4.5 - 1e-3);
+    expect(closeCharges, '0 charges begun < 4.5 m (Lead 78881341)').toBe(0);
+    expect(s.stats.closeCharges, 'stats.closeCharges === 0').toBe(0);
+    expect(minThrowDistP, 'every throw leaves him >= 4.5 m from player').toBeGreaterThanOrEqual(4.5 - 1e-3);
     expect(maxThrowDistP, 'every throw leaves him <= 22 m from player (Lead 7af2e725)').toBeLessThanOrEqual(22.0 + 1e-3);
     expect(maxExcess, 'between two casts moves <= playerMove + 12 m').toBeLessThanOrEqual(12.0);
     expect(maxOutsideStill, '<= 6 s on one spot outside windows').toBeLessThanOrEqual(6.0);
