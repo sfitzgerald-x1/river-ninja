@@ -12,6 +12,9 @@ import type { Actor, SimContext } from '../../core/contract';
  */
 export interface RestingActor {
   atRest(): boolean;
+  /** A lookout with nothing to do but turn from one of her directions to the next, on her own spot: her mates may sleep by her (she is held
+   *  herself, her watch goes on). False in the very step she perceives or is told anything. */
+  onlyWatches?(): boolean;
 }
 
 /**
@@ -23,7 +26,7 @@ export interface RestingActor {
 export function memberAtRest(a: Actor): boolean {
   if (!a.alive()) return true;
   const f = (a as Partial<RestingActor>).atRest;
-  if (typeof f === 'function') return f.call(a);
+  if (typeof f === 'function') return f.call(a) || !!(a as Partial<RestingActor>).onlyWatches?.();
   const aw = (a as { awareness?: () => string }).awareness;
   if (typeof aw === 'function' && aw.call(a) !== 'unaware') return false;
   const v = a.vel;
