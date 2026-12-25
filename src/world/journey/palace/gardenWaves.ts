@@ -156,10 +156,10 @@ export function summerCrowd(level: Level): SiegeCrowd | null {
 
 /** AUTUMN: HER WAVE, AND WHO COMES OUT FROM BEHIND IT (the user, 24 Dec: the Sorceress comes from behind the gate, rises and casts a wave of leaves, and her fighters "pour out from behind" it; the table is the Mechanics Lead's). `reds` and
  *  `whites` wait behind the gate from the start; `next`, the second white, comes as the first has fallen: only one is up at a time, and the other would stand about in view. `second`: six reds in two groups through the same gate, BY THE FALLEN as in spring (`redsAt`: the first three as three of the first six are down, the next three as all six are), or both as the pagoda's four archers
- *  are down; and four more whites, each as the one before him has fallen, for one is up at a time and the others would stand about in view. Her wisps are the only refill (the game's `GardenWisps`). All but the four archers are fodder */
+ *  are down; and three more, the third group, as nine of those twelve are, by the fallen alone (the Mechanics Lead ca4b2e20: twelve were the garden's smallest company, and nobody reached twelve attacks; if the bench finds the season too long or too hard, they go back first); and four more whites, each as the one before him has fallen, for one is up at a time and the others would stand about in view. Her wisps are the only refill (the game's `GardenWisps`). All but the four archers are fodder */
 export const AUTUMN_IDS = {
   reds: [3108, 3109, ...run(3256, 4)], whites: [3106], next: 3107,
-  second: { reds: [run(3260, 3), run(3263, 3)], redsAt: [3, 6], whites: run(3266, 4) },
+  second: { reds: [run(3260, 3), run(3263, 3), run(3330, 3)], redsAt: [3, 6, 9], whites: run(3266, 4) },
 } as const;
 /** AUTUMN's GHOSTS RISE IN AUTUMN (the captain, 25 Dec): on the lawn before the pagoda, under its maples, out of the fallen leaves; not by the pond, not on winter's snow, not in the pagoda. The first three as her entrance is over, the
  *  fourth is a place more. All within 10 m of the lawn's middle, at least 2 m from every trunk and 8 m from each other, so that they come from several sides. (The pond's shore keeps the plan's `wispsRise` for winter's hides) */
@@ -173,7 +173,7 @@ const AUTUMN_ROOM: readonly { u: number; back: number; through: number; to: P2 }
   { u: -0.55, back: -0.5, through: -0.55, to: [-1.2, 5.2] }, { u: 0.55, back: -0.5, through: 0.55, to: [1.2, 5.2] }, { u: -1.65, back: -0.5, through: -1.5, to: [-3, 4.4] }, { u: 1.65, back: -0.5, through: 1.5, to: [2.3, 2.6] },
   { u: -0.55, back: 0.5, through: -0.55, to: [-4.6, 3.2] }, { u: 0.55, back: 0.5, through: 0.55, to: [4.6, 1.4] }, { u: -1.65, back: 0.5, through: -1.5, to: [-6, 2.2] },
 ];
-export interface AutumnCrowd { row: { id: number; u: number; back: number; through: number; to: P2; after: number }[]; reds: number[]; whites: number[]; next: number; second: { reds: number[][]; /** at how many fallen of `reds` each of these groups comes, or all of them as the pagoda's archers are down */ redsAt: number[]; whites: number[] }; hides: CrowdHide[]; maxAlive: number }
+export interface AutumnCrowd { row: { id: number; u: number; back: number; through: number; to: P2; after: number }[]; reds: number[]; whites: number[]; next: number; second: { reds: number[][]; /** at how many fallen each of these groups comes: the first two of the first wave's `reds`, or as the pagoda's archers are down; the third of all twelve before it */ redsAt: number[]; whites: number[] }; hides: CrowdHide[]; maxAlive: number }
 /** Autumn's crowd on the finished level, or null if the garden is not built. */
 export function autumnCrowd(level: Level): AutumnCrowd | null {
   if (!level.solids.some((s) => s.tag === doorTag(3))) return null;
