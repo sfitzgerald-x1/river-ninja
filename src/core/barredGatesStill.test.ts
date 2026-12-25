@@ -1,13 +1,14 @@
 // The gates remember what they have asked about the place of a member who has not moved (`BarredGates.place`). It may never show: the
 // same play on the built journey, asked anew on every step and remembered, is the same step by step; and every part of the key,
 // changed alone, has him examined again on that very step.
+// And they go through the figures once a step for all gates (`BarredGates.own`): that may not show either (part 3).
 import { describe, expect, it } from 'vitest';
 import { components } from '../game/registry';
 import type { Player } from '../mechanics/player';
 import { deliverHit, makeHit } from '../mechanics/shared/damage';
 import { buildJourney } from '../world';
 import { worldRewind } from '../world/journey/palace/rewind.testkit';
-import { BarredGates, FALLEN_M, LIFT_CLEAR_S, memberIds, OUT_S, type CourtFloor } from './barredGates';
+import { BarredGates, FALLEN_M, LIFT_CLEAR_S, memberIds, OUT_S, STALL_ALERT_S, type CourtFloor } from './barredGates';
 import type { Actor, BarredGate, EnemySpawn, Level, Solid } from './contract';
 import { FIXED_DT } from './contract';
 import { emptyInput } from './input';
@@ -15,7 +16,7 @@ import { box3, type Box3, type Vec3 } from './math';
 import { Sim } from './sim';
 import { terrainFromFn } from './terrain';
 
-interface InsideGate { def: BarredGate; floor: CourtFloor; ways?: CourtFloor; lost: Map<number, { why: string }>; outsiders: ReadonlySet<number> }
+interface InsideGate { def: BarredGate; floor: CourtFloor; ways?: CourtFloor; lost: Map<number, { why: string }>; outsiders: ReadonlySet<number>; living: number; stall: number }
 /** The gates from the inside; `remember` is the switch. */
 type Inside = { remember: boolean; gates: InsideGate[] };
 const inside = (g: BarredGates) => g as unknown as Inside;
@@ -335,5 +336,242 @@ describe('the gates and those who stand still: a small court', () => {
     r.ph.setDynamicSolids([...r.ph.dynamicSolids(), round(r.guard.pos)]);
     r.run(1);
     expect([r.n.free, r.why()]).toEqual([2, STUCK]);
+  });
+});
+
+// ——— 3. the figures are gone through once for all gates ———
+
+const SOUTH = box3(-2, 0, -10.5, 2, 4, -10);
+const WEST = box3(-10.5, 0, -2, -10, 4, 2);
+const PLACES: Record<number, Vec3> = { 101: { x: 4, y: 0, z: 0 }, 102: { x: 0, y: 0, z: 0 }, 103: { x: -4, y: 0, z: 0 }, 104: { x: 0, y: 0, z: 4 } };
+const DEEP = -30;
+
+/** Three gates, judged in this order: 7 waits for 101 and 102, 8 for all four, 9 for 103 and 104. 102 joins before 101; 104 is not
+ *  there yet. `keepers`: gate 7 has them. */
+function yard(o: { keepers?: boolean } = {}) {
+  const gate = (id: number, bar: Box3, groups: number[]) => ({ id, bar: [bar], court: COURT, groups });
+  const lv = {
+    terrain: terrainFromFn(-100, -100, 2, 101, 101, () => 0), solids: [], zones: [], rivers: [], decor: [], checkpoints: [], forts: [],
+    bounds: box3(-100, -50, -100, 100, 60, 100),
+    spawns: { player: { x: 0, y: 0, z: -80 }, playerYaw: 0, enemies: [101, 102, 103, 104].map((id) => ({ ...spawn(id, PLACES[id]), groupId: id < 103 ? 40 : 41 })) },
+    barredGates: [{ ...gate(7, BAR, [40]), ...(o.keepers ? { keepers: true } : {}) }, gate(8, SOUTH, [40, 41]), gate(9, WEST, [41])],
+  } as unknown as Level;
+  const sim = new Sim(lv);
+  /** what the game would do */
+  const does: { warn?: () => void; putBack?: (id: number) => boolean } = {};
+  const gates = new BarredGates(sim, { warn: () => does.warn?.(), putBack: (id) => does.putBack?.(id) ?? false, error: () => undefined });
+  const man = (id: number) => body(id, PLACES[id]);
+  const player = body(1, lv.spawns.player, 'player');
+  for (const a of [player, man(102), man(101), man(103)]) sim.add(a);
+  const by = (id: number) => sim.actors.find((a) => a.id === id) as Body;
+  const run = (count: number) => {
+    for (let i = 0; i < count; i++) {
+      sim.step(emptyInput(), FIXED_DT);
+      gates.step();
+    }
+  };
+  /** step by step until `seen` */
+  const until = (seen: () => boolean, most: number) => {
+    for (let i = 0; i < most && !seen(); i++) run(1);
+    expect(seen(), `within ${most} steps`).toBe(true);
+  };
+  const held = (gateId: number) => gates.facts().find((g) => g.def.id === gateId)!.holders ?? [];
+  const ids = () => [7, 8, 9].map((id) => held(id).map((a) => a.id).join());
+  /** how often one step goes through the figures: each pass reads the first of them once */
+  const passes = () => {
+    sim.step(emptyInput(), FIXED_DT);
+    const real = sim.actors;
+    let n = 0;
+    sim.actors = new Proxy(real, {
+      get(list, key, self) {
+        if (key === '0') n++;
+        return Reflect.get(list, key, self);
+      },
+    });
+    gates.step();
+    sim.actors = real;
+    return n;
+  };
+  return { sim, gates, does, player, man, by, run, until, held, ids, passes, inner: (id: number) => inside(gates).gates.find((g) => g.def.id === id)! };
+}
+type Yard = ReturnType<typeof yard>;
+const fall = (...men: Body[]) => men.forEach((a) => Object.assign(a, { hp: () => 0 }));
+
+/** What may happen to the figures, and who of 103 and 104 is there after it. */
+const changes: [string, (y: Yard) => Body[]][] = [
+  ['one is added', (y) => {
+    const fresh = y.man(104);
+    y.sim.add(fresh);
+    return [y.by(103), fresh];
+  }],
+  ['one is taken out (a new list)', (y) => {
+    y.sim.actors = y.sim.actors.filter((a) => a.id !== 103);
+    return [];
+  }],
+  ['one is taken out (the same list)', (y) => {
+    y.sim.actors.splice(y.sim.actors.indexOf(y.by(103)), 1);
+    return [];
+  }],
+  // (neither the list nor its length tells)
+  ['another stands in his place under his id', (y) => {
+    const fresh = y.man(103);
+    y.sim.actors[y.sim.actors.indexOf(y.by(103))] = fresh;
+    return [fresh];
+  }],
+];
+/** Gates 8 and 9 both hold exactly these of group 41: the men themselves, not their ids. */
+const expectHeld = (y: Yard, want: Body[]) => {
+  for (const id of [8, 9]) {
+    const got = y.held(id).filter((a) => a.id >= 103);
+    expect(got.map((a) => a.id), `gate ${id}`).toEqual(want.map((a) => a.id));
+    expect(got.every((a, i) => a === want[i]), `gate ${id}: the men themselves`).toBe(true);
+  }
+};
+
+describe('the gates go through the figures once a step', () => {
+  it('one who holds two gates counts at both, in the order of the figures; the lists are new on every step', () => {
+    const y = yard();
+    y.run(1);
+    expect(y.ids()).toEqual(['102,101', '102,101,103', '103']);
+    const before = y.held(8);
+    y.run(1);
+    expect(y.held(8)).not.toBe(before);
+    expect(before.map((a) => a.id)).toEqual([102, 101, 103]);
+    fall(y.by(101));
+    y.run(1);
+    expect(y.ids()).toEqual(['102', '102,103', '103']);
+  });
+
+  it('two with one id for a moment: both count, at both gates', () => {
+    const y = yard();
+    const second = y.man(101);
+    y.sim.add(second);
+    y.run(1);
+    expect(y.ids()).toEqual(['102,101,101', '102,101,103,101', '103']);
+    expect(y.held(7)[2]).toBe(second);
+    expect(y.inner(7).living).toBe(3);
+  });
+
+  it.each(changes)('between two steps %s: so it is on the next', (_what, change) => {
+    const y = yard();
+    y.run(5);
+    const want = change(y);
+    y.run(1);
+    expectHeld(y, want);
+  });
+
+  /** Each brings `change` about in the middle of a step, in the turn of gate 7: 8 and 9 are still to come. */
+  const moments: [string, (y: Yard, change: () => void) => void][] = [
+    ['as gate 7 lifts', (y, change) => {
+      y.sim.events.on('barredGate', (e) => void (e.gateId === 7 && change()));
+      fall(y.by(101), y.by(102));
+    }],
+    ['as gate 7 alerts its court', (y, change) => {
+      Object.assign(y.by(102), { notice: change });
+      y.player.pos = { x: 0, y: 0, z: -5 };
+      y.run(2);
+      y.inner(7).stall = STALL_ALERT_S - FIXED_DT / 2;
+    }],
+  ];
+  describe.each(moments)('%s', (_when, bring) => {
+    it.each(changes)('%s: the gates after it see that on the same step', (_what, change) => {
+      const y = yard();
+      y.run(5);
+      let want: Body[] | null = null;
+      bring(y, () => void (want ??= change(y)));
+      y.until(() => want !== null, steps(LIFT_CLEAR_S) + 5);
+      expectHeld(y, want!);
+    });
+  });
+
+  it('one is added as a gate gives a member up: the same gate has him among its living on that step, and the next one counts him', () => {
+    const y = yard();
+    let warned = 0;
+    y.does.warn = () => {
+      warned++;
+      y.sim.add(y.man(104));
+    };
+    y.by(103).pos.y = DEEP;
+    y.until(() => warned > 0, steps(OUT_S) + 5);
+    expect(warned).toBe(1);
+    // (8 was counting as he came: he holds it from the next step)
+    expect(y.ids()).toEqual(['102,101', '102,101', '104']);
+    expect([y.inner(8).living, y.inner(9).living]).toEqual([4, 2]);
+    y.run(1);
+    expect(y.ids()).toEqual(['102,101', '102,101,104', '104']);
+  });
+
+  it('a keeper is put back in the middle of a step: his gate has the lost one until the next, the gate after it the new one at once', () => {
+    const y = yard({ keepers: true });
+    const lost = y.by(101), fresh = y.man(101);
+    let back = 0;
+    y.does.putBack = (id) => {
+      back++;
+      y.sim.actors = y.sim.actors.filter((a) => a.id !== id);
+      y.sim.add(fresh);
+      return true;
+    };
+    lost.pos.y = DEEP;
+    y.until(() => back > 0, steps(OUT_S) + 5);
+    expect([y.held(7).includes(lost), y.held(7).includes(fresh)]).toEqual([true, false]);
+    expect([y.held(8).includes(lost), y.held(8).includes(fresh)]).toEqual([false, true]);
+    y.run(1);
+    expect(back).toBe(1);
+    expect([y.held(7).includes(lost), y.held(7).includes(fresh)]).toEqual([false, true]);
+  });
+
+  it('a listener that throws as a gate lifts: the next step looks at the figures of its own', () => {
+    const y = yard();
+    y.run(5);
+    const off = y.sim.events.on('barredGate', () => { throw new Error('a broken effect'); });
+    fall(y.by(101), y.by(102));
+    expect(() => y.run(steps(LIFT_CLEAR_S) + 5)).toThrow('a broken effect');
+    off();
+    const want = changes[3][1](y);
+    y.run(1);
+    expectHeld(y, want);
+  });
+
+  it.each([false, true])('`restore` with the figures changed and no step in between: it counts those of now (keepers: %s)', (keepers) => {
+    const y = yard({ keepers });
+    y.run(5);
+    y.sim.actors = y.sim.actors.filter((a) => a.id > 102 || a.id === 1);
+    y.gates.restore();
+    expect(y.gates.openedIds()).toEqual([7]);
+    y.sim.actors.splice(y.sim.actors.indexOf(y.by(103)), 1);
+    y.gates.restore();
+    expect(y.gates.openedIds()).toEqual([7, 8, 9]);
+  });
+
+  it('`reset`, new figures under the old ids, `restore`: whose court is empty now lifts, the others wait for the new ones', () => {
+    const y = yard();
+    fall(y.by(101), y.by(102));
+    y.run(steps(LIFT_CLEAR_S) + 5);
+    expect(y.gates.openedIds()).toEqual([7]);
+    y.sim.actors = [y.player];
+    expect(y.gates.reset([])).toEqual([7]);
+    const men = [y.man(102), y.man(101)]; // (103 was dead at the save point)
+    for (const a of men) y.sim.add(a);
+    y.gates.restore();
+    expect(y.gates.openedIds()).toEqual([9]);
+    y.run(1);
+    for (const id of [7, 8]) expect(y.held(id).length === 2 && y.held(id).every((a, i) => a === men[i]), `gate ${id}`).toBe(true);
+  });
+
+  it('one pass a step for all gates, one more after a lift, none once all are open', () => {
+    const y = yard();
+    y.run(5);
+    expect(y.passes()).toBe(1);
+    fall(y.by(101), y.by(102));
+    const seen: number[] = [];
+    while (!y.gates.isOpen(7) && seen.length < steps(LIFT_CLEAR_S) + 5) seen.push(y.passes());
+    expect(y.gates.openedIds()).toEqual([7]);
+    expect(seen.pop()).toBe(2); // (8 and 9 share the second)
+    expect(new Set(seen)).toEqual(new Set([1]));
+    expect(y.passes()).toBe(1);
+    fall(y.by(103));
+    y.run(steps(LIFT_CLEAR_S) + 5);
+    expect(y.gates.openedIds()).toEqual([7, 8, 9]);
+    expect(y.passes()).toBe(0);
   });
 });

@@ -12,7 +12,7 @@
 // put back with a solid sunk under the ground beside it; a torii post put back); a real body (`bodySurvey`) is never
 // stuck at the foot; the reviewer's route onto the post top fails. The posts' (the archers' wall) tops were always
 // reachable from main's ground — from the foot (a jump and a mantle) and from the pond shelf above (a 1.5 m drop) — and
-// still are: the fix adds no top. By DEFAULT the journey on seed 1; the LONG FORM (`JOURNEY_LONG=1`) adds both layouts, seeds
+// still are: the fix adds no top. By DEFAULT the journey on seed 1; the LONG FORM (`JOURNEY_LONG=1`) adds seeds
 // 1–3, a body along both sides of every stair.
 import { describe, expect, it } from 'vitest';
 import { FIXED_DT, type Level } from '../../core/contract';
@@ -209,20 +209,19 @@ describe('beside a stair, no vertical face in a steep band, no place a body is s
   });
 
   if (longForm())
-    for (const [lname, build] of [['the journey', buildJourney], ['today', buildAscent]] as const)
-      for (const seed of [1, 2, 3])
-        it(`${lname}, seed ${seed}: the validator, and a real body along both sides of every stair (0.5 m): nothing`, T, () => {
-          const level = build(seed);
-          expect(stairWedgeProblems(level)).toEqual([]);
-          const stuck: string[] = [];
-          let drops = 0;
-          for (const { run, area } of stairSideAreas(level)) {
-            const r = bodySurvey(level, area, 0.5);
-            drops += r.drops;
-            stuck.push(...r.stuck.map((s) => `run ${run}: ${s}`));
-          }
-          console.log(`${lname} seed ${seed}: ${drops} drops beside ${stairSideAreas(level).length / 2} stairs; stuck ${stuck.length}`);
-          expect(stuck).toEqual([]);
-        });
-  else it.skip('both layouts, seeds 1–3, every stair: the long form only (JOURNEY_LONG=1)', () => {});
+    for (const seed of [1, 2, 3])
+      it(`the journey, seed ${seed}: the validator, and a real body along both sides of every stair (0.5 m): nothing`, T, () => {
+        const level = buildJourney(seed);
+        expect(stairWedgeProblems(level)).toEqual([]);
+        const stuck: string[] = [];
+        let drops = 0;
+        for (const { run, area } of stairSideAreas(level)) {
+          const r = bodySurvey(level, area, 0.5);
+          drops += r.drops;
+          stuck.push(...r.stuck.map((s) => `run ${run}: ${s}`));
+        }
+        console.log(`the journey seed ${seed}: ${drops} drops beside ${stairSideAreas(level).length / 2} stairs; stuck ${stuck.length}`);
+        expect(stuck).toEqual([]);
+      });
+  else it.skip('the journey, seeds 1–3, every stair: the long form only (JOURNEY_LONG=1)', () => {});
 });

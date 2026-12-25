@@ -195,15 +195,15 @@ describe("the arenas' records on the stretched journey (Sol on #481)", () => {
   const TOUCHED: Record<number, { past: number; run: string; near: string; r?: number }[]> = {
     1: [
       { past: 1, run: 'cee0f40e, moat and campfire on, 55ae844f (seed 1: 21,272 places, 385 tops touched, 0 past the seal; the control gets past)', near: '6c089fddbb7739c8:93' /* #816 TOR_NO_CRAWL: rock #35 can no longer be crawled up, 0 places added, 0 past seal 1 */ },
-      { past: 3, r: 60, run: 'cee0f40e on e1f43b03 (seed 1: 96,189 places, 1,167 tops touched, 0 past seal 3); Movement Audit on b5623bb0 (0/10,000 alone, 3.74 m under 63.01 m walkable rim)', near: 'bdf08f7d43c7c6cd:297' /* #816 TOR_NO_CRAWL: plain rock within 60 m of seal 3 lost climbable:true, 0 places added, 0 past seal 3 */ },
+      { past: 3, r: 60, run: 'cee0f40e on 7536113b (seed 1: 99,299 places, 1,156 tops touched, 0 past seal 3; standControl pastAll=58,483); Movement Audit with Watch standing on 5700bfb15 (0/20,000 west/east, 20.13 m / 24.68 m margin) & 570e98f8 (0/24,861 + 0/5,000 waterfall cleft, 3.99 m margin)', near: '6683e0935b5bdcc8:348' },
     ],
     2: [
       { past: 1, run: 'cee0f40e, moat and campfire on, 55ae844f (seed 2: 21,436 places, 371 tops touched, 0 past the seal; the control gets past)', near: 'e1d46f3c7c5511d0:96' },
-      { past: 3, r: 60, run: 'cee0f40e on e1f43b03 (seed 2: 96,350 places, 1,154 tops touched, 0 past seal 3)', near: '628e5b5c783c57a2:292' },
+      { past: 3, r: 60, run: 'cee0f40e on 7536113b (seed 2: 99,402 places, 1,139 tops touched, 0 past seal 3; standControl pastAll=58,490); Movement Audit with Watch standing on 5700bfb15 & 570e98f8', near: '7fecbb16418b8f7d:344' },
     ],
     3: [
       { past: 1, run: 'cee0f40e, moat and campfire on, 55ae844f (seed 3: 21,267 places, 374 tops touched, 0 past the seal; the control gets past)', near: '8df96582efeccda:92' },
-      { past: 3, r: 60, run: 'cee0f40e on e1f43b03 (seed 3: 96,317 places, 1,156 tops touched, 0 past seal 3)', near: '3d88ed7146634562:297' },
+      { past: 3, r: 60, run: 'cee0f40e on 7536113b (seed 3: 99,376 places, 1,141 tops touched, 0 past seal 3; standControl pastAll=58,500); Movement Audit with Watch standing on 5700bfb15 & 570e98f8', near: '1258cc889eb1fa46:348' },
     ],
   };
   /** every solid within `r` m (plan) of the seal: its box, its shape and what a player can do on it; no ids, they change with other pieces */

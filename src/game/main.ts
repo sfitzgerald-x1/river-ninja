@@ -327,8 +327,9 @@ vfx?.setWeatherCover?.(world.weatherCover?.() ?? [], world.snowOnSurface?.bind(w
 chars.setGroundSampler?.(groundSampler);
 const hud = components.createHud();
 hud?.attach(sim.events, () => sim.time + stepDt, () => sim.time); // events stamp the step's end; renders measure on committed sim time
-// only listens; fetches nothing before load() (after the first picture, at the end of the boot)
-const sound = createAudio({ events: sim.events, level, physics: sim.physics, playerId: () => player.id, growth: (p) => denseDepth(sim, p), overWater: () => (player.view().motorAnim ?? player.view().anim) === 'waterSkim', snowOn: (x, y, z) => world.snowOnSurface?.(x, y, z) ?? false });
+// only listens; opens the device once this stretch of the boot is done (≈ 0.3 s of main thread, better spent while the driver links
+// the shaders started below); fetches nothing before load() (after the first picture, at the end of the boot)
+const sound = createAudio({ events: sim.events, level, physics: sim.physics, playerId: () => player.id, growth: (p) => denseDepth(sim, p), overWater: () => (player.view().motorAnim ?? player.view().anim) === 'waterSkim', snowOn: (x, y, z) => world.snowOnSurface?.(x, y, z) ?? false, openLater: true });
 const post = components.createPost();
 stage.onResize((w, h, dpr) => post?.setSize(w, h, dpr));
 // PARALLEL SHADER COMPILE (perf, load time: the first frames behind the boot veil compiled every program synchronously,
@@ -962,8 +963,8 @@ const hooks: LoopHooks = {
     }
   },
 };
-// ?pace=30: even pictures for a slow phone (src/perf/mobile/paceOn.ts); the phone display has a button for it
-const pacing = { on: paceOn(location.search) !== null, set(on: boolean) { this.on = on; loop.pace = on ? PACE_30 : null; } };
+// 30 even pictures a second on a phone, ?pace=off without them (src/perf/mobile/paceOn.ts); the phone display has a button for it
+const pacing = { on: paceOn(location.search, touchFirst) !== null, set(on: boolean) { this.on = on; loop.pace = on ? PACE_30 : null; } };
 // ?stats=1: the display for measuring on a phone (src/perf/mobile/meter.ts). Without it nothing of it is loaded
 const stats = statsOn(location.search)
   ? await import('../perf/mobile/meter').then((m) => m.mountMeter({ pacing, stage, post: post ?? null, chars, world, vfx: vfx ?? null, hud: hud ?? null, speed: () => Math.hypot(player.vel.x, player.vel.z), playing: () => !paused && !runEnded && !awaitingStart })).catch(() => null)
