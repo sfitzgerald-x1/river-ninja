@@ -608,7 +608,7 @@ export function createGardenGroupsBattle(opts: GardenGroupsOptions): GardenGroup
         if (!inSim(id)) raise(act, id);
         continue;
       }
-      const c = (hideId === undefined ? [...comers(act), ...(stage.returns[act] ?? [])] : (stage.returns[act] ?? [])).find((q) => q.id === id) ?? fromHide(id, hideId, k, ids.length);
+      const c = (hideId === undefined ? [...comers(act), ...(stage.returns[act] ?? [])] : (stage.returns[act] ?? [])).find((q) => q.id === id) ?? fromHide(id, hideId, k, ids.length, ids);
       if (!c && hideId === undefined && stage.classOf(id) === 'blade') {
         wallReds.push(id);
         continue;
@@ -618,13 +618,25 @@ export function createGardenGroupsBattle(opts: GardenGroupsOptions): GardenGroup
     }
     if (wallReds.length) callWave(act, wallReds);
   }
-  /** One the level has no place for in `returns`: out of his hiding place, and he stands at its exit; the `k`th of `n`, who come through a door side by side. */
-  function fromHide(id: number, hideId: string | undefined, k: number, n: number): GardenCome | undefined {
+  /** One the level has no place for in `returns`: out of his hiding place, and he stands at its exit; if a lieutenant leads a door group, he walks center-front with his escorts fanned 0.35 s behind him (Garrison c6e4c743). */
+  function fromHide(id: number, hideId: string | undefined, k: number, n: number, group: readonly number[] = []): GardenCome | undefined {
     const hide = stage.hides.find((h) => h.id === hideId), cls = stage.classOf(id);
     if (!hide || !cls) return undefined;
-    const yaw = yawOf({ x: hide.exit.x - hide.at.x, y: 0, z: hide.exit.z - hide.at.z }), f = forwardFromYaw(yaw), u = hide.sign === 'door' ? (k - (n - 1) / 2) * ABREAST : 0;
+    const yaw = yawOf({ x: hide.exit.x - hide.at.x, y: 0, z: hide.exit.z - hide.at.z }), f = forwardFromYaw(yaw);
+    const hasLead = hide.sign === 'door' && n > 1 && group.some((gId) => stage.classOf(gId) === 'lieutenant');
+    let u = 0, after = 0;
+    if (hasLead) {
+      if (cls !== 'lieutenant') {
+        const escorts = group.filter((gId) => stage.classOf(gId) !== 'lieutenant');
+        const ei = Math.max(0, escorts.indexOf(id));
+        u = (ei - (escorts.length - 1) / 2) * 1.2;
+        after = 0.35;
+      }
+    } else if (hide.sign === 'door') {
+      u = (k - (n - 1) / 2) * ABREAST;
+    }
     const beside = (p: Vec3): Vec3 => ({ x: p.x + f.z * u, y: p.y, z: p.z - f.x * u });
-    return { id, class: cls, from: beside(hide.at), to: beside(hide.exit), yaw, after: 0, fodder: true };
+    return { id, class: cls, from: beside(hide.at), to: beside(hide.exit), yaw, after, ...(cls !== 'lieutenant' ? { fodder: true } : {}) };
   }
   /** Winter's wraith: it waits in the ground and rises by itself, from the grave in his view. */
   function raise(act: Season, id: number): void {
