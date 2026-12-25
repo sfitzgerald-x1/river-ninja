@@ -1,8 +1,9 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { Input } from '../../core/input';
 import { Gestures, RADIUS } from './gestures';
 
 function setup() {
-  const input = { setVirtual: vi.fn(), addLook: vi.fn() };
+  const input = { setVirtual: vi.fn(), addLook: vi.fn(), cancelTouchCharge: vi.fn() };
   const g = new Gestures(input, 1);
   const attack: boolean[] = [];
   input.setVirtual.mockImplementation(down => attack.push(!!down.attack));
@@ -64,18 +65,18 @@ describe('floating stick', () => {
 });
 
 describe('look and sword share the right thumb', () => {
-  it('pulses attack on a short tap but never on a cancelled tap', () => {
+  it('never attacks on open-ground taps or cancellation', () => {
     vi.useFakeTimers();
     const { g, input, attack } = setup();
     g.start(1, 250, 240, 'look');
     vi.advanceTimersByTime(199);
     expect(attack).toEqual([]);
     g.end(1, 259, 240, false);
-    expect(attack).toEqual([true, false]);
+    expect(attack).toEqual([]);
     g.start(2, 260, 240, 'look');
     g.end(2, 260, 240, true);
     vi.advanceTimersByTime(300);
-    expect(attack.filter(Boolean)).toHaveLength(1);
+    expect(attack).not.toContain(true);
     expect(input.addLook).not.toHaveBeenCalled();
   });
 
@@ -88,21 +89,21 @@ describe('look and sword share the right thumb', () => {
     g.start(1, 80, 240, 'stick');
     for (const [x, y] of [[80, 180], [80, 300], [140, 240]]) {
       g.drag(1, x, y, 10);
-      g.start(2, 250, 240, 'look');
+      g.start(2, 250, 240, 'heavy');
       g.end(2, 250, 240, false);
     }
     expect(strikes).toEqual([[0, 1], [0, -1], [1, expect.closeTo(0)]]);
   });
 
-  it('holds attack at 200 ms and releases it on lift', () => {
+  it('never charges or strikes from a hold on open ground', () => {
     vi.useFakeTimers();
     const { g, attack } = setup();
     g.start(2, 250, 240, 'look');
     vi.advanceTimersByTime(200);
-    expect(attack).toEqual([true]);
+    expect(g.down.chargeAttack).toBeFalsy();
     vi.advanceTimersByTime(800);
     g.end(2, 250, 240, false);
-    expect(attack).toEqual([true, false]);
+    expect(attack).toEqual([]);
   });
 
   it('counts initial motion, commits at 10 px and never taps on drag-back or a fast flick', () => {
@@ -121,8 +122,108 @@ describe('look and sword share the right thumb', () => {
   });
 });
 
-describe('heavy stroke', () => {
-  it('fires once on contact, never charges, and leaves the stick direction intact', () => {
+describe('sword button', () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  // Contact onsets from the S24 recordings; the video shows flashes, not exact lift times.
+  it.each([
+    [5, [0, 230, 340, 520, 690]],
+    [12, [0, 490, 730, 940, 1170, 1370, 1740, 1960, 2160, 2500, 2640, 2820]],
+  ] as const)('delivers all %i taps as quick presses through Input, no heavy', (count, onsets) => {
+    vi.useFakeTimers();
+    vi.stubGlobal('window', new EventTarget());
+    const input = new Input();
+    const g = new Gestures(input, 1);
+    let t = 0, quick = 0;
+    for (const start of onsets) {
+      vi.advanceTimersByTime(start - t);
+      g.start(0, 738, 170, 'heavy');
+      expect(g.swordHeld).toBe(true);
+      expect(input.sample().pressed.attack).toBe(false);
+      vi.advanceTimersByTime(80);
+      t = start + 80;
+      g.drag(0, 723, 170, t);
+      g.end(0, 723, 170, false);
+      const stroke = input.sample();
+      if (stroke.pressed.attack) quick++;
+      expect(stroke.pressed.heavy || stroke.pressed.chargeAttack).toBe(false);
+      expect(input.sample().released.attack).toBe(true);
+    }
+    vi.advanceTimersByTime(500);
+    expect(input.sample().pressed.heavy).toBe(false);
+    expect(quick).toBe(count);
+    expect(input.takeLook(0)).toEqual({ x: 0, y: 0 });
+    input.dispose();
+  });
+
+  it('taps up to 199 ms; catches a late timer using touch event time', () => {
+    vi.useFakeTimers();
+    const { g, input, attack } = setup();
+    g.start(0, 0, 0, 'heavy', 5);
+    vi.advanceTimersByTime(199);
+    g.end(0, 0, 0, false, 204);
+    expect(attack).toEqual([true, false]);
+    const heavy: boolean[] = [];
+    input.setVirtual.mockImplementation(down => heavy.push(!!down.chargeAttack));
+    g.start(0, 0, 0, 'heavy', 210);
+    g.end(0, 0, 0, false, 410);
+    vi.advanceTimersByTime(250);
+    expect(heavy).toEqual([true, false]);
+  });
+
+  it('cancels pending strokes on lost contact, reuse, cancellation and reset', () => {
+    vi.useFakeTimers();
+    const { g, input } = setup();
+    const blows: string[] = [];
+    input.setVirtual.mockImplementation(down => {
+      if (down.attack || down.heavy || down.chargeAttack) blows.push('unexpected');
+    });
+    for (const cancel of [() => g.reconcile([]), () => g.reconcile([{ identifier: 1 }], [{ identifier: 1 }]),
+      () => g.end(1, 0, 0, true), () => g.reset()]) {
+      g.start(1, 0, 0, 'heavy');
+      vi.advanceTimersByTime(199);
+      cancel();
+      vi.advanceTimersByTime(250);
+      g.end(1, 0, 0, false);
+      expect(g.swordHeld).toBe(false);
+    }
+    expect(blows).toEqual([]);
+  });
+
+  it('fires a contextual blow immediately and never repeats on lift or starts a windup', () => {
+    vi.useFakeTimers();
+    const { g, attack } = setup();
+    g.contextReady = true;
+    g.start(2, 0, 0, 'heavy');
+    expect(attack).toEqual([true, false]);
+    g.contextReady = false;
+    vi.advanceTimersByTime(1200);
+    g.end(2, 0, 0, false);
+    expect(attack).toEqual([true, false]);
+  });
+
+  it('does not strike after a system cancellation before or after sampling the charge', () => {
+    vi.useFakeTimers();
+    vi.stubGlobal('window', new EventTarget());
+    const input = new Input();
+    const g = new Gestures(input, 1);
+    for (const sample of [true, false]) for (const cancel of [() => g.end(1, 775, 150, true), () => g.reset(), () => g.pause(),
+      () => g.reconcile([]), () => g.setEntrance(true)]) {
+      g.start(1, 715, 150, 'heavy');
+      vi.advanceTimersByTime(350);
+      if (sample) expect(input.sample().pressed.chargeAttack).toBe(true);
+      cancel();
+      g.end(1, 775, 150, false);
+      g.setEntrance(false);
+      for (let i = 0; i < 2; i++) {
+        const s = input.sample();
+        expect(s.pressed.attack || s.pressed.chargeAttack || s.down.chargeAttack || s.released.chargeAttack).toBe(false);
+      }
+    }
+    input.dispose();
+  });
+
+  it('charges once at 200 ms, tolerates a slide and leaves the stick and camera independent', () => {
     vi.useFakeTimers();
     const { g, input, attack } = setup();
     g.start(1, 60, 400, 'stick');
@@ -131,12 +232,21 @@ describe('heavy stroke', () => {
     g.start(2, 310, 380, 'heavy');
     g.start(3, 311, 380, 'heavy');
     g.drag(2, 210, 360, 20);
-    vi.advanceTimersByTime(1500);
+    g.start(4, 240, 200, 'look');
+    g.drag(4, 280, 220, 50);
+    expect(input.addLook).toHaveBeenCalledWith(40, 20);
+    vi.advanceTimersByTime(199);
+    expect(input.setVirtual).not.toHaveBeenCalled();
+    vi.advanceTimersByTime(1);
+    expect(g.down.chargeAttack).toBe(true);
+    g.drag(2, 180, 320, 250);
+    expect(input.addLook).toHaveBeenCalledTimes(1);
+    vi.advanceTimersByTime(1300);
     expect(input.setVirtual).toHaveBeenCalledTimes(1);
-    expect(g.down.heavy).toBe(true);
+    expect(g.down.chargeAttack).toBe(true);
     expect(g.move.y).toBe(1);
     g.end(2, 210, 360, false);
-    expect(g.down.heavy).toBe(false);
+    expect(g.down.chargeAttack).toBe(false);
     expect(attack).not.toContain(true);
   });
 });
@@ -214,14 +324,14 @@ describe('independent touch identifiers', () => {
   it('frees a reused identifier before assigning its fresh contact', () => {
     vi.useFakeTimers();
     const { g } = setup();
-    g.start(0, 240, 200, 'look');
+    g.start(0, 240, 200, 'heavy');
     vi.advanceTimersByTime(250);
-    expect(g.down.attack).toBe(true);
+    expect(g.down.chargeAttack).toBe(true);
     const fresh = [{ identifier: 0 }];
     expect(g.reconcile(fresh, fresh)).toBe(true);
     g.start(0, 100, 250, 'stick');
     g.drag(0, 160, 250, 300);
-    expect(g.down.attack).toBe(false);
+    expect(g.down.chargeAttack).toBe(false);
     expect(g.move.x).toBe(1);
     expect(g.reconcile(fresh, fresh)).toBe(true);
     g.start(0, 80, 200, 'stick');
@@ -252,20 +362,20 @@ describe('independent touch identifiers', () => {
   it('releases only the cancelled finger, even while charging', () => {
     vi.useFakeTimers();
     const { g } = setup();
-    g.start(3, 300, 430, 'look');
+    g.start(3, 300, 430, 'heavy');
     g.start(5, 270, 560, 'lock');
     g.start(7, 280, 600, 'throw');
     vi.advanceTimersByTime(250);
     g.end(5, 270, 560, true);
-    expect(g.down).toMatchObject({ attack: true, lock: false, throw: true });
+    expect(g.down).toMatchObject({ chargeAttack: true, lock: false, throw: true });
     g.end(3, 300, 430, true);
-    expect(g.down).toMatchObject({ attack: false, throw: true });
+    expect(g.down).toMatchObject({ chargeAttack: false, throw: true });
     g.end(7, 280, 600, false);
     expect(g.down.throw).toBe(false);
   });
 
-  it('keeps stealth on at the rim until jump, dodge or another toggle', () => {
-    const { g } = setup();
+  it('keeps Sneak at the rim through Dodge until the motor breaks crouch', () => {
+    const { g, input } = setup();
     g.start(1, 80, 200, 'stick');
     g.start(2, 300, 300, 'sneak');
     g.end(2, 300, 300, false);
@@ -273,8 +383,12 @@ describe('independent touch identifiers', () => {
     expect(g.down.sneak).toBe(true);
     expect(g.down.sprint).toBe(false);
     g.start(3, 300, 200, 'dodge');
-    expect(g.down.sneak).toBe(false);
-    expect(g.down.sprint).toBe(true);
+    expect(g.down).toMatchObject({ sneak: true, sprint: false, dodge: true });
+    input.setVirtual.mockClear();
+    expect(g.clearSneak()).toBe(true);
+    expect(g.down).toMatchObject({ sneak: false, sprint: true, dodge: true });
+    expect(g.clearSneak()).toBe(false);
+    expect(input.setVirtual).toHaveBeenCalledOnce();
   });
 
   it('clears held actions, stick, pending charge and owners on reset', () => {

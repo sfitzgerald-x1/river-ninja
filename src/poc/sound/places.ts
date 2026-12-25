@@ -17,7 +17,9 @@ import { Fire } from '../../mechanics/sorcerer/spells';
 export type Ground = 'earth' | 'wood' | 'stone' | 'snow' | 'water' | 'grass';
 /** What a way must be under his feet: `dry` = anything but water, `growth` = bare earth or grass, thick or not. */
 type Want = Ground | 'dry' | 'growth' | 'any';
-export type PlaceKey = 'earth' | 'wood' | 'stone' | 'snow' | 'water' | 'skim' | 'dense' | 'brush' | 'level' | 'open' | 'drop' | 'trunk' | 'wall' | 'blast' | 'river' | 'waterfall' | 'campfire' | 'height' | 'bars' | 'fort' | 'range' | 'duel' | 'cage' | 'wave' | 'shrine' | 'court' | 'stream' | 'bamboo' | 'leaves';
+export type PlaceKey = 'earth' | 'wood' | 'stone' | 'snow' | 'water' | 'skim' | 'dense' | 'brush' | 'level' | 'open' | 'drop' | 'trunk' | 'wall' | 'blast' | 'river' | 'waterfall' | 'campfire' | 'height' | 'bars' | 'fort' | 'range' | 'duel' | 'cage' | 'wave' | 'shrine' | 'court' | 'stream' | 'bamboo' | 'leaves' | 'charge' | KnightKey;
+/** where the knight comes at him over this ground */
+export type KnightKey = 'knight-earth' | 'knight-stone' | 'knight-wood';
 export interface Place {
   pos: Vec3;
   yaw: number;
@@ -37,6 +39,9 @@ export interface Place {
   shrine?: Checkpoint;
   /** who stands before him, at his own post */
   boss?: EnemySpawn;
+  /** where the enemy who comes at him begins, `length` m off, and for how many m from there he walks on the ground the scene is about */
+  foe?: Vec3;
+  on?: number;
   /** m he falls */
   fall?: number;
   /** for the test's line and the report */
@@ -57,7 +62,7 @@ const H = 1.8;
 /** m, chest over feet */
 export const CHEST = 1.08;
 
-interface Candidate { start: Vec3; yaw: number; length: number; score: number; where: string }
+interface Candidate { start: Vec3; yaw: number; length: number; score: number; where: string; /** its other end */ end?: Vec3 }
 
 const flat = (a: Vec3, b: Vec3): number => Math.hypot(a.x - b.x, a.z - b.z);
 const at = (p: Vec3, yaw: number, d: number, side = 0): Vec3 => ({ x: p.x + Math.sin(yaw) * d - Math.cos(yaw) * side, y: p.y, z: p.z + Math.cos(yaw) * d + Math.sin(yaw) * side });
@@ -111,6 +116,10 @@ export class PlaceFinder {
   /** A body run along the line at `speed`: does it stay on its feet, on `ground` all the way (or on what `ground` says for so many m from the
    *  start), touch nothing and arrive? `tall`: m that must be free over the ground (a jump). */
   private runs(start: Vec3, yaw: number, length: number, ground: Want | ((gone: number) => Want), speed: number, tall = 2.2): boolean {
+    return !!this.arrives(start, yaw, length, ground, speed, tall);
+  }
+  /** … and where? */
+  private arrives(start: Vec3, yaw: number, length: number, ground: Want | ((gone: number) => Want), speed: number, tall: number): Vec3 | null {
     const f = forwardFromYaw(yaw);
     const body: Body = { pos: { ...start }, vel: { x: 0, y: 0, z: 0 }, radius: R, height: H };
     let grounded = true, next = 0;
@@ -120,16 +129,16 @@ export class PlaceFinder {
       if (gone >= next) {
         next += 0.5;
         const want = typeof ground === 'function' ? ground(gone) : ground;
-        if (!this.fits(body.pos, want) || !this.clear(body.pos, tall, want)) return false;
+        if (!this.fits(body.pos, want) || !this.clear(body.pos, tall, want)) return null;
       }
       body.vel.x = f.x * speed;
       body.vel.z = f.z * speed;
       body.vel.y = 0;
       const c = this.ph.moveAndCollide(body, FIXED_DT, { wasGrounded: grounded, stepHeight: 0.4, snapDown: 0.3 });
       grounded = c.grounded;
-      if (!grounded || c.walls.length || c.capStop) return false;
+      if (!grounded || c.walls.length || c.capStop) return null;
     }
-    return flat(start, body.pos) > length - 0.5;
+    return flat(start, body.pos) > length - 0.5 ? body.pos : null;
   }
 
   /** Room round him at `p`: nothing at shoulder height, no growth that slows him (unless it is wanted), no shut gate, no hazard; and the ground is
@@ -165,7 +174,7 @@ export class PlaceFinder {
         const a = pts[i], b = pts[best];
         const ys = pts.slice(i, best + 1).map((p) => p.y);
         const length = flat(a, b), rise = Math.max(...ys) - Math.min(...ys);
-        out.push({ start: a, yaw: yawOf({ x: b.x - a.x, y: 0, z: b.z - a.z }), length, score: length - rise * level, where: `path '${path.id}'` });
+        out.push({ start: a, end: b, yaw: yawOf({ x: b.x - a.x, y: 0, z: b.z - a.z }), length, score: length - rise * level, where: `path '${path.id}'` });
       }
     }
     return out;
@@ -181,7 +190,8 @@ export class PlaceFinder {
       if (long < min || Math.min(dx, dz) < 2) continue;
       const length = Math.min(long, max), alongX = dx >= dz;
       const start = { x: alongX ? a.x + 0.7 : (a.x + b.x) / 2, y: b.y, z: alongX ? (a.z + b.z) / 2 : a.z + 0.7 };
-      out.push({ start, yaw: alongX ? Math.PI / 2 : 0, length, score: length - 5, where: `top of solid ${s.id} '${s.tag ?? material}'` }); // (-5: a way that is drawn as one comes first)
+      const end = alongX ? { ...start, x: start.x + length } : { ...start, z: start.z + length };
+      out.push({ start, end, yaw: alongX ? Math.PI / 2 : 0, length, score: length - 5, where: `top of solid ${s.id} '${s.tag ?? material}'` }); // (-5: a way that is drawn as one comes first)
     }
     return out;
   }
@@ -199,8 +209,7 @@ export class PlaceFinder {
   stone = (): Place | null => this.lane([...this.straights('stone', () => true, 14, 26, 1), ...this.tops('stone', 14, 26)], 'stone');
   /** 14 m of boards; only if the level has none, 11 m, which still takes six steps and more. */
   wood = (): Place | null => {
-    // (not a bridge that is wood in the level and laid in stone slabs in the picture)
-    const footing = createFooting(this.level), planks = (c: Candidate): boolean => footing('wood', c.start.x, c.start.y, c.start.z) === 'wood';
+    const planks = this.planks();
     // a bridge first: a floor of wood is hard to see as one
     for (const list of [this.straights('boards', () => true, 14, 26, 1), this.straights('boards', () => true, 11, 26, 1), this.tops('wood', 11, 26)]) {
       const p = this.lane(list.filter(planks), 'wood');
@@ -208,6 +217,40 @@ export class PlaceFinder {
     }
     return null;
   };
+  /** Not a bridge that is wood in the level and laid in stone slabs in the picture. */
+  private planks(): (c: Candidate) => boolean {
+    const footing = createFooting(this.level);
+    return (c) => footing('wood', c.start.x, c.start.y, c.start.z) === 'wood';
+  }
+
+  /** Where the knight comes at him from 17.5 m off: beyond the 16.1 m to which a knight's leash lets him strike (HEAVY.guardLeash and
+   *  engageDistance), so that he walks up and announces nothing. Only if there is no such place: from 15.5 m, where he comes to 7 m before
+   *  he thrusts. He begins at either end of a straight piece of this ground and has 11 m of it before him (or 8 m); from there on to the
+   *  player any dry ground will do. The two see each other. The most level first, a way that is drawn as one before a floor. */
+  private approach(ground: 'earth' | 'stone' | 'wood', lists: Candidate[][]): Place | null {
+    for (const length of [17.5, 15.5]) for (const on of [11, 8]) for (const list of lists) {
+      const ends = list.filter((c) => c.length >= on + 1.5 && snowAt(this.level, c.start.y) === 0).flatMap((c) => [c, { ...c, start: c.end!, yaw: c.yaw + Math.PI }]);
+      for (const c of ranked(ends)) {
+        // (a metre in from its end: at the very edge his first step would still fall on the ground beside it)
+        const foe = validReturnPose(this.ph, this.onGround(at(c.start, c.yaw, 1)));
+        if (!foe || Math.abs(foe.y - c.start.y) > 1) continue;
+        const there = this.arrives(foe, c.yaw, length, (gone) => (gone <= on ? ground : 'dry'), RUN, 2.4), pos = there && validReturnPose(this.ph, there);
+        if (!there || !pos || Math.abs(pos.y - there.y) > 0.3) continue;
+        if (!this.ph.lineOfSight({ ...foe, y: foe.y + 1.8 }, { ...pos, y: pos.y + CHEST })) continue;
+        return { pos, yaw: yawOf({ x: foe.x - pos.x, y: 0, z: foe.z - pos.z }), length: flat(foe, pos), foe, on, where: `${c.where}, the first ${on} m of his way on ${ground}` };
+      }
+    }
+    return null;
+  }
+  /** A straight piece, by how level it is: a longer one is no better here. */
+  private levels(surface: PathSurface): Candidate[] {
+    return this.straights(surface, () => true, 8.5, 18, 1).map((c) => ({ ...c, score: c.score - c.length }));
+  }
+  private knightWood = (): Place | null => {
+    const planks = this.planks();
+    return this.approach('wood', [this.levels('boards').filter(planks), this.tops('wood', 8.5, 18).filter(planks)]);
+  };
+
   snow = (): Place | null => this.lane(this.straights('earth', (p) => p.id.startsWith('forest-trail-'), 14, 26, 1).map((c) => ({ ...c, score: c.score + 20 * snowAt(this.level, c.start.y) })), 'snow');
   /** Earth for a jump and two rolls: 20 m, and level comes before long (a landing downhill is a harder one), 4.5 m of air over it. */
   flat = (): Place | null => this.lane(this.straights('earth', () => true, 20, 24, 20), 'earth', 4.5);
@@ -237,14 +280,17 @@ export class PlaceFinder {
     return !(this.level.hunts ?? []).some(({ bounds: b }) => b.length > 0 && p.x > Math.min(...b.map((q) => q.x)) - far && p.x < Math.max(...b.map((q) => q.x)) + far && p.z > Math.min(...b.map((q) => q.z)) - far && p.z < Math.max(...b.map((q) => q.z)) + far);
   }
 
-  /** For an archer: a lane as `level` has it, where she may draw, and 3 m to his right to step aside. */
-  range = (): Place | null => {
+  /** For an archer: a lane as `level` has it, where she may draw, and 3 m to his right to step aside, once he has run up to her a little. */
+  range = (): Place | null => this.aside(3.5);
+  /** The same for one who runs at him from afar, while he stands where he is and steps aside from there. */
+  charge = (): Place | null => this.aside(0);
+  private aside(gone: number): Place | null {
     for (const c of ranked(this.straights('earth', () => true, 20, 24, 20).filter((l) => this.fightable(l.start, 20)))) {
       const p = this.lane([c], 'earth');
-      if (p && this.runs(this.onGround(at(p.pos, p.yaw, 3.5)), p.yaw - Math.PI / 2, 3, 'dry', RUN)) return p;
+      if (p && this.runs(this.onGround(at(p.pos, p.yaw, gone)), p.yaw - Math.PI / 2, 3, 'dry', RUN)) return p;
     }
     return null;
-  };
+  }
 
   /** Before one who casts: beside an earth path, open ground 14 m ahead and 6.5 m to his right, dry and free of growth, and nothing between the
    *  camera and one who hovers 3 m up. `back`: m he can run away, too. `cage`: a circle of fire may stand where he is and up to 5 m to his left, by
@@ -778,11 +824,18 @@ export class PlaceFinder {
   };
 
   find(key: PlaceKey): Place | null {
-    return key === 'level' ? this.flat() : this[key]();
+    switch (key) {
+      case 'level': return this.flat();
+      case 'knight-earth': return this.approach('earth', [this.levels('earth')]);
+      // (not through the thousand gates: a post of theirs would stand before the camera and hide him)
+      case 'knight-stone': return this.approach('stone', [this.levels('stone').filter((c) => !c.where.includes('thousand-gates')), this.tops('stone', 8.5, 18)]);
+      case 'knight-wood': return this.knightWood();
+      default: return this[key]();
+    }
   }
 }
 
-export const PLACE_KEYS: readonly PlaceKey[] = ['earth', 'wood', 'stone', 'snow', 'water', 'skim', 'dense', 'brush', 'level', 'open', 'drop', 'trunk', 'wall', 'blast', 'river', 'waterfall', 'campfire', 'height', 'bars', 'fort', 'range', 'duel', 'cage', 'wave', 'shrine', 'court', 'stream', 'bamboo', 'leaves'];
+export const PLACE_KEYS: readonly PlaceKey[] = ['earth', 'wood', 'stone', 'snow', 'water', 'skim', 'dense', 'brush', 'level', 'open', 'drop', 'trunk', 'wall', 'blast', 'river', 'waterfall', 'campfire', 'height', 'bars', 'fort', 'range', 'duel', 'cage', 'wave', 'shrine', 'court', 'stream', 'bamboo', 'leaves', 'charge', 'knight-earth', 'knight-stone', 'knight-wood'];
 const WOODEN = /trunk|post|pillar|gate/;
 
 /** m from him to the mark, and the lines beside the middle one: m to the side, m up. */

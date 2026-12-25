@@ -1,6 +1,7 @@
 import { BODY_SIZE, type CharacterView, type GameEvents, type GroundSampler, type ScreenProjector } from '../../core/contract';
 import type { Vec3 } from '../../core/math';
 import { PALETTE as P } from '../../core/palette';
+import { remember } from './recent';
 import { silent } from './whiteAmbush';
 
 
@@ -22,17 +23,19 @@ const CUT_PAD = Math.SQRT2 * BODY_SIZE.player.radius;
 /** Points round a ring (the spot's, the cut's). */
 const RING = 72;
 
+/** Where a cut stands and which way it faces. */
+export interface Cut { x: number; y: number; z: number; yaw: number }
 /** A hunter's cut, from its CURRENT view (#478 `strikeAim`: published from its 'appear' — or its 'leap' telegraph for a
  *  strike opened on foot — through the step its cut executes; during the tell the pose the leap would use if launched
  *  then, fixed at launch, exact on the cut's step; cleared the step after, or on a cancel): its feet `pos` and facing
  *  `yaw`. Else `leapTo` facing the hunter's own yaw in the leap (a hunt without the field). Never `aim` (the player's
  *  throw direction). Null when neither is published. */
-export function cutOf(v: CharacterView | undefined): { x: number; y: number; z: number; yaw: number } | null {
+export function cutOf(v: CharacterView | undefined, out: Cut = { x: 0, y: 0, z: 0, yaw: 0 }): Cut | null {
   const aim = v?.strikeAim;
-  if (aim && Number.isFinite(aim.pos.x) && Number.isFinite(aim.pos.z)) return { x: aim.pos.x, y: aim.pos.y, z: aim.pos.z, yaw: aim.yaw };
+  if (aim && Number.isFinite(aim.pos.x) && Number.isFinite(aim.pos.z)) { out.x = aim.pos.x; out.y = aim.pos.y; out.z = aim.pos.z; out.yaw = aim.yaw; return out; }
   const leap = (v as (CharacterView & { leapTo?: { x: number; y: number; z: number } }) | undefined)?.leapTo;
   if (!leap || !Number.isFinite(leap.x) || !Number.isFinite(leap.z)) return null;
-  return { x: leap.x, y: leap.y, z: leap.z, yaw: v?.yaw ?? 0 };
+  out.x = leap.x; out.y = leap.y; out.z = leap.z; out.yaw = v?.yaw ?? 0; return out;
 }
 
 /** How far he can still get on the ground in `left` s (the Lead's rule): his sprint (12.5 m/s, MOVE.sprintSpeed) for all
@@ -57,8 +60,12 @@ export function cutDistance(cut: { x: number; z: number; yaw: number }, x: numbe
  *  so half a metre of pad showing at the edge counted as a quarter of it.) */
 const AREA: readonly (readonly [number, number])[] = [[0.3, 0], ...[0.8, 1.4, 1.9].flatMap(r => [-0.9, -0.45, 0, 0.45, 0.9].map(b => [r, b * CUT_HALF] as const))];
 const IN_FRAME = 0.25;
+/** The line to a cut, and back to a whole one (the canvas copies them). */
+const DASHED = [6, 5], SOLID: number[] = [];
 /** A strike's length when its telegraph was not seen (s): its whole tell and leap, so its cue errs on the early side. */
 const FULL_TELL = 0.8;
+/** s a strike's cut time is kept after it: its `strikeAim` is long closed by then. */
+const CUT_KEPT = 5;
 
 class Arrival {
   live = false;
@@ -84,6 +91,8 @@ export class HuntMarks {
   /** The cut's outline this frame, sampled on the floor: [x, y, z] × RING. */
   private cutRing = new Float64Array(RING * 3);
   private p: Vec3 = { x: 0, y: 0, z: 0 };
+  /** The cut in hand (one at a time). */
+  private readonly cut: Cut = { x: 0, y: 0, z: 0, yaw: 0 };
   /** Two projected points (a projector may reuse one result object: copied out at once). */
   private qx = new Float64Array(2); private qy = new Float64Array(2);
 
@@ -95,7 +104,9 @@ export class HuntMarks {
 
   /** When each hunter's open strike cuts (sim s), from its 'leap' telegraph (a marked arrival's or one opened on foot). */
   private cutsAt = new Map<number, number>();
-  telegraph(e: GameEvents['enemyTelegraph'], now: number) { if (e.kind === 'leap') this.cutsAt.set(e.enemyId, now + e.duration); }
+  telegraph(e: GameEvents['enemyTelegraph'], now: number) { if (e.kind === 'leap') remember(this.cutsAt, e.enemyId, now + e.duration, now, CUT_KEPT); }
+  /** Strikes still remembered (tests). */
+  get cutsKept() { return this.cutsAt.size; }
   /** THE CUTS HE COULD STILL RUN INTO BUT CANNOT SEE (the Lead's rule): for every hunter's cut whose area is not in
    *  frame while his feet are within `reachIn` (its time left) of it, `fn` gets the middle of its area and whether it is
    *  committed. In frame its outline warns; out of frame and out of his reach nothing more is needed. */
@@ -104,7 +115,7 @@ export class HuntMarks {
     if (!this.active) return;
     for (const v of views) {
       if (v.ninjaClass !== 'phantom' || v.hp <= 0 || !v.strikeAim || silent(v.id)) continue;
-      const cut = cutOf(v)!, at = this.cutsAt.get(v.id);
+      const cut = cutOf(v, this.cut)!, at = this.cutsAt.get(v.id);
       const left = at === undefined ? FULL_TELL : Math.min(at - now, FULL_TELL);
       if (cutDistance(cut, feet.x, feet.z) > reachIn(left)) continue;
       const p = this.p;
@@ -182,7 +193,7 @@ export class HuntMarks {
     // 'appear'), drawn even at presence 0; its lifetime is the field's.
     if (views && this.active) for (const v of views) {
       if (v.ninjaClass !== 'phantom' || v.hp <= 0 || !v.strikeAim || silent(v.id)) continue;
-      const cut = cutOf(v)!;
+      const cut = cutOf(v, this.cut)!;
       c.save(); c.lineJoin = 'round';
       if (player && eye) this.behind(c, project, player, eye, cut.x, cut.y, cut.z);
       this.sectorOn(this.cutRing, cut.x, cut.y, cut.z, cut.yaw);
@@ -196,7 +207,7 @@ export class HuntMarks {
       // its spot: a small ink ring with a red heart
       this.ringPath(c, a.ring, project, 0.3, P.enemyRed, true);
       // a thin line from its spot to its cut; the cut itself from `leapTo` only when no `strikeAim` is published (drawn above)
-      const v = actor?.(a.owner), cut = cutOf(v);
+      const v = actor?.(a.owner), cut = cutOf(v, this.cut);
       if (cut) {
         if (!v?.strikeAim || !views) {
           this.sectorOn(this.cutRing, cut.x, cut.y, cut.z, cut.yaw);
@@ -238,9 +249,8 @@ export class HuntMarks {
       let sx = 0, sz = 0;
       if (Math.abs(d) <= CUT_HALF) { sx = CUT_R * nx; sz = CUT_R * nz; } // (on its arc)
       else {
-        const c = (b: number) => CUT_R * Math.cos(d - b); // (a corner's reach that way)
         const b = d > 0 ? CUT_HALF : -CUT_HALF;
-        if (c(b) > 0) { sx = CUT_R * Math.sin(yaw + b); sz = CUT_R * Math.cos(yaw + b); } // (its nearer corner, else the apex)
+        if (CUT_R * Math.cos(d - b) > 0) { sx = CUT_R * Math.sin(yaw + b); sz = CUT_R * Math.cos(yaw + b); } // (its nearer corner, if it reaches out that way, else the apex)
       }
       const px = x + sx + CUT_PAD * nx, pz = z + sz + CUT_PAD * nz;
       const g = this.sample?.(px, pz, y + 1)?.y;
@@ -292,7 +302,7 @@ export class HuntMarks {
       if (s.visible) { if (prev) c.lineTo(s.x, s.y); else c.moveTo(s.x, s.y); }
       prev = s.visible;
     }
-    c.globalAlpha = 0.7; c.strokeStyle = P.ink; c.lineWidth = 2; c.setLineDash([6, 5]); c.stroke(); c.setLineDash([]);
+    c.globalAlpha = 0.7; c.strokeStyle = P.ink; c.lineWidth = 2; c.setLineDash(DASHED); c.stroke(); c.setLineDash(SOLID);
   }
   /** Project ground point `i` of `buf` into corner `k`; false when it is behind the camera. */
   private at(buf: Float64Array, i: number, project: ScreenProjector, k: number) {

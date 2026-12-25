@@ -3076,8 +3076,10 @@ export class NinjaActor implements EnemyActor {
     const r = this.moveTo(ctx, dec.wp, NINJA.chaseSpeed, INDOORS.arrive, true);
     this.steer.jump = false;
     const d = distXZ(this.pos, dec.wp);
-    if (!this.yielded && (r === 'blocked' || this.steer.following) && dec.stair) {
+    const levelBlocked = r === 'blocked' && this.grounded && Math.abs(dec.wp.y - this.pos.y) < INDOORS.floorTolerance;
+    if (!this.yielded && (r === 'blocked' || this.steer.following) && (dec.stair || levelBlocked)) {
       const ux = (dec.wp.x - this.pos.x) / (d || 1), uz = (dec.wp.z - this.pos.z) / (d || 1);
+      if (!dec.stair && !this.steer.fitsUnder(ctx.physics, this.pos, { x: ux, y: 0, z: uz }, d)) return true;
       const shut = this.steer.closed?.(this.pos, this.pos.x + ux * STEER.probeClose, this.pos.z + uz * STEER.probeClose);
       this.steer.wish = shut ? { x: 0, y: 0, z: 0 } : { x: ux * NINJA.chaseSpeed, y: 0, z: uz * NINJA.chaseSpeed };
       this.wantYaw = yawToward(this.pos, dec.wp);
@@ -3394,7 +3396,7 @@ export class NinjaActor implements EnemyActor {
 
   /** Not climbing now (covering, or between two attempts), it does not stand in a take-off that another holds. */
   private leaveTakeoff(ctx: SimContext, aim: Vec3): boolean {
-    if (!this.grounded) return false;
+    if (!this.grounded || !this.squad!.hasTakeoffs()) return false;
     const mine = this.mySurface(ctx);
     const link = this.squad!.takeoffHeldNear(this.id, this.pos, mine, ctx.time);
     if (!link || surfaceAt(ctx.physics, aim) === mine || !this.backOff(ctx, link)) return false;

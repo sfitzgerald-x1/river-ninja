@@ -1,7 +1,9 @@
+import {inBower,morning} from './dawn';
 import * as T from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import type { CharacterView, GameEvents, Level, Solid, Zone } from '../../core/contract';
 import type { EventBus } from '../../core/events';
+import { Stretches } from './stretches';
 import { Stem } from './stems';
 import { BodyCover } from './bodyCover';
 import { trunkBaseRadius } from '../../world/trunks';
@@ -128,7 +130,7 @@ class Stand {
   snow?: Set<T.Matrix4>;
   readonly nearRadius:number;
   readonly farRadius:number;
-  constructor(readonly kind: Plant, readonly variant: number, horizon:number, readonly slope?: Zone, readonly autumn=false) {
+  constructor(readonly kind: Plant, readonly variant: number, horizon:number, readonly slope?: Zone, readonly autumn=false, readonly broad=false) {
     this.nearRadius = brush(kind) ? BRUSH.end+1 : small(kind) ? COVER_NEAR : TREE_NEAR;
     this.farRadius = brush(kind) ? BRUSH.far : small(kind) ? COVER_FAR : variant === 3 ? horizon : TREE_FAR;
   }
@@ -149,9 +151,9 @@ class Stand {
       this.transforms = [new T.Matrix4().setPosition(center)];
     }
     const make = (near: boolean) => {
-      const name = `${this.kind}-${this.variant}-${near ? 'near' : 'far'}`;
+      const name = `${this.broad?'opening':this.kind}-${this.variant}-${near ? 'near' : 'far'}`;
       if (!templates.has(name)) {
-        const g=plantGeometry(this.kind,this.variant,near,false,brush(this.kind));
+        const g=plantGeometry(this.kind,this.variant,near,false,brush(this.kind),this.broad);
         if(this.kind==='bush' && near) {
           // The first five sprays are an exact prefix of the twelve-spray
           // clump. The base already draws that prefix.
@@ -159,7 +161,7 @@ class Stand {
           g.setIndex(new T.BufferAttribute(g.index!.array.slice(base.index!.count),1));
         }
         if (material.defines?.INK_CANE_DRIFT) {
-          const bent = plantGeometry(this.kind, this.variant, near, true);
+          const bent = plantGeometry(this.kind, this.variant, near, true, false, this.broad);
           g.setAttribute('loadedTip', bent.attributes.position);
           g.setAttribute('loadedWash', bent.attributes.color);
           // Three only measures `position`, not our shader's loadedTip.
@@ -215,7 +217,8 @@ class Stand {
     const e=m.elements;
     const d2 = (e[12] - eye.x) ** 2 + (e[13] - eye.y) ** 2 + (e[14] - eye.z) ** 2;
     if(d2 > far * far) return;
-    const mesh = d2 <= near * near ? this.near : this.far;
+    const reach=this.broad ? 15 : near;
+    const mesh = d2 <= reach * reach ? this.near : this.far;
     // Sight owns green. Blue follows the compacted crown, including when
     // cold and warm bamboo are visible in the same distance band.
     if (this.snow) mesh.instanceColor!.setZ(mesh.count, this.snow.has(m) ? 1 : 0);
@@ -303,8 +306,8 @@ export class Grove {
   private shot?:T.PerspectiveCamera;
   private cover?:GroundCover;
   private readonly springs=new CaneField();
-  private readonly visibleStems=new Range<Stem>(forestReach);
-  private readonly crowns=new Range<Crown>(forestReach);
+  private readonly visibleStems=new Stretches<Stem>(s=>s.transform,(run,s)=>run.include(s));
+  private readonly crowns=new Stretches<Crown>(c=>c.matrix,(run,c)=>{ run.moving ||= c.stem.bamboo; });
   private projection = new T.Matrix4();
   private previous = new T.Matrix4();
   private frustum = new ViewPlanes();
@@ -387,10 +390,11 @@ export class Grove {
       // Consolidate neighbouring stands of the same low brush. The GPU
       // still gets only the instances in range, not the entire 48 m tile.
       const span = slope ? 8 : brush(kind) ? 48 : small(kind) ? 24 : 60;
-      const group = `${autumn?'autumn':kind}-${variant}`;
+      const broad = kind==='bamboo' && morning() && inBower(p.x,p.z);
+      const group = `${broad?'opening':autumn?'autumn':kind}-${variant}`;
       const key = level.chunks?.length && !slope ? group :
         `${group}:${slope?.id}:${Math.floor(p.x / span)}:${Math.floor(p.z / span)}`;
-      if (!this.stands.has(key)) this.stands.set(key, new Stand(kind, variant, this.fade.horizon, slope, autumn));
+      if (!this.stands.has(key)) this.stands.set(key, new Stand(kind, variant, this.fade.horizon, slope, autumn, broad));
       const stand=this.stands.get(key)!;
       const matrix = stand.place(p, scale, yaw);
       if(kind==='thicket') this.bodyCover.screens.add(matrix,p.x,p.z);
@@ -528,7 +532,8 @@ export class Grove {
       kind==='blossom'||maple(kind) ? 'blossom' : 'green';
     const materials = new Map<string, T.MeshLambertMaterial>(), templates = new Map<string, T.BufferGeometry>();
     const loadedCanes = this.stems.some(stem => stem.frost);
-    let green:T.Texture|undefined, brushDepth:T.MeshDepthMaterial|undefined;
+    const stamps=new Map<string,T.DataTexture>();
+    let brushDepth:T.MeshDepthMaterial|undefined;
     for (const stand of this.stands.values()) {
       const key = surface(stand.kind);
       // All low brush keeps its pressure bend, never a sight cut; autumn maple shrubs keep their stamp.
@@ -548,10 +553,12 @@ export class Grove {
           this.cover.bind(material);
         }
         if(key==='bamboo'||key==='needles'||key==='frostedCover') frost(material,level.backdrop);
-        if(!autumn && key!=='blossom' && green) material.map=green;
+        // One texture per stamp, whatever the draw distance.
+        const dab=autumn ? 'autumn' : key==='blossom' ? key : 'green', printed=stamps.get(dab);
+        if(printed) material.map=printed;
         else {
-          const stamp=fanBrush(key==='blossom',autumn);
-          if(!autumn && key!=='blossom') green=stamp;
+          const stamp=fanBrush(key==='blossom',autumn,stamps.get('green')?.image.data as Uint8Array|undefined);
+          stamps.set(dab,stamp);
           material.map=stamp;
           material.addEventListener('dispose', () => stamp.dispose());
         }
@@ -688,36 +695,61 @@ export class Grove {
       this.bambooStands.refresh(eye);
       this.activeStands.refresh(eye);
     }
-    this.visibleStems.pick(this.eye,survey);
-    for(let i=0;i<this.visibleStems.count;i++) {
-      const stem=this.visibleStems.nearby[i];
-      stem.visible=!camera||this.frustum.intersectsSphere(stem.bounds);
-    }
+    this.selectView(!!camera,survey);
     this.forest?.update(this.eye, horizonDistance, survey);
     this.crest?.update(eye,camera?this.frustum:undefined,survey);
+    this.selectCards(horizonDistance,survey);
+    return true;
+  }
+
+  private selectView(camera:boolean,survey:boolean) {
+    const runs=this.visibleStems.select(this.eye,survey);
+    for(let j=0;j<runs.count;j++) {
+      const run=runs.nearby[j],rows=run.rows;
+      const side=camera?this.frustum.classify(run.x,run.y,run.z,run.view):1;
+      if(side) {
+        for(let i=run.start;i<run.end;i++) rows[i].visible=side>0;
+      } else {
+        this.visibleStems.singles+=run.end-run.start;
+        for(let i=run.start;i<run.end;i++) rows[i].visible=this.frustum.intersectsSphere(rows[i].bounds);
+      }
+    }
+  }
+
+  private selectCards(horizonDistance:number,survey:boolean) {
     for (let i=0; i<this.horizonMeshes.length; i++) this.horizonMeshes[i].count = 0;
     const cardStartSq = (FADE_START*horizonDistance) ** 2;
-    this.crowns.pick(this.eye,survey);
-    for(let i=0;i<this.crowns.count;i++) {
-      const {kind,matrix,stem}=this.crowns.nearby[i];
-      if (!stem.visible) continue;
-      // Once installed, deciduous grafts thin in place all the way to fog.
-      if (this.forest && (kind==='blossom' || maple(kind))) continue;
-      // On ascent the unbacked fallback continues to TREE_FAR without a card.
-      if (!stem.active && horizonDistance !== HORIZON.journey) continue;
-      // Overlap only the fade band. Complementary Bayer masks keep a single
-      // opaque silhouette at every pixel, even on a turn between snapshots.
-      const e = matrix.elements;
-      const d2 = (e[12] - this.eye.x) ** 2 + (e[13] - this.eye.y) ** 2 + (e[14] - this.eye.z) ** 2;
-      if (d2 <= cardStartSq || (!survey && (e[12]-this.eye.x)**2+(e[14]-this.eye.z)**2>forestReach**2)) continue;
-      const mesh = this.horizon.get(kind)!;
-      mesh.setMatrixAt(mesh.count++, matrix);
+    const runs=this.crowns.select(this.eye,survey),start=FADE_START*horizonDistance;
+    for(let j=0;j<runs.count;j++) {
+      const run=runs.nearby[j],r=run.radius;
+      const flat=Math.sqrt((run.x-this.eye.x)**2+(run.z-this.eye.z)**2);
+      const d=Math.sqrt(flat*flat+(run.y-this.eye.y)**2);
+      // Springs shift the crown origin as the cane bends.
+      if(!run.moving && (d+r<start || (!survey && flat-r>forestReach))) continue;
+      const whole=!run.moving && d-r>start && (survey || flat+r<forestReach);
+      if(!whole) this.crowns.singles+=run.end-run.start;
+      for(let i=run.start;i<run.end;i++) {
+        const {kind,matrix,stem}=run.rows[i];
+        if (!stem.visible) continue;
+        // Once installed, deciduous grafts thin in place all the way to fog.
+        if (this.forest && (kind==='blossom' || maple(kind))) continue;
+        // On ascent the unbacked fallback continues to TREE_FAR without a card.
+        if (!stem.active && horizonDistance !== HORIZON.journey) continue;
+        // Overlap only the fade band. Complementary Bayer masks keep a single
+        // opaque silhouette at every pixel, even on a turn between snapshots.
+        if(!whole) {
+          const e = matrix.elements;
+          const d2 = (e[12] - this.eye.x) ** 2 + (e[13] - this.eye.y) ** 2 + (e[14] - this.eye.z) ** 2;
+          if (d2 <= cardStartSq || (!survey && (e[12]-this.eye.x)**2+(e[14]-this.eye.z)**2>forestReach**2)) continue;
+        }
+        const mesh = this.horizon.get(kind)!;
+        mesh.setMatrixAt(mesh.count++, matrix);
+      }
     }
     for (let i=0; i<this.horizonMeshes.length; i++) {
       const mesh = this.horizonMeshes[i];
       mesh.visible = mesh.count > 0;
       if (mesh.visible) sendUsed(mesh.instanceMatrix,mesh.count);
     }
-    return true;
   }
 }

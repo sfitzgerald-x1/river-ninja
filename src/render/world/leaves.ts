@@ -8,7 +8,8 @@ import { bridgeWindGap, campReach, cherryDrifts, gateLeaves, leafReach } from '.
 import { windAt, windBeforeLanding } from '../vfx/wind';
 import { sakuraCamp } from './campfire';
 import { snowAt } from '../../core/snow';
-import { gardenWeight, insideGarden, type GardenSeasons } from './gardenSeasons';
+import type * as GardenBundle from './gardenBundle';
+import type { GardenSeasons } from './gardenSeasons';
 
 // Only shed in stands. Test true distances across bucket boundaries so a
 // lone tree on a cliff above the forest cannot borrow density from below.
@@ -77,13 +78,14 @@ function denRain(level:Level,ground:Heightfield,pos:Decor['pos'],seed:number) {
   }
   return {pos,buf:buf.subarray(0,count*16)};
 }
-export function mapleLeaves(level: Level, paths = new WalkingPaths(level.paths), camp = sakuraCamp(level.decor), seasons?:GardenSeasons) {
+export function mapleLeaves(level: Level, paths = new WalkingPaths(level.paths), camp = sakuraCamp(level.decor), seasons?:GardenSeasons,
+  garden?:Pick<typeof GardenBundle,'gardenWeight'|'insideGarden'>) {
   const ground = new Heightfield(level.terrain);
   const overDeck = bridgeWindGap(level);
   const clusters = gateLeaves(level, ground, overDeck);
   // The garden's trunks are solids rather than grove records. Use the same
   // wind and instance budget, with small sprays close to their own canopy.
-  if(seasons) for(const {tag,box:{min,max}} of level.solids) {
+  if(seasons && garden) for(const {tag,box:{min,max}} of level.solids) {
     const pink=tag==='garden-tree-spring',green=tag==='garden-tree-summer';
     if(!pink && !green && tag!=='garden-tree-autumn') continue;
     const x=(min.x+max.x)/2,z=(min.z+max.z)/2;
@@ -94,8 +96,8 @@ export function mapleLeaves(level: Level, paths = new WalkingPaths(level.paths),
     for(let i=0;i<(green?20:spray);i++) {
       const air=!green && i<24, a=r.range(0,Math.PI*2),rad=r.range(.42,air?1.9:3.4);
       const u=x+Math.cos(a)*rad,v=z+Math.sin(a)*rad;
-      if(gardenWeight(seasons,u,v,pink?2:green?0:1)<.65 || (!air && paths.overlaps(u,v,.16))) continue;
-      if(air && !insideGarden(u,v,1.5)) continue;
+      if(garden.gardenWeight(seasons,u,v,pink?2:green?0:1)<.65 || (!air && paths.overlaps(u,v,.16))) continue;
+      if(air && !garden.insideGarden(u,v,1.5)) continue;
       const y=ground.height(u,v);
       if(Math.abs(y-pos.y)>.22) continue;
       const n=air ? T.Object3D.DEFAULT_UP : ground.normal(u,v);
@@ -201,6 +203,10 @@ export function mapleLeaves(level: Level, paths = new WalkingPaths(level.paths),
   // One shared table of travel to touchdown, indexed by seconds left.
   // Include the slowest great-tree showers (.044 cycles/s, 22.73 s aloft).
   const seconds = 23, before = new Float32Array(2 * (seconds + 1));
+  // Falling sprays marked < 0: the garden's stay near their own crown; the
+  // campfire cherry's, with the camp's long travel, ride wide. Without a
+  // garden the shader source stays exactly as it was.
+  const campSpray=seasons ? 'instanceMatrix[2].w<0. && instanceMatrix[1].w>.5' : 'instanceMatrix[2].w<0.';
   const material = new T.ShaderMaterial({
     defines: { ...(den && {DEN_MAPLE:1}), ...(cherry && {CHERRY_FALL:1}), ...(seasons && { GARDEN_SEASONS:1 }) },
     side: T.DoubleSide, uniforms: { tells:{value:tells}, tellCount:{value:0}, time: { value: 0 }, before: { value: before }, gust:{value:new T.Vector2()} },
@@ -234,13 +240,12 @@ export function mapleLeaves(level: Level, paths = new WalkingPaths(level.paths),
           int k=min(int(left),${seconds-1});
           vec2 travel=mix(before[k],before[k+1],left-float(k));
           travel*=.72+.28*seed;
-          float reach=mix(${leafReach},${campReach},instanceMatrix[1].w);
-          // (falling sprays marked < 0: the garden's stay near their own crown; the campfire cherry's, with the camp's long travel, ride wide)
+          float reach=mix(${leafReach},${campReach},instanceMatrix[1].w);${seasons ? `
           #ifdef GARDEN_SEASONS
             if(instanceMatrix[2].w<0. && instanceMatrix[1].w<.5) reach=1.35;
-          #endif
+          #endif` : ''}
           #ifdef CHERRY_FALL
-            if(instanceMatrix[2].w<0. && instanceMatrix[1].w>.5) {
+            if(${campSpray}) {
               // Start at the branch, catch the breeze, and taper away
               // before reaching the fighters' shoulders.
               reach=2.6;
@@ -259,7 +264,7 @@ export function mapleLeaves(level: Level, paths = new WalkingPaths(level.paths),
             }
           #endif
           #ifdef CHERRY_FALL
-            if(instanceMatrix[2].w<0. && instanceMatrix[1].w>.5) q*=smoothstep(2.4,4.5,distance(cameraPosition,p));
+            if(${campSpray}) q*=smoothstep(2.4,4.5,distance(cameraPosition,p));
             // Test the ray after wind displacement, not the landing site.
             // Protect the head, both hands and the mark over each attacker.
             for(int i=0;i<tellCount;i++) {

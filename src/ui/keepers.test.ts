@@ -87,8 +87,12 @@ describe('paper behind the top line', () => {
     expect(state.globalAlpha).toBe(.02);
     return { paper, ink };
   }
-  it.each(['gate', 'sword'])('%s ink leads layered paper at both ends of the fade', kind => {
-    const marks = new KeeperMarks(), gate = kind === 'gate' ? keepers() : null;
+  it('outside the garden the line fades as it always has: paper and letters together', () => {
+    const marks = new KeeperMarks(), k = keepers(); marks.update(.1, k);
+    expect(paint(marks).ink).toEqual([[gateLine(k).join(' '), .5]]);
+  });
+  it.each(['gate', 'sword'])('in the garden, %s ink leads layered paper at both ends of the fade', kind => {
+    const marks = new KeeperMarks(), gate = kind === 'gate' ? keepers() : null; marks.garden = true;
     if (!gate) marks.tellSword();
     const line = gate ? gateLine(gate).join(' ') : SWORD_HINT.join(' ');
     const edge = () => {
@@ -325,24 +329,35 @@ describe('the lieutenant takes only the sword now (`deflect.swordOnly`)', () => 
   const text = SWORD_HINT.join(' '), spark = (o: Partial<GameEvents['deflect']> = {}): GameEvents['deflect'] => ({ attackerId: 1, targetId: 9, pos: v3(), guard: true, kind: 'shuriken', swordOnly: true, ...o });
   const saves = () => { const kept = new Map<string, string>(); vi.stubGlobal('localStorage', { getItem: (k: string) => kept.get(k) ?? null, setItem: (k: string, v: string) => void kept.set(k, v), removeItem: (k: string) => void kept.delete(k) }); };
   const says = (r: { words: string[] }) => r.words.join(' ').includes(SWORD_HINT[1]);
-  it('expires on the wall clock even with zero or slowed steps', () => {
+  /** The HUD once the garden's first entrance has been announced and is over. */
+  const inGarden = (key: string) => { const r = rig(key); r.bus.emit('bossEntrance', { id: 'spring', keeperId: 9, camPos: v3(), lookAt: v3(), duration: 2 }); r.show(null); return r; };
+  it('without an entrance keeps the frame clock, and the line through the death beat', () => {
     const now = vi.spyOn(performance, 'now').mockReturnValue(1000);
     try {
-      const { bus, show } = rig('wall'); show(null); bus.emit('deflect', spark());
+      const { bus, show } = rig('no garden'); show(null); bus.emit('deflect', spark());
+      expect(says(show(null, view(), .25))).toBe(true);
+      now.mockReturnValue(9999); expect(says(show(null, view(), .001))).toBe(true);
+      bus.emit('playerDied', { pos: v3() }); expect(says(show(null, view(), 0))).toBe(true);
+    } finally { now.mockRestore(); }
+  });
+  it('in the garden expires on the wall clock even with zero or slowed steps', () => {
+    const now = vi.spyOn(performance, 'now').mockReturnValue(1000);
+    try {
+      const { bus, show } = inGarden('wall'); show(null); bus.emit('deflect', spark());
       now.mockReturnValue(1250); expect(says(show(null, view(), 0))).toBe(true);
       now.mockReturnValue(6350); expect(says(show(null, view(), .001))).toBe(false);
       expect(show(keepers()).line).toBeDefined();
       now.mockReturnValue(6600); expect(show(null, view(), 0).line).toBeUndefined();
     } finally { now.mockRestore(); }
   });
-  it.each(['bossEntrance', 'playerDied', 'playerRespawn', 'runStart'] as const)('drops the hint immediately on %s', event => {
-    const { bus, show } = rig(event); show(null); bus.emit('deflect', spark());
+  it.each(['bossEntrance', 'playerDied', 'playerRespawn', 'runStart'] as const)('in the garden drops the hint immediately on %s', event => {
+    const { bus, show } = inGarden(event); show(null); bus.emit('deflect', spark());
     expect(says(show(null))).toBe(true);
     bus.emit(event as keyof GameEvents, { pos: v3(), at: 0, id: 'spring' } as never);
     expect(says(show(null, view(), 0))).toBe(false);
   });
-  it('does not redraw a stale gate or return warning during the death beat', () => {
-    const { bus, show } = rig('fall'), gate = keepers(), away = { battleAway: { left: 3, of: 10 } };
+  it('in the garden does not redraw a stale gate or return warning during the death beat', () => {
+    const { bus, show } = inGarden('fall'), gate = keepers(), away = { battleAway: { left: 3, of: 10 } };
     expect(show(gate, view(), .2, away).words).toContain(AWAY_LINE);
     bus.emit('playerDied', { pos: v3() });
     expect(show(gate, view(), 0, away).words).not.toContain(AWAY_LINE);

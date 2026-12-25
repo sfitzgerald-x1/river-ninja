@@ -260,6 +260,10 @@ export const LOCAL = {
   autoRollTime: 0.35,
   /** s from roll start when dodge, jump, or attack may cancel the roll (Lead: never locked into a warned blow). */
   autoRollCancelFrom: 0.15,
+  /** Fast low crouched run speed (m/s) when holding Shift while crouched with no enemy actively alerted (between sneak 2.2 and run 8.5). */
+  crouchSprintSpeed: 4.8,
+  /** Early-tap buffer (s): a Shift tap in the last 0.2 s of the stealth-roll cooldown fires as soon as it ends. */
+  stealthRollBuffer: 0.2,
   /** m/s minimum roll speed when moving or steering on landing (preserves faster entry speed up to sprintSpeed). */
   autoRollMinSpeed: 6.5,
   /** m/s short roll speed forward when landing stationary (≈ 1.58 m; skipped if full length is not clear). */
@@ -267,6 +271,9 @@ export const LOCAL = {
   /** m minimum safe distance ahead when moving/steering; below this, skip the roll and land standing. */
   autoRollMinLen: 0.8,
 } as const;
+
+/** Minimum seconds between silent crouch rolls (user choice: Variant B with 1.25 s cooldown; single source of truth). */
+export const STEALTH_ROLL_COOLDOWN = 1.25;
 /**
  * A wall FACE identified by its plane (horizontal normal + plane coordinate) and its extent along the plane — NOT by
  * solid id: coplanar pieces of one wall (the world's vinedBlock splits a wall into plain | vine | plain) are the same
@@ -468,6 +475,19 @@ export class Motor implements MotorView {
   sprinting = false;
   dodgeInvulnerable = false;
   crouched = false;
+  /** True when any enemy within combat range is actively alerted (or a boss is engaged), set by Player before step(). */
+  enemiesAlerted = false;
+  /** True during a roll started while crouched with no enemy actively alerted (quiet, low visibility, ends crouched). */
+  stealthRoll = false;
+  /** True while holding Shift in crouch with no enemy actively alerted (fast low crouched run). */
+  crouchSprinting = false;
+  /** Variant B: remaining cooldown (s) before another unalerted stealth roll may start (normal alerted combat dodge ignores this). */
+  private stealthRollCd = 0;
+  private stealthRollBuf = 0;
+  /** Keeps crouch after a stealth roll even when KeyC toggle was cleared by input.ts; cleared by sneak tap, jump, or alert. */
+  private stealthCrouchHold = false;
+  /** Suppresses input.down.sneak after Shift broke crouch during an active alert; cleared on sneak release or fresh press. */
+  private sneakSuppressed = false;
   /** Sim seconds this motor has run (anim timing). */
   time = 0;
   /** Called before every free-moving collision move (ground / air / slide / dodge / air dash / hurt): actor separation. */
@@ -845,6 +865,12 @@ export class Motor implements MotorView {
     this.yaw = yaw;
     this.height = STAND_HEIGHT;
     this.crouched = false;
+    this.stealthRoll = false;
+    this.crouchSprinting = false;
+    this.stealthRollCd = 0;
+    this.stealthRollBuf = 0;
+    this.stealthCrouchHold = false;
+    this.sneakSuppressed = false;
     this.grounded = false;
     this.wallNormal = null;
     this.walls = [];
@@ -1052,6 +1078,8 @@ export class Motor implements MotorView {
     this.time += dt;
     this.modeTime += dt;
     this.dodgeCd = Math.max(0, this.dodgeCd - dt);
+    this.stealthRollCd = Math.max(0, this.stealthRollCd - dt);
+    this.stealthRollBuf = Math.max(0, this.stealthRollBuf - dt);
     this.lockT = Math.max(0, this.lockT - dt);
     this.attachCd = Math.max(0, this.attachCd - dt);
     if (this.nudgeNoAttach) {
@@ -1326,9 +1354,16 @@ export class Motor implements MotorView {
     // came through skimStep → groundTick, which never set it: the next deep entry was refused)
     else if (!this.skimming && (this.mode === 'ground' || this.mode === 'slide') && !this.ctx.physics.waterAt(this.pos.x, this.pos.z)) this.dryPrev = true;
 
-    // stealth state from the FINAL mode of the step: really sneaking on the ground (never on the first airborne step),
-    // and only once braked to sneak speed (a slide's tail with C held is a loud crouch-brake, not a silent sneak)
-    this.sneaking = live && input.down.sneak && this.mode === 'ground' && this.grounded && this.crouched && this.speedXZ() <= MOVE.sneakSpeed + 0.5;
+    // stealth state from the FINAL mode of the step: slow sneaking on the ground (never on the first airborne step)
+    // or during a stealth roll; fast crouched run counts as walking for eyes (Variant B).
+    this.sneaking =
+      live &&
+      (this.stealthRoll ||
+        (this.mode === 'ground' &&
+          this.grounded &&
+          this.crouched &&
+          (input.down.sneak || this.stealthCrouchHold) &&
+          this.speedXZ() <= MOVE.sneakSpeed + 0.5));
     const wallMode = this.mode === 'wallRun' || this.mode === 'wallSlide' || this.mode === 'ledgeHang' || (this.mode === 'climb' && !this.climbZone);
     this.wallNormal = wallMode ? { ...this.attachN } : null;
     this.sprinting = this.sprintHeld && !this.crouched && (this.mode === 'ground' || this.mode === 'air' || this.mode === 'slide' || this.mode === 'wallRun');
@@ -1417,22 +1452,55 @@ export class Motor implements MotorView {
       if (!input.down.sneak) this.tryStand();
     }
     if (this.jumpPending && d.allowJump && this.tryStand()) {
+      this.stealthCrouchHold = false;
+      this.crouchSprinting = false;
+      this.stealthRollBuf = 0;
       this.jump(MOVE.jumpSpeed, 'ground', true);
       return this.airMove(k);
     }
-    if (input.pressed.dodge && d.allowDodge && this.dodgeCd <= 0) {
+    const stealthCrouch = this.crouched && !this.enemiesAlerted;
+    if (input.pressed.dodge && stealthCrouch && this.stealthRollCd > 0 && this.stealthRollCd <= LOCAL.stealthRollBuffer) {
+      this.stealthRollBuf = LOCAL.stealthRollBuffer;
+    }
+    const stealthRollBlocked = stealthCrouch && this.stealthRollCd > 0;
+    const dodgeTrigger = input.pressed.dodge || (stealthCrouch && this.stealthRollBuf > 0 && this.stealthRollCd <= 0);
+    if (dodgeTrigger && d.allowDodge && this.dodgeCd <= 0 && !stealthRollBlocked) {
+      this.stealthRollBuf = 0;
       this.startDodge(k);
       return this.dodgeStep(k);
     }
-    if (d.allowParkour && !this.wading && this.sneakPressT <= MOVE.jumpBuffer + EPS && input.down.sneak && this.speedXZ() >= MOVE.slideMinSpeed) {
+    if (d.allowParkour && !this.wading && !this.crouchSprinting && this.sneakPressT <= MOVE.jumpBuffer + EPS && input.down.sneak && this.speedXZ() >= MOVE.slideMinSpeed) {
       this.startSlide();
       return this.slideStep(k);
     }
     // (no climb from the ground — climb zones and climbable faces attach only from the air, after a jump or a fall; VINES alone take hold of a
     // body that walks or runs up to them: vineFromGround)
     if (this.vineCd > 0) this.vineCd = k.wishMag > 0.1 && dotXZ(k.wish, this.vineN) > 0 ? 0 : Math.max(0, this.vineCd - this.ctx.dt);
-    if (input.down.sneak && !this.sprintHeld) this.crouch(); // a held sprint key beats a toggled sneak
+    // Crouch + Shift rule (user, 25 Dec): while no enemy is actively alerted, holding Shift in crouch stays crouched
+    // at a faster low run (`crouchSprintSpeed`), and tapping Shift rolls stealthily and ends crouched. Once an enemy is
+    // actively alerted, Shift breaks crouch as before. The crouch key (Ctrl / C) always stands up / toggles cleanly.
+    if (input.pressed.sneak) {
+      if (this.stealthCrouchHold) {
+        this.stealthCrouchHold = false;
+        this.sneakSuppressed = input.down.sneak;
+      } else {
+        this.sneakSuppressed = false;
+      }
+    } else if (input.released.sneak) {
+      this.stealthCrouchHold = false;
+      this.sneakSuppressed = false;
+    } else if (!input.down.sneak) {
+      this.sneakSuppressed = false;
+    }
+    if (this.enemiesAlerted && this.sprintHeld) {
+      this.sneakSuppressed = true;
+      this.stealthCrouchHold = false;
+      (input as { clearSneak?: () => void }).clearSneak?.();
+    }
+    const wantCrouch = (input.down.sneak && !this.sneakSuppressed) || this.stealthCrouchHold;
+    if (wantCrouch && (!this.sprintHeld || !this.enemiesAlerted)) this.crouch();
     else if (this.crouched) this.tryStand();
+    this.crouchSprinting = this.crouched && this.sprintHeld && !this.enemiesAlerted;
     this.groundRun(k);
     this.vel.y = applyGravity(this.vel.y, this.ctx.dt, false, d.gravityScale);
     const c = this.move(true);
@@ -2248,7 +2316,15 @@ export class Motor implements MotorView {
     this.crawling = false;
     this.flow();
     this.setMode('ground');
-    if (!k.input.down.sneak) this.tryStand();
+    if (this.sprintHeld) {
+      // Sprint-slide exit: with Shift held out of a slide, stand up into sprint and clear the C toggle (matches main).
+      this.stealthCrouchHold = false;
+      this.sneakSuppressed = true;
+      (k.input as { clearSneak?: () => void }).clearSneak?.();
+      this.tryStand();
+    } else if (!k.input.down.sneak) {
+      this.tryStand();
+    }
     this.groundRun(k);
     this.vel.y = applyGravity(this.vel.y, this.ctx.dt, false, k.d.gravityScale);
     const c = this.move(true);
@@ -2294,6 +2370,7 @@ export class Motor implements MotorView {
       // canStartAttack bargain: combat started an action in the roll's tail → the roll ends this step
       if (k.d.anim) return this.endRoll(k);
     }
+    if (this.stealthRoll && k.input.released.sneak) this.stealthCrouchHold = false;
     const sp = this.burstSpeed(lerp(MOVE.dodgeSpeedStart, MOVE.dodgeSpeedEnd, clamp(t / MOVE.dodgeTime, 0, 1)), this.denseBurst);
     this.vel.x = this.dashDir.x * sp;
     this.vel.z = this.dashDir.z * sp;
@@ -2304,9 +2381,21 @@ export class Motor implements MotorView {
   }
 
   private endRoll(k: Ctl): void {
+    const keepCrouch = this.stealthRoll && this.stealthCrouchHold;
     this.dodgeInvulnerable = false;
     this.autoRoll = false;
-    if (!k.input.down.sneak) this.tryStand();
+    this.stealthRoll = false;
+    if (keepCrouch) {
+      this.crouch();
+      // Clamp exit speed to crouch speed so the first ground tick after a stealth roll stays quiet (noise 0, sneaking = true)
+      const cap = this.sprintHeld && !this.enemiesAlerted ? LOCAL.crouchSprintSpeed : MOVE.sneakSpeed;
+      const sp = this.speedXZ();
+      if (sp > cap) {
+        const s = cap / sp;
+        this.vel.x *= s;
+        this.vel.z *= s;
+      }
+    } else if (!k.input.down.sneak || this.sneakSuppressed) this.tryStand();
     if (this.grounded) {
       this.setMode('ground');
       return this.groundStep(k);
@@ -3530,6 +3619,24 @@ export class Motor implements MotorView {
    * maxKicks, rearmed), else the double jump if it is unspent (pushing off a little) — exactly what the cue advertises.
    */
   private wallSpace(n: Vec3, k: Ctl): boolean {
+    // Favor climbing a valid ledge above over kicking backwards off a wall (user, 25 Dec):
+    // during a vertical `runUp`, `kickedSame` is already true so a normal `kick()` adds 0 height and only throws him
+    // backwards; if he is pushing into the wall (or neutral) and a valid ledge lies above, boost straight UP instead.
+    if (k.d.allowParkour && this.mode === 'wallRun' && this.runUp) {
+      const plan = this.wallUpPlan(n, this.attachSolid, k.wish, k.wishMag);
+      if (plan) {
+        if (plan.kind === 'dj') {
+          this.leaveWall(n);
+          this.airJumpAvailable = false;
+          this.vel.x = -n.x * 1.2;
+          this.vel.z = -n.z * 1.2;
+          this.jump(Math.min(MOVE.doubleJumpSpeed, Math.sqrt(2 * MOVE.gravity * plan.rise)), 'double', true);
+        } else {
+          this.jumpPending = false; // let the ongoing wallRunUp finish carrying him up into the ledge
+        }
+        return true;
+      }
+    }
     // (off a run line or runSide wall he kicks as off any wall, though its pieces shed him)
     if (k.d.allowParkour && this.attachSolid && (this.activeRunLine !== null || this.stickable(this.attachSolid, n) || hasRunSide(this.attachSolid, n)) && this.kickReady()) {
       this.kick(n, this.attachSolid, k);
@@ -3566,35 +3673,114 @@ export class Motor implements MotorView {
    * along the wall. The first kick off a wall this airtime gains full height; the same wall again only pushes away.
    * Kicks never restore the double jump or the air dash; at most maxKicks per airtime.
    */
+  /** True if the player's steering favors climbing a reachable ledge above rather than kicking off the wall (user, 25 Dec).
+   *  Single source of truth shared by `wallSpace()`, `kick()`, and `wouldWallUp()` (HUD affordance). */
+  private wantsWallUp(n: Vec3, wish: Vec3, wishMag: number): boolean {
+    // Already chaining wall-to-wall kicks in this airtime -> keep kicking across!
+    if (this.kicks >= 1) return false;
+    const away = wishMag > 0.1 ? dotXZ(wish, n) / wishMag : 0;
+    if (away > 0.25) return false; // clearly holding away from the wall -> wall kick
+    // Along-wall run: only favor up if deliberately turning INTO the wall (> ~50° toward it), not while running along it
+    if (this.mode === 'wallRun' && !this.runUp) return away < -0.65;
+    // Neutral input inside a narrow chimney/alley (opposite wall within 5 m behind him): keep Space-only wall-jumping across
+    if (wishMag <= 0.1) {
+      const ph = this.ctx.physics;
+      const ox = this.pos.x + n.x * (BODY_R + 0.05), oy = this.pos.y + STAND_HEIGHT * 0.5, oz = this.pos.z + n.z * (BODY_R + 0.05);
+      const hit = ph.raycast({ x: ox, y: oy, z: oz }, { x: ox + n.x * 5, y: oy, z: oz + n.z * 5 });
+      if (hit) return false;
+    }
+    return true;
+  }
+
+  /** Single source of truth for BOTH steering and rise math when Space is pressed on a wall (shared by `wallSpace()`,
+   *  `kick()`, and `wouldWallUp()` / HUD affordances so the hint and the move can never disagree). */
+  private wallUpPlan(n: Vec3, solid: Solid | null, wish: Vec3, wishMag: number): { kind: 'hop' | 'dj' | 'keepRun'; rise: number } | null {
+    if (!this.wantsWallUp(n, wish, wishMag)) return null;
+    const capLeft = Math.max(0, this.kickBaseY + LOCAL.liftCap - this.pos.y);
+    const djApex = (MOVE.doubleJumpSpeed * MOVE.doubleJumpSpeed) / (2 * MOVE.gravity);
+    const canDj = this.airJumpAvailable && this.kickLog.length <= 1;
+    if (this.mode === 'wallRun' && this.runUp) {
+      if (this.kickLog.length > 1) return null;
+      const remRise = canDj ? Math.min(djApex, capLeft) : Math.max(0.5, Math.min(2.2, capLeft));
+      if (remRise > 0.05 && this.ledgeAbove(n, remRise)) return { kind: canDj ? 'dj' : 'keepRun', rise: remRise };
+      return null;
+    }
+    const rise = this.kickedSame(solid, n) ? 0 : Math.min(LOCAL.kickApex, capLeft);
+    if (rise > 0.05 && this.ledgeAbove(n, rise)) return { kind: 'hop', rise };
+    const djRise = canDj ? Math.min(djApex, capLeft) : 0;
+    if (djRise > rise && djRise > 0.05 && this.ledgeAbove(n, djRise)) return { kind: 'dj', rise: djRise };
+    return null;
+  }
+
+  /** True if pressing Space right now on this wall would climb up onto a valid ledge above rather than kick away. */
+  private wouldWallUp(input: InputState): boolean {
+    const wish = moveDirWorld(input);
+    return this.wallUpPlan(this.attachN, this.attachSolid, wish, lenXZ(wish)) !== null;
+  }
+
+  /** True if a valid, reachable, unblocked ledge lies directly above on this wall within `rise` (same rules as ledgeAhead). */
+  private ledgeAbove(n: Vec3, rise: number): boolean {
+    const L = this.ledgeAhead(n, rise + MOVE.ledgeReachUp, 0);
+    if (!L || L.top <= this.pos.y + STAND_HEIGHT - 0.1) return false;
+    const topY = Math.max(this.pos.y + 0.1, L.top - STAND_HEIGHT + 0.05);
+    const ox = this.pos.x + n.x * 0.04, oz = this.pos.z + n.z * 0.04;
+    return this.pathFree([{ x: ox, y: this.pos.y, z: oz }, { x: ox, y: topY, z: oz }], STAND_HEIGHT);
+  }
+
   private kick(n: Vec3, solid: Solid | null, k: Ctl): void {
     // first kick off this wall: up to kickApex of rise, never above kickBaseY + liftCap; the same wall: none
     const rise = this.kickedSame(solid, n) ? 0 : Math.min(LOCAL.kickApex, this.kickBaseY + LOCAL.liftCap - this.pos.y);
     const height = rise > 0.05;
-    const tx = -n.z;
-    const tz = n.x;
-    const along = (this.vel.x * tx + this.vel.z * tz) * LOCAL.kickKeepAlong;
-    const bias = k.wishMag > 0.1 ? clamp((k.wish.x * tx + k.wish.z * tz) / k.wishMag, -1, 1) * Math.tan(LOCAL.kickBiasDeg * DEG) * LOCAL.kickAway : 0;
-    const t = clamp(along + bias, -MOVE.sprintSpeed, MOVE.sprintSpeed); // (the kept tangent never exceeds sprint)
-    this.vel.x = n.x * LOCAL.kickAway + tx * t;
-    this.vel.z = n.z * LOCAL.kickAway + tz * t;
-    // (no height = nothing ADDED: the current vertical speed is kept, never raised)
-    this.vel.y = height ? Math.max(this.vel.y, LOCAL.kickUp * Math.sqrt(rise / LOCAL.kickApex)) : this.vel.y;
+    let hopUp = false;
+    const plan = this.wallUpPlan(n, solid, k.wish, k.wishMag);
+    if (plan?.kind === 'hop') {
+      hopUp = true;
+    } else if (plan?.kind === 'dj') {
+      // Player double-tapped Space early against a wall with a reachable ledge above: spend the unspent double jump
+      // straight UP along the wall (clamped to liftCap) instead of throwing him backwards off it.
+      this.leaveWall(n);
+      this.airJumpAvailable = false;
+      this.vel.x = -n.x * 1.2;
+      this.vel.z = -n.z * 1.2;
+      const upV = Math.min(MOVE.doubleJumpSpeed, Math.sqrt(2 * MOVE.gravity * plan.rise));
+      this.jump(upV, 'double', true);
+      return;
+    }
+    if (hopUp) {
+      // Upward hop along the wall toward the reachable ledge above (same kick budget as kick(), zero extra reach;
+      // shares the single tail below so arrivalScan's mode-write count stays 1).
+      this.vel.x = -n.x * 1.2;
+      this.vel.z = -n.z * 1.2;
+      this.vel.y = Math.max(this.vel.y, LOCAL.kickUp * Math.sqrt(rise / LOCAL.kickApex));
+      this.lockT = 0;
+      this.yaw = yawOf({ x: -n.x, y: 0, z: -n.z });
+    } else {
+      const tx = -n.z;
+      const tz = n.x;
+      const along = (this.vel.x * tx + this.vel.z * tz) * LOCAL.kickKeepAlong;
+      const bias = k.wishMag > 0.1 ? clamp((k.wish.x * tx + k.wish.z * tz) / k.wishMag, -1, 1) * Math.tan(LOCAL.kickBiasDeg * DEG) * LOCAL.kickAway : 0;
+      const t = clamp(along + bias, -MOVE.sprintSpeed, MOVE.sprintSpeed); // (the kept tangent never exceeds sprint)
+      this.vel.x = n.x * LOCAL.kickAway + tx * t;
+      this.vel.z = n.z * LOCAL.kickAway + tz * t;
+      // (no height = nothing ADDED: the current vertical speed is kept, never raised)
+      this.vel.y = height ? Math.max(this.vel.y, LOCAL.kickUp * Math.sqrt(rise / LOCAL.kickApex)) : this.vel.y;
+      // pushing INTO the kicked wall never cancels the kick: that part of the stick is ignored for the kick's flight
+      // (until the next wall or the ground); it withholds air control only — it never adds speed
+      this.lockT = LOCAL.kickFlight;
+      this.lockN = { ...n };
+      const into = -dotXZ(k.wish, n);
+      if (into > 0) {
+        k.wish = { x: k.wish.x + n.x * into, y: 0, z: k.wish.z + n.z * into };
+        k.wishMag = lenXZ(k.wish);
+      }
+      this.yaw = yawOf(this.vel);
+    }
     this.kicks++;
     if (solid) this.kickLog.push(faceOf(solid, n));
     this.noRestick = solid ? { ...faceOf(solid, n), t: LOCAL.kickNoRestick } : null;
     this.sinceWallKick = 0;
     this.runUpEligible = false;
-    // pushing INTO the kicked wall never cancels the kick: that part of the stick is ignored for the kick's flight
-    // (until the next wall or the ground); it withholds air control only — it never adds speed
-    this.lockT = LOCAL.kickFlight;
-    this.lockN = { ...n };
-    const into = -dotXZ(k.wish, n);
-    if (into > 0) {
-      k.wish = { x: k.wish.x + n.x * into, y: 0, z: k.wish.z + n.z * into };
-      k.wishMag = lenXZ(k.wish);
-    }
     this.clingT = 0;
-    this.yaw = yawOf(this.vel);
     this.lastWallSolid = solid;
     this.lastWallN = { ...n };
     this.wallCoyoteT = Infinity;
@@ -4063,6 +4249,11 @@ export class Motor implements MotorView {
     this.pos.z = hang.z;
     this.height = STAND_HEIGHT;
     this.crouched = false;
+    this.stealthRoll = false;
+    this.crouchSprinting = false;
+    this.stealthRollBuf = 0;
+    this.stealthCrouchHold = false;
+    this.sneakSuppressed = false;
     this.vel.x = this.vel.y = this.vel.z = 0;
     this.grounded = false;
     if (!wasWall) this.emitWallContact(L.normal);
@@ -5487,7 +5678,21 @@ export class Motor implements MotorView {
 
   private startDodge(k: Ctl): void {
     const fwd = forwardFromYaw(this.yaw);
+    const wasCrouched = this.crouched;
     this.autoRoll = false;
+    // Latch stealth roll at start: crouched + no enemy actively alerted. If noticed mid-roll, finishes as it began.
+    this.stealthRoll = wasCrouched && !this.enemiesAlerted;
+    if (this.stealthRoll) {
+      this.stealthCrouchHold = true;
+      this.sneakSuppressed = false;
+      this.stealthRollCd = STEALTH_ROLL_COOLDOWN;
+      this.stealthRollBuf = 0;
+    } else if (this.enemiesAlerted) {
+      this.stealthCrouchHold = false;
+      this.sneakSuppressed = true;
+      (k.input as { clearSneak?: () => void }).clearSneak?.();
+    }
+    this.crouchSprinting = false;
     this.dashDir = k.wishMag > 0.1 ? unitXZ(k.wish) : { x: -fwd.x, y: 0, z: -fwd.z }; // no input: back-step
     if (k.wishMag > 0.1) this.yaw = yawOf(this.dashDir);
     this.dodgeCd = MOVE.dodgeCooldown;
@@ -5642,7 +5847,7 @@ export class Motor implements MotorView {
       if (!strafing) this.turnBody(k, false, d.snapYaw !== undefined, false); // (the charge step: no keyboard grace)
       return;
     }
-    let top: number = this.crouched ? MOVE.sneakSpeed : this.sprintHeld ? MOVE.sprintSpeed : d.faceYaw !== undefined ? MOVE.strafeSpeed : k.wishMag < 0.5 ? MOVE.walkSpeed : MOVE.runSpeed;
+    let top: number = this.crouchSprinting ? LOCAL.crouchSprintSpeed : this.crouched ? MOVE.sneakSpeed : this.sprintHeld ? MOVE.sprintSpeed : d.faceYaw !== undefined ? MOVE.strafeSpeed : k.wishMag < 0.5 ? MOVE.walkSpeed : MOVE.runSpeed;
     // (dense growth: the crouch and the walk have their own slower speeds; a run is held by denseV)
     if (this.denseK > 0 && (this.crouched || top === MOVE.walkSpeed)) top = lerp(top, this.crouched ? MOVE.dense.sneak : MOVE.dense.walk, this.denseK);
     if (this.wading) top *= MOVE.waterSpeedMul;
@@ -6103,6 +6308,11 @@ export class Motor implements MotorView {
     if (!this.canStand()) return false;
     this.height = STAND_HEIGHT;
     this.crouched = false;
+    this.stealthRoll = false;
+    this.crouchSprinting = false;
+    this.stealthRollBuf = 0;
+    this.stealthCrouchHold = false;
+    this.sneakSuppressed = false;
     return true;
   }
 
@@ -6199,7 +6409,8 @@ export class Motor implements MotorView {
     // wallJump only when Space would really kick (or leap off a climb); otherwise the double jump, if that is what Space does
     if (m === 'climb') out.push('wallJump');
     else if (m === 'wallRun' || m === 'wallSlide') {
-      if (this.kickReady() && this.attachSolid && (this.activeRunLine !== null || this.stickable(this.attachSolid, this.attachN) || hasRunSide(this.attachSolid, this.attachN))) out.push('wallJump');
+      if (this.wouldWallUp(input)) out.push('mantle');
+      else if (this.kickReady() && this.attachSolid && (this.activeRunLine !== null || this.stickable(this.attachSolid, this.attachN) || hasRunSide(this.attachSolid, this.attachN))) out.push('wallJump');
       else if (this.airJumpAvailable) out.push('doubleJump');
     }
     if (m === 'ledgeHang') out.push('ledge', 'mantle');
@@ -6221,7 +6432,7 @@ export class Motor implements MotorView {
         if (this.landT > 0) return 'land';
         if (this.skidT > 0) return 'skid';
         if (this.skimming) return 'waterSkim';
-        if (this.crouched) return sp > MOVE.sneakSpeed + 0.5 ? 'slide' : sp > 0.3 ? 'sneak' : 'crouch'; // fast = still braking
+        if (this.crouched) return this.crouchSprinting ? 'sneak' : sp > MOVE.sneakSpeed + 0.5 ? 'slide' : sp > 0.3 ? 'sneak' : 'crouch'; // fast crouchSprint steps, never slides
         if (this.terrainBlockN) this.blockRecentT = LOCAL.blockAnimMemory;
         if (this.blockRecentT > 0) {
           // at (or just off) a terrain block: locomotion anim hysteresis — no walk ↔ idle flicker from tiny back-and-forth

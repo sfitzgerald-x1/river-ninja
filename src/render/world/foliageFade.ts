@@ -469,7 +469,7 @@ export class FoliageFade {
     const flags=material.defines;
     const fork=flags.GARDEN_FORK;
     const veil=flags.INK_TREE_DOOR && !flags.WELDED && !flags.INK_CANE_TIPS &&
-      (fork || (!flags.INK_BARK && (material.alphaTest>0 || flags.INK_CROWN_END)));
+      (fork || material.alphaTest>0 || flags.INK_CROWN_END);
     const inkPass=veil ? nibPass(material) : undefined;
     material.onBeforeCompile = (shader, renderer) => {
       compile.call(material, shader, renderer);
@@ -572,8 +572,8 @@ export class FoliageFade {
           // comparison, including the guard veto, is unchanged.
           float openingStrength=groveStrength;
           ${veil ? `float lensD2=dot(groveRay,groveRay);
-          float lensCut=groveChest.w>0. && lensD2<groveLens2 ? 1.-smoothstep(.5625*groveLens2,groveLens2,lensD2) : 0.;
-          ${fork ? 'lensCut*=smoothstep(0.,.12,vForkHeight);' : ''}
+          float lensCut=groveChest.w>0. && lensD2<groveLens2 ? 1.-smoothstep(.5625*groveLens2,groveLens2,lensD2) : 0.;${fork ? `
+          lensCut*=smoothstep(0.,.12,vForkHeight);` : ''}
           openingStrength=max(groveStrength,lensCut);` : ''}
           float threshold=openingStrength>0. ? 1.-(1.-groveThreshold())/openingStrength : 0.;
           // A graft or spray can cross the depth plane independently of

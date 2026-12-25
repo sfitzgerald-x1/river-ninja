@@ -5,7 +5,7 @@ import { SAVE_VERSION, parseSave, saveKey, serializeSave } from './runSave';
 import { MAP_EDITIONS } from './mapEdition';
 
 const script = /<script id="boot-scene-script">([\s\S]*?)<\/script>/.exec(html)![1];
-const ids = ['sakura', 'ridge', 'maple', 'winter'];
+const ids = ['sakura', 'ridge', 'maple', 'bamboo', 'winter'];
 const key = saveKey({ level: 'journey', seed: 1 });
 const edition = MAP_EDITIONS[MAP_EDITIONS.length - 1].edition;
 const save = (shrine: number | null, z?: number, seed = 1) => {
@@ -18,7 +18,7 @@ const save = (shrine: number | null, z?: number, seed = 1) => {
 
 interface Options {
   width?: number; query?: string; raw?: string; blocked?: boolean; portrait?: boolean; reduced?: boolean;
-  net?: { saveData?: boolean; effectiveType?: string }; webm?: boolean; offline?: boolean; mainOnly?: boolean;
+  net?: { saveData?: boolean; effectiveType?: string }; noH264?: boolean; offline?: boolean; mainOnly?: boolean;
 }
 function boot(opts: Options = {}) {
   const reads: string[] = [];
@@ -30,8 +30,9 @@ function boot(opts: Options = {}) {
   const film = {
     src: '', muted: false, loop: false, playsInline: false, className: '', isConnected: true,
     canPlayType: (codec: string) => {
+      if (opts.noH264) return codec.includes('mp4') ? '' : 'probably';
       if (opts.mainOnly) return codec.includes('4D401F') ? 'probably' : '';
-      return opts.webm && codec.includes('mp4') ? '' : 'probably';
+      return 'probably';
     },
     play: async () => {}, onplaying: () => {}, onerror: () => {}, parentNode: {},
     remove: () => { film.isConnected = false; }, removeAttribute: () => { film.src = ''; }, load: () => {},
@@ -54,8 +55,8 @@ describe('the scene before the game module', () => {
     }
   });
 
-  it('uses the latest saved pose, not a previous shrine, on each continue', () => {
-    for (const [z, id] of [[-119, 'sakura'], [-118, 'ridge'], [246.9, 'ridge'], [247, 'maple'], [520.9, 'maple'], [521, 'winter']] as const) {
+  it('uses the latest saved pose, not a previous shrine, on each continue (splitting winter into bamboo before the garden and winter from z 845 on)', () => {
+    for (const [z, id] of [[-119, 'sakura'], [-118, 'ridge'], [246.9, 'ridge'], [247, 'maple'], [520.9, 'maple'], [521, 'bamboo'], [844.9, 'bamboo'], [845, 'winter'], [910, 'winter']] as const) {
       const { still, film, reads } = boot({ raw: save(8, z) });
       expect(reads).toEqual([key]);
       expect(still.src).toBe(`./loading/${id}.webp`);
@@ -63,20 +64,25 @@ describe('the scene before the game module', () => {
     }
     const custom = boot({ raw: save(1, 750, 3), query: '?seed=3.5', portrait: true });
     expect(custom.reads).toEqual([saveKey({ level: 'journey', seed: 3 })]);
-    expect(custom.still.src).toBe('./loading/winter-phone.webp');
+    expect(custom.still.src).toBe('./loading/bamboo-phone.webp');
   });
 
   it('returns to the shrine season after death, or the campfire on a new run', () => {
-    for (const [i, group] of [[null, 1, 31], [8, 10], [15], [18, 21, 22, 23, 24, 25]].entries()) {
+    for (const [i, group] of [[null, 1, 31], [8, 10], [15], [18, 21, 22], [23, 24, 25]].entries()) {
       for (const shrine of group) expect(boot({ raw: save(shrine) }).still.src).toBe(`./loading/${ids[i]}.webp`);
     }
-    const raw = save(22, 855);
-    for (const query of ['?newrun', '?newrun=1', '?at=start', '?at=nowhere', '?at=1,,3', '?opening=1&skip=3&newrun', '?level=ascent', '?level=ascent&at=0,900', '?seed=2', '?test', '?skip=2', '?bosshp=1']) {
+    const raw = save(23, 855);
+    for (const query of ['?newrun', '?newrun=1', '?at=start', '?at=nowhere', '?at=1,,3', '?opening=1&skip=3&newrun', '?seed=2', '?test', '?skip=2', '?bosshp=1']) {
       expect(boot({ raw, query }).still.src).toBe('./loading/sakura.webp');
     }
-    // the game carries on saves of every map edition, so they keep their season
+    // an old link to another level lands on the journey: its save, its places
+    for (const query of ['?level=ascent', '?level=valley', '?level=ascent&at=0,900']) {
+      expect(boot({ raw, query }).still.src, query).toBe('./loading/winter.webp');
+    }
+    // the game carries on saves of every map edition, so they keep their season (including old saves without a pose)
     for (const old of [edition - 1, 1, undefined, edition + 1]) {
       expect(boot({ raw: JSON.stringify({ ...JSON.parse(raw), edition: old }) }).still.src).toBe('./loading/winter.webp');
+      expect(boot({ raw: JSON.stringify({ ...JSON.parse(save(18)), edition: old }) }).still.src).toBe('./loading/bamboo.webp');
     }
     for (const patch of [{ v: 0 }, { spent: null }, { time: 'lost' }, { level: 'ascent' }]) {
       expect(boot({ raw: JSON.stringify({ ...JSON.parse(raw), ...patch }) }).still.src).toBe('./loading/sakura.webp');
@@ -85,22 +91,22 @@ describe('the scene before the game module', () => {
 
   it('shows the season a link starts in, whatever the save says', () => {
     const cases: [string, string][] = [
-      ['?spring=1&skip=3&newrun', 'sakura'], ['?summer=1&skip=3&newrun', 'ridge'], ['?autumn=1&skip=3&newrun', 'maple'], ['?winter=1&skip=3&newrun', 'winter'],
-      ['?at=28,-146', 'sakura'], ['?at=-23,60,31&yaw=0&newrun', 'ridge'], ['?at=-48,70,300', 'maple'], ['?at=32,81.6,842.5&newrun', 'winter'],
-      ['?at=boss1', 'sakura'], ['?at=arena2', 'ridge'], ['?at=boss3', 'maple'], ['?at=arena4', 'winter'], ['?at=cp15', 'maple'],
-      ['?at=some-section&skip=1', 'ridge'], ['?at=some-section&skip=9', 'winter'],
+      ['?spring=1&skip=3&newrun', 'sakura'], ['?summer=1&skip=3&newrun', 'ridge'], ['?autumn=1&skip=3&newrun', 'maple'], ['?winter=1&skip=3&newrun', 'bamboo'],
+      ['?at=28,-146', 'sakura'], ['?at=-23,60,31&yaw=0&newrun', 'ridge'], ['?at=-48,70,300', 'maple'], ['?at=32,81.6,640&newrun', 'bamboo'], ['?at=32,81.6,855&newrun', 'winter'],
+      ['?at=boss1', 'sakura'], ['?at=arena2', 'ridge'], ['?at=boss3', 'maple'], ['?at=arena4', 'bamboo'], ['?at=cp15', 'maple'], ['?at=cp18', 'bamboo'], ['?at=cp23', 'winter'],
+      ['?at=some-section&skip=1', 'ridge'], ['?at=some-section&skip=9', 'bamboo'],
     ];
     for (const raw of [undefined, save(22, 855), save(1, -400)]) {
       for (const [query, id] of cases) expect(boot({ raw, query }).still.src, query).toBe(`./loading/${id}.webp`);
     }
   });
 
-  it('starts a single muted inline loop without waiting for the picture to load', () => {
-    for (const portrait of [false, true]) for (const webm of [false, true]) {
-      const { still, film } = boot({ portrait, webm });
+  it('starts a single muted inline MP4 loop without waiting for the picture to load', () => {
+    for (const portrait of [false, true]) {
+      const { still, film } = boot({ portrait });
       const stem = `./loading/sakura${portrait ? '-phone' : ''}`;
       expect(still.src).toBe(`${stem}.webp`);
-      expect(film.src).toBe(stem + (webm ? '.webm' : '.mp4'));
+      expect(film.src).toBe(`${stem}.mp4`);
       expect(film.muted && film.loop && film.playsInline).toBe(true);
       expect(film.className).toBe('');
       film.onplaying();
@@ -108,6 +114,14 @@ describe('the scene before the game module', () => {
       film.onerror();
       expect(film.isConnected).toBe(false);
       expect(still.src).toBe(`${stem}.webp`);
+    }
+  });
+
+  it('keeps the still picture without requesting video when H.264 is unavailable (MP4-only; Captain 6e18d50d)', () => {
+    for (const opts of [{ width: 960, noH264: true }, { width: 1920, noH264: true }, { portrait: true, noH264: true }]) {
+      const { still, film } = boot(opts);
+      expect(still.src).toMatch(/\.webp$/);
+      expect(film.src).toBe('');
     }
   });
 
@@ -120,12 +134,12 @@ describe('the scene before the game module', () => {
   });
 
   it('requests one high priority desktop painting and leaves small screens and limited connections small', () => {
-    for (const [z, id] of [[-119, 'sakura'], [0, 'ridge'], [300, 'maple'], [640, 'winter']] as const) {
+    for (const [z, id] of [[-119, 'sakura'], [0, 'ridge'], [300, 'maple'], [640, 'bamboo'], [860, 'winter']] as const) {
       const { still, film } = boot({ raw: save(8, z), width: 2000 });
       expect(still.fetchPriority).toBe('high');
       expect(still.src).toBe(`./loading/${id}-hd.webp`);
       expect(film.src).toBe(`./loading/${id}-hd.mp4`);
-      expect(boot({ raw: save(8, z), width: 1000, webm: true }).film.src).toBe(`./loading/${id}-hd.webm`);
+      expect(boot({ raw: save(8, z), width: 1000, noH264: true }).film.src).toBe('');
       expect(boot({ raw: save(8, z), width: 1920, mainOnly: true }).film.src).toBe(`./loading/${id}.mp4`);
     }
     expect(boot({ width: 1920, reduced: true }).still.src).toBe('./loading/sakura-hd.webp');
@@ -137,19 +151,17 @@ describe('the scene before the game module', () => {
   });
 
   it('retries a failed HD decode at small resolution once, leaving the HD still underneath', () => {
-    for (const webm of [false, true]) {
-      const { film, still } = boot({ width: 1920, webm });
-      film.onplaying();
-      film.onerror();
-      expect(film.className).toBe('');
-      expect(film.src).toBe(`./loading/sakura.${webm ? 'webm' : 'mp4'}`);
-      expect(still.src).toBe('./loading/sakura-hd.webp');
-      film.onerror();
-      expect(film.isConnected).toBe(false);
-    }
-    const { film } = boot({ width: 1920, mainOnly: true });
+    const { film, still } = boot({ width: 1920 });
+    film.onplaying();
+    film.onerror();
+    expect(film.className).toBe('');
+    expect(film.src).toBe('./loading/sakura.mp4');
+    expect(still.src).toBe('./loading/sakura-hd.webp');
     film.onerror();
     expect(film.isConnected).toBe(false);
+    const { film: mainFilm } = boot({ width: 1920, mainOnly: true });
+    mainFilm.onerror();
+    expect(mainFilm.isConnected).toBe(false);
   });
 
   it('opens the game once even if the movie is unavailable or does not answer', async () => {
@@ -185,9 +197,9 @@ describe('the scene before the game module', () => {
     expect(preloads).toEqual(['./models/ual-body.glb', './models/ual-moves.glb', './nature/forest.glb']);
   });
 
-  it('ships a small first frame and both codecs for each framing', async () => {
+  it('ships a small first frame and MP4 video for each framing (WebM removed; Captain 6e18d50d)', async () => {
     const fs = await import(/* @vite-ignore */ 'node:fs' as string) as { statSync(path: URL): { size: number } };
-    for (const id of ids) for (const suffix of ['', '-phone', '-hd']) for (const format of ['webp', 'mp4', 'webm']) {
+    for (const id of ids) for (const suffix of ['', '-phone', '-hd']) for (const format of ['webp', 'mp4']) {
       const path = `../../public/loading/${id}${suffix}.${format}`;
       const { size } = fs.statSync(new URL(path, import.meta.url));
       expect(size, path).toBeGreaterThan(0);

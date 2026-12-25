@@ -6,7 +6,7 @@ import type { EnemySpawn, Level, NinjaClass } from '../../../core/contract';
 import type { Box3 } from '../../../core/math';
 import { box3 } from '../../../core/math';
 import { PhysicsWorld } from '../../../core/physics';
-import { STRETCH_OF } from '../../stretch';
+import { STRETCH_OF } from '../../stretchRecord';
 import { fortGraph } from './graph';
 import { HALL_FIRST, hallIsFirst } from './hallIsFirst';
 import { PALACE_BY } from './kit';

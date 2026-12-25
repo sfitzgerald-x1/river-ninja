@@ -15,7 +15,7 @@
 import type { AbilityId, Action, Actor, AnimState, CharacterView, ControlCue, GameEvents, HitInfo, HitKind, InputState, ProjectileLike, SimContext, Solid } from '../../core/contract';
 import { BODY_SIZE, FIXED_DT, MAX_WALK_SLOPE_DEG, moveDirWorld } from '../../core/contract';
 import type { Box3, Vec3 } from '../../core/math';
-import { addScaled3, boxCenter, clamp, dist3, distXZ, forwardFromYaw, lerp, norm3, sub3, yawOf } from '../../core/math';
+import { addScaled3, boxCenter, clamp, dist3, distXZ, forwardFromYaw, lerp, norm3, segmentBoxT, sub3, yawOf } from '../../core/math';
 import { attackBegan } from '../shared/arrival';
 import { hitCrossesEdge, standsBy } from '../shared/battle';
 import { deliverHit, makeHit } from '../shared/damage';
@@ -238,6 +238,8 @@ interface WindupAction {
   kind: 'windup';
   t: number;
   first: boolean;
+  /** Touch single-button hold (`chargeAttack`): release before full strikes heavy/launcher, at full strikes spin; cancel drops with no blow. */
+  touch?: { heavyKind: 'heavy' | 'launcher'; chain: boolean };
 }
 interface SpinAction {
   kind: 'spin';
@@ -343,8 +345,10 @@ interface DropAction {
   offBody: Vec3 | null;
   /** Combat clock at the impact. */
   impactAt: number;
-  /** For how long (game s) his feet have not left `stallFrom` (see DIVE_STALL_TIME). */
+  /** For how long (game s) his feet have not left `stallFrom` since the press (through hang + dive; Lead 5c62f827). */
   stalled: number;
+  /** Dive-only stall time (to count `dropEarlyStalls` when press-inclusive timer releases earlier than dive-only). */
+  diveStalled: number;
   /** Where his feet were when that began. */
   readonly stallFrom: Vec3;
 }
@@ -453,6 +457,8 @@ export const chargeFor = (holdT: number): number => {
   const c = (holdT - COMBAT.chargeHold) / (COMBAT.chargeFull - COMBAT.chargeHold);
   return c <= EPS ? 0 : c >= 1 - EPS ? 1 : c; // snap only the exact boundaries (n · FIXED_DT float residue)
 };
+/** Touch `chargeAttack` wind-up time from entry (200 ms after touch-down) to full spin ring (1.00 s total, matching desktop). */
+export const TOUCH_CHARGE_FULL = 0.8;
 
 /** Spin numbers for a charge value. */
 export function spinFor(charge: number) {
@@ -486,33 +492,7 @@ const PV_REAL: Box3 = { min: { x: 0, y: 0, z: 0 }, max: { x: 0, y: 0, z: 0 } };
 const PV_ENTRY = { x: 0, y: 0, z: 0 };
 const PV_CP = { x: 0, y: 0, z: 0 };
 const PV_GROUND: { y: number; solid: Solid | null } = { y: 0, solid: null };
-/** T1.2: segment `o + d·t` (t ∈ [0, 1]) against `b`: the entry t, or −1 on a miss — no allocation (math.ts segmentBox
- *  returns a result object). */
-function segT(o: Vec3, d: Vec3, b: Box3): number {
-  let tmin = 0;
-  let tmax = 1;
-  for (let k = 0; k < 3; k++) {
-    const od = k === 0 ? d.x : k === 1 ? d.y : d.z;
-    const oo = k === 0 ? o.x : k === 1 ? o.y : o.z;
-    const lo = k === 0 ? b.min.x : k === 1 ? b.min.y : b.min.z;
-    const hi = k === 0 ? b.max.x : k === 1 ? b.max.y : b.max.z;
-    if (Math.abs(od) < 1e-12) {
-      if (oo < lo || oo > hi) return -1;
-      continue;
-    }
-    let t1 = (lo - oo) / od;
-    let t2 = (hi - oo) / od;
-    if (t1 > t2) {
-      const x = t1;
-      t1 = t2;
-      t2 = x;
-    }
-    if (t1 > tmin) tmin = t1;
-    if (t2 < tmax) tmax = t2;
-    if (tmin > tmax) return -1;
-  }
-  return tmin;
-}
+const segT = segmentBoxT;
 /** How far gravity has pulled a player's shuriken down `t` seconds after it left: the closed form of the semi-implicit
  *  whole steps of Shuriken.flightStep (½·g·tg·(tg + dt) at every step's end). */
 function shurikenDropAt(t: number): number {
@@ -632,6 +612,9 @@ export class PlayerCombat implements PlayerCombatModule {
   // assassination prompt
   private assassin: AssassinationTarget | null = null;
   private chargeNow = 0;
+  private chargeStageNow: 'heavy' | 'spin' | undefined = undefined;
+  private touchChargeBuffer = 0;
+  private touchChargeQuickRelease = false;
   /** The swipe lunge velocity forced this step (see swipeDrive), else null. */
   private drive: { x: number; z: number } | null = null;
   /** The attack press that started the current hold was released THIS step (its time is already in holdT). */
@@ -721,10 +704,14 @@ export class PlayerCombat implements PlayerCombatModule {
   private shadow: { action?: CombatAction; throw?: object; cast?: object; at?: number } | null = null;
   /** A4 Fire: the STICKY pick shared by the mark and the press (the marked enemy is the one that gets hit). */
   /** T1.5 each weapon's resolved target and mark (per step), the step's shared pick, and the release count. */
-  private readonly wAim: Record<'shuriken' | 'fire', { step: number; T: Actor | null; mark: Actor | null }> = {
-    shuriken: { step: NaN, T: null, mark: null },
-    fire: { step: NaN, T: null, mark: null },
+  private readonly wAim: Record<'shuriken' | 'fire', { step: number; T: Actor | null; mark: Actor | null; pick: Actor | null; vx: number; vz: number; freshStep: number; wasFresh: boolean }> = {
+    shuriken: { step: NaN, T: null, mark: null, pick: null, vx: 0, vz: 0, freshStep: -10, wasFresh: false },
+    fire: { step: NaN, T: null, mark: null, pick: null, vx: 0, vz: 0, freshStep: -10, wasFresh: false },
   };
+  /** Step counter for idle throw/Fire preview cadence (every 3rd step while not aiming/throwing/casting; Captain 0d8d2221). */
+  private previewStep = 0;
+  /** Counter of actual previewContact sweeps run (read by cadence tests). */
+  previewSweeps = 0;
   private pickStep = NaN;
   private pickNow: Actor | null = null;
   /** Releases whose pressed target could not be met by either vector (rule 3 (c)). */
@@ -785,6 +772,8 @@ export class PlayerCombat implements PlayerCombatModule {
   private launchY = NaN;
   /** A dive stalled on a cliff in this airtime: no second one until he has touched ground, water or a wall (mashing attack would hang him there). */
   private dropSpent = false;
+  /** Counter (Lead 5c62f827): dives released earlier because stillness was counted from the press (0 in Watch/spring). */
+  dropEarlyStalls = 0;
   /** The impact step of a drop: its noise goes on that step's directive. */
   private dropNoise = false;
   /**
@@ -812,6 +801,7 @@ export class PlayerCombat implements PlayerCombatModule {
       shuriken: this.ammo,
       shurikenMax: this.shurikenMax,
       charge: this.chargeNow,
+      ...(this.chargeStageNow ? { chargeStage: this.chargeStageNow } : {}),
       prompt: this.assassin && this.action === null ? 'Assassinate' : this.finishTarget && (this.action === null || this.recoveryCancelsToFinisher()) ? ('Finish' as never) : null,
       lockOn,
       // (a shuriken flies at the lock all the same and drops short: it never goes at somebody he did not lock; a Fire
@@ -867,6 +857,10 @@ export class PlayerCombat implements PlayerCombatModule {
     this.kickAt = -Infinity;
     this.dodgeQueued = false;
     this.pendingSpin = false;
+    this.chargeNow = 0;
+    this.chargeStageNow = undefined;
+    this.touchChargeBuffer = 0;
+    this.touchChargeQuickRelease = false;
     this.sprintT = 0;
     this.pressSnap = null;
     this.heavySnap = null;
@@ -922,6 +916,7 @@ export class PlayerCombat implements PlayerCombatModule {
     const dt = ctx.dt;
     this.deps.prune?.();
     this.clock += dt;
+    this.previewStep++;
     // the rhythm clock in real seconds: a step the host shortened for hit-stop counts its real length
     const scaled = this.freezeLeft > 0 && dt < FIXED_DT - 1e-9;
     const realDt = scaled ? dt / this.freezeScale : dt;
@@ -1002,6 +997,16 @@ export class PlayerCombat implements PlayerCombatModule {
     if (this.carryAttack) this.carryAttack = false;
     else this.buffer = Math.max(0, this.buffer - dt);
     this.heavyBuffer = input.pressed.heavy ? COMBAT.attackBuffer : Math.max(0, this.heavyBuffer - dt);
+    if (input.pressed.chargeAttack) {
+      this.touchChargeBuffer = COMBAT.attackBuffer;
+      this.touchChargeQuickRelease = !!input.released.chargeAttack && !input.down.chargeAttack;
+    } else {
+      this.touchChargeBuffer = Math.max(0, this.touchChargeBuffer - dt);
+      if (!input.down.chargeAttack && !input.released.chargeAttack) {
+        this.touchChargeBuffer = 0;
+        this.touchChargeQuickRelease = false;
+      }
+    }
     // V2.3 B2: a snapshot never outlives its buffer
     if (this.buffer <= 0 && !input.pressed.attack) this.pressSnap = null;
     if (this.heavyBuffer <= 0) this.heavySnap = null;
@@ -1093,6 +1098,8 @@ export class PlayerCombat implements PlayerCombatModule {
     if (this.action && (splashed || motor.mode === 'hurt' || motor.mode === 'dead' || !keeps(this.action))) {
       this.action = null;
       this.chargeArmed = false;
+      this.chargeStageNow = undefined;
+      this.touchChargeQuickRelease = false;
       this.window = null;
     }
     // a jump-cancel hands this step to the motor's jump: no new action may start on it (a queued attack keeps its
@@ -1116,7 +1123,14 @@ export class PlayerCombat implements PlayerCombatModule {
     if (this.releasedNow && this.chargeArmed && this.holdT >= COMBAT.chargeHold - EPS && this.action?.kind === 'swipe') this.pendingSpin = true;
     if (input.pressed.attack || (this.action && this.action.kind !== 'swipe')) this.pendingSpin = false;
     if (!this.holding && this.action?.kind !== 'windup' && !this.pendingSpin) this.chargeArmed = false;
-    this.chargeNow = this.action?.kind === 'windup' ? chargeFor(this.holdT) : 0;
+    if (this.action?.kind === 'windup' && this.action.touch) {
+      const c = this.action.t / TOUCH_CHARGE_FULL;
+      this.chargeNow = c <= EPS ? 0 : c >= 1 - EPS ? 1 : c;
+      this.chargeStageNow = this.chargeNow >= 1 - EPS ? 'spin' : 'heavy';
+    } else {
+      this.chargeNow = this.action?.kind === 'windup' ? chargeFor(this.holdT) : 0;
+      this.chargeStageNow = undefined;
+    }
     const pogo = this.strike(ctx, self, motor);
     this.drive = this.swipeDrive(ctx, self, motor); // after the strike: contact brakes the lunge on the same tick
     // C4: while a throw is possible keep the auto-target pick fresh (sticky); otherwise it waits
@@ -1128,9 +1142,11 @@ export class PlayerCombat implements PlayerCombatModule {
     // valid alternate)
     // T1.1: ONE pick for both weapons — kept fresh while EITHER could fire now
     const fireCould = !busy && this.ab.fireReady() && canThrowIn(motor.mode);
+    const throwingNow = input.pressed.throw || (!!this.throwing && !this.throwing.released);
+    const castingNow = input.pressed.ability2 || !!this.casting || this.fireBuf > 0;
     if ((this.throwPossible || fireCould) && DEPTH.throwAuto) {
-      if (this.throwPossible) this.resolveAim(ctx, self, motor, 'shuriken');
-      if (fireCould) this.resolveAim(ctx, self, motor, 'fire');
+      if (this.throwPossible) this.resolveAim(ctx, self, motor, 'shuriken', throwingNow);
+      if (fireCould) this.resolveAim(ctx, self, motor, 'fire', castingNow);
     }
     this.handleThrow(ctx, self, motor);
     this.handleCast(ctx, self, motor);
@@ -1476,6 +1492,19 @@ export class PlayerCombat implements PlayerCombatModule {
         }
         return false;
       case 'windup':
+        if (a.touch) {
+          const full = a.t / TOUCH_CHARGE_FULL >= 1 - EPS;
+          if (ctx.input.released.chargeAttack || this.touchChargeQuickRelease) {
+            this.touchChargeQuickRelease = false;
+            this.releaseTouchCharge(ctx, self, motor, a.touch, full);
+          } else if (!ctx.input.down.chargeAttack) {
+            // cancelled without release (Input.cancelTouchCharge / blur / menu / entrance): break off with no blow
+            this.action = null;
+            this.chargeNow = 0;
+            this.chargeStageNow = undefined;
+          }
+          return false;
+        }
         if (!this.holding) this.startSpin(ctx, self, motor);
         return false;
       case 'spin': {
@@ -1531,6 +1560,13 @@ export class PlayerCombat implements PlayerCombatModule {
     // As soon as the dive's target is protected by an unwon battle's edge, stop tracking it and keep heading down to a.to.
     if (a.target && hitCrossesEdge(ctx, a.target, self.id)) a.target = null;
     if (a.phase === 'hang') {
+      // (Lead 5c62f827) Count stillness from the press through hang + dive so a player already resting on a cliff face
+      // never hangs > 0.30 s motionless; an ordinary dive moves on step 1 of dive and resets a.stalled to 0 immediately.
+      if (dist3(motor.pos, a.stallFrom) <= DIVE_STALL_MOVE) a.stalled += ctx.dt;
+      else {
+        a.stalled = 0;
+        Object.assign(a.stallFrom, motor.pos);
+      }
       if (a.phaseT >= DROP.startup - EPS) {
         a.phase = 'dive';
         a.phaseT = 0;
@@ -1554,9 +1590,12 @@ export class PlayerCombat implements PlayerCombatModule {
       // motor's slide takes over at once); until MotorView publishes steepContact, a ray under the feet + a stalled fall
       const stalled = a.phaseT > 2 * ctx.dt && motor.vel.y > -0.5 * DROP.diveSpeed;
       // (his feet alone tell: on a slide-off top the motor lets the falling speed run on, so it reads as a full dive there)
-      if (a.phaseT > 2 * ctx.dt && dist3(motor.pos, a.stallFrom) <= DIVE_STALL_MOVE) a.stalled += ctx.dt;
-      else {
+      if (dist3(motor.pos, a.stallFrom) <= DIVE_STALL_MOVE) {
+        a.stalled += ctx.dt;
+        if (a.phaseT > 2 * ctx.dt) a.diveStalled += ctx.dt;
+      } else {
         a.stalled = 0;
+        a.diveStalled = 0;
         Object.assign(a.stallFrom, motor.pos);
       }
       if (stalled) {
@@ -1586,6 +1625,7 @@ export class PlayerCombat implements PlayerCombatModule {
       }
       // stalled with nothing to land on: no impact, no recovery, no lock — he slides or falls on and can act at once
       if (a.stalled >= DIVE_STALL_TIME - EPS) {
+        if (a.diveStalled < DIVE_STALL_TIME - EPS) this.dropEarlyStalls++;
         this.action = null;
         this.dropSpent = true;
         return;
@@ -1695,7 +1735,7 @@ export class PlayerCombat implements PlayerCombatModule {
     // (V2.2 B3: the FACING never follows the landing assist: the live / last-seen lock, else the camera at the press)
     const llive = this.lockLive(ctx);
     const yaw = llive ? yawToward(motor.pos, this.lockAimPos(llive)) : ctx.input.cameraYaw;
-    this.action = { kind: 'drop', phase: 'hang', t: 0, first: true, phaseT: 0, startY: motor.pos.y, to, target, surfaceY, yaw, hit: false, land: 0, offBody: null, impactAt: -Infinity, stalled: 0, stallFrom: { ...motor.pos } };
+    this.action = { kind: 'drop', phase: 'hang', t: 0, first: true, phaseT: 0, startY: motor.pos.y, to, target, surfaceY, yaw, hit: false, land: 0, offBody: null, impactAt: -Infinity, stalled: 0, diveStalled: 0, stallFrom: { ...motor.pos } };
     this.chargeArmed = false;
     // the ring: the frozen landing point and the shockwave of THIS height (startY − landing surface, as at the impact)
     ctx.events.emit('dropStart', { ownerId: self.id, from: { ...motor.pos }, to: { ...to }, duration, radius: dropNumbers(motor.pos.y - surfaceY).waveRadius });
@@ -1799,6 +1839,34 @@ export class PlayerCombat implements PlayerCombatModule {
           this.airSwipes++;
           return;
         }
+      }
+    }
+    // TOUCH SINGLE-BUTTON HOLD (`chargeAttack`, Captain cde98da6): starts dedicated wind-up at 200 ms without a preliminary
+    // quick blow; release before full ring → heavy/launcher, release at full ring → spin; cancel (!down && !released) → no blow.
+    if (this.touchChargeBuffer > 0 && !airborne && (live.input.down.chargeAttack || live.input.released.chargeAttack || this.touchChargeQuickRelease)) {
+      if (!a) {
+        const heavyKind = this.heavyPressBecomes(null) === 'launcher' ? 'launcher' : 'heavy';
+        const touch = { heavyKind, chain: false } as const;
+        this.touchChargeBuffer = 0;
+        this.action = { kind: 'windup', t: 0, first: true, touch };
+        live.events.emit('chargeStart', { ownerId: self.id, pos: motor.center() });
+        if (live.input.released.chargeAttack || this.touchChargeQuickRelease) {
+          this.touchChargeQuickRelease = false;
+          this.releaseTouchCharge(live, self, motor, touch, false);
+        }
+        return;
+      }
+      const next = this.heavyPressBecomes(a);
+      if (next && a.kind === 'swipe' && a.t >= Math.max(COMBAT.comboChainFrom, a.spec.startup + a.spec.active) - EPS) {
+        const touch = { heavyKind: next, chain: true } as const;
+        this.touchChargeBuffer = 0;
+        this.action = { kind: 'windup', t: 0, first: true, touch };
+        live.events.emit('chargeStart', { ownerId: self.id, pos: motor.center() });
+        if (live.input.released.chargeAttack || this.touchChargeQuickRelease) {
+          this.touchChargeQuickRelease = false;
+          this.releaseTouchCharge(live, self, motor, touch, false);
+        }
+        return;
       }
     }
     if (this.heavyBuffer > 0 && !airborne) {
@@ -1938,10 +2006,18 @@ export class PlayerCombat implements PlayerCombatModule {
     if (PREVIEW_AT === ctx.time && PREVIEW_WORLD === ctx.physics) return;
     PREVIEW_AT = ctx.time;
     PREVIEW_WORLD = ctx.physics;
+    const maxReach = Math.max(COMBAT.shurikenSpeed * COMBAT.throwLife, ABILITY.fire.range) + COMBAT.throwLeadSpeedCap * (COMBAT.throwLife + COMBAT.throwStartup) + 2;
+    const lock = this.lock.target;
+    const aim = ctx.input.aimDir;
+    const cam = ctx.input.cameraPos;
+    const cullBehind = !lock && Math.hypot(aim.x, aim.z) > 1e-3;
     let n = 0;
     for (const a of ctx.actors) {
-      // (an untargetable actor — a phased-out phantom — is no contact: the correction never re-picks it)
-      if (a === self || !a.alive() || a.faction === self.faction || cheapBodyless(a) || untargetableNow(a)) continue;
+      // (an untargetable actor — a phased-out phantom — is no contact: the correction never re-picks it;
+      //  far or behind-camera actors fall away before bounds/flight sweep — measured from cameraPos with full flight-closure
+      //  margin so no body on screen or able to close into flight reach is ever skipped: Captain 0d8d2221 / 9d4e9b28, Lead dd67088e)
+      if (a === self || !a.alive() || a.faction === self.faction || beyond(self.pos, a, maxReach) || cheapBodyless(a) || untargetableNow(a)) continue;
+      if (cullBehind && (a.pos.x - cam.x) * aim.x + (a.pos.z - cam.z) * aim.z < -4) continue;
       const b = PREVIEW_BODIES[n] ?? (PREVIEW_BODIES[n] = { a, box: { min: { x: 0, y: 0, z: 0 }, max: { x: 0, y: 0, z: 0 } }, vx: 0, vz: 0 });
       const bb = a.bounds();
       b.a = a;
@@ -1959,6 +2035,14 @@ export class PlayerCombat implements PlayerCombatModule {
     PREVIEW_N = n;
   }
 
+  /** Valid kept mark check (fast, no raycast/sweep): alive, bodied, targetable, within reach, same side of battle edge. */
+  private keptMarkValid(ctx: SimContext, self: PlayerActor, origin: Vec3, m: Actor | null, range: number): boolean {
+    if (!m || !m.alive() || cheapBodyless(m) || untargetableNow(m)) return false;
+    const ch = chestOf(m);
+    if (Math.hypot(ch.x - origin.x, ch.y - origin.y, ch.z - origin.z) > range + 1e-4) return false;
+    return !ctx.level.battles || !hitCrossesEdge(ctx, m, self.id);
+  }
+
   /** The mark's preview with the LOCK as the aim (unchanged rule): the first body the ready weapon contacts. */
   private firstBodyOnThrow(ctx: SimContext, self: PlayerActor, motor: MotorView, aimed: Actor | null, bolt = false): Actor | null {
     this.snapshotBodies(ctx, self);
@@ -1973,6 +2057,7 @@ export class PlayerCombat implements PlayerCombatModule {
    * the first LAUNCH_CLEAR m. Allocation-light: the step's body snapshot and reused scratch.
    */
   private previewContact(ctx: SimContext, motor: MotorView, aimed: Actor | null, weapon: 'shuriken' | 'fire', dirOverride: Vec3 | null = null, atRelease = false): Actor | null {
+    this.previewSweeps++;
     const bolt = weapon === 'fire';
     const o = motor.center();
     const sp = bolt ? ABILITY.fire.boltSpeed : COMBAT.shurikenSpeed;
@@ -2113,19 +2198,30 @@ export class PlayerCombat implements PlayerCombatModule {
    * correction at all — a free throw along the crosshair, no mark. A live lock owns the aim as before (not here).
    * Cached per step and weapon.
    */
-  private resolveAim(ctx: SimContext, self: PlayerActor, motor: MotorView, w: 'shuriken' | 'fire'): Actor | null {
+  private resolveAim(ctx: SimContext, self: PlayerActor, motor: MotorView, w: 'shuriken' | 'fire', forceFresh = false): Actor | null {
     const c = this.wAim[w];
-    if (c.step === ctx.time) return c.T;
+    if (c.step === ctx.time && (!forceFresh || c.wasFresh)) return c.T;
     c.step = ctx.time;
     if (this.pickStep !== ctx.time) {
       this.pickStep = ctx.time;
       this.pickNow = DEPTH.throwAuto ? this.autoAim.update(ctx, self, motor.center(), ctx.input, this.throwFilter(ctx, self)) : null;
     }
+    const o = motor.center();
+    const pv = (this.pickNow as { vel?: Vec3 } | null)?.vel;
+    const pvx = pv?.x ?? 0, pvz = pv?.z ?? 0;
+    // While not aiming (live lock) or throwing/casting, reuse the trajectory preview for 2 steps after each fresh sweep
+    // (every 3rd step), clearing the mark immediately if the kept target died, vanished, left reach, crossed a battle edge,
+    // or suddenly changed velocity (Captain 0d8d2221).
+    if (!forceFresh && !this.lock.target && this.pickNow && this.pickNow === c.pick && c.freshStep >= 0 && this.previewStep % 3 !== 0 && Math.hypot(pvx - c.vx, pvz - c.vz) <= 1.0) {
+      if (c.mark && !this.keptMarkValid(ctx, self, o, c.mark, COMBAT.throwAutoRange)) c.mark = null;
+      if (c.T && !this.keptMarkValid(ctx, self, o, c.T, COMBAT.throwAutoRange)) c.T = this.pickNow;
+      c.wasFresh = false;
+      return c.T;
+    }
     let T = this.pickNow;
     let mark: Actor | null = null;
     if (T && DEPTH.throwAuto) {
       this.snapshotBodies(ctx, self);
-      const o = motor.center();
       for (let pass = 0; pass < 2; pass++) {
         const hit = this.previewContact(ctx, motor, T, w);
         if (hit === T) {
@@ -2138,6 +2234,11 @@ export class PlayerCombat implements PlayerCombatModule {
     }
     c.T = T;
     c.mark = mark;
+    c.pick = this.pickNow;
+    c.vx = pvx;
+    c.vz = pvz;
+    c.freshStep = this.previewStep;
+    c.wasFresh = true;
     return T;
   }
 
@@ -2552,9 +2653,33 @@ export class PlayerCombat implements PlayerCombatModule {
     return best ?? waiter;
   }
 
-  private startSpin(ctx: SimContext, self: PlayerActor, motor: MotorView): void {
+  private releaseTouchCharge(ctx: SimContext, self: PlayerActor, motor: MotorView, touch: { heavyKind: 'heavy' | 'launcher'; chain: boolean }, full: boolean): void {
+    this.releaseYaw = ctx.input.cameraYaw;
+    if (full) {
+      this.startSpin(ctx, self, motor, 1);
+    } else if (!(motor.grounded || motor.mode === 'swim')) {
+      // Heavy / launcher are ground-only; if airborne after jumping during wind-up, drop if eligible else cancel cleanly
+      if (this.dropReady(ctx, self, motor)) this.startDrop(ctx, self, motor);
+      else this.action = null;
+    } else {
+      const H = STROKES.heavy;
+      if (DEPTH.riposte && this.riposteOpen()) {
+        this.ripostePending = false;
+        this.riposteUsed = true;
+        this.startStroke(ctx, self, motor, 'heavy', H.counterStartup);
+      } else if (touch.heavyKind === 'launcher') {
+        this.startStroke(ctx, self, motor, 'launcher', STROKES.launcher.startup);
+      } else {
+        this.startStroke(ctx, self, motor, 'heavy', touch.chain ? H.chainStartup : H.startup);
+      }
+    }
+    this.chargeNow = 0;
+    this.chargeStageNow = undefined;
+  }
+
+  private startSpin(ctx: SimContext, self: PlayerActor, motor: MotorView, chargeOverride?: number): void {
     this.lastAttackAt = this.clock;
-    const charge = chargeFor(this.holdT);
+    const charge = chargeOverride ?? chargeFor(this.holdT);
     const lt = this.lock.target;
     const yaw = lt && (lt.alive() || this.lockUnseen) ? yawToward(motor.pos, this.lockAimPos(lt)) : (this.releaseYaw ?? ctx.input.cameraYaw);
     this.action = { kind: 'spin', t: 0, first: true, charge, yaw, once: new HitOnce(), ground0: motor.grounded, loose: false, done: 0 };
@@ -3083,7 +3208,7 @@ export class PlayerCombat implements PlayerCombatModule {
     }
     if (input.pressed.throw && !busy && (!th || th.released) && this.ammo > 0 && this.throwCd <= EPS && canThrowIn(motor.mode)) {
       // (T1.4: aimed BEFORE the shuriken is spent — the correction sees it ready)
-      const aim = DEPTH.throwAuto && !this.throwLock(ctx) ? this.resolveAim(ctx, self, motor, 'shuriken') : this.autoAim.target;
+      const aim = DEPTH.throwAuto && !this.throwLock(ctx) ? this.resolveAim(ctx, self, motor, 'shuriken', true) : this.autoAim.target;
       this.ammo--;
       attackBegan(ctx.events, self.id); // (he is under way from here on, even if a blow stops the throw: shared/arrival.ts)
       this.throwCd = COMBAT.throwCooldown;
@@ -3351,7 +3476,7 @@ export class PlayerCombat implements PlayerCombatModule {
     if (lt && !bodyless(lt) && ctx.physics.lineOfSight(origin, chestOf(lt))) return lt;
     void origin;
     void view;
-    return DEPTH.throwAuto ? this.resolveAim(ctx, self, this.motorNow!, 'fire') : null; // (T1.5: Fire's OWN resolved target)
+    return DEPTH.throwAuto ? this.resolveAim(ctx, self, this.motorNow!, 'fire', true) : null; // (T1.5: Fire's OWN resolved target)
   }
 
   /** The bolt's unit direction: led at ABILITY.fire.boltSpeed onto `target`, else straight along the aim. */

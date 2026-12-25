@@ -4,7 +4,7 @@ import { pipLayout } from './hearts';
 import type { GameEvents, HudView } from '../core/contract';
 import { clamp } from '../core/math';
 import { PALETTE as P } from '../core/palette';
-import { crescent, streak } from '../render/vfx/brush';
+import { crescent, streak } from './still';
 
 type Ctx = CanvasRenderingContext2D;
 const type = '"Iowan Old Style", Georgia, serif';

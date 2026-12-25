@@ -9,6 +9,7 @@ import { GARDEN_PLAN as plan } from '../../world/journey/palace/gardenPlan';
 import { bigTrees, rakedGravel } from '../../world/journey/palace/gardenLayouts';
 import { gardenPaths } from '../../world/journey/palace/gardenParts';
 import { bindGarden, gardenSeasons, gardenWeight, insideGarden } from './gardenSeasons';
+import * as gardenArt from './gardenBundle';
 import { SnowTracks } from './snowTracks';
 import { mapleLeaves } from './leaves';
 
@@ -156,7 +157,7 @@ it('gives each fight its door and four metres of clear ground in its own colour'
 
 it('gives ground contacts the same half-texel filtered winter threshold, leaving the snow outside intact',()=>{
   const level=court(),field=gardenSeasons(level)!,{texture,bounds}=field;
-  const tracks=new SnowTracks(level,new T.Scene(),undefined,undefined,[],[],field);
+  const tracks=new SnowTracks(level,new T.Scene(),undefined,undefined,[],[],field,gardenArt);
   for(const s of order) {
     const [x,z]=plan.seasons[s];
     expect(tracks.snowOnSurface(x,80,z)).toBe(s==='winter');
@@ -207,7 +208,7 @@ it('sheds maple leaves and petals while summer litter stays grounded in the same
     const [x,z]=plan.seasons[s];
     level.solids.push({id:level.solids.length+1,tag:`garden-tree-${s}`,material:'wood',box:box3(x-.3,80,z-.3,x+.3,82.2,z+.3)});
   }
-  const leaves=mapleLeaves(level,undefined,undefined,field);
+  const leaves=mapleLeaves(level,undefined,undefined,field,gardenArt);
   for(const s of order) {
     const [x,z]=plan.seasons[s];
     leaves.update(new T.Vector3(x,82,z),1);

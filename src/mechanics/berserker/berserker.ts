@@ -61,6 +61,7 @@ import { AMBUSH, ARCHER, ENEMY_WADE_DEPTH, KNOCKDOWN, MOVE, NINJA, REWARD } from
 import { isFarThrow, UnseenThrow } from '../shared/unseenThrow';
 import { nearestDry, tooDeep as waterTooDeep } from '../shared/water';
 import { newWayAsker, wayOnFoot, type WayPlanner } from '../shared/wayOnFoot';
+import { LastLook } from '../shared/lastLook';
 import { BERSERKER as B, BERSERKER_AI as AI } from './tuning';
 
 const R = B.radius;
@@ -198,6 +199,7 @@ export class BerserkerActor implements EnemyActor {
   private readonly bodiesSeen = new Set<number>();
   private playerId: number | null = null;
   private prevPlayer: Vec3 | null = null;
+  private readonly lastLook = new LastLook();
   private playerWasAlive = false;
 
   private action: BerserkerAction = 'none';
@@ -421,6 +423,11 @@ export class BerserkerActor implements EnemyActor {
   private restOn = { x: NaN, y: NaN, z: NaN, v: -1 };
   private readonly groundOut: { y: number; solid: Solid | null } = { y: 0, solid: null };
   canSleep(ctx?: SimContext): boolean {
+    const sleeps = this.sleepNow(ctx);
+    if (ctx) this.lastLook.asked(ctx.time, sleeps !== false, ctx.player?.alive() ? ctx.player.pos : null);
+    return sleeps;
+  }
+  private sleepNow(ctx?: SimContext): boolean {
     if (this.left || this.retired) return true;
     if (ctx) this.tickAnim(ctx.time, ctx.dt);
     if (!ctx || this.neverSleeps || !this.atRest() || bodyNearby(ctx, this)) return false;
@@ -544,7 +551,7 @@ export class BerserkerActor implements EnemyActor {
       this.meter = Math.max(0, this.meter - NINJA.detectDrain * dt);
       return;
     }
-    const jumped = !!this.prevPlayer && dist3(this.prevPlayer, p.pos) > AI.respawnJump;
+    const was = this.lastLook.look(ctx.time) ?? this.prevPlayer, jumped = !!was && dist3(was, p.pos) > AI.respawnJump;
     this.prevPlayer = { ...p.pos };
     if (jumped && this.aware === 'alert') this.becomeSearching(ctx);
     const sight = this.sightOf(ctx, p);
@@ -1006,6 +1013,7 @@ export class BerserkerActor implements EnemyActor {
     if (p?.alive()) {
       this.playerWasAlive = true;
       this.prevPlayer = { ...p.pos }; // (however far he runs meanwhile, that is no respawn)
+      this.lastLook.look(ctx.time);
     }
     e.t += dt;
     const air = e.t - K.poise, stood = air - K.flight;
@@ -1051,6 +1059,7 @@ export class BerserkerActor implements EnemyActor {
     if (p) {
       this.playerWasAlive = true;
       this.prevPlayer = { ...p.pos };
+      this.lastLook.look(ctx.time);
       this.playerId = p.id;
     }
     this.becomeAlert(ctx, 'boss', p ? p.pos : null);

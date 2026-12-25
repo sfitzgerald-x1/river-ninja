@@ -1,4 +1,6 @@
 import * as T from 'three';
+import {morning} from './dawn';
+import {look} from '../look/state';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import type { Backdrop, Level } from '../../core/contract';
 import { Rng } from '../../core/math';
@@ -28,6 +30,7 @@ export function skydome(b: Backdrop) {
   const sky = new T.Mesh(new T.SphereGeometry(2000, 36, 18), new T.ShaderMaterial({
     side: T.BackSide, depthWrite: false,
     uniforms: {
+      ...(morning()?{reedLight:look!.enabled}:{}),
       sun: { value: new T.Vector3().copy(b.sunDir).normalize() },
       accent: { value: new T.Color(b.accent) }, paper: { value: new T.Color(b.paper) },
     },
@@ -36,11 +39,15 @@ export function skydome(b: Backdrop) {
     fragmentShader: `
       varying vec3 ray;
       uniform vec3 sun,accent,paper;
+      ${morning()?'uniform bool reedLight;':''}
       void main(){
         vec3 d=normalize(ray); float dist=length(d-sun);
         vec3 col=mix(paper,vec3(.59,.65,.71),smoothstep(-.09,.88,d.y));
         col+=vec3(.18,.105,.04)*exp(-dist*4.5);
         col=mix(col,accent+vec3(.13,.064,.02),1.-smoothstep(.041,.044,dist));
+        ${morning()?`float dawn=reedLight?1.-smoothstep(-317.,-278.,cameraPosition.z):0.;
+        col=mix(col,mix(vec3(.99,.77,.51),vec3(.93,.43,.24),smoothstep(.04,.56,d.y)),.67*dawn);
+        `:''}
         gl_FragColor=vec4(col,1.);
         #include <colorspace_fragment>
       }`,
@@ -164,8 +171,13 @@ export function mountains(level: Level, ridge?: {x:number;y:number}) {
     g.computeVertexNormals();
     const material = new T.MeshLambertMaterial({ vertexColors: true, side: T.DoubleSide, fog: false });
     const layered=!!level.farTerrain?.length;
-    material.customProgramCacheKey=()=>layered ? `wash-${layer}` : 'mountains';
+    material.customProgramCacheKey=()=>layered ? 'wash' : 'mountains';
     material.onBeforeCompile = shader => {
+      if(layered) {
+        // One program for the three belts; only this uniform tells them apart.
+        shader.uniforms.beltTint={value:Number((.61+.094*layer).toFixed(3))};
+        shader.fragmentShader=`uniform float beltTint;\n${shader.fragmentShader}`;
+      }
       shader.fragmentShader = shader.fragmentShader.replace('#include <opaque_fragment>', `
         // At higher eye levels let distant summits dissolve into the
         // same pale air as the valley; keep the lower ridges readable.
@@ -176,7 +188,7 @@ export function mountains(level: Level, ridge?: {x:number;y:number}) {
           vec3 world=cameraPosition-vViewPosition*mat3(viewMatrix);
           float side=smoothstep(145.,191.,abs(world.x))*(1.-smoothstep(690.,860.,world.z));
           float lift=world.y+13.*sin(length(vViewPosition)*.071);
-          float tint=min(.975,${(.61+.094*layer).toFixed(3)}+.36*(1.-smoothstep(87.,172.,lift)));
+          float tint=min(.975,beltTint+.36*(1.-smoothstep(87.,172.,lift)));
           outgoingLight=mix(outgoingLight,mix(vec3(.128,.214,.29),vec3(.89,.909,.914),tint),side);` : ''}
         #include <opaque_fragment>`);
     };

@@ -1,17 +1,20 @@
+import {look} from '../look/state';
 import * as T from 'three';
+import { lightWash } from '../look/wash';
+import { protectPowder, reserveSurface } from '../look/powder';
 import { sightAlpha, sightFragment, sightSelect, sightVertex } from '../ink/sight';
 import { riverGeometry } from './river';
 import { tributaryWash, type Junction } from './tributary';
 import { riverWash, type Mouth } from './confluence';
 import type { Crossing } from './toll';
 import { capContact, crestWash, feeds, receives } from './falls';
+import {clock,season,morning} from './dawn';
 import { caneCurve } from './bamboo';
 import { TRUNK_COLUMN_HEIGHT } from '../../world/trunks';
 import { snowBand, snowGLSL } from './snow';
-import { gardenGLSL } from './gardenSeasons';
+import type { gardenPigment } from './gardenPigment';
 import { iceWash } from './ice';
 import { hallWash } from './courtFloor';
-import { keepersWash } from './keepersWash';
 import { inkUniforms, inkWash } from '../ink/material';
 import { withNib } from '../ink/nib';
 import type { Backdrop, Fall, River, Solid } from '../../core/contract';
@@ -28,6 +31,8 @@ export function inkField(seed: number) {
     const lean = r.range(-0.85, -0.09) * size, w = r.range(5, 33);
     const seed = r.int(1, 999999);
     for (const dx of [0, x < 220 ? 512 : -512]) for (const dy of [0, y < 220 ? 512 : -512]) {
+      // Most wrapped copies miss the sheet. 16 px covers bleed, bend and width.
+      if (x + dx + w + 16 < 0 || x + dx + lean - 16 > 512 || y + dy + size + 16 < 0 || y + dy - 16 > 512) continue;
       const q = new Rng(seed);
       c.save(); c.translate(x + dx, y + dy);
       wash(c, q, q.chance(.5) ? '#000' : '#fff', [[0, 0], [w, 4], [lean + w * .4, size], [lean, size]], 5, .28);
@@ -46,6 +51,9 @@ export function inkField(seed: number) {
     const x = r.range(0, 512), z = r.range(0, 512), seed = r.int(1, 999999);
     for (const dx of [0, -512]) for (const dz of [0, z < 256 ? 512 : -512]) {
       const q = new Rng(seed), length = q.range(8, 93), lift = q.range(-.38, .27);
+      const slope = lift * length;
+      if (x + dx + Math.max(length, 30) + 5 < 0 || x + dx - 5 > 512
+        || z + dz + Math.max(0, slope) + 16 < 0 || z + dz + Math.min(0, slope) - 16 > 512) continue;
       for (let j = 0; j < 7; j++) {
         const from = q.range(0, length * .5), to = q.range(.54, 1) * length, y = z + dz + q.range(-5, 5);
         brush(c, q, '#fff', x + dx + from, y + from * lift, x + dx + to, y + to * lift,
@@ -104,7 +112,7 @@ const shadowFragment = `
 
 /** Raised crumbs use the floor's paper, shadow map and pooled ink, not a decal atlas. */
 export function snowLip(field:T.Texture,b:Backdrop) {
-  return withNib(new T.ShaderMaterial({
+  const material=withNib(new T.ShaderMaterial({
     lights:true, fog:true, uniforms:uniforms(field,b),
     vertexShader:`
       #include <fog_pars_vertex>
@@ -154,13 +162,19 @@ export function snowLip(field:T.Texture,b:Backdrop) {
         #include <colorspace_fragment>
       }`,
   }));
+  reserveSurface(material,'lip');
+  return material;
 }
 
 /** Vertex pigment is the base wash. Up-facing surfaces catch paper; the steepest surfaces
- * receive a second, much drier pass. All samples are world-anchored, even on merged props. */
-export function washMaterial(field: T.Texture, b: Backdrop, terrain = false, spill?: Fall) {
+ * receive a second, much drier pass. All samples are world-anchored, even on merged props.
+ * `garden` comes only with the court. Without it not a character of the shaders may change: keep each of its
+ * passages, preprocessor lines and all, inside a `garden ?`. */
+export function washMaterial(field: T.Texture, b: Backdrop, terrain = false, spill?: Fall, garden?: typeof gardenPigment) {
+  const paint=uniforms(field,b);
+  if(morning()) Object.assign(paint,{reedLight:look!.enabled,reedClock:clock});
   const material = new T.ShaderMaterial({
-    uniforms: uniforms(field, b), vertexColors: true, lights: true, fog: true, defines: terrain ? { TERRAIN: 1 } : { WELDED: 1 },
+    uniforms: paint, vertexColors: true, lights: true, fog: true, defines: terrain ? { TERRAIN: 1 } : { WELDED: 1 },
     vertexShader: `
       #include <fog_pars_vertex>
       ${shadowVertex}
@@ -283,6 +297,7 @@ export function washMaterial(field: T.Texture, b: Backdrop, terrain = false, spi
       }`,
     fragmentShader: `
       #include <fog_pars_fragment>
+      ${morning()?season+'uniform sampler2D reedRoots;':''}
       varying vec3 p,n,tint;
       varying float finish;
       ${sightFragment}
@@ -293,11 +308,11 @@ export function washMaterial(field: T.Texture, b: Backdrop, terrain = false, spi
       #endif
       ${shadowFragment}
       ${inkWash}
-      ${hallWash}
+      ${hallWash}${garden ? `
       #ifdef GARDEN_SEASONS
-        ${gardenGLSL}
+        ${garden.seasons}
       #endif
-      ${keepersWash}
+      ${garden.keepers}` : ''}
       #ifdef FORTRESS_SNOW
         uniform sampler2D fortressCeiling;
         uniform vec4 fortressBounds;
@@ -407,9 +422,9 @@ export function washMaterial(field: T.Texture, b: Backdrop, terrain = false, spi
               vec3 granite=mix(vec3(.074,.066,.061),vec3(.61,.575,.47)*shade,smoothstep(.006,.018,cut));
               return mix(base,granite,smoothstep(-.009,.0,edge));
             }
-          #endif
+          #endif${garden ? `
         #endif
-        #if defined(WALKING_PATHS) || defined(KEEPERS)
+        #if defined(WALKING_PATHS) || defined(KEEPERS)` : ''}
           // Staggered flags with chipped joints, a pale lip and diluted ink
           // in the recess. Fade the mortar before it becomes subpixel.
           vec3 flagstones(vec2 xz,vec2 tooth,float grain) {
@@ -465,10 +480,10 @@ export function washMaterial(field: T.Texture, b: Backdrop, terrain = false, spi
         #else
           // The camera translation is constant across a primitive.
           vec3 N=normalize(cross(dFdx(n),dFdy(n)));
-        #endif
+        #endif${garden ? `
         #ifdef GARDEN_SEASONS
           vec4 season=gardenAt(p.xz);
-        #endif
+        #endif` : ''}
         float slope=1.-smoothstep(.54,.91,N.y);
         vec2 f=texture2D(field,p.xz*.104).rg;
         #ifdef TERRAIN
@@ -493,7 +508,14 @@ export function washMaterial(field: T.Texture, b: Backdrop, terrain = false, spi
             // the equally steep, unpainted hills beside them to stone.
             bool cherryCliff=(plane.y<.258819 || (plane.y<.707107 && surfaceMix.b>.01))
               && p.x>=-4. && p.x<=116. && p.z>=-190. && p.z<=-74.;
-            if(cherryCliff) cliff=1.;
+            #ifdef WOODED_BANK
+              // Feather the high shoulder with mineral grain instead of exposing triangle edges.
+              float brushEdge=smoothstep(13.,23.,p.y);
+              float outcrop=smoothstep(.025,.54,surfaceMix.b+.52*(f.g-.5)+.24*(fine.r-.5));
+              if(cherryCliff) cliff=max(cliff,plane.y<.258819?1.:mix(1.,outcrop,brushEdge));
+            #else
+              if(cherryCliff) cliff=1.;
+            #endif
           #endif
           #ifdef MOAT_BANKS
             // The hill eases to 40 degrees below its 4.35 m ledge. Include
@@ -593,25 +615,10 @@ export function washMaterial(field: T.Texture, b: Backdrop, terrain = false, spi
           loam*=.73+.59*dry.r-.36*dry.b;
           loam=mix(loam,vec3(.89,.265,.041),flecks*leaf*.85);
           loam=mix(loam,vec3(.79,.421,.339),flecks*grove.b*.75);
-          col=mix(col,loam,.77*apron);
+          col=mix(col,loam,.77*apron);${garden ? `
           #ifdef GARDEN_SEASONS
-            // Let paving, shadow, contact ink and frost all land over the
-            // seasonal soil, retaining the fine tooth of the existing wash.
-            if(season.a<1.) {
-              float clump=smoothstep(-.12,.2,stain+.65*grain+.36*pool);
-              float moss=smoothstep(.26,.68,clump+.37*(dry.g-dry.b)+.76*marks);
-              vec3 turf=season.r*mix(vec3(.139,.223,.052),vec3(.044,.106,.047),moss)
-                       +season.g*mix(vec3(.55,.234,.048),vec3(.214,.092,.038),moss)
-                       +season.b*mix(vec3(.39,.525,.165),vec3(.169,.298,.117),moss);
-              turf*=.68+.52*dry.r+.43*grain+.27*pool-.36*marks;
-              // Break up the drifts with patches of open moss; leave the
-              // larger, individually folded leaves to the moving tree batch.
-              float dabs=texture2D(gardenStrokes,p.xz*.185+.024*fine.r).r;
-              vec3 fallen=season.r*vec3(.53,.42,.079)+season.g*vec3(1.,.35,.014)+season.b*vec3(.95,.54,.59);
-              turf+=fallen*(dabs*(1.18-.75*clump)+.23*flecks);
-              col+=.94*(1.-slope)*(1.-road)*(turf-(1.-season.a)*col);
-            }
-          #endif
+${garden.soil}
+          #endif` : ''}
           #ifdef WATCH_BASIN
             // Wash only the walkable banks. Reuse the river's damp fringe,
             // contact pools and grain; leave the road, cliffs and water alone.
@@ -759,28 +766,10 @@ export function washMaterial(field: T.Texture, b: Backdrop, terrain = false, spi
           }
           float streak=texture2D(field,p.xy*vec2(.64,.069)+p.zy*vec2(.6,.012)).g;
           paperInk*=1.-.89*smoothstep(.06,.25,.5-streak+.34*pool)*slope;
-          float across=p.x+p.z;
+          float across=p.x+p.z;${garden ? `
           #ifdef KEEPERS
-          if(finish< -7.5) {
-            paperInk=stonePaving(p,N,grain,pool);
-          } else if(finish< -6.5) {
-            // The cover's baked patina follows the dipping beds and shaded
-            // face. Ordinary bank and crossing stones keep their own wash.
-            vec2 stain=texture2D(field,.32*p.xz+vec2(.19,-.23)*p.y).rg;
-            float height=clamp((p.y-pagodaFoot.y)*.52,0.,1.);
-            float moss=smoothstep(.52,.79,.49*N.y+.48*height+.84*(stain.g-.5)+.72*grain+.44*pool);
-            float bed=1.;
-            if(tint.b>.6) {
-              moss=smoothstep(.46,.92,tint.g+.21*N.y+.63*(stain.g-.5)+.55*grain+.31*pool);
-              bed=.38+1.12*tint.r;
-            }
-            vec3 rock=mix(vec3(.108,.117,.139)*bed,vec3(.144,.181,.044),moss);
-            paperInk=rock*(.39+.47*stain.r+.53*level+.47*pool+.63*grain);
-          } else if(finish< -5.5) {
-            paperInk=blockFace(p-pagodaFoot,N,grain,pool);
-            nib=.64;
-          } else
-          #endif
+${garden.stone}
+          #endif` : ''}
           if(finish<-.5) {
             // Tilted mineral bands across the bank, not vertical streaks
             // around each cylinder. Lift the dry nib at the pale crown.
@@ -1127,6 +1116,11 @@ export function washMaterial(field: T.Texture, b: Backdrop, terrain = false, spi
               float band=1.-smoothstep(.018,.052+aa,abs(line));
               float lip=1.-smoothstep(.01,.041+aa,abs(line-.058));
               vec3 jade=mix(vec3(.053,.091,.085),vec3(.17,.21,.088),tint.b);
+              ${morning()?`              float beam=clamp(.56+.26*sin(p.z*.82+p.x*.46-p.y*.43+2.35*streak)+.39*cos(p.y*.58+p.z*.52+p.x*.54)+.23*gust(p),.0,1.);
+              float newShoot=.25*tint.b+.55*beam+.2*wrap;
+                vec3 stemDye=mix(vec3(.062,.237,.011),vec3(.57,.85,.052),newShoot*newShoot);
+              jade=mix(jade,stemDye,bower(p)*.96);
+`:''}
               paperInk=jade*(.71+.59*scar.g+.32*streak)*(1.-.79*band+.76*lip);
               #if defined(FROST) && defined(DRIFT_LEDGE)
                 if(finish>7.125) {
@@ -1257,7 +1251,7 @@ export function washMaterial(field: T.Texture, b: Backdrop, terrain = false, spi
                 if(cherryCliff) {
                   float luma=dot(paperInk,vec3(.28,.60,.12));
                   vec3 slate=luma*vec3(.81,.98,1.03);
-                  paperInk=mix(paperInk,slate,.65-.38*fern)/(1.+1.65*max(luma,0.));
+                  paperInk=mix(paperInk,slate,cliff*(.65-.38*fern))/(1.+cliff*1.65*max(luma,0.));
                 }
               #endif
               #ifdef MOAT_BANKS
@@ -1304,14 +1298,14 @@ export function washMaterial(field: T.Texture, b: Backdrop, terrain = false, spi
         #ifdef FROST
           // Reserve paper in broken islands first. Keep normal, grain and
           // altitude independent: neither wind nor ink can snow below the line.
-          float snow=snowAt(p.y);
+          float snow=snowAt(p.y);${garden ? `
           #ifdef GARDEN_SEASONS
             snow*=season.a;
             paperInk*=vec3(1.)+season.r*vec3(.13,.036,-.074)+season.g*vec3(.092,.016,-.044)+season.b*vec3(.036,.018,.034);
           #endif
           #ifdef KEEPERS
             if(indoors(p-pagodaFoot) || underGateRoof(p)) snow=0.;
-          #endif
+          #endif` : ''}
           #ifdef WATCH_BASIN
             // Below the falls the meadow meets the snow along the river,
             // not at a constant elevation. Keep the normal powder shading.
@@ -1365,7 +1359,10 @@ export function washMaterial(field: T.Texture, b: Backdrop, terrain = false, spi
               rockFace*=1.-mask;
             #endif
           #else
-            float rockFace=((finish<-.5 && finish> -5.5) || (finish>10.5 && finish<14.5))?slope:0.;
+            float rockFace=(finish<-.5 || (finish>10.5 && finish<14.5))?slope:0.;${garden ? `
+            #ifdef KEEPERS
+              if(finish< -5.5) rockFace=0.; // laid stone, not a rock face
+            #endif` : ''}
             if(finish>15.125 && tint.b>.25 && tint.b<.75)
               rockFace=slope*smoothstep(.12,.37,abs(tint.g-.58));
           #endif
@@ -1385,65 +1382,36 @@ export function washMaterial(field: T.Texture, b: Backdrop, terrain = false, spi
             paperInk=mix(paperInk,slate,.69*exposure);
             paperInk*=1.-.57*exposure*nearRock*(1.-smoothstep(.01,.095,seam));
             depth=max(depth,exposure*catchment*(.17+.56*shelf*nearRock+.24*max(0.,N.y)));
+            #ifdef WATCH_BASIN
+              // The stepped east shoulder above the Watch reads as a tall
+              // ink rectangle at grazing angles. Break its two strokes at
+              // the same faults that carry the windblown snow. Keep the
+              // ledges in the wash, flush with the collision heightfield.
+              vec2 inset=vec2(8.,5.)-abs(p.xz-vec2(125.,531.));
+              float shoulder=smoothstep(0.,2.,min(inset.x,inset.y))*smoothstep(72.,82.,p.y);
+              if(shoulder>0.) {
+                float chip=smoothstep(.34,.67,wind.g+.53*fleck+.18*abs(fract(fault)-.5));
+                depth=max(depth,shoulder*exposure*chip*shelf*.91);
+                if(inkPass) nib*=1.-shoulder*(1.-.38*chip*(1.-shelf));
+              }
+            #endif
           }
           #endif
-          #if defined(GARDEN_SEASONS) && defined(TERRAIN) && defined(DRIFT_LEDGE)
-            // The four-season garden has no lake retaining wall. Outside its
-            // north, east and west walls the steep ground is natural slate.
-            // Do not carry the old island's masonry or cornice onto it.
-            vec2 courtUV=(p.xz-gardenBounds.xy)*gardenBounds.zw;
-            // The outer spurs start just south of the terrace. Keep snow
-            // on their flat tops, and break it where rock reaches the lip.
-            if(p.z>820. && (courtUV.y>1. || courtUV.x<0. || courtUV.x>1.)) {
-              float crag=rockFace*(1.-smoothstep(.62,.8,plane.y));
-              // The recessed shoulders are mostly snow-painted, although
-              // they lean toward the gorge. Carry faults across that lip
-              // before the grade levels out, not across a flat snowfield.
-              float lip=smoothstep(.51,.69,N.y)*max(surfaceMix.b,1.-smoothstep(.945,.99,plane.y));
-              #ifdef WALKING_PATHS
-                lip*=1.-mask;
-              #endif
-              // One oblique projection across all three sides: tilted beds
-              // climb the flanks, then slip where they hit a cross fault.
-              float along=p.x+.83*p.z;
-              float dip=p.y+.41*p.x-.32*p.z;
-              vec3 drag=texture2D(field,vec2(along-.21*p.y,dip*.55)*.013).rgb;
-              float fold=along-.31*p.y+2.7*sin(.21*along+.041*p.y)+1.3*sin(.36*p.x-.18*p.z);
-              float strike=.086*fold+.63*drag.r+.044*grain;
-              float split=fract(strike);
-              float scour=lip*smoothstep(.22,.56,drag.g+.32*sin(.75*fold)+.27*grain);
-              crag=max(crag,scour)*smoothstep(820.,834.,p.z);
-              float bed=.078*dip+.44*floor(strike)+.51*abs(split-.34)
-                       +.32*sin(.113*along)+.78*drag.r+.074*pool;
-              float seam=fract(bed);
-              vec3 wash=texture2D(field,vec2(.034*fold,.026*dip)).rgb;
-              float brush=wash.g+.35*grain+.22*pool;
-              float joint=min(split,1.-split);
-              float cleft=min(joint,.8*min(seam,1.-seam)+.12*(wash.r-.4));
-              float dry=smoothstep(.32,.65,brush+.25*drag.b);
-              float crack=1.-smoothstep(.002,.024+.054*dry,cleft);
-              float side=smoothstep(.05,.33,split+.07*grain);
-              float facet=.34*side+.29*seam+.35*level+.24*(drag.g-.5)+.16*grain;
-              vec3 slate=mix(vec3(.016,.029,.044),vec3(.18,.242,.281),smoothstep(.33,.79,facet));
-              slate*=.72+.29*dry+.21*wash.r-.52*wash.b;
-              slate*=1.-.88*crack;
-              paperInk=mix(paperInk,slate,crag);
-              // Ledges take a torn white lip. The snow hangs farther down
-              // the upturned facets and skips over the vertical fractures.
-              float catchment=.36*plane.y+.63*drag.g+.35*wash.r+.13*grain;
-              float ledge=smoothstep(.68,.84,seam+.19*dry)*(1.-smoothstep(.95,.995,seam));
-              float rim=ledge*smoothstep(.46,.77,catchment)*smoothstep(.02,.13,joint);
-              float dust=smoothstep(.81,1.05,catchment+.12*dry-.35*crack);
-              depth=mix(depth,snow*max(.97*rim,.87*dust)*(1.-.93*scour),crag);
-              sunlitRim=crag*rim*(1.-scour);
-            }
+          ${garden ? `#if defined(GARDEN_SEASONS) && defined(TERRAIN) && defined(DRIFT_LEDGE)
+${garden.slate}
           #elif defined(LAKE_ICE)
+            // A negative scale is the temple's ridge datum, with no island.
+            #ifdef GARDEN_SEASONS
+              #define HAS_RIDGE winterCherry.z!=0.
+            #else
+              #define HAS_RIDGE winterCherry.z>0.
+            #endif` : '#ifdef LAKE_ICE'}
             // The garden is cut into the temple terrace. Paint dry stone on
             // the steep faces around the lake, never over the walking grade.
             vec2 garden=p.xz-winterCherry.xy;
             float span=max(abs(garden.x),abs(garden.y));
             float wall=(1.-smoothstep(.25,.42,plane.y))*(1.-smoothstep(54.,66.,span));
-            if(winterCherry.z!=0. && wall>0.) {
+            if(${garden ? 'HAS_RIDGE' : 'winterCherry.z>0.'} && wall>0.) {
               float along=abs(plane.x)>abs(plane.z)?garden.y:garden.x;
               // Stagger the courses and break up the joints with chipped corners.
               float bed=(p.y-islandY.x)*.88+.18*pool+.08*grain;
@@ -1469,7 +1437,7 @@ export function washMaterial(field: T.Texture, b: Backdrop, terrain = false, spi
               // grain and depth: no detached snow surface over the cliff.
               float rise=p.y-islandY.x;
               float across=abs(garden.x-12.);
-              if(winterCherry.z!=0. && garden.y>80. && rise>4. && across<53.) {
+              if(${garden ? 'HAS_RIDGE' : 'winterCherry.z>0.'} && garden.y>80. && rise>4. && across<53.) {
                 // The dry side of the ice attribute measures the drop from
                 // each peak, saddle and buttress, not a constant snow line.
                 float drop=freeze.y*63.75;
@@ -1494,10 +1462,10 @@ export function washMaterial(field: T.Texture, b: Backdrop, terrain = false, spi
             #endif
           #endif
           float sunlit=clamp(.84*level+.22*N.y+.36*fleck+.61*sunlitRim,0.,1.);
-          vec3 powder=mix(vec3(.29,.413,.57),vec3(1.,.993,.95),sunlit);
+          vec3 powder=mix(vec3(.29,.413,.57),vec3(1.,.993,.95),sunlit);${garden ? `
           #if defined(KEEPERS) && defined(TERRAIN) && defined(RAKED_GRAVEL)
             rake(paperInk,depth,p.xz,grain,pool,ground.r);
-          #endif
+          #endif` : ''}
           paperInk=mix(paperInk,powder,depth);
           #if defined(CANE_FLOOR) && defined(WALKING_PATHS) && defined(TERRAIN)
             // Scallop the bank in world space. Wide, soft blue shadows on
@@ -1536,7 +1504,11 @@ export function washMaterial(field: T.Texture, b: Backdrop, terrain = false, spi
             }
           #endif
           #if defined(DRIFT_LEDGE) && !defined(TERRAIN)
+            ${garden ? `#ifdef KEEPERS
             if (finish < -3.5 && finish> -5.5) {
+            #else
+            if (finish < -3.5) {
+            #endif` : 'if (finish < -3.5) {'}
               // Split the white crest too, or a flat disc reads as masonry
               // from the road below. Blue is height within the outcrop.
               float fault=.19*(p.x-p.z)-.39*tint.b+.25*abs(tint.b-.66)+.054*pool+.034*grain;
@@ -1613,42 +1585,23 @@ export function washMaterial(field: T.Texture, b: Backdrop, terrain = false, spi
             col=mix(col,vec3(.048,.053,.064)*(.9+.36*grain+.29*pool),steep*smoothstep(109.,112.,p.x));
           }
         #endif
-        gl_FragColor=vec4(max(col*mix(vec3(1.),shadow,.71),vec3(.004)),nib);
+        ${morning()?`#if defined(TERRAIN) && defined(WALKING_PATHS)
+        if(p.z < -278.){
+          float path=smoothstep(.03,.5,texture2D(pathMap,(p.xz-bounds.xy)/bounds.zw).r);
+          float green=bower(p)*(1.-path);
+          float flank=sin(.92*p.x-.54*p.z+.74*pool+.7*gust(p));
+          float gaps=smoothstep(.28,.64,.35*flank+.25*cos(.9*p.z+.74*p.x+grain)+.35*pool+.34*grain);
+            vec3 moss=mix(vec3(.046,.117,.009),vec3(.354,.537,.025),clamp(grain*.44+.54*gaps+.34*pool-.18,0.,1.));
+            col=mix(col,moss*(.57+.62*grain+pool*.38),green*.83);
+            col*=mix(vec3(1.),mix(vec3(.75,.71,.62),vec3(1.68,1.36,.82),gaps),bower(p));
+          float tuft=texture2D(reedRoots,(p.xz-vec2(36.,-446.))/vec2(48.,192.)).r;
+          col*=1.-green*.965*sqrt(tuft);
+        }
+#endif`:''}
+        gl_FragColor=vec4(max(col*mix(vec3(1.),shadow,.71),vec3(.004)),nib);${garden ? `
         #ifdef KEEPERS
-          vec3 tower=p-pagodaFoot;
-          #ifdef TERRAIN
-            vec2 gardenUV=(p.xz-gardenRect.xy)/gardenRect.zw;
-            if(all(lessThan(abs(gardenUV-.5),vec2(.5))) && abs(tower.y)<.6) {
-              vec3 plate=texture2D(gardenPaving,gardenUV).rgb;
-              if(plate.b>.04) {
-                float stepEdge=plate.b+.28*grain+.13*pool;
-                vec3 stone=vec3(.31,.296,.251)*(.96+.36*pool+.49*grain);
-                stone*=.46+.54*smoothstep(.45,.71,stepEdge);
-                gl_FragColor.rgb=mix(gl_FragColor.rgb,stone*shadow*ground.r,smoothstep(.32,.51,stepEdge));
-              }
-              float edge=plate.r+.24*grain+.12*pool;
-              float laid=smoothstep(.39,.61,edge);
-              vec3 flags=flagstones(p.xz,fine.rg,grain);
-              fitSeal(flags,p.xz,fine.g);
-              flags*=vec3(.79,.72,.67);
-              flags*=mix(.64,1.,smoothstep(.58,.76,edge))*(.9+.18*grain+.32*pool);
-              gl_FragColor.rgb=mix(gl_FragColor.rgb,flags*shadow*ground.r,.92*laid);
-              gl_FragColor.rgb+=vec3(.88,.34,.066)*plate.g;
-            }
-            if(indoors(tower)) gl_FragColor.rgb=cedarFloor(tower,grain);
-          #elif defined(FROST) && defined(WELDED)
-            if(plank>.5 && N.y>.9) {
-              if(indoors(tower)) gl_FragColor.rgb=cedarFloor(tower,grain);
-              else if(abs(tower.y-4.765)<.01 && abs(tower.x)<9.41 && abs(tower.z)<8.01) {
-                float board=tower.z*2.;
-                float width=max(.001,fwidth(board));
-                float seam=1.-smoothstep(.0,.024+width,.5-abs(fract(board)-.5));
-                gl_FragColor.rgb*=1.-.39*seam*.024/(.024+width);
-              }
-            }
-          #endif
-          gl_FragColor.rgb=curtainLight(gl_FragColor.rgb,tower,grain);
-        #endif
+${garden.floor}
+        #endif` : ''}
         ${sightAlpha}
         #ifdef YARD_LAMPS
           // Static pools on the actual snow and wall, not billboards over
@@ -1691,6 +1644,8 @@ export function washMaterial(field: T.Texture, b: Backdrop, terrain = false, spi
     material.uniforms.snowBand={value:band};
   }
   Object.assign(material.uniforms, inkUniforms(material, terrain ? .71 : 1.07));
+  lightWash(material,'world');
+  if(band) protectPowder(material);
   return material;
 }
 
@@ -1954,5 +1909,6 @@ export function riverMeshes(r: River, field: T.Texture, b: Backdrop, falls: read
       }`,
   }));
   withNib(water.material);
+  reserveSurface(water.material,'river');
   return [water];
 }

@@ -213,7 +213,7 @@ function crossing(spec:WoodBridgeSpec,deck:Solid[],posts:Solid[],piers:Solid[],r
   const timber=new T.Mesh(g.finish(),new T.MeshLambertMaterial({vertexColors:true,side:T.DoubleSide}));
   timber.castShadow=timber.receiveShadow=true;
   const lamps=new T.Mesh(paper.finish(),new T.MeshBasicMaterial({vertexColors:true,side:T.DoubleSide}));
-  return {group:spec.group,meshes:[timber,lamps,lamplight(lights)]};
+  return {group:spec.group,lamps,meshes:[timber,lamps,lamplight(lights)]};
 }
 
 /** The public level contains solids, not build records. Claim the old buried

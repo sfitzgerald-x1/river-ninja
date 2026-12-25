@@ -123,6 +123,14 @@ export class Strokes {
     this.index.push(i, i + 1, i + 2, i + 1, i + 3, i + 2);
   }
 
+  nib(a:T.Vector3,b:T.Vector3,angle:number){
+    const i=this.xyz.length/3,spread=radial(angle+1.57,.024,0); spread.y=.009;
+    this.color.set('#405745');
+    this.point(a.clone().add(spread),this.detail.range(.6,1.65));
+    this.point(a.clone().sub(spread),this.detail.range(.6,1.65));
+    this.point(b,this.detail.range(.6,1.65));this.index.push(i,i+1,i+2);
+  }
+
   finish() {
     const g = new T.BufferGeometry();
     g.setAttribute('position', new T.Float32BufferAttribute(this.xyz, 3));
@@ -225,7 +233,7 @@ function cedar(g:Strokes,r:Rng) {
   }
 }
 
-function cane(g: Strokes, r: Rng, rigid: boolean, snow: boolean) {
+function cane(g: Strokes, r: Rng, rigid: boolean, snow: boolean, broad: boolean) {
   // One tapering leader. The walkable lower storey has no secondary
   // stalks; sprays alternate around the cane, bending under their weight.
   g.stem(new V(0,rigid ? 4.1 : -.45,0), new V(0,8,0), .064, .014, '#485a43');
@@ -239,11 +247,12 @@ function cane(g: Strokes, r: Rng, rigid: boolean, snow: boolean) {
     const color=r.pick(['#859958','#5b8063','#98a45e','#517568']);
     const loaded = snow && j % 3 !== 1;
     if (loaded) tip.y -= (j % 4 === 0 ? .55 : .20) * taper;
-    g.stem(node,tip,.016,.004,'#405745',3);
+    if(broad && !g.near) g.nib(node,tip,a);
+    else g.stem(node,tip,.016,.004,'#405745',3);
     for(let k=0;k<(g.near?7:3);k++) {
       const from=node.clone().lerp(tip,1-k*.105);
       const b=a+(k%2?1:-1)*g.detail.range(.21,1.41);
-      const reach=g.detail.range(.31,.72)*Math.sqrt(taper);
+      const reach=g.detail.range(.31,.72)*Math.sqrt(taper)*(broad?1.26:1);
       const end=from.clone().add(radial(b,reach,-reach*g.detail.range(.16,.91)));
       // Fold two existing blades over the spray, retaining the same vertex
       // order and random stream so mixed stands can use a single draw.
@@ -252,7 +261,7 @@ function cane(g: Strokes, r: Rng, rigid: boolean, snow: boolean) {
         const start = node.clone().lerp(tip, .07 + k * .43);
         const drop = tip.clone().add(radial(a + .41 * k, (.12 + k * .28) * size, -.13 * k * size));
         g.blade(start, drop, a + k * .37, (.35 - k * .09) * size, k ? '#cfdeee' : '#f3f9ff');
-      } else g.blade(from,end,b,g.near?.041:.064,color);
+      } else g.blade(from,end,b,broad?(g.near?.106:.151):g.near?.041:.064,color);
     }
   }
 }
@@ -275,12 +284,12 @@ export function horizonCrown(kind: Plant) {
   return g.finish();
 }
 
-export function plantGeometry(kind: Plant, variant: number, near: boolean, snow = false, splitBrush = false) {
+export function plantGeometry(kind: Plant, variant: number, near: boolean, snow = false, splitBrush = false, broad = false) {
   const g = new Strokes(near, new Rng(432 + variant)), r = new Rng(782 + variant * 761);
   if (kind === 'pine' || kind === 'blossom' || kind === 'maple' || kind==='summer') pine(g, r, kind !== 'pine', variant === 3, kind);
   else if(kind==='cedar') cedar(g,r);
   else if (kind === 'bamboo') {
-    cane(g, r, variant === 3, snow);
+    cane(g, r, variant === 3, snow, broad);
   }
   else if (kind === 'sasa') {
     // Short jointed culms; opposite sprays of broad, drooping spear tips.

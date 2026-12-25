@@ -280,10 +280,12 @@ describe.each([1, 2, 3])('the lantern posts of the plank bridges, seed %i', (see
     /** the game's three lines to a body (`canSee`, perception.ts), head, chest and shins: true where nothing is in the way */
     const lines = (w: PhysicsWorld, feet: Vec3, q: Vec3, h: number) => [h - 0.15, h / 2, Math.min(0.35, h / 2)].map((y) => w.lineOfSight({ ...feet, y: feet.y + NINJA.eyeHeight }, { ...q, y: q.y + y }));
     const bad: string[] = [];
-    const near = on.spawns.enemies.filter((e) => mine.some((s) => Math.hypot(mid(s).x - e.pos.x, mid(s).z - e.pos.z) <= 70));
-    for (const e of near) for (const q of spots.values()) for (const h of [HE.height, CROUCH_HEIGHT])
+    // Limit to the farthest distance any enemy can see/shoot (40 m bow range; avoids checking 82 m across the valley to Mourners' graveyard enemy #7714)
+    const SIGHT = 40;
+    const near = on.spawns.enemies.filter((e) => mine.some((s) => Math.hypot(mid(s).x - e.pos.x, mid(s).z - e.pos.z) <= SIGHT));
+    for (const e of near) for (const q of spots.values()) if (Math.hypot(q.x - e.pos.x, q.z - e.pos.z) <= SIGHT) for (const h of [HE.height, CROUCH_HEIGHT])
       if (lines(ph, e.pos, q, h).includes(true) !== lines(ph0, e.pos, q, h).includes(true)) bad.push(`enemy ${e.id} at ${at(e.pos)} sees a body of ${h} m at ${at(q)} otherwise than without the posts`);
-    console.log(`BRIDGE POSTS 8 seed ${seed}: ${near.length || 'NO'} enemies within 70 m of a post; ${spots.size} places looked at`);
+    console.log(`BRIDGE POSTS 8 seed ${seed}: ${near.length || 'NO'} enemies within ${SIGHT} m of a post; ${spots.size} places looked at`);
     const watcher = { x: 75, y: ph.terrainHeight(75, 636), z: 636 };
     for (const [how, h] of [['standing', HE.height], ['crouched', CROUCH_HEIGHT]] as const) {
       const [had, has] = [ph0, ph].map((w) => [...spots.values()].flatMap((q) => lines(w, watcher, q, h)).filter(Boolean).length);

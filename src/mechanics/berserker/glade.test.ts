@@ -7,7 +7,7 @@ import { chooseLevel } from '../../game/registry';
 import { BERSERKER as B } from './index';
 import { alert, at, setup, spawn } from './testkit';
 
-const level = chooseLevel(new URLSearchParams('at=56,-269&yaw=0'));
+const level = await chooseLevel(new URLSearchParams('at=56,-269&yaw=0'));
 const y0 = level.spawns.player.y;
 /** The stones' middles, from the bank out (x, z). */
 const STONES = level.solids.filter((s) => s.tag === 'stepping-stone' && Math.hypot((s.box.min.x + s.box.max.x) / 2 - 53, (s.box.min.z + s.box.max.z) / 2 + 278) < 5).map((s) => at((s.box.min.x + s.box.max.x) / 2, s.box.max.y, (s.box.min.z + s.box.max.z) / 2)).sort((a, b) => b.z - a.z);
