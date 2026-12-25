@@ -168,8 +168,10 @@ describe('Lady of the Leaves StallClock Steps 1-3 (Lead f11bc9c9 + 3ff39bca)', (
       ...raw,
       battles: [
         {
-          ...B,
           groupId: 88,
+          gap: 0.4,
+          sorceressCastsUp: true,
+          indoorRooms: B.indoorRooms,
           ground: autumnAct.ground,
           acts: [{ ground: autumnAct.ground }],
         },
