@@ -1207,7 +1207,7 @@ export class SorcererActor implements EnemyActor, PressureArcher {
     if (this.windowLeft > 0) {
       this.windowTotal += dt;
       const baseY = this.windowSpot ? this.windowSpot.y : this.floor(ctx, this.pos.x, this.pos.z);
-      const atSpot = !this.windowSpot || distXZ(this.pos, this.windowSpot) <= 1.0;
+      const atSpot = !this.windowSpot || distXZ(this.pos, this.windowSpot) <= 1.35;
       const reached = atSpot && this.pos.y - baseY <= 0.85;
       if (reached) this.windowReached = true;
       if (!this.windowReached && this.windowSpot) {
