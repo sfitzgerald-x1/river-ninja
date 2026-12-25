@@ -43,7 +43,7 @@ async function fill(map: T.Texture, url: string): Promise<void> {
     map.source.dataReady = false;
     map.image = { width, height };
     // The event does not bubble, and the canvas is not known here: the window sees it on its way down.
-    page?.addEventListener('webglcontextrestored', restored, true);
+    page?.addEventListener('webglcontextrestored', restored, { capture: true });
   };
 
   const load = async (cache?: RequestCache) => {
@@ -67,7 +67,7 @@ async function fill(map: T.Texture, url: string): Promise<void> {
 
   /** The new context has none of the old one's textures. Pixels still in RAM go up again by themselves. */
   const restored = () => {
-    if (loading || map.source.dataReady) return;
+    if (gone || loading || map.source.dataReady) return;
     loading = true;
     load('force-cache')
       .catch(() => { if (!gone) console.warn('Atlas unavailable after the WebGL context was restored:', url); })
@@ -79,7 +79,7 @@ async function fill(map: T.Texture, url: string): Promise<void> {
     map.onUpdate = null;
     bitmap?.close();
     bitmap = undefined;
-    page?.removeEventListener('webglcontextrestored', restored, true);
+    page?.removeEventListener('webglcontextrestored', restored, { capture: true });
   });
   await load();
 }
