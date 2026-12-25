@@ -19,6 +19,7 @@ export function tapPrompt({ prompt, affordances }: Pick<TouchHud, 'prompt' | 'af
 
 type Contact = Pick<CharacterView, 'pos' | 'kind' | 'hp' | 'presence' | 'ninjaClass'>;
 type Lesson = 'heavy' | 'throw';
+export const swordHint = 'Tap: quick, hold: heavy';
 
 // Proximity is only a teaching cue. Combat decides eligibility, line of sight and aim.
 export function encounter(
@@ -88,13 +89,16 @@ export class CombatHints {
     if (this.prompt) return;
     if (this.lesson && (performance.now() >= this.until || (this.lesson === 'throw' && !this.ammo))) this.hideLesson();
     if (this.lesson === 'heavy' || (this.taught.heavy && (this.taught.throw || !this.ammo))) return;
-    const next = encounter(hud, views, !this.taught.heavy);
-    if (!next || this.taught[next] || (next === 'throw' && !this.ammo)) return;
+    const nearby = encounter(hud, views, !this.taught.heavy);
+    if (!nearby) return;
+    // Teach the sword before the star, even if the first opponent is unarmoured.
+    const next = this.taught.heavy ? nearby : 'heavy';
+    if (this.taught[next] || (next === 'throw' && !this.ammo)) return;
     this.taught[next] = true;
     this.lesson = next;
     this.until = performance.now() + 5000;
     this.hint.classList.toggle('heavy', next === 'heavy');
-    this.hint.textContent = next === 'heavy' ? 'Heavy' : 'Tap to throw (auto\u2011aims)';
+    this.hint.textContent = next === 'heavy' ? swordHint : 'Tap to throw (auto\u2011aims)';
     this.hint.hidden = false;
   }
 }

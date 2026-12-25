@@ -1,5 +1,5 @@
 import { ABILITY_ORDER, type AbilityView, type CharacterView } from '../../core/contract';
-import { CombatHints, type TouchHud } from './hints';
+import { CombatHints, swordHint, type TouchHud } from './hints';
 import { touchDisplay } from './fullscreen';
 import { drinkButton } from './drink';
 import { ringOffset, throwPips, unavailable } from './abilities';
@@ -23,7 +23,7 @@ const breath = "Dragon's Breath";
 const labels: Record<Button, string> = {
   ability1: 'Berserk — invincible for 5 seconds', ability2: `${breath} — tap for a blast`,
   ability3: 'Phase — move to phase jump, stand still to vanish',
-  jump: 'Jump', dodge: 'Dodge', throw: 'Throw shuriken', sneak: 'Sneak', lock: 'Lock on', heavy: 'Heavy strike',
+  jump: 'Jump', dodge: 'Dodge', throw: 'Throw shuriken', sneak: 'Sneak', lock: 'Lock on', heavy: swordHint,
 };
 
 // Quantize arcs to one percent. No fresh strings or DOM writes on unchanged frames.
@@ -60,6 +60,10 @@ export function createTouchControls(input: Input, canvas: HTMLCanvasElement, opt
   const keys = {} as Record<Button, HTMLButtonElement>;
   for (const b of buttons) keys[b] = layer.querySelector(`[data-action="${b}"]`)!;
   const hints = new CombatHints(keys.throw);
+  const caption = document.createElement('span');
+  caption.className = 'sword-caption';
+  caption.textContent = 'Attack';
+  keys.heavy.append(caption);
   const myKeys = abilityButtons.map((b) => keys[b]);
   deniedKeys = myKeys; deniedLayer = layer;
   const clearDenied = () => { for (const k of myKeys) k.classList.remove('denied'); };
@@ -173,7 +177,8 @@ export function createTouchControls(input: Input, canvas: HTMLCanvasElement, opt
       stick.style.transform = `translate(${s.x - RADIUS}px, ${s.y - RADIUS}px)`;
       paintStick();
     }
-    for (const b of buttons) keys[b].classList.toggle('held', !!down[b]);
+    for (const b of buttons) keys[b].classList.toggle('held', b === 'heavy' ? gestures.swordHeld : !!down[b]);
+    if (gestures.swordUses >= 10 && !caption.hidden) caption.hidden = true;
     keys.sneak.setAttribute('aria-pressed', String(!!down.sneak));
   }
   function reset() {
@@ -193,7 +198,7 @@ export function createTouchControls(input: Input, canvas: HTMLCanvasElement, opt
       for (let i = 0; i < changed.length; i++) {
         const t = changed[i];
         const cancelled = e.type === 'touchcancel';
-        gestures.end(t.identifier, t.clientX, t.clientY, cancelled);
+        gestures.end(t.identifier, t.clientX, t.clientY, cancelled, e.timeStamp);
         drink.end(t.identifier, cancelled);
       }
       gestures.reconcile(e.touches);
@@ -224,7 +229,7 @@ export function createTouchControls(input: Input, canvas: HTMLCanvasElement, opt
         if (button?.getAttribute('aria-disabled') === 'true' && !button.classList.contains('ability')) continue;
         const role = button?.dataset.action as Button | undefined;
         if (role === 'throw' || role === 'heavy') hints.used(role);
-        gestures.start(id, x, y, role ?? (x < window.innerWidth / 2 ? 'stick' : 'look'));
+        gestures.start(id, x, y, role ?? (x < window.innerWidth / 2 ? 'stick' : 'look'), e.timeStamp);
       } else {
         gestures.drag(id, x, y, e.timeStamp);
         if (!recovered && id === gestures.stick.id) paintStick();

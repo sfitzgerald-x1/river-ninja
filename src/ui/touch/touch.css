@@ -144,6 +144,18 @@
 /* Both attacks sit on the edge of the open right-side strike area. */
 .rn-touch [data-action="throw"] { left: -3%; bottom: 65%; width: 49%; height: 32.67%; }
 .rn-touch [data-action="heavy"] { right: 0; bottom: 68%; width: 51%; height: 34%; }
+.rn-touch .sword-caption {
+  position: absolute;
+  left: 50%;
+  bottom: -3px;
+  transform: translateX(-50%);
+  border-radius: 3px;
+  padding: 1px 4px;
+  background: var(--ink);
+  color: #fff9e8;
+  font: bold 12px/1 Georgia, serif;
+  pointer-events: none;
+}
 .rn-touch .ammo {
   position: absolute;
   right: 0;
