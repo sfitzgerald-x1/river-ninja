@@ -7,13 +7,8 @@
 import type { Level, Solid } from '../../../core/contract';
 import { LADDER, PalaceBuilder } from './kit';
 
-export const ARROW_WALK = {
-  lane: { x0: -40, x1: 40, z0: 823.5, z1: 828 },
-  w3: { x0: -30, x1: 28, z0: 828, z1: 831.5, westFlight: 3.3, eastFlight: { x: 16, z1: 830 } },
-  gardenWall: { z0: 831.5, z1: 833, x0: -62, spineFrom: 24, x1: 61.5 },
-  g3: { x0: 28, x1: 36, z0: 831.5, z1: 836.5, passage: [30, 34] as [number, number], head: 72.5 },
-  ends: { west: [-41, -40] as [number, number], east: [40, 41] as [number, number] },
-};
+import { ARROW_WALK } from './courtData';
+export { ARROW_WALK };
 
 /** the rim's ground stands over the wall's top here */
 const ends = (b: PalaceBuilder, x: number, z0: number, z1: number, top: number) => b.low(x, z0, x + 1, z1) >= top - 0.5;

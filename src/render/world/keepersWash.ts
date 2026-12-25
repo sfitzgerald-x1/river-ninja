@@ -1,9 +1,9 @@
 import * as T from 'three';
 import type { Level } from '../../core/contract';
 import { GARDEN_PLAN } from '../../world/journey/palace/gardenPlan';
-import { gardenPaths } from '../../world/journey/palace/gardenParts';
-import { doorPlaces } from '../../world/journey/palace/gardenDoors';
-import { palaceLift } from '../../world/journey/palace/graph';
+import { gardenPaths } from '../../world/journey/palace/gardenPartsData';
+import { doorPlaces } from '../../world/journey/palace/gardenDoorsData';
+import { palaceLift } from '../../world/journey/palace/courtData';
 import { gardenPath, sealJoints } from './gardenPath';
 import { winterGravel } from './gardenGravel';
 

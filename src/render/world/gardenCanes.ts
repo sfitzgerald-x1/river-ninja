@@ -3,7 +3,7 @@ import { Rng } from '../../core/math';
 import type { CharacterView } from '../../core/contract';
 import type { Heightfield } from '../../core/terrain';
 import { GARDEN_PLAN as plan } from '../../world/journey/palace/gardenPlan';
-import { gardenBamboo } from '../../world/journey/palace/gardenParts';
+import { gardenBamboo } from '../../world/journey/palace/gardenPartsData';
 import { forestScarf } from '../ink/forest';
 import { CaneMotion } from './caneMotion';
 import { fern } from './gardenMoss';
