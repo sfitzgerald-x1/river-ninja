@@ -36,11 +36,10 @@ export const SUMMER_TOWN = {
   /** the gateways that stand SHUT (a plain bar in each): the closed ring the audit tries */
   shut: new Set<TownGate>(),
   thick: 1,
-  /** the wall's top (world y): ONE level top, 3.85 m (3.60 m bar + 0.25 m) over Movement Audit's measured 34.25 m peak feet across
-   *  27,000 tries on seeds 1 & 8 (svil2_s1.txt: 34.09 m, svil2_s8.txt: 34.25 m; Mechanics Lead 43298186) */
-  top: 38.1,
-  /** the back wall: level with exit-south/exit-north (top + higher = 38.7) */
-  back: { z: 157, top: 38.7 },
+  /** the wall's top (world y): ONE level top, kept at main's original 32.7 m by user decision ("Keep the climbable houses, dont make the walls higher"; Captain b4c76383) */
+  top: 32.7,
+  /** the back wall: kept at main's original 34.8 m */
+  back: { z: 157, top: 34.8 },
   /** how far a tower stands over its wall */
   towerOver: 2.5,
   towerSide: 3.6,
