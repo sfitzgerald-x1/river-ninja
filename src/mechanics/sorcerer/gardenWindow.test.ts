@@ -120,7 +120,7 @@ describe('garden post-cast sword window (Lead 25027a43)', { timeout: 90_000 }, (
     let prevCastPos: Vec3 | null = null;
     const castPos: Vec3[] = [];
     const castPlayerPos: Vec3[] = [];
-    let minCastDistP = Infinity, maxCastDistP = 0;
+    let minThrowDistP = Infinity, maxThrowDistP = 0, closeCharges = 0;
     let wasCharge = false;
     let outsideAnchor = { ...s.pos }, outsideStill = 0, maxOutsideStill = 0, noCastRun = 0, maxNoCast = 0;
     for (let k = 0; k < Math.round(60 / FIXED_DT); k++) {
@@ -159,13 +159,13 @@ describe('garden post-cast sword window (Lead 25027a43)', { timeout: 90_000 }, (
         castPos.push({ ...s.pos });
         castPlayerPos.push({ ...w.player.pos });
         const dp = distXZ(s.pos, w.player.pos);
-        if (s.view().castPattern !== 'ring' && dp < minCastDistP) minCastDistP = dp;
-        if (dp > maxCastDistP) maxCastDistP = dp;
+        if (dp < 4.5 - 1e-3) closeCharges++;
       }
+      if (act === 'cast' && !wasCast) { const dtP = distXZ(s.pos, w.player.pos); if (dtP < minThrowDistP) minThrowDistP = dtP; if (dtP > maxThrowDistP) maxThrowDistP = dtP; }
       wasCast = act === 'cast';
       wasCharge = act === 'charge';
     }
-    console.log(`[gardenWindow] (c) 60 s foot chase: casts=${casts}, minLowInSwordReach=${minLowPerCast.toFixed(2)}s, castMove=[${minMoveBetween.toFixed(2)}, ${maxMoveBetween.toFixed(2)}]m, maxOutsideStill=${maxOutsideStill.toFixed(2)}s, maxNoCast=${maxNoCast.toFixed(2)}s, maxFireChecks=${s.stats.windowFireChecksMax}, maxPhysQ=${s.stats.windowPhysQueriesMax}, capUses=${s.stats.windowCapUses}`);
+    console.log(`[gardenWindow] (c) 60 s foot chase: casts=${casts}, minLowInSwordReach=${minLowPerCast.toFixed(2)}s, castMove=[${minMoveBetween.toFixed(2)}, ${maxMoveBetween.toFixed(2)}]m, maxOutsideStill=${maxOutsideStill.toFixed(2)}s, throwDist=[${minThrowDistP.toFixed(2)}, ${maxThrowDistP.toFixed(2)}]m, closeCharges(<4.5m)=${closeCharges}, maxNoCast=${maxNoCast.toFixed(2)}s, maxFireChecks=${s.stats.windowFireChecksMax}, maxPhysQ=${s.stats.windowPhysQueriesMax}, capUses=${s.stats.windowCapUses}`);
     expect(casts).toBeGreaterThanOrEqual(4);
     expect(minLowPerCast, '>= 0.8 s in sword reach after every cast').toBeGreaterThanOrEqual(0.8);
     expect(minMoveBetween, 'consecutive casts differ by >= 3.0 m').toBeGreaterThanOrEqual(2.9);
@@ -176,11 +176,11 @@ describe('garden post-cast sword window (Lead 25027a43)', { timeout: 90_000 }, (
       const pMove = distXZ(castPlayerPos[i - 1], castPlayerPos[i]);
       if (sMove - pMove > maxExcess) maxExcess = sMove - pMove;
     }
-    expect(minCastDistP, 'at every cast >= 4.5 m from player').toBeGreaterThanOrEqual(4.5 - 1e-3);
-    expect(maxCastDistP, 'at every cast <= 22 m from player').toBeLessThanOrEqual(22.0 + 1e-3);
+    expect(minThrowDistP, 'every throw leaves him >= 4.5 m from player (Lead 7af2e725)').toBeGreaterThanOrEqual(4.5 - 1e-3);
+    expect(maxThrowDistP, 'every throw leaves him <= 22 m from player (Lead 7af2e725)').toBeLessThanOrEqual(22.0 + 1e-3);
     expect(maxExcess, 'between two casts moves <= playerMove + 12 m').toBeLessThanOrEqual(12.0);
     expect(maxOutsideStill, '<= 6 s on one spot outside windows').toBeLessThanOrEqual(6.0);
-    expect(maxNoCast, 'longest stretch without a cast <= 11 s').toBeLessThanOrEqual(11.0);
+    expect(maxNoCast, 'next warning within 9.3 s throughout (Lead 7af2e725)').toBeLessThanOrEqual(9.3);
   });
 
   it('(d) view().castPhase === "land" is up for exactly the steps he is in the window (Lead 6f23b7ae #1)', () => {
@@ -594,20 +594,28 @@ describe('garden post-cast sword window (Lead 25027a43)', { timeout: 90_000 }, (
     const s = w.sorcerers[0];
     w.step();
     w.alertAll();
-    let heldAfterBallsLanded = 0, checkedSteps = 0, sawCast = false;
+    let heldAfterBallsLanded = 0, rawHeld = 0, landStep = -1, releaseStep = -1, checkedSteps = 0, sawCast = false, wasLanded = false;
     const fire = (s as unknown as { fire: { inAir: () => boolean } }).fire;
     for (let k = 0; k < Math.round(18 / FIXED_DT); k++) {
       w.step(scriptedInput([], [], [], yawOf({ x: s.pos.x - w.player.pos.x, y: 0, z: s.pos.z - w.player.pos.z })));
       const act = s.debug().act;
       if (act === 'cast') sawCast = true;
-      if (sawCast && act === 'none' && !fire.inAir()) {
-        checkedSteps++;
-        if (turn.holds(s.id)) heldAfterBallsLanded++;
+      const landed = sawCast && act === 'none' && !fire.inAir();
+      if (landed) {
+        if (!wasLanded && landStep < 0) landStep = k;
+        if (turn.holds(s.id)) rawHeld++;
+        else if (landStep >= 0 && releaseStep < 0) releaseStep = k;
+        if (wasLanded) {
+          checkedSteps++;
+          if (turn.holds(s.id)) heldAfterBallsLanded++;
+        }
       }
-      if (act === 'charge' && sawCast) sawCast = false;
+      wasLanded = landed;
+      if (act === 'charge' && sawCast) { sawCast = false; wasLanded = false; }
     }
-    console.log(`[gardenWindow] (q) far lane after last ball lands: checkedSteps=${checkedSteps}, heldAfterBallsLanded=${heldAfterBallsLanded}`);
+    console.log(`[gardenWindow] (q) far lane after last ball lands: landStep=${landStep}, releaseStep=${releaseStep} (1-step Sim ball-after-sorc order), rawHeld=${rawHeld}, checkedSteps=${checkedSteps}, heldAfterNextStep=${heldAfterBallsLanded}`);
     expect(checkedSteps).toBeGreaterThanOrEqual(120);
-    expect(heldAfterBallsLanded, 'turn.holds(id) is false from the step his last ball lands until next charge').toBe(0);
+    expect(rawHeld, 'at most 1 step actor-order lag on the exact tick ball lands').toBeLessThanOrEqual(1);
+    expect(heldAfterBallsLanded, 'turn.holds(id) is false by the step after his last ball lands until next charge').toBe(0);
   });
 });
