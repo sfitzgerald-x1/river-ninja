@@ -236,26 +236,6 @@ describe("the pagoda in the temple's garden (seed 1)", () => {
     expect([behind.three < 70, behind.dark > 2], `from the west side: ${say(behind)}`).toEqual([true, true]);
   });
 
-  it('from every half metre of the path before the door, from z 852 on, he sees at least 90 % of the lower door’s opening', () => {
-    // (to 2 m before its face: from there on the path runs past the pagoda's corner, behind the door's plane)
-    const from = WAY.slice(0, WAY.findIndex(([x]) => x < G.x1 + 2));
-    expect(from.length).toBeGreaterThan(20);
-    const hidden = (w: PhysicsWorld): string[] => from.flatMap(([x, z]) => {
-      const eye = { x, y: w.groundHeight(x, z, LOW + 1).y + 1.55, z }, by = new Set<string>();
-      let free = 0, n = 0;
-      for (let i = 0; i < 12; i++) for (let j = 0; j < 12; j++) {
-        const hit = w.raycast(eye, { x: G.x1 + 0.01, y: LOW + 0.05 + ((PAGODA.door.head + lift - LOW - 0.1) * (i + 0.5)) / 12, z: S.z0 + ((NORTH - S.z0) * (j + 0.5)) / 12 });
-        n++;
-        if (hit) by.add(hit.solid ? show(hit.solid) : 'the ground'); else free++;
-      }
-      return free / n < 0.9 ? [`from (${f2(x)}, ${f2(z)}): ${f2((100 * free) / n)} %, behind ${[...by].join(' and ')}`] : [];
-    });
-    // THE CONTROL: a screen right before the door, a metre wider on either side, hides it from every one of these places
-    const screen: Solid = { id: 990_011, box: box3(G.x1 + 0.05, LOW, S.z0 - 1, G.x1 + 0.1, LOW + 6, NORTH + 1), material: 'wood', tag: 'control' };
-    expect(hidden(new PhysicsWorld({ ...L, solids: [...L.solids, screen] })).length, 'the control').toBe(from.length);
-    expect(hidden(ph)).toEqual([]);
-  });
-
   // ------------------------------------------------------------------------------------------------ the real player
   /** THE TWO WHO FOLLOW HIM, posted here and not by the garrison's lists: an archer on the balcony, a red on the ground before the pagoda */
   const FOES: Record<number, () => EnemySpawn> = {

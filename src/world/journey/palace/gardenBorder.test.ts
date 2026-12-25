@@ -21,6 +21,7 @@ import { capExitProblems, slideTopProblems } from '../../slideTop';
 import { WALL_RUN_CONTAINMENT } from '../../wallReach';
 import { BORDER_PARTS, gardenBorder } from './gardenBorder';
 import { gardenLayouts } from './gardenLayouts';
+import { waterEdge } from './gardenWaters';
 import { GARDEN_PLAN as P, type P2, type Rect } from './gardenPlan';
 import { palaceLift } from './graph';
 import { HALL_FIRST_ON } from './hallIsFirst';
@@ -232,7 +233,8 @@ describe('the river between spring and summer, its pieces alone', () => {
 // ---------------------------------------------------------------------------------------------- the water
 /** WHAT IS WRONG WITH THE WATER of the new arm and its pool: none in the middle, too deep, or a bank that has not risen over its surface a metre outside the plan's edge. (The level's
  *  ground lies in cells of 2 m, so its bank does not follow the plan's edge exactly.) `n`: how many places were looked at */
-function waterProblems(level: Level, up = 0): { n: number; bad: string[] } {
+/** `grid`: so much may the bank lie under the water. 0 where the ground is exact; the finished level's is a grid of 2 m, which cannot follow the bank's edge any closer than 5 cm (World Terrain, 25 Dec) */
+function waterProblems(level: Level, up = 0, grid = 0): { n: number; bad: string[] } {
   const ph = new PhysicsWorld(level), bad: string[] = [], { line, wide, pool: Q, surface } = B, S = P.stream;
   let n = 0;
   const wet = ([x, z]: P2, needed: boolean) => {
@@ -244,11 +246,12 @@ function waterProblems(level: Level, up = 0): { n: number; bad: string[] } {
   };
   const bank = (q: P2, from: P2) => {
     // (not where the older stream flows in, nor where river and pool meet)
-    if (toLine(q, S.line) < S.wide / 2 + 2 || toLine(q, line) < wide / 2 + 0.95 || inOval({ ...Q, rx: Q.rx + 0.9, rz: Q.rz + 0.9 }, q) < 1) return;
+    // (`waterEdge`: m to the water's own smooth edge, which runs wider at the stream's mouth and at the pool: a bank is taken a metre from it, here less)
+    if (waterEdge(q[0], q[1]) < 0.97 || toLine(q, S.line) < S.wide / 2 + 2 || toLine(q, line) < wide / 2 + 0.95 || inOval({ ...Q, rx: Q.rx + 0.9, rz: Q.rz + 0.9 }, q) < 1) return;
     n++;
     // (against the water as it lies in this level)
     const over = ph.terrainHeight(...q) - (ph.waterAt(...from)?.surfaceY ?? surface + up);
-    if (over <= 0) bad.push(`the bank at (${f2(q[0])}, ${f2(q[1])}) lies ${f2(-over)} m under the water`);
+    if (over <= -grid) bad.push(`the bank at (${f2(q[0])}, ${f2(q[1])}) lies ${f2(-over)} m under the water`);
   };
   for (let i = 1; i < line.length; i++) {
     const [a, b] = [line[i - 1], line[i]], long = Math.hypot(b[0] - a[0], b[1] - a[1]), ux = (b[0] - a[0]) / long, uz = (b[1] - a[1]) / long;
@@ -485,7 +488,7 @@ describe('in the finished level', () => {
   });
 
   it('[GROUND] the water: all along the arm and in the pool, never over 0.9 m deep, its surface below the banks', () => {
-    const { n, bad } = waterProblems(L, up);
+    const { n, bad } = waterProblems(L, up, 0.05);
     expect(n).toBeGreaterThan(1500);
     expect(bad.slice(0, 10)).toEqual([]);
     // CONTROL: the same water 0.6 m higher is too deep, and over its banks
