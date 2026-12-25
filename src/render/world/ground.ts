@@ -1,6 +1,7 @@
 import * as T from 'three';
 import type * as GardenBundle from './gardenBundle';
 import type { Level, LevelPath, River, Solid, TerrainData } from '../../core/contract';
+import { GrowBuf } from './typedBuf';
 
 // A 4 m side skips every other post of the playable 2 m rim. Split only
 // the triangles touching that rim, never flatten the collision heightfield.
@@ -127,9 +128,12 @@ function shore(data:TerrainData,rivers:readonly River[]) {
  * Use dyadic steps so the coarse side of a seam can reuse every finer vertex. */
 export function ground(data: TerrainData, material: T.Material, solids: readonly Solid[] = [], rivers?:readonly River[], scarp?:Uint8Array, garden?:{x:number;z:number}, deck?:LevelPath,
   water?:Pick<typeof GardenBundle,'GARDEN_PLAN'|'WATER_BOX'|'joinedCourses'>) {
-  const damp=rivers ? Array.from(shore(data,rivers)) : undefined;
-  const { cols, rows, heights, cellSize, paint } = data;
-  const positions: number[] = [], colors: number[] = [], index: number[] = [];
+  const { cols, rows, heights, cellSize, paint } = data, posts = heights.length;
+  // Added vertices are mixed from the stored ones, and some points move afterwards: keep float64 until the end.
+  const positions = new GrowBuf<Float64Array>(Float64Array, 3 * posts), colors = new GrowBuf<Float64Array>(Float64Array, 3 * posts);
+  const index = new GrowBuf<Uint32Array>(Uint32Array, 6 * posts);
+  const damp=rivers ? new GrowBuf<Float64Array>(Float64Array,posts) : undefined;
+  damp?.append(shore(data,rivers!));
   // Linear-light mixing: pale clay paths stand out against sage fields;
   // low shores are saturated with cool ink even on a flat bank.
   const tones = ['#dbcdb7', '#b6bba1', '#84919c', '#788a8b', '#f6dfbb'].map(c => new T.Color(c));
@@ -138,13 +142,14 @@ export function ground(data: TerrainData, material: T.Material, solids: readonly
   // independently of the soil on the path above and the shore below.
   // Paint 5 is frozen, walkable terrain. Interpolate coverage (not the
   // paint ID) through the same contact refinements as the soil beneath it.
-  const ice=paint?.includes(5) ? new Array<number>(2*paint.length).fill(0) : undefined;
-  const paintMix: number[] = [];
+  const ice=paint?.includes(5) ? new GrowBuf<Uint8Array>(Uint8Array,2*posts) : undefined;
+  ice?.append(new Uint8Array(2*paint!.length));
+  const paintMix = new GrowBuf<Uint8Array>(Uint8Array, 4 * posts);
   const steps = new Uint16Array(heights.length);
   let finest = 1;
   for (let i = 0; i < heights.length; i++) {
     const col = i % cols, row = Math.floor(i / cols);
-    positions.push(data.originX + col * cellSize, heights[i], data.originZ + row * cellSize);
+    positions.push3(data.originX + col * cellSize, heights[i], data.originZ + row * cellSize);
     const crease = col && row && col < cols - 1 && row < rows - 1 ?
       (heights[i - 1] + heights[i + 1] + heights[i - cols] + heights[i + cols] - 4 * heights[i]) / cellSize : 0;
     const k = 1 - Math.min(.41, Math.max(0, crease * .3));
@@ -159,8 +164,8 @@ export function ground(data: TerrainData, material: T.Material, solids: readonly
         for(let x=Math.max(-col,-n);x<=Math.min(cols-1-col,n);x++)
           if(paint![i+z*cols+x]!==5) nearestSq=Math.min(nearestSq,x*x+z*z);
       }
-      ice[2*i]=255;
-      ice[2*i+1]=Math.round(255*Math.min(1,Math.sqrt(nearestSq)*cellSize/5));
+      ice.data[2*i]=255;
+      ice.data[2*i+1]=Math.round(255*Math.min(1,Math.sqrt(nearestSq)*cellSize/5));
     } else if(ice && garden && data.originZ+row*cellSize>garden.z+76 && Math.abs(data.originX+col*cellSize-garden.x-12)<56) {
       // On the dry cliff behind the garden the shore-distance byte is free.
       // Store depth below the local lip in quarter metres. The cliff rises in
@@ -169,11 +174,11 @@ export function ground(data: TerrainData, material: T.Material, solids: readonly
       const north=row+1<rows ? heights[i+cols] : heights[i];
       const east=col+1<cols ? heights[i+1] : heights[i];
       const lip=Math.max(north,east-heights[i]>8*cellSize ? east : heights[i]);
-      ice[2*i+1]=Math.min(255,Math.round(4*(lip-heights[i])));
+      ice.data[2*i+1]=Math.min(255,Math.round(4*(lip-heights[i])));
     }
     const tone = tones[surface] ?? tones[0];
-    paintMix.push(surface===0?255:0, surface===1?255:0, surface===2?255:0, scarp?.[i]??0);
-    colors.push(tone.r * k, tone.g * k, tone.b * k);
+    paintMix.push4(surface===0?255:0, surface===1?255:0, surface===2?255:0, scarp?.[i]??0);
+    colors.push3(tone.r * k, tone.g * k, tone.b * k);
     if (col === cols - 1 || row === rows - 1) continue;
     const twist = heights[i] - heights[i + 1] - heights[i + cols] + heights[i + cols + 1];
     let n = 1;
@@ -255,17 +260,17 @@ export function ground(data: TerrainData, material: T.Material, solids: readonly
     if (cached !== undefined) return cached;
     const a = (1 - u) * (1 - v), b = u * (1 - v), c = (1 - u) * v, d = u * v;
     const id = positions.length / 3;
-    positions.push(positions[i * 3] + u * cellSize,
+    positions.push3(positions.data[i * 3] + u * cellSize,
       a * heights[i] + b * heights[i + 1] + c * heights[i + cols] + d * heights[i + cols + 1],
-      positions[i * 3 + 2] + v * cellSize);
+      positions.data[i * 3 + 2] + v * cellSize);
     if(ice) for(let k=2*i;k<2*i+2;k++)
-      ice.push(Math.round(a*ice[k]+b*ice[k+2]+c*ice[k+2*cols]+d*ice[k+2*cols+2]));
-    if(damp) damp.push(a*damp[i]+b*damp[i+1]+c*damp[i+cols]+d*damp[i+cols+1]);
+      ice.push(Math.round(a*ice.data[k]+b*ice.data[k+2]+c*ice.data[k+2*cols]+d*ice.data[k+2*cols+2]));
+    if(damp) damp.push(a*damp.data[i]+b*damp.data[i+1]+c*damp.data[i+cols]+d*damp.data[i+cols+1]);
     for (let k = 3 * i; k < 3 * i + 3; k++) {
-      colors.push(a * colors[k] + b * colors[k + 3] + c * colors[k + 3 * cols] + d * colors[k + 3 * cols + 3]);
+      colors.push(a * colors.data[k] + b * colors.data[k + 3] + c * colors.data[k + 3 * cols] + d * colors.data[k + 3 * cols + 3]);
     }
     for (let k=4*i;k<4*i+4;k++) {
-      paintMix.push(Math.round(a*paintMix[k] + b*paintMix[k+4] + c*paintMix[k+4*cols] + d*paintMix[k+4*cols+4]));
+      paintMix.push(Math.round(a*paintMix.data[k] + b*paintMix.data[k+4] + c*paintMix.data[k+4*cols] + d*paintMix.data[k+4*cols+4]));
     }
     extra.set(key, id);
     return id;
@@ -275,7 +280,7 @@ export function ground(data: TerrainData, material: T.Material, solids: readonly
     let prev = vertex(i, u, v);
     for (let j = 1; j <= count; j++) {
       const next = vertex(i, u + du * j / count, v + dv * j / count);
-      index.push(center, prev, next);
+      index.push3(center, prev, next);
       prev = next;
     }
   }
@@ -293,7 +298,7 @@ export function ground(data: TerrainData, material: T.Material, solids: readonly
       if (Math.max(left, bottom, right, top) === 1) {
         const a = vertex(i, u, v), b = vertex(i, u, v + s);
         const c = vertex(i, u + s, v + s), d = vertex(i, u + s, v);
-        index.push(a, b, d, b, c, d);
+        index.push6(a, b, d, b, c, d);
       } else {
         const center = vertex(i, u + s / 2, v + s / 2);
         fan(i, center, u, v, 0, s, left);
@@ -302,16 +307,16 @@ export function ground(data: TerrainData, material: T.Material, solids: readonly
         fan(i, center, u + s, v, -s, 0, top);
       }
     }
-    if (banks.has(i)) for (let k = start; k < index.length; k++) bankVertices.add(index[k] * 3);
-    if (bearings.has(i)) for (let k = start; k < index.length; k++) paving.add(index[k] * 3);
+    if (banks.has(i)) for (let k = start; k < index.length; k++) bankVertices.add(index.data[k] * 3);
+    if (bearings.has(i)) for (let k = start; k < index.length; k++) paving.add(index.data[k] * 3);
     const caps = contacts.get(i);
     if (!caps) continue;
     // Include the vertices of any triangle spanning the footprint even if no
     // vertex lands inside. Displacement is absolute, never additive at joins.
     for (const { box: { min, max } } of caps) for (let k = start; k < index.length; k++) {
-      const j = index[k] * 3, x = positions[j], z = positions[j+2], y = positions[j+1];
+      const j = index.data[k] * 3, x = positions.data[j], z = positions.data[j+2], y = positions.data[j+1];
       if (x < min.x-cellSize*s || x > max.x+cellSize*s || z < min.z-cellSize*s || z > max.z+cellSize*s) continue;
-      if (y > max.y - .024 && y <= max.y + .024) positions[j+1] = max.y - .024;
+      if (y > max.y - .024 && y <= max.y + .024) positions.data[j+1] = max.y - .024;
     }
   }
   // Round the kinks where the bilinear bed crosses a 2 m grid line.
@@ -320,9 +325,9 @@ export function ground(data: TerrainData, material: T.Material, solids: readonly
   // Change shared vertices just once, tapering back to the unfiltered lawn
   // and bed. Reserve a few mm of the 5 cm contact budget for triangle error.
   if (line !== undefined) for (const j of bankVertices) {
-    const y=positions[j+1], offset=Math.abs(y-line);
+    const y=positions.data[j+1], offset=Math.abs(y-line);
     if (offset>=.15) continue;
-    const x=(positions[j]-data.originX)/cellSize, z=(positions[j+2]-data.originZ)/cellSize;
+    const x=(positions.data[j]-data.originX)/cellSize, z=(positions.data[j+2]-data.originZ)/cellSize;
     const col=Math.round(x), row=Math.round(z), u=x-col, v=z-row;
     const radius=Math.min(.5,.65/cellSize);
     const wedge=(t:number)=>Math.max(0,radius-Math.abs(t))**2/(4*radius)+Math.max(0,-t);
@@ -331,7 +336,7 @@ export function ground(data: TerrainData, material: T.Material, solids: readonly
     const sample=(i:number)=>left*heights[i-1]+(1-left-right)*heights[i]+right*heights[i+1];
     const i=row*cols+col;
     const smooth=top*sample(i-cols)+(1-top-bottom)*sample(i)+bottom*sample(i+cols);
-    positions[j+1] += T.MathUtils.clamp(smooth-y,-.044,.044)*(1-T.MathUtils.smoothstep(offset,.05,.15));
+    positions.data[j+1] += T.MathUtils.clamp(smooth-y,-.044,.044)*(1-T.MathUtils.smoothstep(offset,.05,.15));
   }
   // A level crossing has actual sloped sills. Keep the side grade, so
   // the bank comes through the paving exactly where it carries the feet.
@@ -339,24 +344,26 @@ export function ground(data: TerrainData, material: T.Material, solids: readonly
     const [a,b] = deck.points, span = Math.hypot(b.x-a.x,b.z-a.z);
     const dx = (b.x-a.x)/span, dz = (b.z-a.z)/span;
     for (const j of paving) {
-      const x = positions[j]-a.x, z = positions[j+2]-a.z;
+      const x = positions.data[j]-a.x, z = positions.data[j+2]-a.z;
       const along = x*dx+z*dz, side = Math.abs(x*dz-z*dx)-deck.width/2;
       const inward = Math.min(along,span-along);
       // Cover every triangle touching the seam (.125 m pitch diagonal).
       // The seam lies on the same plane as the end of the bridge. Pitch
       // the soil slightly under the sill so the two faces never coincide.
       const sill = a.y + (b.y-a.y)*along/span - T.MathUtils.clamp(.04*inward,-.007,.014);
-      const offset = Math.max(side, -inward, inward > 0 && positions[j+1] < sill ? inward : 0);
-      positions[j+1] = T.MathUtils.lerp(sill,positions[j+1],T.MathUtils.smoothstep(offset,.18,.75));
+      const offset = Math.max(side, -inward, inward > 0 && positions.data[j+1] < sill ? inward : 0);
+      positions.data[j+1] = T.MathUtils.lerp(sill,positions.data[j+1],T.MathUtils.smoothstep(offset,.18,.75));
     }
   }
   const g = new T.BufferGeometry();
-  g.setAttribute('position', new T.Float32BufferAttribute(positions, 3));
-  g.setAttribute('color', new T.Float32BufferAttribute(colors, 3));
-  g.setAttribute('paintMix', new T.Uint8BufferAttribute(paintMix,4,true));
-  if(ice) g.setAttribute('ice',new T.Uint8BufferAttribute(ice,2,true));
-  if(damp) g.setAttribute('damp',new T.Uint8BufferAttribute(damp,1,true));
-  g.setIndex(index);
+  g.setAttribute('position', new T.Float32BufferAttribute(positions.view(), 3));
+  g.setAttribute('color', new T.Float32BufferAttribute(colors.view(), 3));
+  g.setAttribute('paintMix', new T.Uint8BufferAttribute(paintMix.view(),4,true));
+  if(ice) g.setAttribute('ice',new T.Uint8BufferAttribute(ice.view(),2,true));
+  if(damp) g.setAttribute('damp',new T.Uint8BufferAttribute(damp.view(),1,true));
+  // Three chooses the width of an index only for a plain array. Keep its rule: 16 bits below 65535.
+  const corners = index.view();
+  g.setIndex(corners.some(i => i >= 65535) ? new T.Uint32BufferAttribute(corners, 1) : new T.Uint16BufferAttribute(corners, 1));
   g.computeVertexNormals();
   return new T.Mesh(g, material);
 }
