@@ -1493,12 +1493,18 @@ export class SorceressActor implements EnemyActor, PressureArcher {
         const fy = G.at(ctx, x, z);
         if (fy === null || G.bank(ctx, x, z)) continue;
         const ceil = G.room(ctx, x, z);
-        const y = Math.max(fy + 0.5, Math.min(fy + SORCERER.height, Number.isFinite(ceil) ? ceil - H - 0.1 : Infinity));
-        const cand = { x, y, z };
-        physQ++;
-        if (ctx.physics.querySolids(bodyBox({ pos: cand, radius: R, height: H })).length > 0) continue;
-        physQ++;
-        if (!ctx.physics.lineOfSight({ x, y: y + SORCERESS.mirror.up, z }, chestP)) continue;
+        const yTop = Math.max(fy + 0.5, Math.min(fy + SORCERER.height, Number.isFinite(ceil) ? ceil - H - 0.1 : Infinity));
+        let cand: Vec3 | null = null;
+        for (const y of yTop > fy + 1.2 ? [yTop, fy + 1.0] : [yTop]) {
+          const c = { x, y, z };
+          physQ++;
+          if (ctx.physics.querySolids(bodyBox({ pos: c, radius: R, height: H })).length > 0) continue;
+          physQ++;
+          if (!ctx.physics.lineOfSight({ x, y: y + SORCERESS.mirror.up, z }, chestP)) continue;
+          cand = c;
+          break;
+        }
+        if (!cand) continue;
         if (requireInPic && !wholeOnScreen(ctx, cand)) continue;
         const score = requireInPic ? distXZ(this.pos, cand) : Math.abs(wrapAngle(yawToward(P, cand) - camYaw));
         if (!best || score < best.score) best = { pos: cand, score };
