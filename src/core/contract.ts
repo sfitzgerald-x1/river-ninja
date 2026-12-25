@@ -2023,7 +2023,7 @@ export interface AbilityView {
   charging?: number;
 }
 
-/** One boss's split time in a run (Captain bec96b63). */
+/** One boss's split time in a run. */
 export interface BossSplit {
   boss: BossId;
   /** Run time in seconds when this boss fell. */
@@ -2047,7 +2047,7 @@ export interface RunResult {
   at: number;
   /** Unique player kills landed with `hit.kind === 'assassination'` (spawn ids counted once each, same rules as `kills`). Absent on older runs. */
   assassinations?: number;
-  /** Per-boss splits in `BOSS_ORDER` (run time at defeat + winning fight length from `bossEngaged`). Absent on older runs. */
+  /** Per-boss splits in `BOSS_ORDER` (run time at defeat + winning fight length from `bossEngaged`). A boss without an entry: unknown, he fell before this was recorded. Absent on older runs. */
   splits?: BossSplit[];
   /** Game build version (short git commit SHA) that produced this run. Absent when unknown. */
   build?: string;

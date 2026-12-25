@@ -272,21 +272,19 @@ describe('leaderboard tracking: assassinations, boss splits, and build (Captain 
     expect(recorded[0]).toEqual(res);
   });
 
-  it('old save without assassinations or splits keeps both absent (never 0)', () => {
+  it('old save with 2 bosses beaten and no splits: keeps assassinations absent, records only bosses that fall from now on', () => {
     const events = new EventBus<GameEvents>();
     const run = new RunTracker(events, () => 1, () => 'https://example.com/', () => 1_700_000_000_000, 0, { resumeOnDeath: true });
     run.start();
-    run.restore({ time: 40, kills: 5, deaths: 1, bosses: 1, counted: [1, 2, 3, 4, 5] });
+    run.restore({ time: 80, kills: 10, deaths: 1, bosses: 2, counted: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10] });
     expect(run.snapshot()).not.toHaveProperty('assassinations');
     expect(run.snapshot()).not.toHaveProperty('splits');
-    events.emit('bossDefeated', { enemyId: 600, fortId: 2, boss: 'dragonEmpress' });
+    // Third boss (hollowRonin) falls after Continue -> exactly one split entry, his!
+    events.emit('bossEngaged', { enemyId: 700, fortId: 3, name: 'The Hollow Ronin', boss: 'hollowRonin' });
+    run.step(20); // t = 100
     events.emit('bossDefeated', { enemyId: 700, fortId: 3, boss: 'hollowRonin' });
-    events.emit('bossDefeated', { enemyId: 800, fortId: 4, boss: 'shogun' });
-    run.step(1);
-    const res = run.view().result!;
-    expect(res.completed).toBe(true);
-    expect(res).not.toHaveProperty('assassinations');
-    expect(res).not.toHaveProperty('splits');
+    expect(run.snapshot().splits).toEqual([{ boss: 'hollowRonin', at: 100, fight: 20 }]);
+    expect(run.snapshot()).not.toHaveProperty('assassinations');
   });
 });
 

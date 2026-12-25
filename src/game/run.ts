@@ -115,7 +115,7 @@ export class RunTracker {
   private deaths = 0;
   private bosses = 0;
   private assassinations: number | undefined = 0;
-  private splits: BossSplit[] | undefined = [];
+  private splits: BossSplit[] = [];
   private engagedBoss: BossId | null = null;
   private engagedAt: number | null = null;
   private readonly build: string | undefined;
@@ -172,10 +172,8 @@ export class RunTracker {
       }),
       events.on('bossDefeated', (e) => {
         if (this.state !== 'running' || (this.dying && !resume) || this.winPending || e.boss !== BOSS_ORDER[this.bosses]) return;
-        if (this.splits !== undefined) {
-          const fight = this.engagedBoss === e.boss && this.engagedAt !== null ? Math.max(0, this.time - this.engagedAt) : undefined;
-          this.splits.push(fight !== undefined ? { boss: e.boss, at: this.time, fight } : { boss: e.boss, at: this.time });
-        }
+        const fight = this.engagedBoss === e.boss && this.engagedAt !== null ? Math.max(0, this.time - this.engagedAt) : undefined;
+        this.splits.push(fight !== undefined ? { boss: e.boss, at: this.time, fight } : { boss: e.boss, at: this.time });
         this.engagedBoss = null;
         this.engagedAt = null;
         this.bosses++;
@@ -223,9 +221,9 @@ export class RunTracker {
     this.kills = Math.max(0, s.kills); // a score total: per-kill weights may drop in (playerKill.weight)
     this.deaths = Math.max(0, Math.floor(s.deaths));
     this.bosses = Math.max(0, Math.min(BOSS_ORDER.length - 1, Math.floor(s.bosses)));
-    // Old saves without assassinations / splits leave them absent (undefined), never inventing 0.
+    // Old saves without assassinations leave it absent (half a count would look like a whole one); splits starts empty so later bosses are still recorded.
     this.assassinations = s.assassinations !== undefined ? Math.max(0, Math.floor(s.assassinations)) : undefined;
-    this.splits = s.splits !== undefined ? s.splits.map((sp) => ({ ...sp })) : undefined;
+    this.splits = s.splits !== undefined ? s.splits.map((sp) => ({ ...sp })) : [];
     this.engagedBoss = null;
     this.engagedAt = null;
     this.counted.clear();
@@ -246,7 +244,7 @@ export class RunTracker {
       bosses: this.bosses,
       counted: [...this.counted].sort((a, b) => a - b),
       ...(this.assassinations !== undefined ? { assassinations: this.assassinations } : {}),
-      ...(this.splits !== undefined ? { splits: this.splits.map((s) => ({ ...s })) } : {}),
+      ...(this.splits.length ? { splits: this.splits.map((s) => ({ ...s })) } : {}),
     };
   }
 
@@ -326,7 +324,7 @@ export class RunTracker {
       at: this.now(),
       deaths: this.deaths,
       ...(this.assassinations !== undefined ? { assassinations: this.assassinations } : {}),
-      ...(this.splits !== undefined ? { splits: this.splits.map((s) => ({ ...s })) } : {}),
+      ...(this.splits.length ? { splits: this.splits.map((s) => ({ ...s })) } : {}),
       ...(this.build ? { build: this.build } : {}),
     };
     this.result = result;
