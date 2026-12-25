@@ -702,7 +702,7 @@ const menu = pauseMenu({
   sound: sound.settings,
 });
 const colourMenu = document.querySelector<HTMLElement>('.rn-sound');
-if (touchFirst && colourMenu) phoneChoice(colourMenu, useNewLook);
+if (touchFirst && colourMenu && new URLSearchParams(location.search).has('look')) phoneChoice(colourMenu, useNewLook);
 else if (loadingLook && post instanceof InkPost) post.installColours(stage.renderer, colourMenu);
 
 let paused = false;
