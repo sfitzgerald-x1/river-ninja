@@ -3635,9 +3635,23 @@ export class Motor implements MotorView {
     // first kick off this wall: up to kickApex of rise, never above kickBaseY + liftCap; the same wall: none
     const rise = this.kickedSame(solid, n) ? 0 : Math.min(LOCAL.kickApex, this.kickBaseY + LOCAL.liftCap - this.pos.y);
     const height = rise > 0.05;
-    if (height && this.wantsWallUp(n, k) && this.ledgeAbove(n, rise)) {
-      this.wallHopUp(n, solid, rise);
-      return;
+    if (this.wantsWallUp(n, k)) {
+      const capLeft = Math.max(0, this.kickBaseY + LOCAL.liftCap - this.pos.y);
+      const djRise = this.airJumpAvailable ? Math.min((MOVE.doubleJumpSpeed * MOVE.doubleJumpSpeed) / (2 * MOVE.gravity), capLeft) : 0;
+      if (height && this.ledgeAbove(n, rise)) {
+        this.wallHopUp(n, solid, rise);
+        return;
+      }
+      if (djRise > rise && this.ledgeAbove(n, djRise)) {
+        // Player double-tapped Space early against a wall with a reachable ledge above: spend the unspent double jump
+        // straight UP along the wall instead of throwing him backwards off it.
+        this.leaveWall(n);
+        this.airJumpAvailable = false;
+        this.vel.x = -n.x * 1.2;
+        this.vel.z = -n.z * 1.2;
+        this.jump(MOVE.doubleJumpSpeed, 'double', true);
+        return;
+      }
     }
     const tx = -n.z;
     const tz = n.x;
