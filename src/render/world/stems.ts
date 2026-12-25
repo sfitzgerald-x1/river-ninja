@@ -1,5 +1,6 @@
 import * as T from 'three';
 import { Range, forestReach, surveyView } from './range';
+import { sendUsed } from './sendUsed';
 import type { Solid } from '../../core/contract';
 import { TRUNK_COLUMN_HEIGHT, trunkVariantIndex } from '../../world/trunks';
 import { Forms } from './forms';
@@ -336,8 +337,8 @@ export class StemBatches {
       const mesh = meshes[i];
       mesh.visible = mesh.count > 0;
       if (mesh.visible) {
-        mesh.instanceMatrix.needsUpdate = true;
-        if(mesh.instanceColor) mesh.instanceColor.needsUpdate=true;
+        sendUsed(mesh.instanceMatrix,mesh.count);
+        if(mesh.instanceColor) sendUsed(mesh.instanceColor,mesh.count);
       }
     }
   }

@@ -24,6 +24,7 @@ import { screenPlant } from './thicket';
 import { loopGrove } from './forestLoop';
 import { huntFloor } from './forestFloor';
 import { frost, snowBand } from './snow';
+import { sendUsed } from './sendUsed';
 
 export const treeKey = (x: number, z: number) => `${Math.round(x * 1000)}:${Math.round(z * 1000)}`;
 
@@ -260,8 +261,8 @@ class Stand {
     const sphere=mesh.boundingSphere!;
     sphere.center.set(x0,y0,z0);
     sphere.radius=radius+(small(this.kind) ? .82 : 0);
-    mesh.instanceMatrix.needsUpdate = true;
-    if (this.snow) mesh.instanceColor!.needsUpdate = true;
+    sendUsed(mesh.instanceMatrix,mesh.count);
+    if (this.snow) sendUsed(mesh.instanceColor!,mesh.count);
   }
 }
 
@@ -715,7 +716,7 @@ export class Grove {
     for (let i=0; i<this.horizonMeshes.length; i++) {
       const mesh = this.horizonMeshes[i];
       mesh.visible = mesh.count > 0;
-      if (mesh.visible) mesh.instanceMatrix.needsUpdate = true;
+      if (mesh.visible) sendUsed(mesh.instanceMatrix,mesh.count);
     }
     return true;
   }
