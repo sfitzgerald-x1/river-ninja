@@ -5,9 +5,10 @@
     51533585696,
     51535709609,
     51777816686,
-    51777848477
+    51777848477,
+    51788250468
   ],
-  "source": "Prior weights plus seven previously untimed heavy Quick files from the December 25 complete hosted runs; the full Den bench is now in the slow roster.",
+  "source": "Prior weights plus seven previously untimed heavy Quick files from the December 25 complete hosted runs, and the garrison and Mourner sleep proofs from #1118; the full Den bench is in the slow roster.",
   "defaultSeconds": 0.4,
   "secondsByFile": {
     "src/core/barredGates.shuts.test.ts": 14.525,
@@ -189,6 +190,7 @@
     "src/mechanics/heavy/wait.test.ts": 2.832,
     "src/mechanics/phantom/appear.test.ts": 4.565,
     "src/mechanics/phantom/battle.test.ts": 5.879,
+    "src/mechanics/phantom/battleRest.test.ts": 38.656,
     "src/mechanics/phantom/courtambush.test.ts": 7.123,
     "src/mechanics/phantom/guard.test.ts": 11.223,
     "src/mechanics/phantom/huntanswer.test.ts": 24.983,
@@ -249,6 +251,7 @@
     "src/mechanics/ronin/trunk.test.ts": 5.101,
     "src/mechanics/ronin/ward.test.ts": 7.518,
     "src/mechanics/shared/battleCaps.test.ts": 26.224,
+    "src/mechanics/shared/garrisonSleep.test.ts": 49.49,
     "src/mechanics/shared/water.test.ts": 28.169,
     "src/mechanics/sorcerer/bank.test.ts": 3.367,
     "src/mechanics/sorcerer/battle.test.ts": 42.463,

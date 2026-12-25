@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { delimiter, join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { checkCases, contractPath, contractRuntimeChanged, fileCasePolicies, requiredWatches, worldGeometry } from './mechanic-proofs.mjs';
+import { checkCases, contractPath, contractRuntimeChanged, fileCasePolicies, nightlyRoster, requiredWatches, worldGeometry } from './mechanic-proofs.mjs';
 import { summarizeShards, writeReport } from './slow-report.mjs';
 import { fastShard, loadManifest, makePrPlan } from './test-suites.mjs';
 
@@ -129,11 +129,16 @@ test('shared movement dependencies trigger the short set, but type-only contract
 
 const denWinCount = 'src/mechanics/bench/den.test.ts';
 
-test('core ticks and events keep the short movement proofs; simulation changes also play the live Den', () => {
-  for (const name of ['sim', 'loop', 'events']) {
+test('core ticks and events keep the movement sentinel and live proofs that use them', () => {
+  const expected = {
+    sim: [denWinCount, 'src/mechanics/shared/watchSleep.test.ts', 'src/mechanics/archer/lookoutSleep.test.ts'],
+    loop: [],
+    events: [denWinCount, 'src/mechanics/shared/watchSleep.test.ts'],
+  };
+  for (const [name, wanted] of Object.entries(expected)) {
     const plan = makePrPlan(roster, [`src/core/${name}.ts`]);
     assert.deepEqual(plan.sentinels, ['movement'], name);
-    assert.deepEqual(tests(plan), name === 'loop' ? [] : [denWinCount], name);
+    assert.deepEqual(tests(plan).toSorted(), wanted.toSorted(), name);
   }
 });
 
@@ -348,6 +353,39 @@ test('the three fast timing outliers run on roster migration and when their mech
     assert.equal(policies[file].required.length, count, file);
     for (const source of sources) assert.ok(tests(makePrPlan(roster, [source])).includes(file), `${source}: ${file}`);
     assert.ok(makePrPlan(roster, ['src/game/menuWiring.ts']).notSelected.includes(file));
+  }
+});
+
+test('Watch and lookout sleep are exact required PR proofs and each runs once at night', () => {
+  const watch = 'src/mechanics/shared/watchSleep.test.ts';
+  const lookout = 'src/mechanics/archer/lookoutSleep.test.ts';
+  const moved = [lookout, watch];
+  const retained = ['src/mechanics/shared/garrisonSleep.test.ts', 'src/mechanics/phantom/battleRest.test.ts'];
+  const previous = roster.filter(({ test }) => !moved.includes(test));
+  const enrollment = makePrPlan(roster, ['scripts/slow-tests.tsv'], { previous });
+  assert.deepEqual(tests(enrollment).toSorted(), moved);
+  assert.deepEqual(enrollment.shards.flatMap(({ tests }) => tests).toSorted(), moved);
+  const contract = JSON.parse(readFileSync(new URL('./proof-cases.json', import.meta.url), 'utf8'));
+  const night = nightlyRoster(roster, contract);
+  for (const file of moved) {
+    const row = roster.find(({ test }) => test === file);
+    assert.equal(row.tier, 'pr');
+    assert.equal(night.filter(({ test }) => test === file).length, 1);
+    for (const trigger of [file, ...row.guards]) {
+      const plan = makePrPlan(roster, [trigger], { previous: roster });
+      assert.equal(plan.shards.flatMap(({ tests }) => tests).filter((test) => test === file).length, 1, trigger);
+    }
+  }
+  for (const [path, expected] of [
+    ['src/mechanics/archer/archer.ts', moved], ['src/mechanics/shared/rest.ts', moved], ['src/core/sim.ts', moved],
+    ['src/mechanics/enemies/steer.ts', moved], ['src/mechanics/wanderer/wanderer.ts', [watch]],
+    ['src/world/journey/watchV2Fight.ts', [watch]], ['src/world/journey/postStretch.ts', [watch]],
+    ['src/world/journey/summerSide.ts', [lookout]], ['src/world/journey/summerWood.ts', [lookout]], ['src/world/ascent/build.ts', [lookout]],
+    ['src/world/journey/mourners.ts', []], ['src/mechanics/archer/sleep.test.ts', []], ['src/ui/hearts.ts', []],
+  ]) assert.deepEqual(tests(makePrPlan(roster, [path])).filter((test) => moved.includes(test)).toSorted(), expected, path);
+  for (const file of retained) {
+    assert.ok(readFileSync(new URL(`../${file}`, import.meta.url)).length);
+    assert.ok(!night.some(({ test }) => test === file), `must stay only in Quick: ${file}`);
   }
 });
 
