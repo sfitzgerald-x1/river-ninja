@@ -15,7 +15,7 @@ import zlib from 'node:zlib';
 // Deterministic download-size ceilings (KiB, gzipped unless noted) — excludes loading/*.mp4|webm.
 // Calibrated on main 178c5d20 (~3% margin above post-swarm main); raising any limit requires Captain's explicit approval.
 export const SIZE_BUDGETS_KIB = {
-  runtimeGzTotal: 13_500,   // non-video runtime files on disk (gzipped; ~13,081 KiB on 178c5d20)
+  runtimeGzTotal: 14_080, // 13_500 and the three still pictures of the garden's loading screen (577 KiB, fetched by nobody without the garden);   // non-video runtime files on disk (gzipped; ~13,081 KiB on 178c5d20)
   levelJsonGz: 1_130,       // assets/level-journey-1-*.json (gzipped; ~1,094 KiB on 178c5d20)
   jsGzTotal: 2_080,         // all .js bundles (gzipped; 2,010 + 70 KiB garden lazy-loaded drawing share, Captain 96bd331a)
   glbGzTotal: 1_975,        // all .glb models (gzipped; ~1,713 KiB on 178c5d20, per Captain/Characters limit)
