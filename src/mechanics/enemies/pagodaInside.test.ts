@@ -330,3 +330,57 @@ it('8. the red control: the same two visits with `indoors: false`, printed besid
   }
   expect(INDOORS.maxRouted).toBe(3);
 });
+
+it('under the balcony is not inside: three bystanders cannot keep the first blade out of the upper room', { timeout: SLOW }, () => {
+  const he = at(-3, FLOOR, 1);
+  const waiting = [red(7802, 0, 6), red(7803, 2, 6), red(7804, -2, 6)];
+  const f = begin(pagoda(), [red(7801, 8, 0), ...waiting], true, he);
+  f.w.sim.level.battles![0].indoorRooms = [box3(-5.9, -0.1, -4.2, 4.7, FLOOR - 0.2, 4.2), box3(-5.9, FLOOR - 0.2, -4.2, 4.7, ROOF, 4.2)];
+  let arrived = Infinity, stalled = 0, most = 0, walked = false;
+  const n = f.w.ninjas[0];
+  let anchor = { ...n.pos }, atAnchor = 0;
+  run(f, 20, () => he, t => {
+    waiting.forEach((post, i) => Object.assign(f.w.ninjas[i + 1].pos, post.pos));
+    if (near(n, he, 2.5)) arrived = Math.min(arrived, t);
+    const stair = n.pos.y > 0.1 && n.pos.y < FLOOR - 0.1 && n.pos.z < STAIR.z1;
+    if (!stair || dist3(anchor, n.pos) > 0.5) {
+      anchor = { ...n.pos };
+      atAnchor = t;
+    }
+    if (stair) { walked = true; stalled = Math.max(stalled, t - atAnchor); }
+    most = Math.max(most, f.w.ninjas.filter(admitted).length);
+  });
+  expect(arrived).toBeLessThanOrEqual(20);
+  expect(walked).toBe(true);
+  expect(stalled).toBeLessThanOrEqual(4);
+  expect(most).toBeLessThanOrEqual(2);
+});
+
+const admitted = (n: NinjaActor) => !!(n as unknown as { admittedRoom?: unknown }).admittedRoom;
+
+it('a full room reserves neither a pressing place nor a nomination for the waiting blade', { timeout: SLOW }, () => {
+  const he = at(1, 0, 0);
+  const posts = [red(7801, 0, -1), red(7802, 0, 1), red(7803, 4.9, 0)];
+  const f = begin(pagoda(), posts, true, he);
+  const b = f.w.sim.level.battles![0];
+  b.indoorRooms = [box3(-5.9, -0.1, -4.2, 4.7, FLOOR - 0.2, 4.2)];
+  const limit = b.pressing!.max - 1; // keeper's place
+  const waiting = f.w.ninjas[2];
+  const { turn } = (waiting as unknown as { squad: { turn: {
+    places: Map<number, unknown>; waiters: Map<number, unknown>; blades: { next: number | null }; holds(id: number): boolean;
+  } } }).squad;
+  let full = 0, most = 0, reserved = 0;
+  run(f, 5, () => he, () => {
+    const count = f.w.ninjas.filter(admitted).length;
+    most = Math.max(most, count);
+    if (count === limit && !admitted(waiting)) {
+      full++;
+      const id = waiting.id;
+      if (presses(waiting) || turn.places.has(id) || turn.waiters.has(id) || turn.blades.next === id || turn.holds(id)) reserved++;
+    }
+    f.w.ninjas.forEach((n, i) => Object.assign(n.pos, posts[i].pos));
+  });
+  expect(most).toBe(limit);
+  expect(full).toBeGreaterThan(180);
+  expect(reserved).toBe(0);
+});
