@@ -8,7 +8,6 @@ import { gardenWater } from './gardenWater';
 import { WATER_BOX, waterEdge } from '../../world/journey/palace/gardenWaters';
 import { riverGeometry } from './river';
 import { bankOverlap } from './gardenSurface';
-import { ground } from './ground';
 
 const {stream, shallow} = GARDEN_PLAN;
 const still = (line: readonly (readonly [number,number])[], width:number):River => ({
