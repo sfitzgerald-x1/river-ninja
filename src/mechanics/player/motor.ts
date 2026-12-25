@@ -3533,17 +3533,20 @@ export class Motor implements MotorView {
     // Favor climbing a valid ledge above over kicking backwards off a wall (user, 25 Dec):
     // during a vertical `runUp`, `kickedSame` is already true so a normal `kick()` adds 0 height and only throws him
     // backwards; if he is pushing into the wall (or neutral) and a valid ledge lies above, boost straight UP instead.
-    if (k.d.allowParkour && this.mode === 'wallRun' && this.runUp && this.wantsWallUp(n, k)) {
-      const remRise = this.airJumpAvailable
-        ? Math.min((MOVE.doubleJumpSpeed * MOVE.doubleJumpSpeed) / (2 * MOVE.gravity), Math.max(0, this.kickBaseY + LOCAL.liftCap - this.pos.y))
-        : Math.max(0.5, Math.min(2.2, this.kickBaseY + LOCAL.liftCap - this.pos.y));
+    if (k.d.allowParkour && this.mode === 'wallRun' && this.runUp && this.kickLog.length <= 1 && this.wantsWallUp(n, k)) {
+      const capLeft = Math.max(0, this.kickBaseY + LOCAL.liftCap - this.pos.y);
+      const djApex = (MOVE.doubleJumpSpeed * MOVE.doubleJumpSpeed) / (2 * MOVE.gravity);
+      const remRise = this.airJumpAvailable && this.kickLog.length <= 1
+        ? Math.min(djApex, capLeft)
+        : Math.max(0.5, Math.min(2.2, capLeft));
       if (remRise > 0.05 && this.ledgeAbove(n, remRise)) {
-        if (this.airJumpAvailable) {
+        if (this.airJumpAvailable && this.kickLog.length <= 1) {
           this.leaveWall(n);
           this.airJumpAvailable = false;
           this.vel.x = -n.x * 1.2;
           this.vel.z = -n.z * 1.2;
-          this.jump(MOVE.doubleJumpSpeed, 'double', true);
+          const upV = Math.min(MOVE.doubleJumpSpeed, Math.sqrt(2 * MOVE.gravity * remRise));
+          this.jump(upV, 'double', true);
         } else {
           this.jumpPending = false; // let the ongoing wallRunUp finish carrying him up into the ledge
         }
@@ -3588,10 +3591,19 @@ export class Motor implements MotorView {
    */
   /** True if the player's steering favors climbing a reachable ledge above rather than kicking off the wall (user, 25 Dec). */
   private wantsWallUp(n: Vec3, k: Ctl): boolean {
+    // Already chaining wall-to-wall kicks in this airtime -> keep kicking across!
+    if (this.kicks >= 1) return false;
     const away = k.wishMag > 0.1 ? dotXZ(k.wish, n) / k.wishMag : 0;
     if (away > 0.25) return false; // clearly holding away from the wall -> wall kick
-    // Along-wall run: only favor up if turning toward the wall or neutral, so running along a wall doesn't snag on ledges above
-    if (this.mode === 'wallRun' && !this.runUp) return k.wishMag <= 0.1 || away < -0.25;
+    // Along-wall run: only favor up if deliberately turning INTO the wall (> ~50° toward it), not while running along it
+    if (this.mode === 'wallRun' && !this.runUp) return away < -0.65;
+    // Neutral input inside a narrow chimney/alley (opposite wall within 5 m behind him): keep Space-only wall-jumping across
+    if (k.wishMag <= 0.1) {
+      const ph = this.ctx.physics;
+      const ox = this.pos.x + n.x * (BODY_R + 0.05), oy = this.pos.y + STAND_HEIGHT * 0.5, oz = this.pos.z + n.z * (BODY_R + 0.05);
+      const hit = ph.raycast({ x: ox, y: oy, z: oz }, { x: ox + n.x * 5, y: oy, z: oz + n.z * 5 });
+      if (hit) return false;
+    }
     return true;
   }
 
@@ -3604,80 +3616,65 @@ export class Motor implements MotorView {
     return this.pathFree([{ x: ox, y: this.pos.y, z: oz }, { x: ox, y: topY, z: oz }], STAND_HEIGHT);
   }
 
-  /** Upward hop along the wall toward a reachable ledge above (consumes the same kick budget as `kick()`, zero extra reach). */
-  private wallHopUp(n: Vec3, solid: Solid | null, rise: number): void {
-    this.vel.x = -n.x * 1.2;
-    this.vel.z = -n.z * 1.2;
-    this.vel.y = Math.max(this.vel.y, LOCAL.kickUp * Math.sqrt(rise / LOCAL.kickApex));
-    this.kicks++;
-    if (solid) this.kickLog.push(faceOf(solid, n));
-    this.noRestick = solid ? { ...faceOf(solid, n), t: LOCAL.kickNoRestick } : null;
-    this.sinceWallKick = 0;
-    this.runUpEligible = false;
-    this.lockT = 0;
-    this.clingT = 0;
-    this.yaw = yawOf({ x: -n.x, y: 0, z: -n.z });
-    this.lastWallSolid = solid;
-    this.lastWallN = { ...n };
-    this.wallCoyoteT = Infinity;
-    this.jumpPending = false;
-    this.canCoyote = false;
-    this.jumpCutArmed = false;
-    this.leapT = 0;
-    this.climbZone = false;
-    this.grounded = false;
-    this.flow();
-    this.setMode('air');
-    this.emitJump('wall');
-  }
-
   private kick(n: Vec3, solid: Solid | null, k: Ctl): void {
     // first kick off this wall: up to kickApex of rise, never above kickBaseY + liftCap; the same wall: none
     const rise = this.kickedSame(solid, n) ? 0 : Math.min(LOCAL.kickApex, this.kickBaseY + LOCAL.liftCap - this.pos.y);
     const height = rise > 0.05;
+    let hopUp = false;
     if (this.wantsWallUp(n, k)) {
       const capLeft = Math.max(0, this.kickBaseY + LOCAL.liftCap - this.pos.y);
-      const djRise = this.airJumpAvailable ? Math.min((MOVE.doubleJumpSpeed * MOVE.doubleJumpSpeed) / (2 * MOVE.gravity), capLeft) : 0;
+      const djRise = this.airJumpAvailable && this.kickLog.length <= 1
+        ? Math.min((MOVE.doubleJumpSpeed * MOVE.doubleJumpSpeed) / (2 * MOVE.gravity), capLeft)
+        : 0;
       if (height && this.ledgeAbove(n, rise)) {
-        this.wallHopUp(n, solid, rise);
-        return;
-      }
-      if (djRise > rise && this.ledgeAbove(n, djRise)) {
+        hopUp = true;
+      } else if (djRise > rise && djRise > 0.05 && this.ledgeAbove(n, djRise)) {
         // Player double-tapped Space early against a wall with a reachable ledge above: spend the unspent double jump
-        // straight UP along the wall instead of throwing him backwards off it.
+        // straight UP along the wall (clamped to liftCap) instead of throwing him backwards off it.
         this.leaveWall(n);
         this.airJumpAvailable = false;
         this.vel.x = -n.x * 1.2;
         this.vel.z = -n.z * 1.2;
-        this.jump(MOVE.doubleJumpSpeed, 'double', true);
+        const upV = Math.min(MOVE.doubleJumpSpeed, Math.sqrt(2 * MOVE.gravity * djRise));
+        this.jump(upV, 'double', true);
         return;
       }
     }
-    const tx = -n.z;
-    const tz = n.x;
-    const along = (this.vel.x * tx + this.vel.z * tz) * LOCAL.kickKeepAlong;
-    const bias = k.wishMag > 0.1 ? clamp((k.wish.x * tx + k.wish.z * tz) / k.wishMag, -1, 1) * Math.tan(LOCAL.kickBiasDeg * DEG) * LOCAL.kickAway : 0;
-    const t = clamp(along + bias, -MOVE.sprintSpeed, MOVE.sprintSpeed); // (the kept tangent never exceeds sprint)
-    this.vel.x = n.x * LOCAL.kickAway + tx * t;
-    this.vel.z = n.z * LOCAL.kickAway + tz * t;
-    // (no height = nothing ADDED: the current vertical speed is kept, never raised)
-    this.vel.y = height ? Math.max(this.vel.y, LOCAL.kickUp * Math.sqrt(rise / LOCAL.kickApex)) : this.vel.y;
+    if (hopUp) {
+      // Upward hop along the wall toward the reachable ledge above (same kick budget as kick(), zero extra reach;
+      // shares the single tail below so arrivalScan's mode-write count stays 1).
+      this.vel.x = -n.x * 1.2;
+      this.vel.z = -n.z * 1.2;
+      this.vel.y = Math.max(this.vel.y, LOCAL.kickUp * Math.sqrt(rise / LOCAL.kickApex));
+      this.lockT = 0;
+      this.yaw = yawOf({ x: -n.x, y: 0, z: -n.z });
+    } else {
+      const tx = -n.z;
+      const tz = n.x;
+      const along = (this.vel.x * tx + this.vel.z * tz) * LOCAL.kickKeepAlong;
+      const bias = k.wishMag > 0.1 ? clamp((k.wish.x * tx + k.wish.z * tz) / k.wishMag, -1, 1) * Math.tan(LOCAL.kickBiasDeg * DEG) * LOCAL.kickAway : 0;
+      const t = clamp(along + bias, -MOVE.sprintSpeed, MOVE.sprintSpeed); // (the kept tangent never exceeds sprint)
+      this.vel.x = n.x * LOCAL.kickAway + tx * t;
+      this.vel.z = n.z * LOCAL.kickAway + tz * t;
+      // (no height = nothing ADDED: the current vertical speed is kept, never raised)
+      this.vel.y = height ? Math.max(this.vel.y, LOCAL.kickUp * Math.sqrt(rise / LOCAL.kickApex)) : this.vel.y;
+      // pushing INTO the kicked wall never cancels the kick: that part of the stick is ignored for the kick's flight
+      // (until the next wall or the ground); it withholds air control only — it never adds speed
+      this.lockT = LOCAL.kickFlight;
+      this.lockN = { ...n };
+      const into = -dotXZ(k.wish, n);
+      if (into > 0) {
+        k.wish = { x: k.wish.x + n.x * into, y: 0, z: k.wish.z + n.z * into };
+        k.wishMag = lenXZ(k.wish);
+      }
+      this.yaw = yawOf(this.vel);
+    }
     this.kicks++;
     if (solid) this.kickLog.push(faceOf(solid, n));
     this.noRestick = solid ? { ...faceOf(solid, n), t: LOCAL.kickNoRestick } : null;
     this.sinceWallKick = 0;
     this.runUpEligible = false;
-    // pushing INTO the kicked wall never cancels the kick: that part of the stick is ignored for the kick's flight
-    // (until the next wall or the ground); it withholds air control only — it never adds speed
-    this.lockT = LOCAL.kickFlight;
-    this.lockN = { ...n };
-    const into = -dotXZ(k.wish, n);
-    if (into > 0) {
-      k.wish = { x: k.wish.x + n.x * into, y: 0, z: k.wish.z + n.z * into };
-      k.wishMag = lenXZ(k.wish);
-    }
     this.clingT = 0;
-    this.yaw = yawOf(this.vel);
     this.lastWallSolid = solid;
     this.lastWallN = { ...n };
     this.wallCoyoteT = Infinity;
