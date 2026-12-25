@@ -1335,6 +1335,8 @@ export interface Battle {
   indoorRooms?: Box3[];
   /** After descending, the Sorceress may cast her lights at a player standing above her on this battle’s active ground. Absent: she still waits below. */
   sorceressCastsUp?: boolean;
+  /** Tree crowns / overhead canopies the sorcerer may neither hover nor charge with his head inside (passing below is fine). Absent = none. */
+  canopies?: Box3[];
 }
 
 /** A battle as it stands, for the picture and the HUD: the game hands over the list of all of them every frame, right from the first one
