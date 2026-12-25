@@ -403,7 +403,10 @@ export function createListener(o: { level: Level; physics: Pick<PhysicsWorld, 'r
         also('cry-player', e.pos, e.ownerId, true);
         return cue('berserk-start', e.pos, e.ownerId, true);
       }
-      if (e.id === 'fire') return cue('breath-out', e.pos, e.ownerId, true);
+      if (e.id === 'fire') {
+        const charges = e.level ?? 1;
+        return cue('breath-out', e.pos, e.ownerId, true, (charges - 3) * 2, 1.15 - 0.05 * charges);
+      }
       return e.to ? null : cue('phase-still', e.pos, e.ownerId, true); // (a step says `teleport` as well)
     },
     teleport(e) {

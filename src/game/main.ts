@@ -895,6 +895,8 @@ const hooks: LoopHooks = {
     stage.applyCamera(cam);
 
     const dt = paused || runEnded ? 0 : frameDt;
+    const hv: HudView = components.hudView(sim, paused);
+    stage.scene.userData.fireCharge = !runEnded && !awaitingStart && spawnT <= 0 && pv && !hv.dead && hv.fireCharge?.holding ? hv.fireCharge : undefined;
     chars.sync(views, dt, t);
     const projectiles = sim.projectiles.map((p) => p.view());
     chars.syncProjectiles(projectiles, dt, t);
@@ -906,7 +908,6 @@ const hooks: LoopHooks = {
     const burning = fire.views();
     vfx?.update(dt, views, t, projectiles, burning);
     world.update(stage.camera, t, dt, views, projectiles);
-    const hv: HudView = components.hudView(sim, paused);
     hv.mouseLocked = touch.active ? undefined : input.locked(); // undefined = no mouse at all: suppresses the Click / Esc hints on touch
     hv.run = run.view(); // before the touch layer: it hides its buttons on the end screens
     hv.secrets = finds.secrets(battles.wellsFound); // (the pause menu's count)
