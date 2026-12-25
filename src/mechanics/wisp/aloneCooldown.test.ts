@@ -9,6 +9,7 @@ import type { Battle, EnemySpawn, Level } from '../../core/contract';
 import { scriptedInput } from '../../core/input';
 import { box3 } from '../../core/math';
 import { flatLevel, setupReal, spawn } from '../enemies/testkit';
+import { createPhantom } from '../phantom';
 import { setActiveActGround, setArrivedInAct } from '../shared/battle';
 import { NO_HIT } from '../shared/damage';
 import { WISP, WispActor, type WispFlock, type WispHost } from './index';
@@ -47,15 +48,16 @@ function runAloneScene(opts: { withActs: boolean; secondEnemy?: 'none' | 'alert'
   w.sim.add(wisp);
 
   if (opts.secondEnemy === 'portal') {
-    // Stub white in its portal: alive() true but opacity 0 / anim 'portal' -> NOT able to press
-    const portalWhite = {
-      id: 4201, kind: 'ninja' as const, faction: 'enemy' as const, groupId: 601, hp: () => 30, maxHp: () => 30,
-      pos: { x: 10, y: 0, z: 10 }, vel: { x: 0, y: 0, z: 0 }, yaw: Math.PI,
-      alive: () => true, awareness: () => 'alert' as const, notice: () => {},
-      bounds: () => box3(9.6, 0, 9.6, 10.4, 1.8, 10.4), update: () => {}, receiveHit: () => NO_HIT,
-      view: () => ({ id: 4201, kind: 'ninja' as const, pos: { x: 10, y: 0, z: 10 }, yaw: Math.PI, anim: 'portal' as const, animTime: 0, animProgress: 0, grounded: true, hp: 30, maxHp: 30, presence: 0 }),
-    } as unknown as import('../../core/contract').Actor;
-    w.sim.add(portalWhite);
+    // REAL PhantomActor in its real `seq = 'gone'` portal state (alive() === false, presence === 0)
+    const ph = createPhantom(
+      { id: 4201, kind: 'ninja', class: 'phantom', pos: { x: 10, y: 0, z: 10 }, yaw: Math.PI, groupId: 601 },
+      level,
+      { shuriken: () => { throw new Error('unused'); } },
+    );
+    (ph as unknown as { seq: string; presence: number; seqT: number }).seq = 'gone';
+    (ph as unknown as { presence: number }).presence = 0;
+    (ph as unknown as { seqT: number }).seqT = -999; // keep in gone state during the test window
+    w.sim.add(ph);
   }
   if (opts.withActs) setArrivedInAct(w.sim.physics, 601, new Set([3313, 4201]));
 
@@ -119,8 +121,7 @@ describe('wisp alone-able-to-press cooldown (6 s vs 8 s, Lead dfb423d8)', () => 
     expect(r.maxQuiet).toBeLessThanOrEqual(5.5);
   });
 
-  it('o13 repro: lone ghost on same level with LOS blocked by overhead bridge deck across open ice — stall-rises and warns <= 6 s', { timeout: 30_000 }, () => {
-    // Wide low overhead bridge deck at y = 0.8..1.8 between player (0,0,0) and wisp (0,0,9.6): blocks chest LOS across open floor
+  it('o13 repro: lone ghost on same level with LOS blocked by overhead bridge deck — stall-rises and prints stretch between warnings', { timeout: 60_000 }, () => {
     const base = flatLevel([{ id: 9951, box: box3(-12, 0.8, 3.0, 12, 1.8, 5.0), material: 'wood', tag: 'low-deck' }]);
     const battle: Battle = { groupId: 601, gap: 0.4, ground: GROUND, acts: [{ ground: GROUND, members: [3314] }] } as unknown as Battle;
     const level: Level = { ...base, battles: [battle] };
@@ -142,14 +143,33 @@ describe('wisp alone-able-to-press cooldown (6 s vs 8 s, Lead dfb423d8)', () => 
     const wisp = new WispActor(3314, host, { x: 0, y: 0, z: 9.6 }, flock, null, playerAt);
     w.sim.add(wisp);
     setArrivedInAct(w.sim.physics, 601, new Set([3314]));
-    let firstWarnAt = Infinity;
-    w.sim.events.on('groundTell', (e) => { if (e.kind === 'wispStrike' && firstWarnAt === Infinity) firstWarnAt = w.sim.time; });
-    for (let i = 0; i < 12 * 60; i++) {
+    const warnTimes: number[] = [];
+    const activeTells = new Map<number, number>();
+    w.sim.events.on('groundTell', (e) => {
+      if (e.kind === 'wispStrike' && e.tellId !== undefined) {
+        warnTimes.push(w.sim.time);
+        activeTells.set(e.tellId, w.sim.time + e.duration);
+      }
+    });
+    w.sim.events.on('groundTellEnd', (e) => { activeTells.delete(e.tellId); });
+    w.sim.events.on('groundTellCancel', (e) => { activeTells.delete(e.tellId); });
+    let curQuiet = 0, maxQuiet = 0;
+    for (let i = 0; i < 30 * 60; i++) {
       Object.assign(w.player.pos, playerAt);
       w.step(look);
+      const anim = wisp.view().anim;
+      let openTell = false;
+      for (const endT of activeTells.values()) if (w.sim.time <= endT) openTell = true;
+      const underPressure = openTell || anim === 'windup' || anim === 'attack';
+      if (w.sim.time >= (warnTimes[0] ?? Infinity)) {
+        if (underPressure) curQuiet = 0;
+        else { curQuiet += 1 / 60; if (curQuiet > maxQuiet) maxQuiet = curQuiet; }
+      }
     }
-    console.log(`[alone-cd o13-deck] firstWarnAt=${firstWarnAt.toFixed(2)}s, stallRises=${wisp.stallRises}`);
+    const firstWarnAt = warnTimes[0] ?? Infinity;
+    console.log(`[alone-cd o13-deck] 30 s: warns=${warnTimes.length}, firstWarnAt=${firstWarnAt.toFixed(2)}s, maxQuietBetweenWarns=${maxQuiet.toFixed(2)}s, stallRises=${wisp.stallRises}`);
     expect(wisp.stallRises, 'lone sight-blocked ghost stall-rises to a clear spot').toBeGreaterThan(0);
+    expect(warnTimes.length, 'warns repeatedly after rising onto clear side').toBeGreaterThanOrEqual(3);
     expect(firstWarnAt, 'warns promptly instead of hanging 8.25 s').toBeLessThanOrEqual(7.0);
   });
 
