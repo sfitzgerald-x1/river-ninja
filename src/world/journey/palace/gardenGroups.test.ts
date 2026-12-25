@@ -276,6 +276,9 @@ describe('the four groups of the garden', () => {
     expect(threes.map((l) => l.ids)).toEqual([0, 3, 6, 9].map((i) => W.reds.slice(i, i + 3)));
     expect(threes.map((l) => (l.when as { count: number }).count)).toEqual([6, 9, 12, 15]);
     expect(threes.map((l) => [...(l.when as { ids: readonly number[] }).ids])).toEqual([0, 3, 6, 9].map((n) => [...eight, ...W.reds.slice(0, n)]));
+    // (every three at once, the user: "No, at once as before"; what gives him air is the second and a half between two different attackers' hits, in this act alone)
+    expect(threes.map((l) => l.after)).toEqual([undefined, undefined, undefined, undefined]);
+    expect(B.acts!.map((a) => (a as GardenAct & { laneSep?: number }).laneSep)).toEqual([undefined, 1.5, undefined, undefined]);
     // EACH THREE OUT OF ANOTHER PLACE than the one before (with one list for all he stood at the only door: 28 of 60 threes fell before one of them could begin anything), and every place is open to it if the first is taken
     const doors = threes.map((l) => l.from![0]), at = (id: string) => B.hides!.find((h) => h.id === id)!.exit;
     expect(doors).toEqual(['summer-west', 'summer-southwest', 'summer-north', 'summer-west']);
