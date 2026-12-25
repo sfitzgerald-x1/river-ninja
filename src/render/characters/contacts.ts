@@ -1,5 +1,5 @@
 import * as T from 'three';
-import type { CharacterView } from '../../core/contract';
+import type { CharacterView, GroundSampler } from '../../core/contract';
 import { bodyRadius } from './dimensions';
 import { clamp, smoothstep } from '../../core/math';
 import { align } from './align';
@@ -11,6 +11,8 @@ import { CombatSteps } from './steps';
 const vertical = 1.06,
   lateral = 0.72;
 const tau = 2 * Math.PI;
+export const lowStride = 2.4; // metres between successive strikes of the same foot
+const pitchAxis = new T.Vector3(1, 0, 0);
 export class Contacts {
   private last = new T.Vector3();
   private dir = new T.Vector3();
@@ -69,7 +71,17 @@ export class Contacts {
   }
   // Plant in world XZ, never in the actor's turning frame. Keep the authored
   // vertical roll of the shoe; release on lift, teleport or an unreachable step.
-  plant(v: CharacterView, nodes: Record<string, T.Object3D>, yaw: number, active: boolean, fade: number, dt: number) {
+  plant(
+    v: CharacterView,
+    nodes: Record<string, T.Object3D>,
+    yaw: number,
+    active: boolean,
+    fade: number,
+    dt: number,
+    lowRun = 0,
+    phase = 0,
+    ground?: GroundSampler,
+  ) {
     const steps = v.kind === 'player' ? (this.steps ??= new CombatSteps()) : undefined;
     const stepping = steps?.update(v, nodes, yaw, dt, v.pos.x - this.origin.x, v.pos.z - this.origin.z, this);
     const travel = this.origin.distanceToSquared(v.pos);
@@ -95,8 +107,65 @@ export class Contacts {
         state.point.z += v.pos.z;
       }
     } else {
-      this.gait(v, nodes, yaw, active, fade, dt, travel);
+      if (lowRun) this.lowGait(v, nodes, yaw, phase, lowRun, ground);
+      else this.gait(v, nodes, yaw, active, fade, dt, travel);
       steps?.remember(v, nodes, yaw);
+    }
+  }
+  // Carry for 40% of the cycle, floating briefly between supports. In
+  // stance the shoe travels backwards by exactly the motor's advance;
+  // recover the entire stride while the free leg is folded clear.
+  private lowGait(
+    v: CharacterView, nodes: Record<string, T.Object3D>, yaw: number, phase: number, weight: number, ground?: GroundSampler,
+  ) {
+    const c = Math.cos(yaw), s = Math.sin(yaw);
+    this.moving = true;
+    for (let i = 0; i < 2; i++) {
+      const side = i ? -1 : 1, ankle = i ? nodes.foot_r : nodes.foot_l, toe = i ? nodes.ball_r : nodes.ball_l;
+      const t = (phase + i * 0.5) % 1, u = clamp((t - 0.4) / 0.6, 0, 1);
+      const arc = Math.sin(Math.PI * u);
+      const fore = 0.39 + lowStride * (smoothstep(0.06, 0.94, u) - t);
+      const roll = 0.82 * smoothstep(0.06, 0.49, -fore);
+      // Swing through the same narrow lane as the landing, not around the hip.
+      const goal = this.target.set(side * 0.065, 0.015 + 0.17 * arc, fore);
+      // Blend the free shoe, not a support already carrying weight.
+      if (weight < 1) goal.lerp(this.grip.setFromMatrixPosition(toe.matrixWorld), 1 - weight);
+      const lock = this.stance[i];
+      lock.step = 0;
+      lock.outgoing = lock.braking = false;
+      let x = v.pos.x + c * goal.x + s * goal.z, z = v.pos.z - s * goal.x + c * goal.z;
+      if (goal.y < 0.04) {
+        if (!lock.lock || Math.hypot(x - lock.point.x, z - lock.point.z) > 0.38) {
+          lock.point.set(x, 0, z);
+          lock.lock = true;
+        }
+        x = lock.point.x;
+        z = lock.point.z;
+        const dx = x - v.pos.x, dz = z - v.pos.z;
+        goal.x = c * dx - s * dz;
+        goal.z = s * dx + c * dz;
+      } else lock.lock = false;
+      // Read the tread under this shoe. A raised support on a descent
+      // must bend its own knee, never raise the whole body off the path.
+      const tread = ground?.(x, z, v.pos.y);
+      let slope = 0;
+      if (tread) {
+        goal.y += weight * clamp(tread.y - v.pos.y, -0.2, 0.2);
+        const n = tread.normal;
+        slope = clamp(Math.atan2(n.x * s + n.z * c, n.y), -0.42, 0.42) * (1 - arc);
+      }
+      const rotation = this.q.setFromAxisAngle(T.Object3D.DEFAULT_UP, side * 0.04)
+        .multiply(this.parent.setFromAxisAngle(pitchAxis, 2.106 + roll + slope));
+      if (weight < 1) rotation.slerp(ankle.getWorldQuaternion(this.parent), 1 - weight);
+      const scale = this.ankle.setFromMatrixColumn(ankle.matrixWorld, 1).length();
+      goal.sub(this.ankle.copy(toe.position).multiplyScalar(scale).applyQuaternion(rotation));
+      const curl = (0.536 + roll * (1 - arc)) / 2;
+      this.blendToe(toe, this.parent.set(0, -Math.cos(curl), Math.sin(curl), 0), weight);
+      // Bend forward in the YZ plane. A fixed +Z pole can flip sideways
+      // when the heel rises level with the hip on a downhill recovery.
+      const hip = this.grip.setFromMatrixPosition(ankle.parent!.parent!.matrixWorld);
+      const bend = this.ankle.set(0, goal.z - hip.z, hip.y - goal.y);
+      this.solve(ankle, goal, true, bend, rotation);
     }
   }
   private gait(

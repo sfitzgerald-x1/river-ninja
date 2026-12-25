@@ -35,7 +35,7 @@ import { enemyTime, hop, stroke, swing, swipeTime } from './strikes';
 import { Motion } from './motion';
 import { Heavy } from './heavy';
 import { towerTime, drawTowerGuard } from './towerEntrance';
-import { Contacts } from './contacts';
+import { Contacts, lowStride } from './contacts';
 import { strafing } from './steps';
 import { Bow, drawingBow } from './bow';
 import { ArcherStep } from './archerStep';
@@ -220,6 +220,7 @@ export class Rig {
   private layered = false;
   private fade = 0;
   private clock = 0;
+  private lowRun = 0;
   private boss: boolean;
   private master: boolean;
   readonly guard?: Guard;
@@ -699,7 +700,7 @@ export class Rig {
     if (seal) seconds = 0;
     if (changed || this.blended) {
       for (const { bone, from, pos, raw, rawPos } of this.blend) {
-        if (changed && !this.fall?.active && !this.executed) {
+        if (changed && !this.fall?.active && !this.executed && !this.lowRun) {
           from.copy(bone.quaternion);
           pos.copy(bone.position);
         }
@@ -722,8 +723,15 @@ export class Rig {
       this.active.weight = 1;
     }
     const rate = gait[name];
+    if (v.kind === 'player' && a === 'sneak' && v.grounded && v.height < 1.35) {
+      // Leave a margin for diagonal travel: hypot can round just above 2.2.
+      const target = smoothstep(2.21, 4.2, speed);
+      const step = dt / 0.1;
+      this.lowRun = changed ? target : this.lowRun + clamp(target - this.lowRun, -step, step);
+    } else this.lowRun = 0;
     if (rate) {
-      const pace = speed > 0.02 ? clamp(speed / (rate * this.scale), 0.18, 2.65) : 1;
+      let pace = speed > 0.02 ? clamp(speed / (rate * this.scale), 0.18, 2.65) : 1;
+      if (this.lowRun) pace += this.lowRun * (clip.duration * speed / lowStride - pace);
       this.clock = changed ? (this.castBase ? this.baseTime : v.animTime) * pace : this.clock + dt * pace;
       seconds = this.clock;
     }
@@ -1369,6 +1377,14 @@ export class Rig {
       this.openingBank.copy(this.scene.quaternion);
       this.openingYaw = this.yaw;
     }
+    // Leaving the low run, blend from the planted legs, not the much
+    // shorter stride that contacts.restore() is about to recover.
+    if (this.lowRun && v.anim !== 'sneak') {
+      for (const { bone, from, pos } of this.blend) {
+        from.copy(bone.quaternion);
+        pos.copy(bone.position);
+      }
+    }
     if (opening || (this.fall && v.anim === 'dead' && !this.fall.active && this.active)) {
       this.fall?.capture(this, v.animTime);
       for (const { bone, from, pos } of this.blend) {
@@ -1641,12 +1657,26 @@ export class Rig {
     // Crouched throws and silent kills can start under a low ceiling.
     // Solve the legs before applying non-uniform vertical compression.
     const lowPlayer = v.kind === 'player' && v.height < 1.35 && !this.fall?.active;
-    if (lowPlayer) this.contacts.plant(v, this.nodes, this.yaw, v.grounded && a === 'sneak', this.fade, dt);
+    const lowRun = lowPlayer ? this.lowRun * this.fade : 0;
+    if (lowRun) {
+      // Let the knees take the quicker step instead of driving the hood
+      // through the walk's deep weight transfer at running cadence.
+      const hood = this.parts.hood.matrixWorld.elements;
+      this.scene.position.y += (0.841 - hood[13]) * 0.74 * lowRun;
+      this.scene.position.x -= hood[12] * 0.55 * lowRun;
+      this.scene.updateMatrixWorld(true);
+    }
+    if (lowPlayer) {
+      const phase = lowRun ? this.active!.time / this.active!.getClip().duration : 0;
+      this.contacts.plant(v, this.nodes, this.yaw, v.grounded && a === 'sneak', this.fade, dt, lowRun, phase, this.groundSampler);
+    }
     if (v.height < 1.35 && !swept && !this.fall?.active) {
       // A rolling ninja can be supported by the shoulder or hood. Never pull
       // those below the floor just because the soles are above the head.
-      const sole = this.support(this.lib.sole, this.wallAxis.copy(up).negate());
-      const foot = roll ? Math.max(0, sole) : sole;
+      // In the low run each foot already fits its own tread. Don't drag
+      // the pelvis down to level a raised shoe or erase the flight phase.
+      const sole = lowRun === 1 ? 0 : this.support(this.lib.sole, this.wallAxis.copy(up).negate());
+      const foot = roll ? Math.max(0, sole) : sole * (1 - lowRun);
       // During a slide blend a bent knee can dip below the floor. Measure
       // crown height relative to the planted sole before applying compression.
       const high = this.parts.hood.matrixWorld.elements[13] + 0.19 + foot;
