@@ -10,7 +10,7 @@ import { arena, flatLevel, solid } from '../archer/testkit';
 import { NinjaActor, squadFor } from '../enemies';
 import { Battles } from '../enemies/battle';
 import { navFor } from '../enemies/nav';
-import { battleProblems, standsBy } from '../shared/battle';
+import { battleProblems, inArena, setActiveActGround, setArrivedInAct, standsBy } from '../shared/battle';
 import { deliverHit, makeHit, type MechanicsHitInfo } from '../shared/damage';
 import type { EnemyActor } from '../shared/enemy';
 import { fireField } from '../shared/fire';
@@ -26,7 +26,7 @@ type Rules = Partial<Omit<Battle, 'groupId' | 'gap'>>;
 const P = (x: number, z: number, y = 0): Vec3 => ({ x, y, z });
 const sp = (id: number, x: number, z: number, cls: 'wanderer' | 'blade', extra: Partial<EnemySpawn> = {}): EnemySpawn => ({ id, kind: 'ninja', class: cls, pos: P(x, z), yaw: PI, groupId: G, ...extra });
 
-function build(enemies: EnemySpawn[], rules: Rules | null, he: Vec3 = P(0, 0), solids: Solid[] = [], more: Partial<Level> = {}) {
+function build(enemies: EnemySpawn[], rules: Rules | null, he: Vec3 = P(0, 0), solids: Solid[] = [], more: Partial<Level> = {}, runner = true) {
   const level: Level = { ...flatLevel(solids), ...more, ...(rules ? { battles: [{ groupId: G, gap: GAP, ...rules }] } : {}) };
   level.spawns = { ...level.spawns, enemies };
   const w = arena(enemies, he, { level });
@@ -35,7 +35,7 @@ function build(enemies: EnemySpawn[], rules: Rules | null, he: Vec3 = P(0, 0), s
   const thrownBy = new Map<number, number>();
   w.sim.events.on('throw', (e) => void thrownBy.set(e.projectileId, e.ownerId));
   const f = {
-    w, r, reds: w.blades, b: new Battles(level),
+    w, r, reds: w.blades, b: new Battles(runner ? level : { ...level, battles: [] }), // (without the runner the row itself says which act is open and who has arrived)
     he: { ...he }, swing: false, look: (): Vec3 => r[0].pos, seen: scriptedInput(),
     /** The camera's tilt, radians up. */
     pitch: 0,
@@ -786,10 +786,11 @@ describe('ACTS-SCOPED BRIDGE & PERCH THROW (Lead 43278862)', () => {
   const S = 7801;
   const wall = (x0: number, z0: number, x1: number, z1: number, top: number) => solid(box3(x0, 0, z0, x1, top, z1), 'stone', { slideTop: true });
   const RISE = 0.35, TREAD = 1.5, STEPS = 6, TOP = RISE * (STEPS + 1);
-  const bridge = (): Solid[] => [
+  /** (`hollow`: the deck is a slab 0.3 m thick with room under it, not a block) */
+  const bridge = (hollow = false): Solid[] => [
     solid(box3(-20, -1, -20, 25, 0, 30)),
     ...Array.from({ length: STEPS }, (_, i) => solid(box3((STEPS - 1 - i) * TREAD, 0, -2, (STEPS - i) * TREAD, RISE * (i + 1), 2))),
-    solid(box3(-4, 0, -2, 0, TOP, 14)),
+    solid(box3(-4, hollow ? TOP - 0.3 : 0, -2, 0, TOP, 14)),
     wall(7.5, 2, 9, 2.4, 0.95), wall(0, 2, 7.5, 2.4, 6), wall(-4.4, -2.4, 9, -2, 6),
     wall(0, 2.4, 0.4, 14.4, 2.9), wall(-4.4, 14, 0, 14.4, 2.9), wall(-4.4, -2, -4, 14, 2.9),
   ];
@@ -862,6 +863,80 @@ describe('ACTS-SCOPED BRIDGE & PERCH THROW (Lead 43278862)', () => {
       expect(f.r[0].pos.y, 'ronin climbed onto the deck').toBeGreaterThanOrEqual(TOP - 0.05);
       expect(f.reds.filter((r) => r.pos.y >= TOP - 0.5).length, 'all 12 reds reached the deck').toBe(12);
       void up;
+    } finally {
+      WandererActor.resetNavFallbacks();
+    }
+  });
+
+  // THE ARENA (the Lead, 25 Dec): the open act's ground is x -10..10, its strip ends at x 14, and beyond it the next act's ground is still ground of
+  // the battle, so that nothing but the arena holds him at 14
+  const ACT = box3(-10, -5, -10, 10, 30, 10), NEXT = box3(10, -5, -10, 40, 30, 10), STRIP = 4, END = ACT.max.x + STRIP;
+  const quarters = (id: number, at: Vec3, he: Vec3, arrived = true): Fight => {
+    const f = build([sp(id, at.x, at.z, 'wanderer')], { ground: [ACT, NEXT], strip: STRIP, acts: [{ ground: [ACT] }, { ground: [NEXT] }] }, he, [], {}, false);
+    setActiveActGround(f.w.sim.physics, G, [ACT]);
+    if (arrived) setArrivedInAct(f.w.sim.physics, G, new Set([id]));
+    return f;
+  };
+  it('the player on the outer edge of the strip for 30 s: he never leaves it, and warns and lands at least as often as one the arena does not hold, 4 pairs', () => {
+    const fight = (id: number, arrived: boolean) => {
+      const f = quarters(id, P(4, 0), P(END - 0.05, 0), arrived), r = f.r[0];
+      let out = 0;
+      f.w.alertAll();
+      f.run(30, () => void (out += Math.abs(r.pos.x) > END + 1e-6 || Math.abs(r.pos.z) > END + 1e-6 ? 1 : 0));
+      return { out, warned: f.tells(id).length, landed: f.w.events('hit', (p) => p.attackerId === id && p.targetId === f.w.player.id).length };
+    };
+    const held = { warned: 0, landed: 0 }, free = { out: 0, warned: 0, landed: 0 };
+    for (let k = 0; k < 4; k++) {
+      const a = fight(S + k * 10, true), b = fight(S + k * 10, false);
+      expect(a.out, `pair ${k}: steps beyond the strip`).toBe(0);
+      held.warned += a.warned;
+      held.landed += a.landed;
+      free.out += b.out;
+      free.warned += b.warned;
+      free.landed += b.landed;
+    }
+    expect(free.out, 'the control: without the arena he goes out there').toBeGreaterThan(0);
+    expect(free.landed, 'the control: he lands').toBeGreaterThan(0);
+    expect(held.warned, 'warnings').toBeGreaterThanOrEqual(free.warned);
+    expect(held.landed, 'hits').toBeGreaterThanOrEqual(free.landed);
+  });
+  it('set 3 m beyond the strip, the player beside him out there or just inside its edge: no warning out there, and back within 3 s, 8 runs', () => {
+    // (beside him the player is in his cut's reach, where `comeIn` leaves it to `combat`)
+    for (let k = 0; k < 8; k++) {
+      const id = S + k * 10, f = quarters(id, P(6, 0), P(END - 0.5, 0)), r = f.r[0], why = `run ${k}`;
+      const inside = () => inArena(f.w.sim.physics, r, r.pos.x, r.pos.z, r.pos.y);
+      f.w.alertAll();
+      f.run(0.6 + k * 0.2);
+      expect(f.run(6, () => r.debug().action === 'none' && r.view().grounded), `${why}: between two attacks`).toBe(true);
+      Object.assign(r.pos, P(END + 3, 0));
+      Object.assign(f.he, k % 2 ? P(END - 0.1, 1.5) : P(END + 3, 1.8));
+      Object.assign(f.w.player.pos, f.he);
+      f.w.alertAll(); // (he knows where the player is, across the edge too)
+      expect(inside(), `${why}: he is out`).toBe(false);
+      let begun = 0, n = f.tells(id).length;
+      const back = f.run(3, () => {
+        const m = f.tells(id).length;
+        begun += m - n; // (the step on which he comes in counts too: it was decided out there)
+        n = m;
+        return inside();
+      });
+      expect(begun, `${why}: warnings out there`).toBe(0);
+      expect(back, `${why}: back within 3 s`).toBe(true);
+    }
+  });
+  it('on the deck, the player right under him: down the ramp by the walk links, within 8 s, whether the planner knows the floor below or not', () => {
+    // (terrain 6 m under the slab: the planner has no floor there. 0.1 m under it: it has one, takes him for standing on it, and would call him arrived)
+    try {
+      for (const land of [-6, -0.1]) {
+        WandererActor.resetNavFallbacks();
+        const f = build([sp(S, -1.3, 0, 'wanderer', { pos: P(-1.3, 0, TOP) })], ACTS, P(-1, 0), bridge(true), { terrain: terrainFromFn(-80, -80, 1, 161, 161, () => land) }), r = f.r[0], why = `terrain at ${land}`;
+        expect(r.pos.y, `${why}: he starts on the deck`).toBeCloseTo(TOP, 1);
+        expect(distXZ(r.pos, f.w.player.pos), `${why}: m from the player, seen from above`).toBeLessThanOrEqual(0.5);
+        // (told again and again where the player is, as the garden's runner does: through the deck he sees nobody)
+        const down = f.run(8, () => (f.w.alertAll(), r.view().grounded && r.pos.y <= 0.5));
+        expect(WandererActor.navFallbacks, `${why}: ways by the graph`).toBeGreaterThan(0);
+        expect(down, `${why}: down`).toBe(true);
+      }
     } finally {
       WandererActor.resetNavFallbacks();
     }
