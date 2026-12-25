@@ -168,6 +168,9 @@
       ]
     },
   "nightlyTrialRepeats": {
+    "src/mechanics/combat/starReach.test.ts": {
+      "a star asks only who is near its way, and hits as if it had asked everybody > 6 s in a mixed Journey fight: nearby bodies still hit at the same t, distant bodies are not fully tested": "a star asks only who is near its way, and hits as if it had asked everybody > 20 s of fighting with every class: his stars, theirs, and throws at whoever is near in whatever he is doing"
+    },
     "src/world/journey/palace/shrineRest.test.ts": {
       "the Forecourt shrine: 60 s of rest, 20 of 20 > he comes to it and rests, the reds alive": "the Forecourt shrine: 60 s of rest, 20 of 20 > he comes to it and rests, the reds alive (19 repeat trials)",
       "the Forecourt shrine: 60 s of rest, 20 of 20 > he comes to it and rests, the reds dead": "the Forecourt shrine: 60 s of rest, 20 of 20 > he comes to it and rests, the reds dead (19 repeat trials)",
@@ -179,6 +182,17 @@
     }
   },
   "required": {
+    "src/mechanics/combat/starReach.test.ts": [
+      "a star asks only who is near its way, and hits as if it had asked everybody > every class in the open air: 1e-6 m inside each face of the enlarged box it hits, 1e-6 m outside it does not",
+      "a star asks only who is near its way, and hits as if it had asked everybody > an archer who leans out as far as she can: the farthest any box reaches",
+      "a star asks only who is near its way, and hits as if it had asked everybody > the wraith: buried nothing hits it where it lies, risen it is hit",
+      "a star asks only who is near its way, and hits as if it had asked everybody > the whole journey at rest: every figure at its post, before the first step",
+      "a star asks only who is near its way, and hits as if it had asked everybody > 20 s of fighting with every class: his stars, theirs, and throws at whoever is near in whatever he is doing",
+      "a star asks only who is near its way, and hits as if it had asked everybody > no box reaches as far from `pos` as BODY_REACH",
+      "a star asks only who is near its way, and hits as if it had asked everybody > far fewer figures are fully tested",
+      "a star asks only who is near its way, and hits as if it had asked everybody > fast enemy crossing a star path (12–18 m/s): BODY_REACH + segmentBoxT hits the exact same step and t as oldWay",
+      "a star asks only who is near its way, and hits as if it had asked everybody > 6 s in a mixed Journey fight: nearby bodies still hit at the same t, distant bodies are not fully tested"
+    ],
     "src/game/sakuraGates.test.ts": [
       "the sakura maze's toll gate among the journey's gates > seed 1: each under its own id with its own bar, each with the keepers it names; the palace’s as without the maze",
       "the sakura maze's toll gate among the journey's gates > seed 2: each under its own id with its own bar, each with the keepers it names; the palace’s as without the maze",
