@@ -3566,10 +3566,59 @@ export class Motor implements MotorView {
    * along the wall. The first kick off a wall this airtime gains full height; the same wall again only pushes away.
    * Kicks never restore the double jump or the air dash; at most maxKicks per airtime.
    */
+  /** True if the player's steering favors climbing a reachable ledge above rather than kicking off the wall (user, 25 Dec). */
+  private wantsWallUp(n: Vec3, k: Ctl): boolean {
+    const away = k.wishMag > 0.1 ? dotXZ(k.wish, n) / k.wishMag : 0;
+    if (away > 0.25) return false; // clearly holding away from the wall -> wall kick
+    // Along-wall run: only favor up if turning toward the wall or neutral, so running along a wall doesn't snag on ledges above
+    if (this.mode === 'wallRun' && !this.runUp) return k.wishMag <= 0.1 || away < -0.25;
+    return true;
+  }
+
+  /** True if a valid, reachable, unblocked ledge lies directly above on this wall within `rise` (same rules as ledgeAhead). */
+  private ledgeAbove(n: Vec3, rise: number): boolean {
+    const L = this.ledgeAhead(n, rise + MOVE.ledgeReachUp, 0);
+    if (!L || L.top <= this.pos.y + STAND_HEIGHT - 0.1) return false;
+    const topY = Math.max(this.pos.y + 0.1, L.top - STAND_HEIGHT + 0.05);
+    const ox = this.pos.x + n.x * 0.04, oz = this.pos.z + n.z * 0.04;
+    return this.pathFree([{ x: ox, y: this.pos.y, z: oz }, { x: ox, y: topY, z: oz }], STAND_HEIGHT);
+  }
+
+  /** Upward hop along the wall toward a reachable ledge above (consumes the same kick budget as `kick()`, zero extra reach). */
+  private wallHopUp(n: Vec3, solid: Solid | null, rise: number): void {
+    this.vel.x = -n.x * 1.2;
+    this.vel.z = -n.z * 1.2;
+    this.vel.y = Math.max(this.vel.y, LOCAL.kickUp * Math.sqrt(rise / LOCAL.kickApex));
+    this.kicks++;
+    if (solid) this.kickLog.push(faceOf(solid, n));
+    this.noRestick = solid ? { ...faceOf(solid, n), t: LOCAL.kickNoRestick } : null;
+    this.sinceWallKick = 0;
+    this.runUpEligible = false;
+    this.lockT = 0;
+    this.clingT = 0;
+    this.yaw = yawOf({ x: -n.x, y: 0, z: -n.z });
+    this.lastWallSolid = solid;
+    this.lastWallN = { ...n };
+    this.wallCoyoteT = Infinity;
+    this.jumpPending = false;
+    this.canCoyote = false;
+    this.jumpCutArmed = false;
+    this.leapT = 0;
+    this.climbZone = false;
+    this.grounded = false;
+    this.flow();
+    this.setMode('air');
+    this.emitJump('wall');
+  }
+
   private kick(n: Vec3, solid: Solid | null, k: Ctl): void {
     // first kick off this wall: up to kickApex of rise, never above kickBaseY + liftCap; the same wall: none
     const rise = this.kickedSame(solid, n) ? 0 : Math.min(LOCAL.kickApex, this.kickBaseY + LOCAL.liftCap - this.pos.y);
     const height = rise > 0.05;
+    if (height && this.wantsWallUp(n, k) && this.ledgeAbove(n, rise)) {
+      this.wallHopUp(n, solid, rise);
+      return;
+    }
     const tx = -n.z;
     const tz = n.x;
     const along = (this.vel.x * tx + this.vel.z * tz) * LOCAL.kickKeepAlong;
