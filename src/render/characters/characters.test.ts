@@ -180,6 +180,43 @@ describe('ahead of the next wave', () => {
     }
   });
 
+  it('warms one of each costume behind the veil, then spends those very spares on the first wave', async () => {
+    const game = new InkCharacterRenderer(), scene = new T.Scene();
+    game.init(scene);
+    const render = vi.fn();
+    const gpu = {
+      info: { autoReset: true }, getRenderTarget: () => null, getActiveCubeFace: () => 0,
+      getActiveMipmapLevel: () => 0, setRenderTarget: vi.fn(), render,
+    } as unknown as T.WebGLRenderer;
+    const red = { kind: 'ninja' } as const, bow = { ...red, variant: 'archer' } as const;
+    const knight = { ...red, variant: 'heavy' } as const, wisp = { ...red, variant: 'wisp' } as const;
+    const kinds = [red, bow, { ...red, variant: 'blade' } as const, knight, { ...knight, armoured: true },
+      bow, wisp, { ...wisp, guardian: true }];
+    game.warmFirstOfKind(kinds, gpu); // asset load missed its deadline
+    expect(game['reserve']).toHaveLength(0);
+    await game.ready;
+    try {
+      const clone = vi.spyOn(game['library']!, 'instance');
+      game.warmFirstOfKind(kinds, gpu);
+      game.warmFirstOfKind(kinds, gpu);
+      expect(game['reserve']).toHaveLength(6);
+      expect(clone).toHaveBeenCalledTimes(6);
+      expect(render).toHaveBeenCalledTimes(6);
+      expect(scene.children).toHaveLength(0);
+      const [blade, archer] = game['reserve'].map(s => s.actor);
+      const wave = [bow, red, bow, red];
+      expect(game.prepare(wave, gpu)).toBe(false);
+      expect(game['reserve']).toHaveLength(4);
+      expect(render).toHaveBeenCalledTimes(7);
+      expect(game.prepare(wave, gpu)).toBe(true);
+      expect(render).toHaveBeenCalledTimes(8);
+      game.sync([{ ...hero(), ...red, id: 1 }, { ...hero(), ...red, ninjaClass: 'archer', id: 2 }], 0, 0);
+      expect(game['actors'].get(1)).toBe(blade);
+      expect(game['actors'].get(2)).toBe(archer);
+      expect(clone).toHaveBeenCalledTimes(8);
+    } finally { game.dispose(); }
+  });
+
   it('prepares one per call, reconciles counts, and never holds an early arrival back', async () => {
     const game = new InkCharacterRenderer(), scene = new T.Scene();
     game.init(scene);
