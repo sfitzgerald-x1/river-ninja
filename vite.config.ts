@@ -13,7 +13,7 @@ const input: Record<string, string> = {
 for (const p of pages) input[p.replace(/\.html$/, '')] = resolve(root, 'pages', p);
 
 // Share card: X / Open Graph need ABSOLUTE URLs. VITE_GAME_URL (the published game page, e.g. the River artifact) is set
-// at build time; the card image sits beside it as share-card.png (public/). Without it the tags fall back to relative paths
+// at build time; the card image sits beside it as share-card.jpg (public/). Without it the tags fall back to relative paths
 // (fine locally; X only fetches cards from a public address anyway).
 function shareCard(): Plugin {
   const esc = (v: string): string =>
@@ -23,13 +23,13 @@ function shareCard(): Plugin {
     transformIndexHtml(html) {
       if (!html.includes('%SHARE_CARD_URL%') && !html.includes('%GAME_PAGE_URL%')) return html; // only game.html
       let page = './game.html';
-      let image = './share-card.png';
+      let image = './share-card.jpg';
       const env = process.env.VITE_GAME_URL ?? '';
       if (env) {
         try {
           const base = new URL(env); // must be absolute http(s) with a host for X / OG
           if ((base.protocol !== 'https:' && base.protocol !== 'http:') || !base.host) throw new Error('not http(s)');
-          const img = new URL('share-card.png', base).href;
+          const img = new URL('share-card.jpg', base).href;
           page = base.href; // assign both only once both resolved
           image = img;
         } catch {
