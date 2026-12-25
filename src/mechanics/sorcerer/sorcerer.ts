@@ -2136,8 +2136,18 @@ export class SorcererActor implements EnemyActor, PressureArcher {
         const spd = Math.min(SORCERER.fly, Math.sqrt(2 * SORCERER_AI.accel * Math.max(0, d - 0.1)));
         if (this.windowElevated) {
           this.go({ x: (spot.x - this.pos.x) / d, z: (spot.z - this.pos.z) / d }, Math.max(spd, 0.8));
-        } else {
-          this.flyTo(ctx, spot, Math.max(spd, 0.8), 0.15);
+        } else if (!this.flyTo(ctx, spot, Math.max(spd, 0.8), 0.15)) {
+          const straight = yawToward(this.pos, spot);
+          let found = false;
+          for (const off of [0, 25, -25, 50, -50, 75, -75]) {
+            const f = forwardFromYaw(straight + deg(off));
+            if (ctx.physics.querySolids(bodyBox({ pos: { x: this.pos.x + f.x * 0.8, y: this.pos.y, z: this.pos.z + f.z * 0.8 }, radius: R, height: H })).length === 0) {
+              this.go({ x: f.x, z: f.z }, Math.max(spd, 0.8));
+              found = true;
+              break;
+            }
+          }
+          if (!found) this.go(null, 0);
         }
         return true;
       }
