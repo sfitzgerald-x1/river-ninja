@@ -13,6 +13,7 @@ import { navFor, supportAt } from '../mechanics/enemies/nav';
 import { GARDEN } from '../mechanics/enemies/battle';
 import { forgetWhites } from '../mechanics/phantom';
 import type { Player } from '../mechanics/player';
+import { wholeOnScreen } from '../mechanics/sorcerer/spells';
 import { standsBy } from '../mechanics/shared/battle';
 import { deliverHit, makeHit } from '../mechanics/shared/damage';
 import { buildJourney } from '../world/ascent/journey';
@@ -204,7 +205,7 @@ describe("the garden's four seasons in the game (seed 1)", () => {
       resumePlayer(player, at, ctx());
       expect(player.alive()).toBe(true);
     };
-    return { level, sim, stage, setup, barred, battles, garden, player, came, told, seasons, hpAtSave, heals, warned, foot, outside, watch, step, until, enemy, living, strike, fell, go, callButcher, leaves, inDoor, enemyInDoor, leavesAsSeen, state, die };
+    return { picture: (): SimContext => sim.context(looking(), FIXED_DT), level, sim, stage, setup, barred, battles, garden, player, came, told, seasons, hpAtSave, heals, warned, foot, outside, watch, step, until, enemy, living, strike, fell, go, callButcher, leaves, inDoor, enemyInDoor, leavesAsSeen, state, die };
   }
 
   it('spring from its opening to the save: the gate bursts, the Butcher watches, leaps in amid the fight, the reds and the lieutenant come, and nobody of it is left after a load', () => {
@@ -732,6 +733,8 @@ describe("the garden's four seasons in the game (seed 1)", () => {
     // GUARDS enemies/battle.ts Garden.holdLeader, wisp/battleWisp.ts `keeperWaits`, palace/gardenWaves.ts AUTUMN_IDS on the finished level, in the game's own order of steps
     const p = page(emptySave({ gardenSeasons: 2 })), { sim, garden, player } = p, LADY = C[3].keepers[0], I = AUTUMN_IDS;
     const reds: number[] = [...I.reds, ...I.second.reds.flat()], whites: number[] = [...I.whites, I.next, ...I.second.whites], others = new Set<number>([1, 2, 4].flatMap((g) => [...C[g as Season].keepers]));
+    const shown: boolean[] = [];
+    sim.events.on('teleport', (e) => void (e.actorId === C[3].keepers[0] && e.phase === 'appear' && down() >= I.ladyAt && shown.push(wholeOnScreen(p.picture(), e.to))));
     const rises: number[] = [], firstSeen = new Map<number, number>(), down = (): number => reds.filter((id) => firstSeen.has(id) && !((p.enemy(id)?.hp() ?? 0) > 0)).length;
     sim.events.on('groundTell', (e) => void (e.kind === 'wispRise' && rises.push(sim.time)));
     let most = 0;
@@ -760,6 +763,9 @@ describe("the garden's four seasons in the game (seed 1)", () => {
     expect([p.warned.filter((id) => id === LADY), rises], 'no spell and no wisp yet').toEqual([[], []]);
     next(FIXED_DT);
     expect([down(), waits()], 'the ninth: free in that step').toEqual([I.ladyAt, false]);
+    // (and he learns of it: she shows herself by the warp whose sound he knows, before her first spell)
+    p.until(() => shown.length > 0, 2, 'she shows herself within two seconds');
+    expect([shown[0], p.warned.includes(LADY)]).toEqual([true, false]);
     p.until(() => (blow(), lady().hp() < whole), 5, 'and she can be hurt');
     p.until(() => rises.length >= 3, 10, 'her wisps rise');
     p.until(() => p.warned.includes(LADY), 20, 'she casts');

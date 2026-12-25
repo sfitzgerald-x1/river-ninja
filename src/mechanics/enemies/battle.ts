@@ -336,6 +336,8 @@ export type Member = Actor & {
   readonly fodder?: boolean;
   groupId?: number; hp?(): number; maxHp?(): number; awareness?(): string; notice?(ctx: SimContext, at: Vec3, reason: 'group'): void; rouse?(ctx: SimContext, at: Vec3): void; callOff?(ctx: SimContext): void;
   enter?(ctx: SimContext, from: Vec3, to: Vec3): number; skipEnter?(ctx: SimContext): void;
+  /** (act.leaderHold) So many have fallen: from now on it is their fight too, and they show it. */
+  stepForth?(): void;
 };
 const isUp = (a: Member): boolean => (a.hp ? a.hp() > 0 : a.alive());
 /** He knows of the player now, also if he lies in wait (rouse: the red; the whites' `notice` springs their group itself). */
@@ -812,7 +814,10 @@ class Garden {
       this.leaderHeld = h.id;
       setStandsBy(ctx.physics, h.id, true);
       turn?.hold(h.id, ctx.time + GARDEN.leaderGathers);
-    } else this.freeLeader(ctx.physics);
+    } else {
+      if (h && this.leaderHeld === h.id) up.get(h.id)?.stepForth?.();
+      this.freeLeader(ctx.physics);
+    }
   }
   private freeLeader(world: PhysicsWorld): void {
     if (this.leaderHeld === null) return;
