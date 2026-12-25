@@ -1001,8 +1001,12 @@ const hooks: LoopHooks = {
       slowT -= dt;
       scale = slowScale;
     }
-    prevPos.clear(); // actors can leave the sim (gone()); keep only this frame's roster
-    for (const a of sim.actors) prevPos.set(a.id, { x: a.pos.x, y: a.pos.y, z: a.pos.z });
+    // (written over in place: a new object for everybody in every step filled the old heap, and its clean-up held a picture for 60 to 94 ms)
+    if (prevPos.size !== sim.actors.length) prevPos.clear(); // actors can leave the sim (gone()) or be placed anew; keep only this frame's roster
+    for (const a of sim.actors) {
+      const p = prevPos.get(a.id);
+      if (p) { p.x = a.pos.x; p.y = a.pos.y; p.z = a.pos.z; } else prevPos.set(a.id, { x: a.pos.x, y: a.pos.y, z: a.pos.z });
+    }
     // still loading (character models, the streamed forest, the GPU warm-up): render and pose the scene, but no
     // gameplay or scoring may advance before the player steps out of the ink swipe (playerSpawn('start') starts the
     // run clock). Without this an enemy could act — even kill — during a slow load.
