@@ -4153,7 +4153,6 @@ export class Motor implements MotorView {
     this.crouched = false;
     this.stealthRoll = false;
     this.crouchSprinting = false;
-    this.stealthRollCd = 0;
     this.stealthRollBuf = 0;
     this.stealthCrouchHold = false;
     this.sneakSuppressed = false;

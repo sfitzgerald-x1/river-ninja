@@ -362,20 +362,43 @@ describe('crouch + Shift: stealth roll and fast crouched run (user, 25 Dec)', ()
     }
   });
 
-  it('1.25 s stealth-roll cooldown cannot be bypassed by stand/crouch (C, C) or jump', () => {
-    const r = rig({ x: 0, y: 0, z: 0 }, { yaw: 0, level: flatLevel([]) });
-    for (let k = 0; k < 5; k++) r.step(inp({ down: ['sneak'] }));
-    r.step(inp({ down: ['forward', 'sneak'], pressed: ['dodge'] }));
-    expect(r.p.body.stealthRoll).toBe(true);
-    while (r.p.motor.mode === 'dodge') r.step(inp({ down: ['forward', 'sneak'] }));
-    // Stand up (C) and crouch again (C) immediately (~0.5 s elapsed < 1.25 s)
-    r.step(inp({ pressed: ['sneak'] }));
-    r.step(inp({}));
-    expect(r.p.body.crouched).toBe(false);
-    for (let k = 0; k < 5; k++) r.step(inp({ down: ['sneak'], pressed: k === 0 ? ['sneak'] : [] }));
-    expect(r.p.body.crouched).toBe(true);
-    // Try to stealth-roll again well inside 1.25 s: MUST still be blocked!
-    r.step(inp({ down: ['forward', 'sneak'], pressed: ['dodge'] }));
-    expect(r.p.motor.mode, 'C, C cannot bypass stealthRollCd').toBe('ground');
+  it('1.25 s stealth-roll cooldown cannot be bypassed by stand/crouch (C, C) or low-ledge hang', () => {
+    // 1. C, C stand + re-crouch
+    {
+      const r = rig({ x: 0, y: 0, z: 0 }, { yaw: 0, level: flatLevel([]) });
+      for (let k = 0; k < 5; k++) r.step(inp({ down: ['sneak'] }));
+      r.step(inp({ down: ['forward', 'sneak'], pressed: ['dodge'] }));
+      expect(r.p.body.stealthRoll).toBe(true);
+      while (r.p.motor.mode === 'dodge') r.step(inp({ down: ['forward', 'sneak'] }));
+      r.step(inp({ pressed: ['sneak'] }));
+      r.step(inp({}));
+      expect(r.p.body.crouched).toBe(false);
+      for (let k = 0; k < 5; k++) r.step(inp({ down: ['sneak'], pressed: k === 0 ? ['sneak'] : [] }));
+      expect(r.p.body.crouched).toBe(true);
+      r.step(inp({ down: ['forward', 'sneak'], pressed: ['dodge'] }));
+      expect(r.p.motor.mode, 'C, C cannot bypass stealthRollCd').toBe('ground');
+    }
+    // 2. Low-ledge hang + let go + crouch
+    {
+      const ledge: Solid = { id: 9201, box: box3(-4, 0, 5.2, 4, 2.2, 8), material: 'stone', tag: 'wall' };
+      const r = rig({ x: 0, y: 0, z: 0 }, { yaw: 0, level: flatLevel([ledge]) });
+      for (let k = 0; k < 5; k++) r.step(inp({ down: ['sneak'] }));
+      r.step(inp({ down: ['forward', 'sneak'], pressed: ['dodge'] }));
+      expect(r.p.body.stealthRoll).toBe(true);
+      while (r.p.motor.mode === 'dodge') r.step(inp({ down: ['forward', 'sneak'] }));
+      // Jump to grab the low ledge, immediately let go and re-crouch (all well under 1.25 s)
+      let hung = false;
+      for (let k = 0; k < 30; k++) {
+        r.step(inp({ down: ['forward'], pressed: k === 0 ? ['jump'] : [] }));
+        if (r.p.motor.mode === 'ledgeHang') { hung = true; break; }
+      }
+      expect(hung, 'grabbed low ledge within 0.5 s').toBe(true);
+      r.step(inp({ down: ['sneak'], pressed: ['sneak'] }));
+      for (let k = 0; k < 15 && !r.p.motor.grounded; k++) r.step(inp({ down: ['sneak'] }));
+      for (let k = 0; k < 3; k++) r.step(inp({ down: ['sneak'] }));
+      expect(r.p.body.crouched).toBe(true);
+      r.step(inp({ down: ['forward', 'sneak'], pressed: ['dodge'] }));
+      expect(r.p.motor.mode, 'low-ledge hang + drop cannot bypass stealthRollCd').toBe('ground');
+    }
   });
 });
