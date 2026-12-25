@@ -4,14 +4,16 @@ import { resolve } from 'node:path';
 import { gzipSync } from 'node:zlib';
 import { defineConfig, type Plugin } from 'vite';
 
-// Multi-page build: index.html (build gallery), game.html (integrated game) and every pages/*.html POC.
+// What `vite build` ships: these pages only. The other pages/*.html are test pages (POCs): the dev server serves them all,
+// but they stay out of dist/. RN_POC_PAGES=1 builds them too (to measure pages/perf.html on a production build).
 const root = process.cwd();
-const pages = existsSync(resolve(root, 'pages')) ? readdirSync(resolve(root, 'pages')).filter((f) => f.endsWith('.html')) : [];
-const input: Record<string, string> = {
-  index: resolve(root, 'index.html'),
-  game: resolve(root, 'game.html'),
-};
-for (const p of pages) input[p.replace(/\.html$/, '')] = resolve(root, 'pages', p);
+const shipped = ['index.html', 'game.html', 'pages/sound.html'];
+for (const p of ['demo-capture.html', 'evo.html']) if (existsSync(resolve(root, p))) shipped.push(p); // (not on every branch)
+if (process.env.RN_POC_PAGES === '1') {
+  for (const f of readdirSync(resolve(root, 'pages'))) if (f.endsWith('.html') && f !== 'sound.html') shipped.push(`pages/${f}`);
+}
+const input: Record<string, string> = {};
+for (const p of shipped) input[p.replace(/^pages\//, '').replace(/\.html$/, '')] = resolve(root, p);
 
 // Share card: X / Open Graph need ABSOLUTE URLs. VITE_GAME_URL (the published game page, e.g. the River artifact) is set
 // at build time; the card image sits beside it as share-card.jpg (public/). Without it the tags fall back to relative paths
@@ -121,6 +123,9 @@ export default defineConfig({
   plugins: [shareCard(), prebuiltLevels(), glbGzip()],
   base: './',
   build: { outDir: 'dist', rollupOptions: { input } },
+  // The dev server looks for dependencies to pre-bundle in the build's input unless told otherwise: name every page, or a
+  // test page's first visit would find new ones and reload.
+  optimizeDeps: { entries: ['*.html', 'pages/*.html'] },
   // maxWorkers: locally, cap test parallelism so one full run can't take every core on the shared machine (many agents
   // run here); CI keeps vitest's default (a higher cap than the runner's cores slows the timed tests past their limits)
   // Keep the local timeout at 30 s. On GitHub, give individual tests enough time to finish so the fast-suite
