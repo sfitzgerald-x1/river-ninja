@@ -80,6 +80,7 @@ import { denWay, pressedGrass } from './denWay';
 import { STRETCH_OF } from '../../world/stretch';
 import { trunkBaseRadius } from '../../world/trunks';
 import { Stem, StemBatches, SHADOW_LAYER } from './stems';
+import { casterIndex, castWith } from './shadowCasters';
 import { ground, inkField, riverMeshes, snowLip, washMaterial } from './pigment';
 import { farGround } from './ground';
 import { mapleLeaves } from './leaves';
@@ -607,6 +608,7 @@ export class InkWorldRenderer implements WorldRenderer {
     }
     if(watch&&formMaterial) {
       const tower=watch.mesh(formMaterial);
+      castWith(tower.near,casterIndex(tower.near.geometry,this.sunOffset),this.sunOffset);
       this.root.add(tower.near,tower.far);
       this.detailPairs.push(tower);
       const axle=walls.find(s=>s.tag==='watch-axle');
@@ -741,7 +743,9 @@ export class InkWorldRenderer implements WorldRenderer {
         }
         mesh.material=looseWash;
       }
-      finds.bind(mesh.geometry);
+      const tail=finds.bind(mesh.geometry);
+      // (bind empties the lists)
+      const moving=[...this.papers?.ranges.values()??[]].filter(r=>r.length).map(r=>[r[0]/3,r[r.length-1]/3] as const);
       this.papers?.bind(mesh.geometry);
       this.sight.staticBatch(mesh,forms.props,key==='tunnel'?'tunnel':'prop');
       forms.props=[];
@@ -754,6 +758,9 @@ export class InkWorldRenderer implements WorldRenderer {
         this.rubble.push(mesh);
       } else {
         mesh.castShadow = true;
+        const casters=casterIndex(mesh.geometry,this.sunOffset,{tail,moving});
+        castWith(mesh,casters,this.sunOffset);
+        if(casters) finds.shade(mesh.geometry,casters);
         this.hills!.add(mesh);
         for(const pond of this.ponds) pond.shore(mesh);
       }

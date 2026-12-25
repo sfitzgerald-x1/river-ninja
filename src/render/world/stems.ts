@@ -2,6 +2,7 @@ import * as T from 'three';
 import { planted, Stretches } from './stretches';
 import { forestReach, surveyView } from './range';
 import { sendUsed } from './sendUsed';
+import { casterIndex, castWith } from './shadowCasters';
 import type { Solid } from '../../core/contract';
 import { TRUNK_COLUMN_HEIGHT, trunkVariantIndex } from '../../world/trunks';
 import { Forms } from './forms';
@@ -105,6 +106,7 @@ export class Stem {
 // Three's shadow renderer uses shadow.camera.layers when non-default. The
 // main camera sees only the detailed stems; the proxy never writes scene depth.
 export const SHADOW_LAYER = 30;
+const UP = new T.Vector3(0, 1, 0);
 
 // Enclose the 68 m sun square and texel snapping in light space.
 export function inSun(bounds:T.Sphere,eye:T.Vector3,sun:T.Vector3,slack=0) {
@@ -300,6 +302,8 @@ export class StemBatches {
       const proxy = new T.InstancedMesh(caster, new T.MeshBasicMaterial(), capacity);
       proxy.name = bamboo ? 'canes-shadow' : 'stem-shadow';
       if (bamboo) proxy.customDepthMaterial = caneDepth();
+      // Yaw, shear and a crown fitted later turn the bark, never the flat top: any sun overhead lights that.
+      else if (this.direction.y > .01) castWith(proxy, casterIndex(caster, UP, { least: .999 }), this.direction);
       proxy.layers.set(SHADOW_LAYER);
       proxy.castShadow = true;
       this.proxies[slot] = proxy;
