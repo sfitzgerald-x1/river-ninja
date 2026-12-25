@@ -1,5 +1,5 @@
 // THE POND's COBBLESTONE ARCH BRIDGE (./pondCrossing.ts):
-//  a. only its own pieces are new, with negative ids beside the landing; landing & stepping stones reshaped in place (same ids, group 2003); no other solid id moves;
+//  a. only its own pieces are new, with negative ids beside the landing; the landing is reshaped in place (same id, group 2003), the 4 old stepping stones are gone; no other solid id moves;
 //  b. the shape: 3.0 m clear walking width, no step over 0.11 m, no gap, no coplanar faces, real parabolic vault opening and solid abutments;
 //  c. the real player walks, runs, sprints and rolls across at full speed without a hitch;
 //  d. enemies (blade ninja and bandit) follow the player across both ways without getting stuck;
@@ -76,6 +76,7 @@ for (const seed of SEEDS)
     let off: Level;
     let mine: Solid[];
     let deck: Solid[];
+    /** the old stepping stones, as they stand without the bridge */
     let stones: Solid[];
     let landing: Solid;
     let x0 = 0, south = 0, north = 0;
@@ -88,7 +89,9 @@ for (const seed of SEEDS)
       const dIds = new Set(rec.deckIds);
       mine = on.solids.filter((s) => ids.has(s.id));
       deck = on.solids.filter((s) => dIds.has(s.id));
-      ({ stones, landing } = pondStones(on));
+      const old = pondStones(off);
+      stones = old.stones;
+      landing = on.solids.find((s) => s.id === old.landing.id)!;
       x0 = (deck[0].box.min.x + deck[0].box.max.x) / 2;
       south = deck[0].box.min.z;
       north = deck[deck.length - 1].box.max.z;
@@ -97,10 +100,13 @@ for (const seed of SEEDS)
     it('a. only its own pieces are new, with negative ids beside the landing; no other solid id moves', () => {
       expect(POND_CROSSING_OF.has(off)).toBe(false);
       expect(deck.length).toBe(POND_CROSSING.treads);
-      const reshaped = new Set([...stones.map((s) => s.id), landing.id]);
+      const gone = new Set(stones.map((s) => s.id));
+      expect(gone.size).toBe(4);
+      expect(on.solids.filter((s) => gone.has(s.id) || (s.group === POND_CROSSING.group && s.tag === 'stepping-stone')), 'the old stepping stones are gone').toEqual([]);
+      const kept = off.solids.filter((s) => !gone.has(s.id));
       const restOn = on.solids.filter((s) => !mine.includes(s));
-      expect(restOn.map((s) => s.id)).toEqual(off.solids.map((s) => s.id));
-      expect(restOn.filter((s) => !reshaped.has(s.id))).toEqual(off.solids.filter((s) => !reshaped.has(s.id)));
+      expect(restOn.map((s) => s.id)).toEqual(kept.map((s) => s.id));
+      expect(restOn.filter((s) => s.id !== landing.id)).toEqual(kept.filter((s) => s.id !== landing.id));
       // (every new solid has a negative id clear of bridgePosts -2320..-2327, sits right after landing, and leaves the last solid untouched)
       expect(mine.every((s) => s.id < 0 && !(s.id <= -2320 && s.id >= -2327))).toBe(true);
       expect(off.solids.some((s) => mine.some((m) => m.id === s.id))).toBe(false);
@@ -108,21 +114,20 @@ for (const seed of SEEDS)
       expect(on.solids.slice(atIdx, atIdx + mine.length)).toEqual(mine);
       expect(on.solids.at(-1)).toEqual(off.solids.at(-1));
       for (const k of Object.keys(off) as (keyof Level)[]) if (k !== 'solids') expect(on[k], `Level.${k}`).toEqual(off[k]);
-      // landing narrowed to flush bridge width; old stepping stones sunk below pond bed
+      // landing narrowed to flush bridge width
       expect(landing.box.min.x).toBeCloseTo(x0 - hw, 3);
       expect(landing.box.max.x).toBeCloseTo(x0 + hw, 3);
       expect(landing.box.min.z).toBeCloseTo(north, 3);
-      const ph = new PhysicsWorld(on);
-      for (const st of stones) expect(st.box.max.y).toBeLessThan(ph.terrainHeight((st.box.min.x + st.box.max.x) / 2, (st.box.min.z + st.box.max.z) / 2));
       const [a, b] = [STRETCH_OF.get(on)!.replaced ?? [], STRETCH_OF.get(off)!.replaced ?? []];
       const from = a.findIndex((r) => r.by === 'the pond crossing');
       const want = [
-        ...[...stones, landing].map((s) => ({ kind: 'solid', id: s.id, by: 'the pond crossing' })),
+        ...stones.map((s) => ({ kind: 'solid', id: s.id, by: 'the pond crossing', removed: true })),
+        { kind: 'solid', id: landing.id, by: 'the pond crossing' },
         ...mine.map((s) => ({ kind: 'solid', id: s.id, by: 'the pond crossing', added: true })),
       ];
       expect(a.slice(from, from + want.length)).toEqual(want);
       expect([...a.slice(0, from), ...a.slice(from + want.length)]).toEqual(b);
-      console.log(`POND a seed ${seed}: ${mine.length} pieces (${deck.length} treads), ${off.solids.length} other solids kept their ids`);
+      console.log(`POND a seed ${seed}: ${mine.length} pieces (${deck.length} treads), ${kept.length} other solids kept their ids, ${gone.size} old stones gone`);
     }, T);
 
     it('b. the shape: 3.0 m clear walking width, max step <= 0.11 m, no gap, no coplanar faces, real arch vault', () => {
