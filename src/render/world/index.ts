@@ -51,6 +51,7 @@ import { winterBridges } from './winterBridges';
 import { timberBridges } from './timberBridges';
 import { paperLamps } from './paperLamps';
 import { Pond, stillWater } from './pond';
+import { MirrorSight } from './mirrorSight';
 import { Koi } from './koi';
 import { cobbleBridges } from './cobbleBridge';
 import { waterfall } from './falls';
@@ -158,6 +159,7 @@ export class InkWorldRenderer implements WorldRenderer {
   /** The building batches no hill may hide are drawn, the others not. */
   private hills?: BehindHills;
   private ponds: Pond[] = [];
+  private mirrorSight?: MirrorSight;
   /** The ground tiles the ponds mirror: views into the drawn blocks. */
   private banks: T.BufferGeometry[] = [];
   private koi?: Koi;
@@ -835,6 +837,7 @@ export class InkWorldRenderer implements WorldRenderer {
     // (the ground is shaped to the sills of a sloped crossing: ground.ts, `deck`)
     const sill = crossing?.deck && new T.Box2().setFromPoints(crossing.deck.points.map(p => new T.Vector2(p.x,p.z))).expandByScalar(crossing.deck.width/2+2);
     const hills = this.hills = new BehindHills(level.terrain, sill ? [sill] : []);
+    if(!seasons && this.ponds.length) this.mirrorSight=new MirrorSight(terrain,rampart?.panels,sill);
     // The two heaviest single pieces beside the building batches. The furrows' shape comes from a worker.
     const elder = memorial?.root.getObjectByName('Snow elder'), lips = this.root.getObjectByName('Snow furrows');
     if (elder instanceof T.Mesh) hills.add(elder);
@@ -1108,7 +1111,7 @@ export class InkWorldRenderer implements WorldRenderer {
     }
     for (const m of this.animated) m.uniforms.time.value = time;
     this.koi?.update(camera,dt,actors,projectiles);
-    for(const pond of this.ponds) pond.update(this.renderer!,camera,time);
+    for(const pond of this.ponds) pond.update(this.renderer!,camera,time,camera.userData.overview?undefined:this.mirrorSight);
   }
 
   dispose() {
@@ -1138,7 +1141,7 @@ export class InkWorldRenderer implements WorldRenderer {
     this.unbindCaches?.(); this.unbindCaches = undefined;
     this.koi?.off(); this.koi=undefined;
     for(const pond of this.ponds) pond.dispose();
-    this.ponds=[]; this.renderer=undefined;
+    this.ponds=[]; this.mirrorSight=undefined; this.renderer=undefined;
     if (this.forest) {
       for (const mesh of this.forest.meshes) { mesh.removeFromParent(); mesh.dispose(); }
       this.forest.dispose(); this.forest = undefined;

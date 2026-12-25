@@ -9,6 +9,8 @@ import { riverGeometry } from './river';
 import type * as GardenBundle from './gardenBundle';
 import { confluence, fanWash, moatStrip, mouthWash } from './confluence';
 import type { Heightfield } from '../../core/terrain';
+import type { MirrorSight } from './mirrorSight';
+import { MirrorWindow } from './mirrorWindow';
 
 type GardenArt=Pick<typeof GardenBundle,'gardenSurface'|'gardenWater'|'joinedCourses'|'joinedWash'>;
 
@@ -44,6 +46,8 @@ export class Pond {
   private readonly target=new T.WebGLRenderTarget(448,256);
   private readonly scene=new T.Scene();
   private readonly mirror=new T.Group();
+  private readonly window?:MirrorWindow;
+  private readonly patches=new Map<T.BufferGeometry,T.Box3[]>();
   private readonly materials=new Set<T.ShaderMaterial>();
   private readonly last=new T.Matrix4().makeScale(0,0,0);
   private readonly vp=new T.Matrix4();
@@ -64,6 +68,7 @@ export class Pond {
   }
 
   constructor(r:River, field:T.Texture,rivers:readonly River[]=[],terrain?:Heightfield,falls?:readonly Fall[],garden?:GardenArt,joined=false) {
+    if(!garden) this.window=new MirrorWindow();
     this.y=r.surfaceY[0];
     this.mirror.scale.y=-1;
     this.mirror.position.y=2*this.y;
@@ -178,6 +183,7 @@ export class Pond {
     const proxy=new T.Mesh(shape,this.wash(new T.Color(terrain?'#526356':'#414451')));
     proxy.position.copy(mesh.position);
     this.mirror.add(proxy);
+    this.window?.shore(proxy);
   }
 
   forest(grove:Grove) {
@@ -192,6 +198,7 @@ export class Pond {
       const mesh=new T.InstancedMesh(g,m,transforms.length);
       transforms.forEach((t,i)=>mesh.setMatrixAt(i,t));
       this.mirror.add(mesh);
+      this.window?.forest(mesh);
     };
     batch(this.bole,this.wash(new T.Color('#30282a')),visible);
     grove.reflect((mesh,matrices)=>{
@@ -206,11 +213,14 @@ export class Pond {
   /** Warm the same scene and render target that will draw the reflection. */
   warmExtra() { return { scene:this.scene, target:this.target }; }
 
-  update(renderer:T.WebGLRenderer,camera:T.Camera,time:number) {
+  update(renderer:T.WebGLRenderer,camera:T.Camera,time:number,sight?:MirrorSight) {
     for(const s of this.strips) s.mesh.material.uniforms.time.value=time;
     this.vp.multiplyMatrices(camera.projectionMatrix,camera.matrixWorldInverse);
     if(this.last.equals(this.vp)) return;
     this.frustum.setFromProjectionMatrix(this.vp);
+    const proof=sight && camera instanceof T.PerspectiveCamera && camera.near<=.1 && camera.fov<=80 &&
+      camera.aspect<=3 && camera.zoom>=1 && !camera.parent && !camera.view?.enabled && !camera.filmOffset;
+    this.window?.begin();
     let visible=false;
     for(const s of this.strips) {
       let inView=this.frustum.intersectsBox(s.mesh.geometry.boundingBox!);
@@ -218,10 +228,28 @@ export class Pond {
         inView=false;
         for(const box of s.reaches) if(this.frustum.intersectsBox(box)) { inView=true;break; }
       }
+      if(inView && proof) {
+        const g=s.mesh.geometry;
+        if(sight.hidden(camera.position,g.boundingBox!)) inView=false;
+        else if(this.window) {
+          // Build once on first use, after any cut where running water joins the pool.
+          let boxes=this.patches.get(g);
+          if(!boxes) this.patches.set(g,boxes=reaches(g));
+          inView=false;
+          for(const box of boxes) if(this.frustum.intersectsBox(box) && !sight.hidden(camera.position,box)) {
+            this.window.include(box,this.vp);
+            inView=true;
+          }
+        }
+      }
       s.mesh.visible=inView;
       visible ||= inView;
     }
     if(!visible) { this.last.copy(this.vp);return; }
+    if(this.window) {
+      this.mirror.updateMatrix();
+      this.window.pack(this.vp,this.mirror.matrix);
+    }
     const target=renderer.getRenderTarget();
     try {
       renderer.setRenderTarget(this.target);
