@@ -29,6 +29,7 @@ import { DROP_HIT_KIND, dropNumbers } from '../combat/drop';
 import { NinjaActor, squadFor, type Squad } from '../enemies';
 import { battleOf, keepsToEdge, closedGround, edgeBetween, heldGround, onGround, standsBy, struckStandingBy, wrongSide } from '../shared/battle';
 import { onActiveGround } from '../shared/battle';
+import { StallClock } from '../shared/stallClock';
 import { BERSERK_RESPECT, BerserkRespect, inBerserk, type Respect } from '../shared/berserkRespect';
 import { deliverHit, EVADED, Health, isThrownHit, makeHit, NO_HIT, scaledHp, type HitResultEx } from '../shared/damage';
 import { bossHoldsAlliesAt, classVariance, isEnemyActor, type AlertReason, type EnemyActor, type EnemyDeps } from '../shared/enemy';
@@ -156,6 +157,10 @@ export class SorceressActor implements EnemyActor, PressureArcher {
   private indoors = false;
   /** Seconds refused for 'line'/'sight' while player is on the balcony; >= 1.5 s engages seekIndoorLine + indoorRaise (Lead 9f7e9383). */
   private balconyLineLostFor = 0;
+  /** (Lead f11bc9c9 + 3ff39bca + 0ef54482, garden acts only) Shared StallClock + Step 2/3 state. */
+  private stallClock = new StallClock();
+  private step2At = -Infinity;
+  private step3Cast = false;
   /** Cached battle reference when this sorceress belongs to a battle with `acts` (looked up once, Lead ae52fff5 #3). */
   private seasonBattle: Battle | null = null;
   /** Sorted clear-flight spots from the last completed indoor search; rotated after each cast with zero new rays. */
@@ -266,7 +271,7 @@ export class SorceressActor implements EnemyActor, PressureArcher {
   private animTime = 0;
 
   /** (benches, tests) */
-  readonly stats = { casts: { lights: 0, burst: 0, wave: 0 }, broken: 0, calledOff: 0, slips: { blows: 0, hider: 0 }, bounced: 0, cameDownAt: NaN, arrivedAt: NaN, indoorRaysPerStepMax: 0, indoorFallbackWarps: 0, indoorFlightArrivals: 0 };
+  readonly stats = { casts: { lights: 0, burst: 0, wave: 0 }, broken: 0, calledOff: 0, slips: { blows: 0, hider: 0 }, bounced: 0, cameDownAt: NaN, arrivedAt: NaN, indoorRaysPerStepMax: 0, indoorFallbackWarps: 0, indoorFlightArrivals: 0, step2Warps: 0, step3Casts: 0, step3Hearts: 0, step2PhysQMax: 0 };
 
   constructor(spawn: EnemySpawn) {
     this.health = new Health(scaledHp(SORCERESS.hp, spawn));
@@ -524,6 +529,7 @@ export class SorceressActor implements EnemyActor, PressureArcher {
   private setAwareness(ctx: SimContext, level: Awareness, reason: AlertReason): void {
     if (this.aware === level) return;
     this.aware = level;
+    if (level !== 'alert') { this.stallClock.reset(); this.step2At = -Infinity; this.step3Cast = false; }
     this.stateT = 0;
     this.arrived = false;
     this.planAt = 0;
@@ -1137,7 +1143,10 @@ export class SorceressActor implements EnemyActor, PressureArcher {
       this.afterSpell();
       this.stats.casts.burst++;
       this.releaseLanding();
-      burst(ctx, this.id, { x: this.pos.x, y: this.pos.y + MIDDLE, z: this.pos.z });
+      const wasStep3 = this.step3Cast;
+      this.step3Cast = false;
+      const hit = burst(ctx, this.id, { x: this.pos.x, y: this.pos.y + MIDDLE, z: this.pos.z });
+      if (wasStep3 && hit > 0) this.stats.step3Hearts += hit;
       return;
     }
     if (this.act === 'charge') {
@@ -1306,11 +1315,41 @@ export class SorceressActor implements EnemyActor, PressureArcher {
     if (sheltered && !this.answers.length) return no('shrine');
     if (!ctx.physics.lineOfSight(this.mirror(), chestOf(p)) || !ctx.physics.lineOfSight(chestOf(p), { x: this.pos.x, y: this.pos.y + SORCERESS.mirror.up, z: this.pos.z })) return no('line');
     const inPic = up && this.indoors ? inFrame(ctx.input, { ...this.pos, y: this.pos.y + 1.2 }) : wholeOnScreen(ctx, this.pos);
-    if (!(up && (this.balcony || this.indoors) && ctx.time - this.outsideSince >= 3 - 1e-9) && !inPic) return no('his picture');
+    const groundStep3 =
+      this.seasonBattle !== null &&
+      this.stage === 'ground' &&
+      !up &&
+      !this.indoors &&
+      !this.balcony &&
+      this.step2At > -Infinity &&
+      ctx.time >= this.step2At + 3.0 - 1e-6 &&
+      !inPic;
+    const waitingStep3 =
+      this.seasonBattle !== null &&
+      this.stage === 'ground' &&
+      !up &&
+      !this.indoors &&
+      !this.balcony &&
+      this.step2At > -Infinity &&
+      ctx.time < this.step2At + 3.0 - 1e-6 &&
+      !inPic;
+    if (waitingStep3) return no('his picture');
+    if (!(up && (this.balcony || this.indoors) && ctx.time - this.outsideSince >= 3 - 1e-9) && !inPic && !groundStep3) return no('his picture');
     const W = SORCERESS.wave;
-    // (the wave: when it is due, on her own ground, for one who stands on it before the line it rises from, and with its way there open)
-    const wave = !up && this.stage === 'ground' && !this.astray && d > SORCERESS.burst.within && d < W.ahead + W.travel && ctx.time >= this.waveAt - 1e-9 && this.hers(ctx, P.x, P.z) ? this.newWave(ctx, P) : null;
-    const spell: SorceressSpell = !up && this.stage === 'ground' && d <= SORCERESS.burst.within ? 'burst' : wave?.runsAhead() ? 'wave' : 'lights';
+    let spell: SorceressSpell;
+    let wave: ReturnType<SorceressActor['newWave']> | null = null;
+    if (groundStep3) {
+      // Captain 3ff39bca: ground floor Step 3 is ONLY 'burst' (mark at P in picture, 1 heart); NEVER 'wave', NEVER upstairs/in rooms!
+      if (d > SORCERESS.burst.within || !wholeOnScreen(ctx, P)) {
+        this.step2At = -Infinity;
+        return no('his picture');
+      }
+      spell = 'burst';
+    } else {
+      // (the wave: when it is due, on her own ground, for one who stands on it before the line it rises from, and with its way there open)
+      wave = !up && this.stage === 'ground' && !this.astray && d > SORCERESS.burst.within && d < W.ahead + W.travel && ctx.time >= this.waveAt - 1e-9 && this.hers(ctx, P.x, P.z) ? this.newWave(ctx, P) : null;
+      spell = !up && this.stage === 'ground' && d <= SORCERESS.burst.within ? 'burst' : wave?.runsAhead() ? 'wave' : 'lights';
+    }
     // from here on she could really cast: she is a waiter in the shared queue
     stampEligible(this.elig, ctx.time, ctx.dt, p.id);
     if (this.busyCaster(ctx)) return no('another caster');
@@ -1345,6 +1384,8 @@ export class SorceressActor implements EnemyActor, PressureArcher {
     this.slotTo = p.id;
     this.book(ctx, win.from, win.to);
     sq.turn?.begin(this.id, ctx.time, ctx.time + longest);
+    this.step3Cast = groundStep3;
+    if (groundStep3) { this.stats.step3Casts++; this.step2At = -Infinity; }
     this.act = spell === 'burst' ? 'draw' : spell === 'wave' ? 'wave' : 'charge';
     this.chargingUp = up && (this.balcony || this.indoors);
     this.actT = this.sent = this.chargeWarps = 0;
@@ -1435,6 +1476,36 @@ export class SorceressActor implements EnemyActor, PressureArcher {
     this.slip = beginWarp(ctx, this.id, this.pos, to, hider);
     if (!hider && this.act !== 'none') this.chargeWarps++;
     this.stats.slips[hider ? 'hider' : 'blows']++;
+  }
+  /** Steps 1 & 2 (Lead f11bc9c9 + 3ff39bca, autumn acts ground only): clear-line spot on active season ground (Step 1 in picture, Step 2 nearest middle of picture). */
+  private ladyStallSpot(ctx: SimContext, P: Vec3, requireInPic: boolean): Vec3 | null {
+    const G = this.ground!;
+    const camYaw = ctx.input.cameraYaw;
+    const chestP = { x: P.x, y: P.y + 1.0, z: P.z };
+    let best: { pos: Vec3; score: number } | null = null;
+    let physQ = 0;
+    for (const r of [Math.min(3.5, SORCERESS.burst.within - 0.3), 5.5, 8.5, 11.5]) {
+      for (let i = 0; i < 16; i++) {
+        const a = (i * Math.PI * 2) / 16;
+        const x = P.x + Math.cos(a) * r, z = P.z + Math.sin(a) * r;
+        if (this.offSeason(ctx, x, z)) continue;
+        physQ++;
+        const fy = G.at(ctx, x, z);
+        if (fy === null || G.bank(ctx, x, z)) continue;
+        const y = fy + SORCERER.height;
+        const cand = { x, y, z };
+        physQ++;
+        if (ctx.physics.querySolids(bodyBox({ pos: cand, radius: R, height: H })).length > 0) continue;
+        physQ++;
+        if (!ctx.physics.lineOfSight({ x, y: y + SORCERESS.mirror.up, z }, chestP)) continue;
+        if (requireInPic && !wholeOnScreen(ctx, cand)) continue;
+        const score = requireInPic ? distXZ(this.pos, cand) : Math.abs(wrapAngle(yawToward(P, cand) - camYaw));
+        if (!best || score < best.score) best = { pos: cand, score };
+      }
+      if (best) break;
+    }
+    if (!requireInPic && physQ > this.stats.step2PhysQMax) this.stats.step2PhysQMax = physQ;
+    return best ? best.pos : null;
   }
   private warpPlace(ctx: SimContext, P: Vec3, hider: boolean): Vec3 | null {
     const G = this.ground!;
@@ -1630,7 +1701,31 @@ export class SorceressActor implements EnemyActor, PressureArcher {
     if (!P) return;
     if (this.keeps) return this.go(null, 0);
     const due = this.due();
-    if (due && this.tryCast(ctx, P)) return;
+    if (this.seasonBattle !== null && this.stage === 'ground' && this.step2At > -Infinity && wholeOnScreen(ctx, this.pos)) this.step2At = -Infinity;
+    if (due && this.tryCast(ctx, P)) {
+      if (this.seasonBattle !== null && this.stage === 'ground') this.stallClock.step(ctx.dt, true, false, true);
+      return;
+    }
+    if (this.seasonBattle !== null && this.stage === 'ground' && !this.upThere()) {
+      const wait3 = !this.indoors && this.step2At > -Infinity && ctx.time < this.step2At + 3.0 - 1e-6;
+      if (wait3) return this.go(null, 0);
+      const standing = !this.seen || this.waiting === 'sight' || this.waiting === 'line' || this.waiting === 'his picture';
+      if (this.aware === 'alert' && this.stallClock.step(ctx.dt, due, standing, false)) {
+        const step1 = this.ladyStallSpot(ctx, P, true);
+        if (step1) {
+          this.step2At = -Infinity;
+          this.beginSlip(ctx, step1, false);
+          return;
+        }
+        const step2 = this.ladyStallSpot(ctx, P, false);
+        if (step2) {
+          this.stats.step2Warps++;
+          this.step2At = ctx.time + WARP.gone;
+          this.beginSlip(ctx, step2, false);
+          return;
+        }
+      }
+    }
     if (this.upThere()) {
       if (this.balcony) {
         if (this.balconyLineLostFor >= 1.5) return this.seekIndoorLine(ctx, P);
