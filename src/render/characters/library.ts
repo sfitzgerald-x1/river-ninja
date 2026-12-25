@@ -2,6 +2,7 @@ import * as T from 'three';
 import { GLTFLoader, type GLTF } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { clone } from 'three/examples/jsm/utils/SkeletonUtils.js';
+import { GLB_GZ, loadGlb } from '../loadGlb';
 
 /** UAL1 supplies the skin. UAL2 clips target exactly the same named bones.
  * Share the indexed bind mesh and clip tracks, never a mixer or bone palette. */
@@ -90,7 +91,10 @@ export async function loadLibrary() {
   const base = import.meta.env.BASE_URL;
   const models = base === './' ? new URL(/* @vite-ignore */ '../models/', import.meta.url).href : `${base}models/`;
   const [body, moves] = await Promise.all(
-    ['body', 'moves'].map((name) => loader.loadAsync(`${models}ual-${name}.glb`)),
+    ['body', 'moves'].map(async (name) => {
+      const url = `${models}ual-${name}.glb`;
+      return GLB_GZ ? loader.parseAsync(await loadGlb(url), models) : loader.loadAsync(url);
+    }),
   );
   return new Library(body, moves);
 }

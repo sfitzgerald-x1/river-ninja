@@ -14,7 +14,7 @@ import { clamp, smoothstep } from '../core/math';
 import { Heightfield } from '../core/terrain';
 import type { LevelBuilder } from './builder';
 
-export const WATCH_CRAGS_ON = { on: false };
+export const WATCH_CRAGS_ON = { on: true };
 type Block = readonly [x: number, z: number, y: number];
 export const WATCH_CRAGS = {
   west: {
@@ -113,7 +113,7 @@ function firs(t: TerrainData, points: readonly number[], most: number): { x: num
   for (const { i } of points.map((i) => ({ i, u: uneven(i) })).sort((a, b) => a.u - b.u || a.i - b.i)) {
     if (out.length >= most) break;
     const cx = t.originX + (i % C) * t.cellSize, cz = t.originZ + Math.floor(i / C) * t.cellSize;
-    if (cx >= WATCH_CRAGS.east.shoulder.x0) continue;
+    if (cx >= WATCH_CRAGS.east.shoulder.x0 || (cx === 72 && cz === 506)) continue;
     const x = cx + 0.4 * rough(cz, cx), z = cz + 0.4 * rough(cx + 3, cz);
     // (its foot in the rock on the low side too)
     const y = Math.min(...[-0.3, 0, 0.3].flatMap((a) => [-0.3, 0, 0.3].map((b) => hf.height(x + a, z + b)))) - 0.1;

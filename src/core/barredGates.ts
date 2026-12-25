@@ -454,6 +454,10 @@ export class BarredGates {
   private walks?: WalkAreas;
   private grounds: Box3[] = [];
   private joined = new Joined(0);
+  /** The gates that wait for this id: `Gate.ids` turned round, once. */
+  private readonly waiting = new Map<number, Gate[]>();
+  /** Each closed gate's own among the figures, for this step alone (see `own`). Null: not gone through yet, or they may have changed. */
+  private mustered: Map<Gate, Actor[]> | null = null;
   /** Off only in barredGatesStill.test.ts: every question about a place is then asked on every step. */
   private remember = true;
 
@@ -463,7 +467,11 @@ export class BarredGates {
   ) {
     const saved = new Set(opts.opened ?? []);
     let solidId = FIRST_SOLID_ID;
-    this.warn = opts.warn ?? ((m) => console.warn(m));
+    const warn = opts.warn ?? ((m: string) => console.warn(m));
+    this.warn = (m) => {
+      warn(m);
+      this.mustered = null; // (whoever listens may have changed the figures; so may `putBack`, which a warning always follows)
+    };
     this.putBack = opts.putBack ?? (() => false);
     this.last = sim.time;
     this.gates = (sim.level.barredGates ?? []).map((def) => ({
@@ -504,6 +512,11 @@ export class BarredGates {
       // (keepers count by a rule of their own: their gate never lifts with one that lets its members go)
       const court = this.gates.filter((q) => sameCourt(q.def, g.def) && !q.def.keepers === !g.def.keepers);
       if (court.length > 1 || g.def.shutsBehind) g.mates = court;
+      for (const id of g.ids) {
+        const others = this.waiting.get(id);
+        if (others) others.push(g);
+        else this.waiting.set(id, [g]);
+      }
     }
     // until composeWith(): the bars are the whole dynamic list (a resume pose is validated against them at boot)
     this.recompose = () => sim.physics.setDynamicSolids(this.bars.slice());
@@ -628,6 +641,7 @@ export class BarredGates {
     const dt = Math.max(0, now - this.last);
     this.last = now;
     if (!this.bars.length && this.gates.every((g) => g.open)) return;
+    this.mustered = null; // (a listener that threw may have left the last step's)
     // (every way in first: the gates of one court then judge the same bars)
     for (const g of this.gates) {
       if (g.open || !g.def.shutsBehind) continue;
@@ -643,7 +657,7 @@ export class BarredGates {
     };
     for (const g of this.gates) {
       if (g.open || g.def.only?.length === 0) continue; // (an empty list is a fault, reported at load: it stays shut)
-      const holders = g.def.keepers ? this.keepers(g) : this.counted(g);
+      const holders = g.def.keepers ? this.keepers(g, this.own(g)) : this.counted(g, this.own(g));
       g.holders = holders;
       const out = g.def.keepers ? [] : holders.filter((a) => !this.inCourt(g, a));
       g.outsiders = out.length ? new Set(out.map((a) => a.id)) : NOBODY;
@@ -660,6 +674,20 @@ export class BarredGates {
       }
     }
     for (const g of due) if (!g.open) this.lift(g);
+    this.mustered = null;
+  }
+
+  /** Its members among the figures, in their order, dead ones too. Only for the gates' own turns in `step`: the figures are gone
+   *  through once for all of them, and once more after anything that may have changed them (a warning, a lift, an alert). */
+  private own(g: Gate): readonly Actor[] {
+    if (!this.mustered) {
+      this.mustered = new Map<Gate, Actor[]>(this.gates.filter((q) => !q.open).map((q) => [q, []]));
+      for (const a of this.sim.actors) {
+        const its = this.waiting.get(a.id);
+        if (its) for (const q of its) this.mustered.get(q)?.push(a);
+      }
+    }
+    return this.mustered.get(g)!;
   }
 
   /** A way in that is not solid (contract: `shutsBehind`): it waits, swings, and turns solid. */
@@ -726,8 +754,8 @@ export class BarredGates {
     return b.max.y - b.min.y > CROUCH_HEIGHT + 0.05 || holders.some((a) => a.awareness() !== 'unaware');
   }
 
-  private counted(g: Gate): Actor[] {
-    return this.sim.actors.filter((a) => {
+  private counted(g: Gate, among: readonly Actor[] = this.sim.actors): Actor[] {
+    return among.filter((a) => {
       if (!g.ids.has(a.id) || !(a.hp() > 0)) return false;
       const why = this.lost(g, a);
       if (!why) return true;
@@ -821,9 +849,9 @@ export class BarredGates {
 
   /** The keepers who hold their gate: every one who lives, wherever he is. One who is lost is put back on his post, and let go
    *  only when that has failed PUT_BACK_TRIES times running. */
-  private keepers(g: Gate): Actor[] {
+  private keepers(g: Gate, among: readonly Actor[] = this.sim.actors): Actor[] {
     const now = this.sim.time;
-    const held = this.sim.actors.filter((a) => g.ids.has(a.id) && a.hp() > 0 && !g.released.has(a.id));
+    const held = among.filter((a) => g.ids.has(a.id) && a.hp() > 0 && !g.released.has(a.id));
     return held.filter((a) => {
       const why = this.keeperLost(g, a);
       const b = g.back.get(a.id) ?? { tries: 0, at: -Infinity, ok: true, from: a.pos };
@@ -913,8 +941,8 @@ export class BarredGates {
   private stalled(g: Gate, dt: number, holders: readonly Actor[]): boolean {
     let hp = 0;
     let living = 0;
-    for (const a of this.sim.actors)
-      if (g.ids.has(a.id) && a.hp() > 0) {
+    for (const a of this.own(g)) // (asked again: a warning of `counted` may have changed them)
+      if (a.hp() > 0) {
         hp += a.hp();
         living++;
       }
@@ -947,6 +975,7 @@ export class BarredGates {
         (a as Alertable).notice?.(ctx, { ...p.pos }, 'group');
         if (!this.inCourt(g, a) && !g.calledAt.has(a.id) && this.wayIn(g, a) === null) g.calledAt.set(a.id, this.sim.time);
       }
+      this.mustered = null; // (an alert is heard by others)
     }
     if (g.idle < STALL_OPEN_S - EPS && g.called < STALL_MAX_S - EPS) return false;
     // (up on a prop: wait until he is back on the floor)
@@ -1056,6 +1085,7 @@ export class BarredGates {
 
   private emit(g: Gate, restored: boolean): void {
     this.sim.events.emit('barredGate', { gateId: g.def.id, pos: { ...g.pos }, liftIn: g.def.liftTime ?? LIFT_TIME_S, ...(restored ? { restored } : {}), ...(!restored && g.released.size ? { released: [...g.released].sort((a, b) => a - b) } : {}) });
+    this.mustered = null; // (whoever listens may have changed the figures)
   }
 
   private emitShut(g: Gate, e: Pick<GameEvents['barredGateShut'], 'state' | 'shutIn' | 'restored'>): void {
