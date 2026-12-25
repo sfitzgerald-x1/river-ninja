@@ -66,6 +66,7 @@ import { sakuraWatch } from './sakuraWatch';
 import { bellMarker, FortRites } from './shrine';
 import { readForest } from './nature';
 import { terrainTiles } from './tiles';
+import { holdStill } from './still';
 import { Village, runFaces, villageDecor, villageSolid } from './village';
 import { stablePieces, drawStables } from './stables';
 import { paddies, plantRice, terraceWash } from './paddies';
@@ -169,8 +170,12 @@ export class InkWorldRenderer implements WorldRenderer {
     sun.shadow.bias = -.00036; sun.shadow.normalBias = .039;
     const field = inkField(b.seed);
     this.sky = skydome(b);
-    for(const ridge of farGround(level,field)) this.root.add(ridge);
-    this.root.add(new T.HemisphereLight('#fffaf2', '#9dafc0', 1.96), sun, sun.target, this.sky, ...mountains(level));
+    // List only what never moves. A mesh left out is merely recomposed as before.
+    const still:T.Object3D[]=[...farGround(level,field)];
+    if(still.length) this.root.add(...still);
+    const hills=mountains(level);
+    still.push(...hills);
+    this.root.add(new T.HemisphereLight('#fffaf2', '#9dafc0', 1.96), sun, sun.target, this.sky, ...hills);
     this.renderer=renderer;
     const terrain = new Heightfield(level.terrain);
     if (new URLSearchParams(globalThis.location?.search).get('clouds') !== '0') {
@@ -321,7 +326,7 @@ export class InkWorldRenderer implements WorldRenderer {
     const underpaint=courtWash(level,floor.geometry);
     for (const tile of terrainTiles(floor, 80)) {
       tile.receiveShadow = true;
-      this.root.add(tile);
+      this.root.add(tile); still.push(tile);
       for(const pond of this.ponds) pond.shore(tile,true);
     }
     // Bucket references first, then expand just one cell's vertices at a time.
@@ -501,7 +506,7 @@ export class InkWorldRenderer implements WorldRenderer {
         far.visible = false;
         const bounds = new T.Box3(new T.Vector3().copy(route.box.min), new T.Vector3().copy(route.box.max));
         this.detailPairs.push({ near, far, bounds });
-        this.root.add(near, far);
+        this.root.add(near, far); still.push(near, far);
       }
     }
     for (const z of level.zones) if (z.kind === 'climb' && z.tag !== 'vine') batch(z.box.min, f => f.ladder(z));
@@ -595,7 +600,7 @@ export class InkWorldRenderer implements WorldRenderer {
     }
     if(watch&&formMaterial) {
       const tower=watch.mesh(formMaterial);
-      this.root.add(tower.near,tower.far);
+      this.root.add(tower.near,tower.far); still.push(tower.near,tower.far);
       this.detailPairs.push(tower);
       const axle=walls.find(s=>s.tag==='watch-axle');
       if(axle) {
@@ -621,6 +626,7 @@ export class InkWorldRenderer implements WorldRenderer {
       this.village=new Village(level,plainInstances ??= instanceWash(),crop.stamps,this.sight,stable);
       for(const mesh of this.village.meshes) if(mesh.instanceColor) mesh.material=tintedInstances ??= instanceWash();
       this.root.add(...this.village.meshes,...this.village.lights);
+      still.push(...this.village.meshes);
     }
     const sites=this.village?.smoke.length?level.decor.concat(this.village.smoke):level.decor;
     this.hearth = campfires(sites,field,camp,toll?.camp);
@@ -640,7 +646,7 @@ export class InkWorldRenderer implements WorldRenderer {
       const yard = drawStables(stable, floor.geometry);
       this.loose.bind(yard.meshes[0].material);
       this.stables = yard.meshes;
-      this.root.add(...this.stables);
+      this.root.add(...this.stables); still.push(...this.stables);
       this.ready = Promise.all([this.ready, yard.ready]).then(() => {});
     }
     if (hasRites) this.rites = new FortRites(this.root, level, formMaterial!, () => plainInstances ??= instanceWash());
@@ -745,7 +751,7 @@ export class InkWorldRenderer implements WorldRenderer {
         this.hills!.add(mesh);
         for(const pond of this.ponds) pond.shore(mesh);
       }
-      this.root.add(mesh);
+      this.root.add(mesh); still.push(mesh);
     }
     // Replace only the giant's bark instance, not its crown or camera anchor.
     const giant=this.grove.trees.find(t=>t.tag==='campfire-cherry' && t.kind==='blossom' && t.stem.collidable);
@@ -785,10 +791,11 @@ export class InkWorldRenderer implements WorldRenderer {
       riverMouths(r,surfaces), joins.get(r)));
     for (const m of [...water, ...falls.flatMap(f=>waterfall(f,field,level.rivers,terrain)), mist(level, field, toll)]) {
       m.receiveShadow = true;
-      this.root.add(m); this.animated.push(m.material);
+      this.root.add(m); this.animated.push(m.material); still.push(m);
     }
     for(const item of this.root.children) if(item instanceof T.Light) item.layers.enable(GHOST_LAYER);
     scene.add(this.root);
+    holdStill(still);
     const grove = this.grove;
     if(this.snowBanks) this.ready=Promise.all([this.ready,this.snowBanks.ready]).then(()=>{});
     const sealed = this.sealed = new SealedRooms(level, this.gates);

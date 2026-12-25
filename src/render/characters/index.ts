@@ -59,6 +59,14 @@ function hasAttackCue(v: CharacterView) {
   return !!(v.aim || v.telegraph || v.telegraphCommitted || v.attackPhase || v.feint || v.charge);
 }
 
+/** A costume batch keeps its place on the actor. Skip the compose, but keep
+ * the world multiply: the root still carries it through the level. */
+function pinned<M extends T.Object3D>(mesh: M) {
+  mesh.updateMatrix();
+  mesh.matrixAutoUpdate = false;
+  return mesh;
+}
+
 type WarmVariant = { name: string; apply(): void; restore(): void };
 
 // Borrowed by the spark pass only for the current sync. A rush needs both
@@ -329,8 +337,8 @@ class ActorInk {
     if (kind !== 'player' && !this.rig.sorcerer && !this.rig.peony) this.weapon = new WeaponTip();
     if (variant === 'berserker' || variant === 'banditKing') this.cleavers = new CleaverTips();
     if (variant === 'shogun' && armoured) this.waist = new WaistPanels(g, joints);
-    this.costumeLine = new T.Mesh(g, this.coats[1]);
-    this.root.add(new T.Mesh(g, this.coats[0]), this.costumeLine);
+    this.costumeLine = pinned(new T.Mesh(g, this.coats[1]));
+    this.root.add(pinned(new T.Mesh(g, this.coats[0])), this.costumeLine);
     if (this.rig.sorcerer) {
       for (const m of this.coats) {
         m.defines.SORCERER = 1;
@@ -351,7 +359,7 @@ class ActorInk {
     }
     if (veil) {
       // No base skin, boots or red ninja scarf under the spectral shroud.
-      this.root.add(new T.Mesh(veil, this.coats[2]));
+      this.root.add(pinned(new T.Mesh(veil, this.coats[2])));
       scene.add(this.root);
       return;
     }
@@ -363,7 +371,7 @@ class ActorInk {
       fur.uniforms.bases = { value: this.pelt.bases };
       fur.uniforms.axes = { value: this.pelt.axes };
       this.coats.push(fur);
-      this.root.add(new T.Mesh(this.pelt.geometry, fur));
+      this.root.add(pinned(new T.Mesh(this.pelt.geometry, fur)));
     }
     const skin = this.rig.body;
     skin.geometry = bindMesh;
@@ -409,7 +417,7 @@ class ActorInk {
       this.coats[0].defines.WANDERER = 1;
       this.edge = new WandererLight();
       this.root.add(this.edge.mesh);
-    } else if (variant !== 'dragonEmpress') this.root.add(skin, line);
+    } else if (variant !== 'dragonEmpress') this.root.add(pinned(skin), pinned(line));
     this.scarf = new Scarf(
       this.wash,
       kind === 'player' || variant === 'dragonEmpress',
@@ -678,6 +686,8 @@ function throwingStar() {
   return new T.ExtrudeGeometry(star, { depth: 0.014, bevelEnabled: false });
 }
 
+type Lamp = { lamp: T.PointLight; at: T.Vector3; seen: number };
+
 export class InkCharacterRenderer implements CharacterRenderer {
   private scene!: T.Scene;
   private sample?: GroundSampler;
@@ -784,20 +794,24 @@ export class InkCharacterRenderer implements CharacterRenderer {
   ready?: Promise<void>;
   // World lamps are attached before character init. Keep references, not a
   // frozen light sample: the shared lamp follows the nearest animated fire.
-  private hearths: T.PointLight[] = [];
-  private lamps: T.PointLight[] = [];
-  private lampPosition = new T.Vector3();
+  private hearths: Lamp[] = [];
+  private lamps: Lamp[] = [];
   private light(out: T.Vector4, v: CharacterView) {
     out.w = 0;
     this.nearestLight(this.hearths, out, v);
     if (!out.w) this.nearestLight(this.lamps, out, v);
   }
-  private nearestLight(lights: T.PointLight[], out: T.Vector4, v: CharacterView) {
+  private nearestLight(lights: Lamp[], out: T.Vector4, v: CharacterView) {
     let nearest = Infinity;
     for (let i = 0; i < lights.length; i++) {
-      const lamp = lights[i];
+      const spot = lights[i], { lamp, at } = spot;
       if (!lamp.visible || lamp.intensity <= 0 || !lamp.parent) continue;
-      const { x, y, z } = lamp.getWorldPosition(this.lampPosition);
+      // No lamp moves during a sync. Walk its parents once, not per bandit.
+      if (spot.seen !== this.stamp) {
+        lamp.getWorldPosition(at);
+        spot.seen = this.stamp;
+      }
+      const { x, y, z } = at;
       const d2 = (x - v.pos.x) ** 2 + (y - v.pos.y - 0.7) ** 2 + (z - v.pos.z) ** 2;
       const radius = lamp.distance || 5;
       if (d2 >= nearest || d2 >= radius * radius) continue;
@@ -814,7 +828,7 @@ export class InkCharacterRenderer implements CharacterRenderer {
     scene.userData.sorceressWards = this.wards;
     this.hearths.length = this.lamps.length = 0;
     scene.traverse((o) => {
-      if (o instanceof T.PointLight) (o.name === 'hearth-light' ? this.hearths : this.lamps).push(o);
+      if (o instanceof T.PointLight) (o.name === 'hearth-light' ? this.hearths : this.lamps).push({ lamp: o, at: new T.Vector3(), seen: -1 });
     });
     const generation = ++this.generation;
     this.ready = acquireLibrary().then((lib) => {
@@ -1093,7 +1107,8 @@ export class InkCharacterRenderer implements CharacterRenderer {
         body.rotation.set(dart ? 0 : p.stuck ? 1.28 : 0.38, 0, arrow ? 0 : p.spin, 'ZXY');
       g.children[1].visible = !p.stuck && !arrow;
     }
-    for (const [id, g] of this.stars)
+    // Every id seen has a star, so equal sizes leave nothing to retire.
+    if (this.stars.size > seen.size) for (const [id, g] of this.stars)
       if (!seen.has(id)) {
         g.removeFromParent();
         this.stars.delete(id);
