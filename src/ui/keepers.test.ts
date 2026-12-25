@@ -4,9 +4,9 @@ import type { GameEvents, HudView, ScreenProjector } from '../core/contract';
 import { EventBus } from '../core/events';
 import { v3 } from '../core/math';
 import { PALETTE as P } from '../core/palette';
-import { GATE_LINE } from './gates';
+import { AWAY_LINE, GATE_LINE } from './gates';
 import { InkHud } from './index';
-import { bearing, gateLine, OPEN_LINE, HINT_TIME, SWORD_HINT } from './keepers';
+import { bearing, gateLine, KeeperMarks, OPEN_LINE, HINT_TIME, SWORD_HINT } from './keepers';
 
 const W = 1280, H = 720;
 type Keepers = NonNullable<HudView['keepers']>;
@@ -42,6 +42,59 @@ class DOMMatrixLike { a = 1; b = 0; c = 0; d = 1; e = 0; f = 0;
   move(x: number, y: number) { const p = this.at(x, y); this.e = p.x; this.f = p.y; } grow(x: number, y: number) { this.a *= x; this.b *= x; this.c *= y; this.d *= y; }
   turn(t: number) { const { a, b, c, d } = this, k = Math.cos(t), s = Math.sin(t); this.a = a * k + c * s; this.b = b * k + d * s; this.c = c * k - a * s; this.d = d * k - b * s; } }
 const apart = (a: number, b: number) => Math.abs(Math.atan2(Math.sin(a - b), Math.cos(a - b)));
+
+describe('paper behind the top line', () => {
+  function paint(marks: KeeperMarks, away?: HudView['battleAway']) {
+    const state = { globalAlpha: .02, fillStyle: '' }, stack: (typeof state)[] = [];
+    let paper = 0;
+    const ink: [string, number][] = [];
+    const c = new Proxy(Object.assign(state, {
+      save: () => stack.push({ ...state }),
+      restore: () => Object.assign(state, stack.pop()),
+      measureText: (t: string) => ({ width: 10 * t.length }),
+      // Upper bound on paper opacity where every brush pass overlaps.
+      fill: () => { if (state.fillStyle === P.paper) paper += (1 - paper) * state.globalAlpha; },
+      fillText: (t: string) => ink.push([t, state.globalAlpha]),
+    }), { get: (o, key) => Reflect.get(o, key) ?? (() => {}) }) as unknown as CanvasRenderingContext2D;
+    marks.draw(c, W, H, 0, view().project, null, undefined, 1, false, undefined, away);
+    expect(state.globalAlpha).toBe(.02);
+    return { paper, ink };
+  }
+  it('outside the garden the line fades as it always has: paper and letters together', () => {
+    const marks = new KeeperMarks(), k = keepers(); marks.update(.1, k);
+    expect(paint(marks).ink).toEqual([[gateLine(k).join(' '), .5]]);
+  });
+  it.each(['gate', 'sword'])('in the garden, %s ink leads layered paper at both ends of the fade', kind => {
+    const marks = new KeeperMarks(), gate = kind === 'gate' ? keepers() : null; marks.garden = true;
+    if (!gate) marks.tellSword();
+    const line = gate ? gateLine(gate).join(' ') : SWORD_HINT.join(' ');
+    const edge = () => {
+      const { ink, paper } = paint(marks);
+      expect(ink[0][0]).toBe(line);
+      expect(ink[0][1]).toBeGreaterThan(paper);
+      expect(ink[0][1]).toBeLessThan(1);
+    };
+    marks.update(1 / 60, gate); edge();
+    marks.update(.2, gate); expect(paint(marks).ink).toEqual([[line, 1]]);
+    if (!gate) marks.update(HINT_TIME - .25, null);
+    marks.update(.2 - 1 / 60, null); edge();
+    marks.update(.02, null); expect(paint(marks)).toEqual({ paper: 0, ink: [] });
+  });
+  it('leaves no paper for empty or whitespace hint text', () => {
+    const marks = new KeeperMarks(), original = [...SWORD_HINT];
+    marks.tellSword(); marks.update(.3, null);
+    try {
+      for (const blank of ['', '   ']) {
+        SWORD_HINT.fill(blank);
+        expect(paint(marks)).toEqual({ paper: 0, ink: [] });
+      }
+    } finally { SWORD_HINT.splice(0, SWORD_HINT.length, ...original); }
+  });
+  it('draws the away warning at full ink even during a keeper fade', () => {
+    const marks = new KeeperMarks(); marks.update(.01, keepers());
+    expect(paint(marks, { left: 10, of: 10, warning: true }).ink).toEqual([[AWAY_LINE, 1]]);
+  });
+});
 
 /** Every line beside a well, and its words. */
 const WELL: [NonNullable<Keepers['says']>, string][] = [
@@ -249,6 +302,41 @@ describe('the lieutenant takes only the sword now (`deflect.swordOnly`)', () => 
   const text = SWORD_HINT.join(' '), spark = (o: Partial<GameEvents['deflect']> = {}): GameEvents['deflect'] => ({ attackerId: 1, targetId: 9, pos: v3(), guard: true, kind: 'shuriken', swordOnly: true, ...o });
   const saves = () => { const kept = new Map<string, string>(); vi.stubGlobal('localStorage', { getItem: (k: string) => kept.get(k) ?? null, setItem: (k: string, v: string) => void kept.set(k, v), removeItem: (k: string) => void kept.delete(k) }); };
   const says = (r: { words: string[] }) => r.words.join(' ').includes(SWORD_HINT[1]);
+  /** The HUD once the garden's first entrance has been announced and is over. */
+  const inGarden = (key: string) => { const r = rig(key); r.bus.emit('bossEntrance', { id: 'spring', keeperId: 9, camPos: v3(), lookAt: v3(), duration: 2 }); r.show(null); return r; };
+  it('without an entrance keeps the frame clock, and the line through the death beat', () => {
+    const now = vi.spyOn(performance, 'now').mockReturnValue(1000);
+    try {
+      const { bus, show } = rig('no garden'); show(null); bus.emit('deflect', spark());
+      expect(says(show(null, view(), .25))).toBe(true);
+      now.mockReturnValue(9999); expect(says(show(null, view(), .001))).toBe(true);
+      bus.emit('playerDied', { pos: v3() }); expect(says(show(null, view(), 0))).toBe(true);
+    } finally { now.mockRestore(); }
+  });
+  it('in the garden expires on the wall clock even with zero or slowed steps', () => {
+    const now = vi.spyOn(performance, 'now').mockReturnValue(1000);
+    try {
+      const { bus, show } = inGarden('wall'); show(null); bus.emit('deflect', spark());
+      now.mockReturnValue(1250); expect(says(show(null, view(), 0))).toBe(true);
+      now.mockReturnValue(6350); expect(says(show(null, view(), .001))).toBe(false);
+      expect(show(keepers()).line).toBeDefined();
+      now.mockReturnValue(6600); expect(show(null, view(), 0).line).toBeUndefined();
+    } finally { now.mockRestore(); }
+  });
+  it.each(['bossEntrance', 'playerDied', 'playerRespawn', 'runStart'] as const)('in the garden drops the hint immediately on %s', event => {
+    const { bus, show } = inGarden(event); show(null); bus.emit('deflect', spark());
+    expect(says(show(null))).toBe(true);
+    bus.emit(event as keyof GameEvents, { pos: v3(), at: 0, id: 'spring' } as never);
+    expect(says(show(null, view(), 0))).toBe(false);
+  });
+  it('in the garden does not redraw a stale gate or return warning during the death beat', () => {
+    const { bus, show } = inGarden('fall'), gate = keepers(), away = { battleAway: { left: 3, of: 10 } };
+    expect(show(gate, view(), .2, away).words).toContain(AWAY_LINE);
+    bus.emit('playerDied', { pos: v3() });
+    expect(show(gate, view(), 0, away).words).not.toContain(AWAY_LINE);
+    expect(show(gate).line).toBeUndefined();
+    bus.emit('playerRespawn', { pos: v3() }); expect(show(null).line).toBeUndefined();
+  });
   it('says so in these very words, for some seconds, and goes; once in a save, and again in another', () => {
     expect(text).toBe('His guard turns your shurikens. Use your sword.'); saves(); const { show, bus } = rig('a'); expect(says(show(null))).toBe(false);
     bus.emit('deflect', spark()); let n = 0; for (let t = 0; t < HINT_TIME + 2; t += 0.1) { const r = show(null, view(), 0.1); if (says(r)) { n++; expect(r.words.join(' ')).toContain(text); } } expect(n * 0.1).toBeGreaterThan(HINT_TIME - 0.3); expect(n * 0.1).toBeLessThan(HINT_TIME + 0.5);

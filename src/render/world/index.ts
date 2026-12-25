@@ -6,6 +6,7 @@ import { reedBeds, riverMouths } from './confluence';
 import { FindStones } from './hiddenStar';
 import { tributaries } from './tributary';
 import { alarmPapers } from './alarmPapers';
+import { BehindHills } from './behindHills';
 import { drinkingWells } from './drinkingWell';
 import type { BattleView, CharacterView, GameEvents, Level, ProjectileView, Solid, WorldRenderer } from '../../core/contract';
 import type { EventBus } from '../../core/events';
@@ -132,6 +133,8 @@ export class InkWorldRenderer implements WorldRenderer {
   private sunOffset = new T.Vector3();
   private animated: T.ShaderMaterial[] = [];
   private rubble: T.Mesh[] = [];
+  /** The building batches no hill may hide are drawn, the others not. */
+  private hills?: BehindHills;
   private ponds: Pond[] = [];
   private koi?: Koi;
   private renderer?: T.WebGLRenderer;
@@ -516,16 +519,16 @@ export class InkWorldRenderer implements WorldRenderer {
     for(const d of shoots) batch(d.pos,f=>f.litter(youngCane(d,terrain),true),true);
     if(shoots.length) for(const drift of mixedDrifts(level.decor,terrain,paths))
       batch(drift.pos,f=>f.litter(drift.geometry,true),true);
-    const hills=woods?mountainside(level,terrain,paths):[];
-    for(const stand of hills) {
+    const slopes=woods?mountainside(level,terrain,paths):[];
+    for(const stand of slopes) {
       // Leave the mesh's own visibility to terrain occlusion.
       const group=new T.Group();
       stand.geometry.computeBoundingBox();
       group.add(stand);this.root.add(group);
       this.slopes.push({group,bounds:stand.geometry.boundingBox!});
     }
-    const planted=court||shoots.length||hills.length?{...level,decor:level.decor.filter(d=>
-      !(hills.length&&looseSlope(d)) && !isShoot(d) && (d.kind!=='grass'||d.tag||!paved(d.pos)))}:level;
+    const planted=court||shoots.length||slopes.length?{...level,decor:level.decor.filter(d=>
+      !(slopes.length&&looseSlope(d)) && !isShoot(d) && (d.kind!=='grass'||d.tag||!paved(d.pos)))}:level;
     // The dedicated trees include their own trunks. Exclude the elder only
     // from generic planting; leave the shared well and weather cover intact.
     const forest=memorials||memorial ? {...planted,
@@ -698,6 +701,13 @@ export class InkWorldRenderer implements WorldRenderer {
       this.root.add(...door.leaves, door.impact);
     }
     let looseWash:T.ShaderMaterial|undefined;
+    // (the ground is shaped to the sills of a sloped crossing: ground.ts, `deck`)
+    const sill = crossing?.deck && new T.Box2().setFromPoints(crossing.deck.points.map(p => new T.Vector2(p.x,p.z))).expandByScalar(crossing.deck.width/2+2);
+    const hills = this.hills = new BehindHills(level.terrain, sill ? [sill] : []);
+    // The two heaviest single pieces beside the building batches. The furrows' shape comes from a worker.
+    const elder = memorial?.root.getObjectByName('Snow elder'), lips = this.root.getObjectByName('Snow furrows');
+    if (elder instanceof T.Mesh) hills.add(elder);
+    if (lips instanceof T.Mesh) void this.snowBanks?.ready.then(() => hills.add(lips));
     for (const [key, draws] of batches) {
       for (const draw of draws) draw(forms);
       const mesh = forms.mesh(formMaterial!);
@@ -732,6 +742,7 @@ export class InkWorldRenderer implements WorldRenderer {
         this.rubble.push(mesh);
       } else {
         mesh.castShadow = true;
+        this.hills!.add(mesh);
         for(const pond of this.ponds) pond.shore(mesh);
       }
       this.root.add(mesh);
@@ -870,6 +881,7 @@ export class InkWorldRenderer implements WorldRenderer {
       group.visible=distance<(group.visible?hillsideCull:hillsideEnd+1);
     }
     const simDt=this.rustle?.update(time);
+    this.hills?.update(camera.position, !!camera.userData.overview);
     for (const mesh of this.rubble) mesh.visible = mesh.geometry.boundingSphere!.distanceToPoint(camera.position) < 55;
     // Beyond the shadow receivers' range a crease is subpixel. Hysteresis
     // keeps foliage and tower detail steady near the transition radius.
@@ -951,7 +963,7 @@ export class InkWorldRenderer implements WorldRenderer {
     for (const item of resources) item.dispose();
     this.sun?.shadow.dispose(); this.sun = undefined; this.grove = undefined; this.stems = undefined;
     this.cover = [];
-    this.gates.clear(); this.root.clear(); this.animated = []; this.rubble = []; this.detailPairs = [];
+    this.gates.clear(); this.root.clear(); this.animated = []; this.rubble = []; this.hills = undefined; this.detailPairs = [];
     this.wheel=undefined;
     this.snowBanks=undefined;
     this.hearth = undefined; this.village=undefined; this.stables=[]; this.slopes=[]; this.tracks=undefined;
