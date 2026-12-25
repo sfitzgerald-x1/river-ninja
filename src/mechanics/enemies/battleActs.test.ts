@@ -912,6 +912,29 @@ function real(people: EnemySpawn[], acts: GardenAct[], waves: { ids: number[] }[
 const tower = (): EnemySpawn[] => TOWER.map((id, i) => who(id, i * 5 - 5, 36, 'archer'));
 
 describe('the real classes', () => {
+  it('a clipped ring: five reds arriving on one side spread round a 6.25 m tower, without leaving it', () => {
+    const company = ids(9720, 5), y = 4, r = 6.25, z = 15;
+    const reds = company.map((id, i) => ({ ...who(id, i - 2, z + 4), pos: at(i - 2, y, z + 4), fodder: true }));
+    const knight = { ...who(K2, 0, z - 2, 'heavy'), pos: at(0, y, z - 2) };
+    const f = real([knight, ...reds], [{ keeper: K2, mains: [K2], company }], [], [],
+      { pressing: { max: 1, within: 6 } }, [{ id: 401, material: 'stone', shape: 'cylinder', box: box3(-r, 0, z - r, r, y, z + r) }]);
+    Object.assign(f.he, at(0, y, z));
+    Object.assign(f.of(K2), { update() {} }); // his place alone, no knockback
+    let low = 360, closest = Infinity;
+    f.run(8, () => {
+      const points = company.map(id => f.of(id).pos);
+      for (const q of points) expect(q.y).toBeCloseTo(y, 1);
+      if (f.w.sim.time < 5) return;
+      const angles = points.map(q => Math.atan2(q.z - z, q.x)).sort((a, b) => a - b);
+      const gap = Math.max(...angles.map((a, i) => (angles[i + 1] ?? angles[0] + 2 * PI) - a));
+      low = Math.min(low, 360 - gap * 180 / PI);
+      for (const [i, q] of points.entries()) for (const other of points.slice(i + 1)) closest = Math.min(closest, distXZ(q, other));
+    });
+    console.log('[clipped ring] minimum spread, closest pair:', low, closest);
+    expect(low).toBeGreaterThanOrEqual(240);
+    expect(closest).toBeGreaterThanOrEqual(2);
+  });
+
   it('a watching knight leaves every pressing place to the reds until he engages (`holdsOff`)', () => {
     const fight = (keeper: boolean) => {
       const ids = WALL[3], act: GardenAct = { company: ids, press: 4, maxAlive: 16, ...(keeper ? { keeper: K2, mains: [K2] } : {}) };
