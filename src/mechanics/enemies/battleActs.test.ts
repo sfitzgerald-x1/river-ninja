@@ -2632,6 +2632,48 @@ describe('the big waves: mains', () => {
     expect(p.until(() => p.fights(K4), 10)).toBeGreaterThan(GARDEN.actGapSec - TICKS);
     expect([p.entrances.map((e) => e.act), p.resets]).toEqual([[1, 2], 0]);
   });
+  it('the walk and its own relief retire at two remaining reds, not three; an ordinary refill still counts', () => {
+    for (const walk of [true, false]) {
+      const crowd = FOD.slice(0, 3), reds = FOD.slice(3, 6), ids = RES.slice(0, 3);
+      const p = twoMains({ ends: 'all', company: [...crowd, ...reds],
+        ...(walk ? { leaves: [...crowd, ...ids] } : {}), refill: { ids, for: crowd, to: 3, from: ['gate'] } });
+      p.run(1);
+      p.hp(crowd[0], 0);
+      p.hp(crowd[1], 0);
+      p.hp(K2, 0);
+      p.run(GARDEN.hideSignSec + 2);
+      expect(sorted(p.company())).toEqual(sorted([crowd[2], ...reds, ...ids.slice(0, 2)]));
+      p.hp(K3, 0);
+      expect(p.step().actWon).toBeUndefined();
+      p.hp(reds[0], 0);
+      if (!walk) {
+        expect(p.step().actWon).toBeUndefined();
+        continue;
+      }
+      const out = p.step();
+      expect(out.actWon).toEqual([{ groupId: G, act: 1 }]);
+      expect(out.breakOff?.map(o => sorted(o.ids))).toEqual([sorted([crowd[2], ...reds.slice(1), ...ids.slice(0, 2)])]);
+    }
+  });
+  it('`leaves`: the archers never keep it open, the reds who come back do; at two reds everybody breaks off, and a warning open in that step is called off', () => {
+    // GUARDS Garden.clear: `a.leaves`; Garden.leave: callOff + hold
+    const bows = FOD.slice(0, 2), reds = FOD.slice(2, 5), back = RES[0];
+    const p = twoMains({ ends: 'all', company: [...bows, ...reds], leaves: bows, refill: { ids: [back], for: [reds[0]], to: 1, from: ['gate'] } });
+    p.run(1);
+    p.hp(reds[0], 0);
+    p.hp(K2, 0);
+    p.run(GARDEN.hideSignSec + 2);
+    expect(sorted(p.company()), 'one came back for the red').toEqual(sorted([...bows, reds[1], reds[2], back]));
+    p.hp(K3, 0);
+    expect(p.step().actWon, 'three reds are up').toBeUndefined();
+    const warns = p.men.get(reds[2])!, turn = squadFor(p.w.sim.physics, G).turn!;
+    turn.begin(reds[2], p.t, p.t + 2);
+    p.hp(reds[1], 0);
+    const out = p.step();
+    expect(out.actWon).toEqual([{ groupId: G, act: 1 }]);
+    expect(out.breakOff?.map((o) => sorted(o.ids))).toEqual([sorted([...bows, reds[2], back])]);
+    expect([warns.off, turn.ask(reds[2], p.t + 5, false, 0.4)], 'called off, and he gets no turn again').toEqual([1, false]);
+  });
   it('with `ends: all` the mains are not enough, but two stragglers do not keep it open: they run', () => {
     // GUARDS Garden.clear: `GARDEN.stragglers`
     const p = twoMains({ ends: 'all' });
@@ -2651,6 +2693,8 @@ describe('the big waves: mains', () => {
     // GUARDS wavesProblems
     const good: BigAct = { keeper: K2, mains: [K2, K3], company: [...FOD], refill: { ids: RES, to: 6, from: ['cane'] } };
     const problems = (a: BigAct) => gardenProblems({ groupId: G, gap: 0.4, ground: GROUND, hides: HIDES, acts: [a, { keeper: K4 }] } as unknown as Battle).length;
+    const ends: BigAct = { ...good, ends: 'all' };
+    expect([problems({ ...ends, leaves: [FOD[0], RES[0]] }), problems({ ...good, leaves: [FOD[0]] }) > 0, problems({ ...ends, leaves: [K3] }) > 0, problems({ ...ends, leaves: [999] }) > 0], 'who leaves: in the act, none of its mains, and only where it waits for the others').toEqual([0, true, true, true]);
     expect(problems(good)).toBe(0);
     expect(problems({ ...good, refill: { ids: RES, to: 6, from: ['well'] } })).toBe(1);
     expect(problems({ ...good, maxAlive: GARDEN.maxAliveCap + 1 })).toBe(1);
@@ -2888,6 +2932,29 @@ describe('the big waves: later in the same season', () => {
     p.hp(S, 0);
     p.step();
     expect(p.state()).toBe('won');
+  });
+  it('anywaySec: they come so long after the act opened wherever he stands, once; the top is still quicker, and a new attempt begins the clock again', () => {
+    // GUARDS Garden.setLater: `late`; Garden.reset: `openFor.clear()`
+    const S = 9070, wave = [S, ...RES], when = { kind: 'engagedOn' as const, id: K2, box: box3(-20, 0, 0, 20, 4, 40), fallbackBox: box3(-3, 3, 25, 3, 4, 30), anywaySec: 12 };
+    const siege = () => begin(bigPlay([{ keeper: K2, mains: [K2, S], later: [{ ids: wave, when }] }]));
+    const foot = siege();
+    foot.w.player.grounded = true;
+    const took = foot.until(() => foot.arrivals.length > 0, 30);
+    expect([took > 9, took < 12 + TICKS]).toEqual([true, true]);
+    foot.run(20);
+    expect(foot.arrivals.map((c) => c.ids), 'once').toEqual([wave]);
+    const top = siege();
+    top.w.player.grounded = true;
+    stand(top, 0, 27, 3);
+    expect(Math.abs(top.until(() => top.arrivals.length > 0, 30) - GARDEN.engagedFallbackSec)).toBeLessThan(TICKS);
+    const again = siege();
+    again.w.player.grounded = true;
+    again.run(took - 2);
+    again.b.restart(G);
+    again.enter();
+    again.run(5);
+    expect(again.arrivals, 'the seconds of the last attempt are forgotten').toEqual([]);
+    expect(again.until(() => again.arrivals.length > 0, 30)).toBeLessThan(12);
   });
   it('summer fallbackBox: the lawn never counts; two seconds on top, ten away, then three bring the siege', () => {
     const S = 9070, wave = [S, ...RES], when = { kind: 'engagedOn' as const, id: K2,
