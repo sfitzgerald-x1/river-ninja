@@ -2,9 +2,10 @@ import { EntranceWind, type Slider } from './entranceWind';
 import * as T from 'three';
 import { CalledMark } from './calledMark';
 import { BladeCover } from './bladeCover';
+import { BreathAura } from './breathAura';
 import { elsewhere, OffscreenTells } from './offscreen';
 import { WellLights } from './wells';
-import type { BattleView, BossId, CharacterView, FireZoneView, GameEvents, GroundSampler, HitKind, Level, ProjectileView, ScreenProjector, Solid, VfxSystem } from '../../core/contract';
+import type { BattleView, BossId, CharacterView, FireZoneView, GameEvents, GroundSampler, HitKind, HudView, Level, ProjectileView, ScreenProjector, Solid, VfxSystem } from '../../core/contract';
 import type { EventBus } from '../../core/events';
 import { clamp, forwardFromYaw, rightFromYaw, Rng, type Box3, type Vec3 } from '../../core/math';
 import { PALETTE as P } from '../../core/palette';
@@ -320,6 +321,15 @@ export class InkVfx implements VfxSystem {
   private readonly casterDown = (id: number) => { const a = this.actor(id); return !!a && a.hp <= 0; };
   private drops?: Batch;
   private sample?: GroundSampler;
+  private breath?: BreathAura;
+  private breathDt = 0;
+  /** The HUD owns the charge count. The shell supplies it after update, before the scene draw. */
+  setFireCharge(charge: HudView['fireCharge']) {
+    if (!this.camera || !this.breath) return;
+    if (this.ended || this.camera.userData.cinematic || !this.player) this.breath.clear();
+    else this.breath.update(this.breathDt, this.camera, this.player, charge, this.sample);
+    this.breathDt = 0;
+  }
   private snow?: Snow;
   private pollen?: Pollen;
   private pollenOverride?: number;
@@ -516,6 +526,8 @@ export class InkVfx implements VfxSystem {
   init(scene: T.Scene, camera: T.PerspectiveCamera) {
     this.stopWind();
     this.drops?.dispose(); this.decals?.dispose(); this.cutDecals?.dispose(); this.stamps?.dispose(); this.ribbons?.dispose(); this.camera = camera;
+    this.breath?.dispose();
+    this.breath = new BreathAura(scene, typeof matchMedia !== 'undefined' && matchMedia('(pointer: coarse)').matches);
     this.snow?.dispose(); this.snow = new Snow(scene); this.scene = scene; this.snow.roof?.setCover(this.weatherCover);
     this.enemySwipes?.dispose(); this.enemySwipes = new EnemySwipes(scene, camera, this.strokes.length);
     this.pollen?.dispose(); this.pollen = new Pollen(scene);
@@ -540,6 +552,7 @@ export class InkVfx implements VfxSystem {
     for (const unsub of this.off) unsub();
     this.off.length = 0; this.clear(); this.lines.dispose(); this.wells.dispose(); this.flashWindows.dispose();
     this.wind?.detach?.(); this.wind?.warm?.dispose(); this.wind = undefined; this.events = undefined;
+    this.breath?.dispose(); this.breath = undefined;
     this.enemySwipes?.dispose(); this.enemySwipes = undefined;
     this.drops?.dispose(); this.decals?.dispose(); this.cutDecals?.dispose(); this.stamps?.dispose(); this.ribbons?.dispose(); this.snow?.dispose(); this.pollen?.dispose(); this.wards?.dispose(); this.wards = undefined;
     this.cages?.dispose(); this.cages = undefined;
@@ -574,6 +587,7 @@ export class InkVfx implements VfxSystem {
   /** A held disengage (see 'bossDisengaged'): the boss, and the sim time it was announced. */
   private pendingEnd = -1; private pendingAt = 0;
   private clear() {
+    this.breath?.clear(); this.breathDt = 0;
     this.stopWind();
     this.farSigns.length = this.charges.length = this.glints = 0;
     this.peonySpells.clear();
@@ -1149,6 +1163,7 @@ export class InkVfx implements VfxSystem {
         name: 'tip trails',
         apply: () => {
           if (this.enemySwipes) undo.push(this.enemySwipes.warmIn());
+          if (this.breath) undo.push(this.breath.warmIn());
           // Share this post-target draw; no extra scene pass or live entrance cue.
           if (this.wind && this.scene) {
             const { group } = this.wind.warm ??= EntranceWind.prepare(this.level?.solids ?? []);
@@ -1571,6 +1586,7 @@ export class InkVfx implements VfxSystem {
           this.ground(s, 0.05); s.arc = this.rand.next() * tau;
         } else if (e.id === 'phase') this.stepper = e.ownerId;
         else if (e.id === 'fire') {
+          if (e.ownerId === this.player?.id) this.breath?.release(e.dir);
           // The release: a short flick of ink and his red off the casting hand as the bolt leaves it.
           // Fire's abilityUsed comes at the release from his chest; Characters holds the casting palm on the firing
           // line at chest + 0.40 × dir, so the flick starts from that palm.
@@ -3102,6 +3118,7 @@ export class InkVfx implements VfxSystem {
     if (this.ended) this.held.length = 0; else this.parries(views, time);
     if (!this.ended) this.cleavers(views, simDt, time);
     this.motion(simDt);
+    this.breathDt = simDt;
     // Falling snow by altitude; at zero intensity it is hidden and costs nothing.
     // Under a roof (the live physics' solids, else the level's) it never falls.
     const snow = this.stockSnowIntensity;

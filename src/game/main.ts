@@ -893,6 +893,7 @@ const hooks: LoopHooks = {
     vfx?.update(dt, views, t, projectiles, burning);
     world.update(stage.camera, t, dt, views, projectiles);
     const hv: HudView = components.hudView(sim, paused);
+    vfx?.setFireCharge?.(hv.fireCharge);
     hv.mouseLocked = touch.active ? undefined : input.locked(); // undefined = no mouse at all: suppresses the Click / Esc hints on touch
     hv.run = run.view(); // before the touch layer: it hides its buttons on the end screens
     hv.secrets = finds.secrets(battles.wellsFound); // (the pause menu's count)

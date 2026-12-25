@@ -2824,6 +2824,7 @@ export type GroundSampler = (x: number, z: number, nearY: number) => { y: number
 
 /** VFX (src/render/vfx/**): subscribes to GameEvents; 3D ink effects in the scene + screen-space overlay effects. */
 export interface VfxSystem {
+  setFireCharge?(charge: HudView['fireCharge']): void;
   /** `eventTime` (optional): the simulation time at the END of the step that is emitting the current event (the same
    *  clock CharacterRenderer.attach gets), so an effect keyed to an event (the Berserk eruption, a Fire release) can age
    *  from the event's own sim time instead of the render frame's — in step with the character's pose even when a render

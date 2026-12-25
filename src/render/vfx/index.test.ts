@@ -320,6 +320,49 @@ const runner = (anim: CharacterView['anim'], speed: number, grounded = true) => 
   kind: 'player', id: 1, pos: v3(0, 0, -6.5), anim, vel: v3(0, 0, -speed), height: 1.7, hp: 5, grounded,
 } as CharacterView);
 
+describe('Dragon’s Breath charge', () => {
+  it.each([false, true])('uses one warmed mesh below the warnings; three growing crowns, pause and cancel (phone: %s)', mobile => {
+    vi.stubGlobal('matchMedia', () => ({ matches: mobile }));
+    const { scene, vfx, stamps } = harness();
+    const p = runner('cast', 0);
+    const mesh = scene.getObjectByName('Dragon’s Breath wreath') as T.Mesh<T.BufferGeometry, T.MeshBasicMaterial>;
+    const g = mesh.geometry, a = g.getAttribute('position');
+    expect(mesh.visible).toBe(false);
+    const warm = vfx.warmVariants()[0]; warm.apply();
+    expect(mesh.visible).toBe(true); expect(g.drawRange.count).toBeGreaterThan(0);
+    warm.restore(); expect(mesh.visible).toBe(false);
+    expect(mesh.material.depthWrite).toBe(false); expect(mesh.material.depthTest).toBe(true);
+    expect(mesh.renderOrder).toBeLessThan(stamps.renderOrder);
+    const hold = (t: number, level: 1 | 2 | 3) => {
+      vfx.update(.016, [p], t); vfx.setFireCharge({ level, progress: .6, holding: true });
+      expect(mesh.visible).toBe(true); expect(g.getAttribute('position')).toBe(a);
+      const index = g.getIndex()!;
+      expect(g.drawRange.count).toBeLessThanOrEqual(index.count);
+      let top = 0;
+      for (let i = 0; i < g.drawRange.count; i++) top = Math.max(top, a.getY(index.getX(i)));
+      return top;
+    };
+    const low = hold(.1, 1), mid = hold(1.1, 2), high = hold(2, 3);
+    expect(low).toBeGreaterThan(.5); expect(low).toBeLessThan(1.3);
+    expect(mid).toBeGreaterThan(low + .5); expect(high).toBeGreaterThan(mid + .6);
+    const frozen = a.array.slice(); hold(2, 3); expect(a.array).toEqual(frozen);
+    vfx.update(.13, [p], 2.13); vfx.setFireCharge(undefined); expect(mesh.visible).toBe(false);
+    vfx.dispose(); expect(mesh.parent).toBeNull();
+  });
+  it('pulls into the player’s shot, clears on respawn and never hangs over an entrance', () => {
+    const { bus, scene, vfx, camera } = harness(), p = runner('cast', 0);
+    const mesh = scene.getObjectByName('Dragon’s Breath wreath') as T.Mesh;
+    const hold = (t: number) => { vfx.update(.016, [p], t); vfx.setFireCharge({ level: 3, progress: 1, holding: true }); };
+    hold(1);
+    bus.emit('abilityUsed', { ownerId: p.id, id: 'fire', pos: p.pos, dir: v3(1, 0, 0) });
+    vfx.update(.115, [p], 1.115); vfx.setFireCharge(undefined);
+    expect(mesh.visible).toBe(true); expect(mesh.geometry.getAttribute('position').getX(0)).toBeGreaterThan(1);
+    vfx.update(.05, [p], 1.165); vfx.setFireCharge(undefined); expect(mesh.visible).toBe(false);
+    hold(2); bus.emit('playerRespawn', { pos: p.pos }); expect(mesh.visible).toBe(false);
+    hold(3); camera.userData.cinematic = true; hold(3.01); expect(mesh.visible).toBe(false);
+  });
+});
+
 describe('sorcerer warp', () => {
   it('shows the destination before arrival, without a portal, and clears on cancellation or completion', () => {
     const { bus, vfx, stamps } = harness();
@@ -2402,7 +2445,7 @@ describe('InkVfx', () => {
     bus.emit('shake', { trauma: 5 }); vfx.update(0.01, [], 0.24);
     expect(vfx.shakeOffset().x).not.toBe(0); bus.emit('playerRespawn', { pos });
     expect(vfx.shakeOffset()).toMatchObject(v3()); expect(stamps.count).toBe(0);
-    vfx.init(scene, new T.PerspectiveCamera()); expect(scene.children).toHaveLength(9); // four ink batches, cut marks, snow, pollen, low fire and the cage
+    vfx.init(scene, new T.PerspectiveCamera()); expect(scene.children).toHaveLength(10); // four ink batches, cut marks, snow, pollen, low fire, cage and Breath aura
     expect(scene.getObjectByName('Fire cage')?.visible).toBe(false);
     vfx.dispose(); expect(scene.children).toHaveLength(0);
   });
@@ -2610,7 +2653,7 @@ describe('InkVfx', () => {
   it('caps burst workloads and removes only the impacted trail', () => {
     const { bus, vfx, scene, stamps } = harness();
     for (let i = 0; i < 150; i++) bus.emit('land', { id: i, pos, impact: 25 });
-    vfx.update(0.01, [], 0.01); expect(scene.children).toHaveLength(9);
+    vfx.update(0.01, [], 0.01); expect(scene.children).toHaveLength(10);
     expect(stamps.count).toBeLessThanOrEqual(stamps.instanceMatrix.count);
     bus.emit('playerRespawn', { pos });
     for (let i = 1; i <= 2; i++) bus.emit('throw', { ownerId: 1, pos, vel: up, projectileId: i });
