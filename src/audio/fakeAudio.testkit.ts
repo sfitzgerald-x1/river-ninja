@@ -21,6 +21,7 @@ export class FakeNode {
   gain = new FakeParam();
   pan = new FakeParam();
   threshold = new FakeParam();
+  knee = new FakeParam();
   ratio = new FakeParam();
   attack = new FakeParam();
   release = new FakeParam();

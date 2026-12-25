@@ -16,6 +16,10 @@ const PLENTY = 4; // takes: with so many, the one before the last is not played 
 const CUT = 0.005; // s: fade of a replaced voice
 const HUSH = 0.04; // s: fade of one whose blow is called off
 const PAUSE = 0.06; // s: master ramp
+/** The whole mix, up by one amount: measured in the running game (25 December, volume as it comes) a fight lay at -31 to -35 LUFS and a quiet path at -42,
+ *  far under other games. With it a fight is near -20 and the path near -28. The limiter holds the hardest blows, and turns all down together, so every
+ *  sound keeps its distance from the others; what it leaves stays under 0 dB, also with the volume at its full (-1.3 dB in the Shogun's fight). */
+const LIFT = 14, UNDER = -2; // dB, before and after the limiter
 const NEAR = 5; // m: full loudness up to here
 const FAR = 0.35; // a warning loses no more than this by its distance
 const PAN = 0.7;
@@ -770,13 +774,20 @@ export class Engine {
   /** Voices, their mix and the limiter. */
   private wire(ctx: AudioContext): GainNode {
     const limiter = ctx.createDynamicsCompressor();
-    limiter.threshold.value = -8;
-    limiter.ratio.value = 8;
+    limiter.threshold.value = -6;
+    limiter.knee.value = 6;
+    limiter.ratio.value = 20;
     limiter.attack.value = 0.002;
-    limiter.release.value = 0.12;
-    limiter.connect(ctx.destination);
-    const master = ctx.createGain();
-    master.connect(limiter);
+    limiter.release.value = 0.15;
+    const master = ctx.createGain(); // (the volume)
+    const lift = ctx.createGain();
+    lift.gain.value = dB(LIFT);
+    const under = ctx.createGain();
+    under.gain.value = dB(UNDER);
+    master.connect(lift);
+    lift.connect(limiter);
+    limiter.connect(under);
+    under.connect(ctx.destination);
     const pans = typeof ctx.createStereoPanner === 'function'; // (not in old Safari)
     for (let i = 0; i < VOICES + SPARE; i++) {
       const gain = ctx.createGain();
