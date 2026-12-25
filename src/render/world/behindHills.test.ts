@@ -81,6 +81,19 @@ describe('BehindHills', () => {
     expect(row.every(m=>m.visible)).toBe(true);
   });
 
+  it('lets two ridges hide opposite halves of a roof, but never joins them across a gap', () => {
+    for (const overlap of [12, -6]) {
+      const ground = terrainFromFn(-140, -400, 2, 141, 401, (x, z) =>
+        (Math.abs(z + 80) < 18 && x > -overlap) || (Math.abs(z - 80) < 18 && x < overlap) ? 30 : 0);
+      const hills = new BehindHills(ground), roof = new T.Mesh(new T.BoxGeometry(120, 10, 40).translate(0, 5, 310));
+      hills.add(roof);
+      hills.budget = 300; // not enough for even one regular line of sight
+      hills.update(new T.Vector3(0, 4, -310));
+      expect(roof.visible).toBe(overlap < 0);
+      expect(hills.spent).toBeLessThanOrEqual(hills.budget);
+    }
+  });
+
   /** `n` halls of 60 m behind a wall: many times what one picture may ask. */
   const halls = (n: number) => {
     const hills = new BehindHills(terrainFromFn(-400, -400, 2, 401, 401, (x) => (Math.abs(x) < 30 ? 200 : 0)));

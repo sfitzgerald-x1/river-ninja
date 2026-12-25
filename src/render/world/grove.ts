@@ -127,6 +127,9 @@ class Stand {
   private transforms: T.Matrix4[] = [];
   private near!: T.InstancedMesh;
   private far!: T.InstancedMesh;
+  private tips?: T.Matrix4[];
+  private tipCount=0;
+  private tipReach=0;
   snow?: Set<T.Matrix4>;
   readonly nearRadius:number;
   readonly farRadius:number;
@@ -203,6 +206,11 @@ class Stand {
       return mesh;
     };
     this.far = make(false); this.near = make(true);
+    if(brush(this.kind)) {
+      this.tips=new Array(this.transforms.length);
+      const sphere=this.near.geometry.boundingSphere!;
+      this.tipReach=sphere.center.length()+sphere.radius;
+    }
     if(this.kind==='thicket') sight?.instances(this.near,this.transforms,strength);
     return [this.near, this.far];
   }
@@ -211,7 +219,7 @@ class Stand {
     for(const m of this.transforms) range.add({stand:this,m},m.elements[12],m.elements[14]);
   }
 
-  reset() { this.near.count=this.far.count=0; }
+  reset() { this.tipCount=this.near.count=this.far.count=0; }
   stamp(eye:T.Vector3,m:T.Matrix4) {
     const near = this.nearRadius, far = this.farRadius;
     const e=m.elements;
@@ -223,10 +231,28 @@ class Stand {
     // cold and warm bamboo are visible in the same distance band.
     if (this.snow) mesh.instanceColor!.setZ(mesh.count, this.snow.has(m) ? 1 : 0);
     pack(mesh,m);
-    // The base owns the shared strokes and is the only depth caster.
-    if(mesh===this.near && brush(this.kind)) pack(this.far,m);
+    // Keep every base: it alone casts the shadow, including from behind the lens.
+    if(mesh===this.near && this.tips) {
+      this.tips[this.tipCount++]=m;
+      pack(this.far,m);
+    }
   }
   finish() { this.refresh(this.near); this.refresh(this.far); }
+
+  // The near strokes never cast. Recheck the cached candidates on turns too.
+  // Each clump has uniform scale and yaw; allow the full ground-cover bend.
+  face(view?:ViewPlanes) {
+    if(!this.tips) return;
+    this.near.count=0;
+    for(let i=0;i<this.tipCount;i++) {
+      const m=this.tips[i],e=m.elements;
+      if(!view || view.classify(e[12],e[13],e[14],this.tipReach*e[5]+.82)>=0) pack(this.near,m);
+    }
+    // Retain the whole stand's sort centre: changing it can reverse two
+    // brushes sharing a depth value. Only the submitted prefix changes.
+    this.near.visible=this.near.count>0;
+    if(this.near.visible) sendUsed(this.near.instanceMatrix,this.near.count);
+  }
 
   hide() { this.near.visible = this.far.visible = false; }
 
@@ -695,6 +721,8 @@ export class Grove {
       this.bambooStands.refresh(eye);
       this.activeStands.refresh(eye);
     }
+    const cover=this.undergrowth.groups;
+    for(let i=0;i<cover.length;i++) cover[i].face(camera?this.frustum:undefined);
     this.selectView(!!camera,survey);
     this.forest?.update(this.eye, horizonDistance, survey);
     this.crest?.update(eye,camera?this.frustum:undefined,survey);
