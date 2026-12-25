@@ -1,24 +1,39 @@
 // The summer tower, not a stack of boxes. Reproduce the runner's stand-by and
 // release; the player is pinned so the knight's responses can be measured alone.
 import { beforeAll, expect, it } from 'vitest';
-import { FIXED_DT, type Level } from '../../core/contract';
+import { FIXED_DT, type Battle, type Level } from '../../core/contract';
 import { emptyInput } from '../../core/input';
 import { box3, distXZ, type Vec3 } from '../../core/math';
-import { courtLevel } from '../../world/journey/palace/courtBattle.testkit';
-import { placeGardenGroups } from '../../world/journey/palace/gardenGroups';
 import { HALL_FIRST_ON } from '../../world/journey/palace/hallIsFirst';
+import * as palaceGround from '../../world/palaceGround';
 import { setActiveActGround, setStandsBy } from '../shared/battle';
 import { deliverHit, makeHit } from '../shared/damage';
 import { inPicture } from '../shared/perception';
 import { H, HEAVY_AI, HEAVY_LEAP } from './heavy';
 import { alertOn, at, setup } from './testkit';
 
+// The summer court and its groups land in other pieces: these rows are skipped until both files are here, then run by themselves.
+const court = Object.values(import.meta.glob('../../world/journey/palace/courtBattle.testkit.ts', { eager: true }))[0] as { courtLevel(seed: number, groups: boolean): Level } | undefined;
+const garden = Object.values(import.meta.glob('../../world/journey/palace/gardenGroups.ts', { eager: true }))[0] as { placeGardenGroups(level: Level): Battle } | undefined;
+const templeCourt = Object.values(import.meta.glob('../../world/journey/palace/templeCourt.ts', { eager: true }))[0] as { TEMPLE_COURT_ON: { on: boolean } } | undefined;
+const NO_COURT = !court || !garden;
+/** The court is off as shipped: on while this level is built, then as it was. */
+function buildCourt(): { level: Level; battle: Battle } {
+  const switches = [HALL_FIRST_ON, templeCourt!.TEMPLE_COURT_ON, (palaceGround as unknown as { TEMPLE_COURT_GROUND_ON: { on: boolean } }).TEMPLE_COURT_GROUND_ON];
+  const before = switches.map((s) => s.on);
+  try {
+    for (const s of switches) s.on = true;
+    const level = court!.courtLevel(1, false);
+    return { level, battle: garden!.placeGardenGroups(level) };
+  } finally { switches.forEach((s, i) => { s.on = before[i]; }); }
+}
+
 let level: Level, top: Vec3, terrace: Vec3, lawn: Vec3;
 beforeAll(() => {
-  const before = HALL_FIRST_ON.on;
-  HALL_FIRST_ON.on = true;
-  try { level = courtLevel(1, false); } finally { HALL_FIRST_ON.on = before; }
-  const b = placeGardenGroups(level);
+  if (NO_COURT) return;
+  const built = buildCourt();
+  level = built.level;
+  const b = built.battle;
   level.battles = [b];
   const leaps = b.leaps!;
   top = leaps[2].high;
@@ -62,7 +77,7 @@ function watch(start = top) {
   return { w, h, p, wake, pin, run, star, tells };
 }
 
-it('lawn: visible on the upper platforms through 24 s, starts the descent by 26 s', () => {
+it.skipIf(NO_COURT)('lawn: visible on the upper platforms through 24 s, starts the descent by 26 s', () => {
   const { w, h, wake, run } = watch();
   const input = { ...emptyInput(), aspect: 16 / 9, cameraPos: at(lawn.x - 3, lawn.y + 2.2, lawn.z + 3), aimDir: at(25, 9, -16) };
   let lowest = Infinity, visible = 0, crouch = Infinity, flight = Infinity;
@@ -84,7 +99,7 @@ it('lawn: visible on the upper platforms through 24 s, starts the descent by 26 
   expect(flight - crouch).toBeLessThanOrEqual(HEAVY_LEAP.windup + 2 * FIXED_DT);
 });
 
-it('comes all the way down when the player guards the foot of the summer tower', () => {
+it.skipIf(NO_COURT)('comes all the way down when the player guards the foot of the summer tower', () => {
   // Seed 1, foot holder, start 5. The lower drum is too shallow at one
   // sample along its rim; the next one lands inside the player's 2 m circle.
   const foot = at(81.02, lawn.y, 849.79);
@@ -109,7 +124,7 @@ it('comes all the way down when the player guards the foot of the summer tower',
   expect(distXZ(h.pos, foot)).toBeLessThan(6);
 });
 
-it('a blocked or zero-cost star leaves the watch intact; a damaging star starts pursuit', () => {
+it.skipIf(NO_COURT)('a blocked or zero-cost star leaves the watch intact; a damaging star starts pursuit', () => {
   const { h, star, run, w } = watch();
   run(lawn, 2);
   const hp = h.hp();
@@ -132,7 +147,7 @@ it('a blocked or zero-cost star leaves the watch intact; a damaging star starts 
   expect(h.pos.y).toBeLessThan(top.y - 1);
 });
 
-it('a jump cannot release him; one step on top does, until death or restart', () => {
+it.skipIf(NO_COURT)('a jump cannot release him; one step on top does, until death or restart', () => {
   const { h, w, run, tells } = watch();
   const beside = at(top.x + 2, top.y, top.z);
   run(beside, 1, undefined, false);
@@ -155,7 +170,7 @@ it('a jump cannot release him; one step on top does, until death or restart', ()
   expect(h.holdsOff()).toBe(true);
 });
 
-it('fights on the middle terrace without descending farther; the time on the lawn adds up', () => {
+it.skipIf(NO_COURT)('fights on the middle terrace without descending farther; the time on the lawn adds up', () => {
   const { h, run, tells } = watch();
   run(lawn, 20);
   const across = at(86.3, terrace.y, 849.5);
@@ -173,7 +188,7 @@ it('fights on the middle terrace without descending farther; the time on the law
   expect(h.pos.y).toBeLessThan(terrace.y - 1);
 });
 
-it('a cut at the terrace rim releases him even if the player drops away', () => {
+it.skipIf(NO_COURT)('a cut at the terrace rim releases him even if the player drops away', () => {
   const { h, w, run, p } = watch(terrace);
   const edge = at(87.1, terrace.y, 851.4);
   run(edge, FIXED_DT);
@@ -185,7 +200,7 @@ it('a cut at the terrace rim releases him even if the player drops away', () => 
   expect(h.pos.y).toBeLessThan(terrace.y - 1);
 });
 
-it.each(['top', 'terrace'] as const)('a hang 1.8 m under the %s rim takes no turn or unannounced blow', name => {
+it.skipIf(NO_COURT).each(['top', 'terrace'] as const)('a hang 1.8 m under the %s rim takes no turn or unannounced blow', name => {
   const upper = name === 'top', mark = upper ? top : terrace;
   // Stand just inside the lip above the hanging player, not across the platform.
   const above = upper ? at(91.15, mark.y, 850.2) : at(84.4, mark.y, 844.55);
@@ -200,14 +215,14 @@ it.each(['top', 'terrace'] as const)('a hang 1.8 m under the %s rim takes no tur
   expect(distXZ(h.pos, above)).toBeLessThan(0.1);
 });
 
-it('inside the top box at the right height but without drum support is not a stand', () => {
+it.skipIf(NO_COURT)('inside the top box at the right height but without drum support is not a stand', () => {
   const { h, run } = watch();
   const b = level.battles![0].towerHold!.top;
   run(at(b.min.x + 0.1, top.y, b.max.z - 0.1), 1);
   expect(h.holdsOff()).toBe(true);
 });
 
-it('a top stand does not skip the joining grace', () => {
+it.skipIf(NO_COURT)('a top stand does not skip the joining grace', () => {
   const { run, wake, tells } = watch();
   run(at(top.x + 2, top.y, top.z), 4);
   const warning = tells()[0].time - wake;

@@ -6,8 +6,7 @@ import { BODY_SIZE, FIXED_DT, type EnemySpawn, type Level, type Solid } from '..
 import { distXZ, type Vec3 } from '../../core/math';
 import { bodyBox, PhysicsWorld } from '../../core/physics';
 import { buildJourney } from '../../world/ascent/journey';
-import { TEMPLE_COURT_ON } from '../../world/journey/palace/templeCourt';
-import { TEMPLE_COURT_GROUND_ON } from '../../world/palaceGround';
+import * as palaceGround from '../../world/palaceGround';
 import { gentlePlanner, GRID, isPartial, PENDING } from '../bandit/groundPath';
 import { createShuriken } from '../combat';
 import { throwShuriken } from '../shared/enemy';
@@ -17,18 +16,23 @@ import { newWayAsker, wayOnFoot, type WayPlanner } from '../shared/wayOnFoot';
 import { H, R } from './heavy';
 import { alertOn, setupReal } from './testkit';
 
+// The temple court lands in another piece: until then neither switch exists, and the level is the original layout.
+type Switch = { on: boolean } | undefined;
+const templeCourt = Object.values(import.meta.glob('../../world/journey/palace/templeCourt.ts', { eager: true }))[0] as { TEMPLE_COURT_ON?: Switch } | undefined;
+const COURT_SWITCHES = [templeCourt?.TEMPLE_COURT_ON, (palaceGround as unknown as { TEMPLE_COURT_GROUND_ON?: Switch }).TEMPLE_COURT_GROUND_ON].filter((s) => s !== undefined);
+
 let level: Level, world: PhysicsWorld;
 beforeAll(() => { level = buildJourney(1); world = new PhysicsWorld(level); }, 120_000);
 
 // The garden closes K7 and removes its knight. Exercise his actual walls on the
 // original layout; the other two posts still use the level as shipped.
 function useStairwell() {
-  const switches = [TEMPLE_COURT_ON.on, TEMPLE_COURT_GROUND_ON.on];
-  if (!switches.some(Boolean)) return;
+  const before = COURT_SWITCHES.map((s) => s.on);
+  if (!before.some(Boolean)) return;
   const shipped = { level, world };
   onTestFinished(() => { ({ level, world } = shipped); });
-  TEMPLE_COURT_ON.on = TEMPLE_COURT_GROUND_ON.on = false;
-  try { level = buildJourney(1); } finally { [TEMPLE_COURT_ON.on, TEMPLE_COURT_GROUND_ON.on] = switches; }
+  for (const s of COURT_SWITCHES) s.on = false;
+  try { level = buildJourney(1); } finally { COURT_SWITCHES.forEach((s, i) => { s.on = before[i]; }); }
   world = new PhysicsWorld(level);
 }
 
