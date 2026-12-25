@@ -2247,8 +2247,9 @@ export class PhantomActor implements EnemyActor, Hunter {
   arenaRefusals = 0;
   /** (Lead aee46b54, battles with acts only) Next search step after an ordinary search found 0 spots may try plain-sight in-view arrival. */
   private tryInViewNext = false;
-  /** Counter (Lead aee46b54): times the battles-with-acts plain-sight fallback ran after ordinary search returned nothing (0 on open ground). */
+  /** Counters (Lead aee46b54 / 2d88dc6b): times the battles-with-acts plain-sight fallback ran, and times even it found nothing. */
   inViewFallbackUses = 0;
+  inViewFallbackEmpty = 0;
   /** It stands by (Battle.standBy; not `standsBy`, which is the whites' own notice rule). */
   private keeps = false;
   private keptAt = -Infinity;
@@ -2833,7 +2834,9 @@ export class PhantomActor implements EnemyActor, Hunter {
         this.tryInViewNext = false;
         this.inViewFallbackUses++;
         const okInView = (q: Vec3) => accept(q) && this.shownAt(ctx, p, q);
-        return searchInFrame(ctx, this, p, target, okInView) ?? searchAppearPoint(ctx, this, p, target, seed, okInView, true, { allowView: true });
+        const r = searchInFrame(ctx, this, p, target, okInView) ?? searchAppearPoint(ctx, this, p, target, seed, okInView, true, { allowView: true });
+        if (!r.chosen) this.inViewFallbackEmpty++;
+        return r;
       }
       const r = searchAppearPoint(ctx, this, p, target, seed, accept, true);
       if (inActs) this.tryInViewNext = !r.chosen;
@@ -3181,7 +3184,8 @@ export class PhantomActor implements EnemyActor, Hunter {
         const blind = this.areaSees && (this.blindStrike || this.blindDue(ctx));
         const seed = this.id * 1000 + this.searchCount++;
         const bar = this.barsWay(ctx) ? this.barPoint(ctx, ph, DECISION_TO_CUT) : null;
-        const search = (bar && this.barSearch(ctx, ph, bar)) || this.placeSearch(ctx, ph, target, seed, this.placeFilter(target), blind);
+        const inActs = !!battleOf(ctx.level, this.groupId)?.acts?.length;
+        const search = (bar && this.barSearch(ctx, ph, bar)) || (blind || inActs ? this.placeSearch(ctx, ph, target, seed, this.placeFilter(target), blind) : searchAppearPoint(ctx, this, ph, target, seed, this.placeFilter(target), true));
         this.noteSearch(ctx, !!search.chosen);
         this.lastSearch = search;
         if (search.chosen) {
