@@ -76,8 +76,6 @@ export const AWAY_MAX_S = 90;
 export const FALLEN_M = 3;
 /** Seconds after an attack or a hit in which a member is fighting, and is never let go for being out of reach. */
 export const FIGHT_S = 10;
-/** The same clock under its first name (src/mechanics/phantom reads it). */
-export const EMBEDDED_S = OUT_S;
 /** Seconds the player is alive in the court without progress before its members are alerted to him. */
 export const STALL_ALERT_S = 90;
 /** Further seconds without progress, an attack or a hit before the gate opens. */
