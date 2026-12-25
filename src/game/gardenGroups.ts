@@ -49,10 +49,11 @@ const SHOTS: Readonly<Record<Season, Shot>> = {
 type Point = readonly [number, number, number];
 const SPRING_OPENING: { id: string; duration: number; floor: number; shots: readonly { until: number; camPos: readonly Point[]; lookAt: readonly Point[]; fov: number }[] } = {
   // Hard cut back behind the player at 3.0 s (duration === last shot's until) so the return never clips through the cherry walk's planks (Garrison 3b15abca).
-  id: 'garden-spring-opening', duration: 3, floor: 73,
+  id: 'garden-spring-opening', duration: 3.5, floor: 73,
   shots: [
-    { until: 1.5, camPos: [[96, 70.4, 878.4], [98.5, 70.4, 879.2]], lookAt: [[111.4, 70.6, 880]], fov: 50 },
-    { until: 3, camPos: [[84, 76.5, 880.5], [104, 75, 880]], lookAt: [[112.6, 74.3, 880]], fov: 46 },
+    // Closer & +0.50 s longer gate burst so the storming bandits fill the gate large and clear (Garrison 1147d967).
+    { until: 2.0, camPos: [[101, 70.3, 879.0], [103.5, 70.3, 879.5]], lookAt: [[111.4, 70.6, 880]], fov: 46 },
+    { until: 3.5, camPos: [[84, 76.5, 880.5], [104, 75, 880]], lookAt: [[112.6, 74.3, 880]], fov: 46 },
   ],
 };
 /** m between those who come out of one door together and have no places of their own there. */
@@ -864,6 +865,7 @@ export function createGardenGroupsBattle(opts: GardenGroupsOptions): GardenGroup
               }
             }
           }
+          clearFor[2] = 0; // keep Summer's gate open throughout Shot 4 so it never starts closing while reds are in the doorway (Garrison 0ed9a827)
         } else if (shown.autumnLady && shown.keeper) {
           const al = shown.autumnLady;
           al.elapsed += dt;
@@ -993,6 +995,12 @@ export function createGardenGroupsBattle(opts: GardenGroupsOptions): GardenGroup
           if (l) l.wait = l.t + openingLeft[act]; // (the gate has opened while he leapt)
         }
         atGate = [];
+        if (act === 1 && sim.player && sim.player.alive() && sim.player.pos.z < 862) {
+          // Step past the steps' grey rock onto the open seal approach so the first frame after cut-back shows lawn, gate & Butcher cleanly (Garrison 1147d967).
+          const gy = sim.physics.groundHeight(31, 864, sim.player.pos.y + 2).y;
+          put(sim.player, { x: 31, y: gy, z: 864 });
+          opts.placed?.(sim.player.id);
+        }
         battles.releaseEntrance(context(), groupId);
         if (!watches) fightOpens(act);
         if (keeper) opts.placed?.(keeper.id);
@@ -1039,10 +1047,10 @@ export function createGardenGroupsBattle(opts: GardenGroupsOptions): GardenGroup
     battles.holdEntrance(ctx, groupId);
     dropAirShots();
     const secs = keeper?.enter?.(ctx, copy3(butcher.from), copy3(to)) ?? 0;
-    const WALK_S = 2.5;
-    const LEAP_AT = WALK_S + BUTCHER_CROUCH_S; // 3.05 s
-    const LAND_AT = WALK_S + BUTCHER_LAND_S; // 4.35 s
-    const TOTAL_S = WALK_S + BUTCHER_TOTAL_S; // 6.10 s
+    const WALK_S = 3.0;
+    const LEAP_AT = WALK_S + BUTCHER_CROUCH_S; // 3.55 s
+    const LAND_AT = WALK_S + BUTCHER_LAND_S; // 4.85 s
+    const TOTAL_S = WALK_S + BUTCHER_TOTAL_S; // 6.60 s
     const { floor } = SPRING_OPENING, up = butcher.from.y - floor, lifted = ([x, y, z]: Point): Vec3 => ({ x, y: y + up, z });
     for (const l of leads.values()) l.secs = Math.min(l.secs, Math.max(0.5, WALK_S - l.wait));
     const { camPos, faceYaw } = pickClearButcherCam(to, butcher.from, butcher.id);
@@ -1263,10 +1271,10 @@ export function createGardenGroupsBattle(opts: GardenGroupsOptions): GardenGroup
         { until: 2.15, camPos: [L(84.2, 79.6, 851.6), L(85.0, 79.1, 850.6)], lookAt: [L(89.8, 79.9, 847.0), L(88.6, 80.1, 847.8)], fov: 44 },
         // Shot 3 (2.15..3.00 s): wider low shot showing Lord + all 3 ledges as gust runs down the tower
         { until: 3.0, camPos: [L(72, 75.5, 858), L(74, 77.0, 856.5)], lookAt: [L(87.2, 79.8, 848.8)], fov: 50 },
-        // Shot 4 (3.00..4.80 s): 1.80 s gate shot — stone leaves open at a readable pace and reds run out toward the camera before cutting back at 4.80 s (Captain a9bef4ac)
-        { until: 4.8, camPos: [L(52.9, 70.9, 845.6), L(53.2, 70.85, 846.4), L(53.6, 70.8, 847.2)], lookAt: [L(54, 70.2, 834), L(54, 70.4, 837), L(54, 70.6, 840)], fov: 48 },
+        // Shot 4 (3.00..5.40 s): 2.40 s gate shot (+0.60 s longer per Garrison 0ed9a827) so all four reds run clearly out onto the grass before cutting back
+        { until: 5.4, camPos: [L(52.9, 70.9, 845.6), L(53.2, 70.85, 846.4), L(53.7, 70.8, 847.6)], lookAt: [L(54, 70.2, 834), L(54, 70.4, 837), L(54, 70.6, 841)], fov: 48 },
       ];
-      const duration = 4.8;
+      const duration = 5.4;
       const cues: EntranceCue[] = [
         { at: 0.6, cue: 'run', seconds: 0.65 },
         { at: 1.25, cue: 'draw', seconds: 0.3, pos: swipePos },
@@ -1288,36 +1296,30 @@ export function createGardenGroupsBattle(opts: GardenGroupsOptions): GardenGroup
       const wavePos: Vec3 = { x: gx, y: gy, z: outZ };
       put(keeper, start);
       opts.placed?.(id);
-      // Pagoda balcony archers centroid for the uncut closing pan (Captain a9bef4ac): derived directly from stage.arrivals[3].
+      // Pagoda balcony archers pan (Shot 4, 4.25..5.75 s, Garrison 0ed9a827): clean elevated camera in the open garden outside the SE corner,
+      // high enough to look over the maples with zero solid push-in, slowly panning along all balcony archers from head to rail.
       const balconyArchers = stage.arrivals[3].filter((c) => c.class === 'archer' && c.to.y > gy + 2);
-      const pagodaLook: Vec3 = balconyArchers.length
-        ? {
-            x: balconyArchers.reduce((s, c) => s + c.to.x, 0) / balconyArchers.length,
-            y: balconyArchers.reduce((s, c) => s + c.to.y, 0) / balconyArchers.length + 1.2,
-            z: balconyArchers.reduce((s, c) => s + c.to.z, 0) / balconyArchers.length,
-          }
-        : { x: gx - 2, y: gy + 7.2, z: outZ + 12 };
-      const s3CamA: Vec3 = { x: gx + 2.0, y: gy + 1.15, z: outZ + 7.2 };
-      const s3CamB: Vec3 = { x: gx + 2.0, y: gy + 1.2, z: outZ + 7.8 };
-      const s3CamPan: Vec3 = { x: gx + 2.8, y: gy + 1.7, z: outZ + 8.6 };
-      const s3LookA: Vec3 = { x: gx + 0.3, y: gy + 2.05, z: outZ + 1.8 };
-      const s3LookB: Vec3 = { x: gx + 0.3, y: gy + 2.05, z: outZ + 3.6 };
+      const by = balconyArchers.length ? balconyArchers[0].to.y : gy + 6.4;
+      const pBox = stage.pagoda.places[0];
+      const px = (pBox.min.x + pBox.max.x) / 2, pz = (pBox.min.z + pBox.max.z) / 2;
       const shots = [
         // Shot 1 (0.00..1.40 s): in front of both maple trunks (z = outZ + 5.6..6.0) looking into the opening gate as she glides out low
         { until: 1.4, camPos: [{ x: gx, y: gy + 1.05, z: outZ + 5.6 }, { x: gx, y: gy + 1.05, z: outZ + 6.0 }], lookAt: [{ x: gx, y: gy + 1.25, z: outZ - 0.8 }, { x: gx, y: gy + 1.25, z: outZ + 2.0 }], fov: 48 },
         // Shot 2 (1.40..2.75 s): tilts up as she rises in front of the grey wall & casts the leaf wave (2.30 s), title card in upper-left
         { until: 2.75, camPos: [{ x: gx, y: gy + 1.05, z: outZ + 6.0 }, { x: gx, y: gy + 1.25, z: outZ + 6.4 }], lookAt: [{ x: gx, y: gy + 1.5, z: outZ + 2.2 }, { x: gx, y: gy + 2.35, z: outZ + 2.2 }], fov: 48 },
-        // Shot 3 (2.75..5.70 s): ONE uncut shot — wave & pouring fighters (2.75..4.20 s), smooth pan up to pagoda balcony archers (4.20..5.15 s), rests on them (5.15..5.70 s), then cut back (Captain a9bef4ac)
-        { until: 5.7, camPos: [s3CamA, s3CamB, s3CamB, s3CamB, s3CamPan, s3CamPan, s3CamPan], lookAt: [s3LookA, s3LookB, s3LookB, s3LookB, pagodaLook, pagodaLook, pagodaLook], fov: 54 },
+        // Shot 3 (2.75..4.25 s): low garden view of the thinning leaf wave & reds pouring out behind it
+        { until: 4.25, camPos: [{ x: gx + 2.0, y: gy + 1.15, z: outZ + 7.2 }, { x: gx + 2.0, y: gy + 1.2, z: outZ + 7.8 }], lookAt: [{ x: gx + 0.3, y: gy + 2.05, z: outZ + 1.8 }, { x: gx + 0.3, y: gy + 2.05, z: outZ + 3.6 }], fov: 54 },
+        // Shot 4 (4.25..5.75 s): elevated SE garden view over the maples, slow pan along the pagoda balcony archers before cutting back
+        { until: 5.75, camPos: [{ x: px + 17.5, y: by + 2.2, z: pz + 14.5 }, { x: px + 14.0, y: by + 2.2, z: pz + 16.5 }], lookAt: [{ x: px + 8.5, y: by + 1.1, z: pz + 3.5 }, { x: px + 5.2, y: by + 1.1, z: pz + 7.3 }], fov: 46 },
       ];
-      const duration = 5.7;
+      const duration = 5.75;
       const cues: EntranceCue[] = [{ at: 2.3, cue: 'wave', seconds: 1.5, pos: wavePos }];
       shown = {
         act: 3, keeper, wait: duration, secs: 0, t: 0, cues,
         autumnLady: { elapsed: 0, gateOpened: false, fightersCalled: false, start, lowOut, highOut, yaw: door.yaw, pendingCalls: deferredCalls },
       };
       const spec: BossEntranceSpec = { id: shot.id, keeperId: id, camPos: shots[0].camPos[0], lookAt: shots[0].lookAt[0], duration, shots };
-      entrance.trigger(spec, { jolt: null, title: { ...shot.title, from: 1.4 / duration, to: 4.3 / duration } });
+      entrance.trigger(spec, { jolt: null, title: { ...shot.title, from: 1.4 / duration, to: 4.25 / duration } });
       sim.events.emit('bossEntrance', spec);
       return;
     }
