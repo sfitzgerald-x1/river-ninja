@@ -331,4 +331,20 @@ describe('sorcerer on a high built floor (26.7 m deck, Lead 6122c838)', { timeou
     expect(flown, 'glides >= 6 m over 10 s on built deck').toBeGreaterThanOrEqual(6.0);
     expect(offDeck, 'stays strictly on built floor').toBe(0);
   });
+
+  it('16. tight 5.6 m built deck (Lead 126e337f): 2.5 s relocation cap prevents stalling (casts >= 4 in 30 s, safetyCastWarps = 0)', () => {
+    const tightDeck = flat({ solids: [solid(box3(-2.8, DECK_Y - 1, -2.8, 2.8, DECK_Y, 2.8), { tag: 'deck' })] });
+    const w = arena([spawn(2171, at(2.2, DECK_Y, 0), -Math.PI / 2)], at(-2.2, DECK_Y, 0), { level: tightDeck, maxHp: 5000 });
+    const s = w.sorcerers[0];
+    w.step();
+    w.alertAll();
+    for (let k = 0; k < Math.round(30 / FIXED_DT); k++) {
+      w.step(lookAt(w.player.pos, s.pos));
+    }
+    const casts = s.stats.casts.fan + s.stats.casts.ring;
+    const scw = (s.stats as unknown as { safetyCastWarps: number }).safetyCastWarps;
+    console.log(`[highFloor] 16. tight 5.6 m deck (30 s): casts=${casts}, safetyCastWarps=${scw}`);
+    expect(casts, 'keeps casting on tight deck without stalling').toBeGreaterThanOrEqual(4);
+    expect(scw, 'cast clock never fires on tight deck').toBe(0);
+  });
 });
