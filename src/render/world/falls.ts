@@ -1,4 +1,6 @@
 import * as T from 'three';
+import { look } from '../look/state';
+import { reserveSurface } from '../look/powder';
 import { nibTargets, withNib } from '../ink/nib';
 import type { Fall, River } from '../../core/contract';
 import type { Heightfield } from '../../core/terrain';
@@ -170,7 +172,20 @@ export function waterfall(f:Fall,field:T.Texture,rivers:readonly River[]=[],terr
         #include <colorspace_fragment>
       }`,
   }));
+  if(look?.fx.env){
+    const mat=curtain.material;
+    mat.uniforms.newLook=look.enabled;
+    mat.uniforms.season={value:look.mood};
+    mat.fragmentShader='uniform bool newLook; uniform vec3 season;\n'+mat.fragmentShader.replace(
+      'gl_FragColor=vec4(color,',`
+        if(newLook){
+          float autumn=mix(float(season.x==1.),float(season.y==1.),season.z);
+          color+=vec3(.32,.33,.35)*autumn*(1.-edge)*(.24+.76*white)*(1.-color);
+        }
+        gl_FragColor=vec4(color,`);
+  }
   withNib(curtain.material);
+  reserveSurface(curtain.material,'fall');
   curtain.name='waterfall-ribbon';
   // A handful of soft ink blooms lift and dissolve into paper. No CPU
   // particles or per-frame geometry edits. Expand the cull bound for drift.

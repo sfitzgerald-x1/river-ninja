@@ -1,25 +1,25 @@
 import type { CharacterView, HudView } from '../../core/contract';
+import { faces, type SwordFace } from './ink';
 
 export type TouchHud = Pick<HudView, 'prompt' | 'lockOn' | 'paused' | 'dead' | 'abilities' | 'run' |
-  'shuriken' | 'boss' | 'bossEntrance' | 'player' | 'affordances' | 'throwTarget' | 'fireTarget' | 'keepers'> & { touchControls?: boolean };
+  'shuriken' | 'charge' | 'chargeStage' | 'boss' | 'bossEntrance' | 'player' | 'affordances' | 'throwTarget' | 'fireTarget' | 'keepers'> & { touchControls?: boolean };
 
 /** The touch layer updates the same view before InkHud. Neither viewport size nor pointer lock
  *  identifies a touchscreen on a hybrid device; test the actual controls active this frame. */
 export function usesTouchControls(hud: TouchHud) { return hud.touchControls === true; }
 
-const plunge = /plunge/i, assassinate = /assassinate/i;
-
-/** Translate the opportunity, never an embedded desktop binding. Finish needs combat's live cue. */
-export function tapPrompt({ prompt, affordances }: Pick<TouchHud, 'prompt' | 'affordances'>): string | null {
-  if (affordances?.includes('plunge') || (prompt && plunge.test(prompt))) return 'Tap — Plunge';
-  if (affordances?.includes('assassinate') || (prompt && assassinate.test(prompt))) return 'Tap — Assassinate';
-  if (affordances?.includes('finish')) return 'Tap — Finish';
-  return null;
+/** A committed windup owns release. Otherwise show exactly the opportunity Combat offers. */
+export function swordFace({ chargeStage, affordances, prompt }: Pick<TouchHud, 'chargeStage' | 'affordances' | 'prompt'>): SwordFace {
+  if (chargeStage) return chargeStage;
+  if (affordances?.includes('plunge') || affordances?.includes('dropAttack')) return 'plunge';
+  if (affordances?.includes('assassinate') || prompt === 'Assassinate') return 'assassinate';
+  if (affordances?.includes('finish')) return 'finish';
+  return 'attack';
 }
 
 type Contact = Pick<CharacterView, 'pos' | 'kind' | 'hp' | 'presence' | 'ninjaClass'>;
 type Lesson = 'heavy' | 'throw';
-export const swordHint = 'Tap: quick, hold: heavy';
+export const swordHint = 'Attack: tap for quick, hold for heavy. Full ring: spin.';
 
 // Proximity is only a teaching cue. Combat decides eligibility, line of sight and aim.
 export function encounter(
@@ -43,7 +43,7 @@ export function encounter(
   return lesson;
 }
 
-/** Only one cue at a time. Neither owns a touch; the strike wash is part of the look area. */
+/** The seal, not a separate target or floating prompt, shows what the next strike does. */
 export class CombatHints {
   private readonly count = document.createElement('span');
   private readonly hint = document.createElement('span');
@@ -51,9 +51,18 @@ export class CombatHints {
   private taught = { heavy: false, throw: false };
   private lesson: Lesson | null = null;
   private until = 0;
-  private prompt: string | null = null;
+  private face: SwordFace = 'attack';
+  private fill = 0;
+  private readonly mark: Element;
+  private readonly word: Element;
+  private readonly arc: Element;
 
-  constructor(private button: HTMLButtonElement) {
+  get contextual() { return this.face === 'assassinate' || this.face === 'finish' || this.face === 'plunge'; }
+
+  constructor(private button: HTMLButtonElement, private sword: HTMLButtonElement) {
+    this.mark = sword.querySelector('.mark')!;
+    this.word = sword.querySelector('text')!;
+    this.arc = sword.querySelector('.progress')!;
     this.count.className = 'ammo';
     this.hint.className = 'touch-hint';
     this.hint.hidden = true;
@@ -79,14 +88,21 @@ export class CombatHints {
       this.button.setAttribute('aria-label', `Throw shuriken, ${this.ammo} remaining`);
       this.button.setAttribute('aria-disabled', String(this.ammo === 0));
     }
-    const prompt = tapPrompt(hud);
-    if (this.prompt !== prompt) {
-      this.prompt = prompt;
+    const face = swordFace(hud);
+    if (this.face !== face) {
+      this.face = face;
+      this.sword.dataset.face = face;
+      this.mark.setAttribute('d', faces[face].path);
+      this.word.textContent = faces[face].label;
+      this.sword.setAttribute('aria-label', face === 'attack' ? swordHint : faces[face].label);
       this.hideLesson();
-      this.hint.classList.toggle('strike', !!prompt);
-      if (prompt) { this.hint.textContent = prompt; this.hint.hidden = false; }
     }
-    if (this.prompt) return;
+    const fill = face === 'spin' ? 100 : face === 'heavy' ? Math.min(99, Math.floor(100 * hud.charge)) : 0;
+    if (fill !== this.fill) {
+      this.fill = fill;
+      this.arc.setAttribute('stroke-dashoffset', String(100 - fill));
+    }
+    if (face !== 'attack') return;
     if (this.lesson && (performance.now() >= this.until || (this.lesson === 'throw' && !this.ammo))) this.hideLesson();
     if (this.lesson === 'heavy' || (this.taught.heavy && (this.taught.throw || !this.ammo))) return;
     const nearby = encounter(hud, views, !this.taught.heavy);
@@ -98,7 +114,7 @@ export class CombatHints {
     this.lesson = next;
     this.until = performance.now() + 5000;
     this.hint.classList.toggle('heavy', next === 'heavy');
-    this.hint.textContent = next === 'heavy' ? swordHint : 'Tap to throw (auto\u2011aims)';
+    this.hint.textContent = next === 'heavy' ? swordHint : 'Tap Star to throw';
     this.hint.hidden = false;
   }
 }
