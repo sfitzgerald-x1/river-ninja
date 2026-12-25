@@ -9,6 +9,7 @@ import { createCombatKit } from '../combat/kit';
 import { TrainingDummy } from '../shared/testing/stubs';
 import { MOVE, STEALTH } from '../shared/tuning';
 import { flatLevel } from './kickkit';
+import { STEALTH_ROLL_VARIANT } from './motor';
 import { inp, rig } from './testkit';
 
 const STAND_H = BODY_SIZE.player.height;
@@ -59,20 +60,28 @@ describe('crouch + Shift: stealth roll and fast crouched run (user, 25 Dec)', ()
     expect(r.p.body.crouched, 'pressing sneak stands up cleanly').toBe(false);
   });
 
-  it('hold Shift while crouched (unalerted): stays crouched at fast low run speed (4.8 m/s) with walk-level noise (3 m < run 7 m)', () => {
-    const r = rig({ x: 0, y: 0, z: 0 }, { yaw: 0, level: flatLevel([]) });
-    for (let k = 0; k < 5; k++) r.step(inp({ down: ['sneak'] }));
-    expect(r.p.body.crouched).toBe(true);
+  it('hold Shift while crouched (unalerted): Variant B counts crouched run as walking for eyes (sneaking false, 3 m noise, 4.8 m/s); Variant A counts as sneaking', () => {
+    const saved = STEALTH_ROLL_VARIANT.mode;
+    try {
+      for (const mode of ['b', 'a'] as const) {
+        STEALTH_ROLL_VARIANT.mode = mode;
+        const r = rig({ x: 0, y: 0, z: 0 }, { yaw: 0, level: flatLevel([]) });
+        for (let k = 0; k < 5; k++) r.step(inp({ down: ['sneak'] }));
+        expect(r.p.body.crouched).toBe(true);
 
-    for (let k = 0; k < 35; k++) r.step(inp({ down: ['sneak', 'sprint', 'forward'] }));
-    const sp = Math.hypot(r.p.vel.x, r.p.vel.z);
-    const st = r.p.stealth();
-    expect(r.p.body.crouched, 'stays crouched while holding Shift unalerted').toBe(true);
-    expect(r.p.body.height).toBeLessThanOrEqual(CROUCH_HEIGHT + 1e-6);
-    expect(sp, 'faster than sneakSpeed (2.2) and slower than runSpeed (8.5)').toBeGreaterThan(MOVE.sneakSpeed + 1.5);
-    expect(sp).toBeLessThan(MOVE.runSpeed - 1.5);
-    expect(st.noiseRadius, 'noise is walk-level (3 m), quieter than run (7 m)').toBe(STEALTH.noiseWalk);
-    expect(st.sneaking, 'keeps low-profile sneaking visibility').toBe(true);
+        for (let k = 0; k < 35; k++) r.step(inp({ down: ['sneak', 'sprint', 'forward'] }));
+        const sp = Math.hypot(r.p.vel.x, r.p.vel.z);
+        const st = r.p.stealth();
+        expect(r.p.body.crouched, `[${mode}] stays crouched while holding Shift unalerted`).toBe(true);
+        expect(r.p.body.height).toBeLessThanOrEqual(CROUCH_HEIGHT + 1e-6);
+        expect(sp, `[${mode}] faster than sneakSpeed (2.2) and slower than runSpeed (8.5)`).toBeGreaterThan(MOVE.sneakSpeed + 1.5);
+        expect(sp).toBeLessThan(MOVE.runSpeed - 1.5);
+        expect(st.noiseRadius, `[${mode}] noise is walk-level (3 m), quieter than run (7 m)`).toBe(STEALTH.noiseWalk);
+        expect(st.sneaking, `[${mode}] Variant B counts as walking for eyes; Variant A counts as sneaking`).toBe(mode === 'a');
+      }
+    } finally {
+      STEALTH_ROLL_VARIANT.mode = saved;
+    }
   });
 
   it('silent kill straight out of a stealth roll works behind an unaware sentry', () => {
@@ -156,5 +165,57 @@ describe('crouch + Shift: stealth roll and fast crouched run (user, 25 Dec)', ()
     expect(r.p.body.stealthRoll, 'next Shift press while alerted is a normal combat dodge').toBe(false);
     for (let k = 0; k < 40 && (r.p.motor.mode as string) === 'dodge'; k++) r.step(inp({ down: ['forward'] }));
     expect(r.p.body.crouched, 'stands up after the alerted dodge').toBe(false);
+  });
+
+  it('C-toggle + alerted Shift + release Shift: clearSneak clears the toggle so he stays standing and never drops back into crouch in a fight', () => {
+    const r = rig({ x: 0, y: 0, z: 0 }, { yaw: 0, level: flatLevel([]) });
+    r.sim.add(new AwarenessDummy(801, { x: 0, y: 0, z: 10 }, Math.PI, 'alert'));
+    let cToggled = true;
+    const withToggle = (spec: NonNullable<Parameters<typeof inp>[0]> = {}) => {
+      const i = inp({ ...spec, down: [...(spec.down ?? []), ...(cToggled ? ['sneak' as const] : [])] });
+      (i as { clearSneak?: () => void }).clearSneak = () => { cToggled = false; };
+      return i;
+    };
+    // 1. Toggled crouched via C
+    for (let k = 0; k < 5; k++) r.step(withToggle({}));
+    expect(r.p.body.crouched).toBe(true);
+    // 2. Hold Shift (sprint) while enemy is alert -> breaks crouch AND clears C toggle
+    for (let k = 0; k < 15; k++) r.step(withToggle({ down: ['sprint', 'forward'] }));
+    expect(cToggled, 'clearSneak cleared the C toggle').toBe(false);
+    expect(r.p.body.crouched).toBe(false);
+    // 3. Release Shift -> stays standing (does NOT drop back into crouch!)
+    for (let k = 0; k < 15; k++) r.step(withToggle({ down: ['forward'] }));
+    expect(r.p.body.crouched, 'releasing Shift in a fight stays standing').toBe(false);
+  });
+
+  it('Variant B stealth-roll repeat cooldown (1.5 s): cannot chain silent rolls faster than sneaking, but alerted combat dodge works immediately and mid-roll alert keeps i-frames', () => {
+    const saved = STEALTH_ROLL_VARIANT.mode;
+    STEALTH_ROLL_VARIANT.mode = 'b';
+    try {
+      const r = rig({ x: 0, y: 0, z: 0 }, { yaw: 0, level: flatLevel([]) });
+      const foe = new AwarenessDummy(802, { x: 0, y: 0, z: 12 }, Math.PI, 'unaware');
+      r.sim.add(foe);
+      for (let k = 0; k < 5; k++) r.step(inp({ down: ['sneak'] }));
+      // First stealth roll works and keeps full i-frames even if noticed mid-roll
+      r.step(inp({ down: ['forward', 'sneak'], pressed: ['dodge'] }));
+      expect(r.p.body.stealthRoll).toBe(true);
+      let iframes = 0;
+      while (r.p.motor.mode === 'dodge') {
+        if (r.p.body.dodgeInvulnerable) iframes++;
+        r.step(inp({ down: ['forward', 'sneak'] }));
+      }
+      expect(iframes, 'stealth roll keeps i-frames if noticed mid-roll').toBeGreaterThan(10);
+      // After normal dodgeCooldown (0.6 s) but before 1.5 s, a second unalerted Shift does NOT chain another stealth roll
+      for (let k = 0; k < 42; k++) r.step(inp({ down: ['forward', 'sneak'] })); // +0.7 s
+      r.step(inp({ down: ['forward', 'sneak'], pressed: ['dodge'] }));
+      expect(r.p.motor.mode, 'cannot chain stealth rolls inside 1.5 s cooldown').toBe('ground');
+      // If enemy alerts right now, normal combat dodge fires immediately!
+      foe.setAwareness('alert');
+      r.step(inp({ down: ['forward', 'sneak'], pressed: ['dodge'] }));
+      expect(r.p.motor.mode, 'alerted combat dodge bypasses stealthRollCd immediately').toBe('dodge');
+      expect(r.p.body.stealthRoll).toBe(false);
+    } finally {
+      STEALTH_ROLL_VARIANT.mode = saved;
+    }
   });
 });

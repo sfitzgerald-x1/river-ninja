@@ -32,7 +32,7 @@ const KEYMAP: Record<string, Action> = {
 
 /** Keys that TOGGLE an action instead of holding it. Pressing dodge / sprint / jump clears a sneak toggle. */
 const TOGGLES: Record<string, Action> = { KeyC: 'sneak' };
-const CLEARS_SNEAK_TOGGLE: Action[] = ['dodge', 'sprint', 'jump'];
+const CLEARS_SNEAK_TOGGLE: Action[] = ['jump'];
 
 // Standard gamepad mapping button indices.
 const PADMAP: Partial<Record<number, Action>> = {
@@ -197,6 +197,11 @@ export class Input {
     return this.toggled[a];
   }
 
+  /** Clear the sneak toggle (called by the player motor when an alerted Shift dodge/sprint breaks crouch). */
+  clearSneakToggle(): void {
+    this.setToggle('sneak', false);
+  }
+
   private setToggle(a: Action, on: boolean): void {
     if (this.toggled[a] === on) return;
     this.toggled[a] = on;
@@ -276,7 +281,7 @@ export class Input {
 
   /** Call once per fixed simulation step. `moved`: the stick is pushed, or was since the last step, however short: that moves nobody (`move`
    *  is what it is NOW), but it breaks off what he does standing still. */
-  sample(dt = FIXED_DT): InputState & { moved: boolean } {
+  sample(dt = FIXED_DT): InputState & { moved: boolean; clearSneak?: () => void } {
     this.pollPad();
     const down = rec(false);
     const pressed = rec(false);
@@ -315,6 +320,7 @@ export class Input {
       down,
       pressed,
       released,
+      clearSneak: () => this.clearSneakToggle(),
       held: { ...this.held },
       move,
       cameraYaw: cam?.yaw ?? 0,
