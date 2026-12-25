@@ -5,31 +5,41 @@ import { describe, expect, it } from 'vitest';
 import { FIXED_DT, type Level } from '../../core/contract';
 import { angleDiff, box3, distXZ, yawOf, type Box3, type Vec3 } from '../../core/math';
 import { squadFor } from '../enemies';
-import { at, flatLevel, setup } from '../enemies/testkit';
+import { Battles } from '../enemies/battle';
+import { at, flatLevel, setup, spawn } from '../enemies/testkit';
 import { onGround, setStandsBy } from '../shared/battle';
 import { deliverHit, makeHit } from '../shared/damage';
 import { VIEW_HALF_DEG } from '../shared/perception';
 import { TrainingDummy } from '../shared/testing/stubs';
 import { TURN } from '../shared/turn';
 import { GARDEN_WISP, GardenWisps, type GardenWispSpec } from './battleWisp';
-import { WISP, type WispActor } from './wisp';
+import { chargeIsClear, WISP, type WispActor } from './wisp';
 
 const G = 90, KEEPER = 9004, IDS = [9041, 9042, 9043, 9044, 9045, 9046];
 const TICKS = 3 * FIXED_DT;
 const WIDE = [box3(-25, 0, -20, 25, 0, 35)];
 const SPOTS = [at(-6, 0, 14), at(0, 0, 16), at(6, 0, 14)];
 
-interface Opts { areas?: GardenWispSpec['areas']; ground?: Box3[]; he?: Vec3; spots?: Vec3[]; men?: Vec3[] }
+interface Opts { areas?: GardenWispSpec['areas']; actGround?: Box3[]; ground?: Box3[]; he?: Vec3; spots?: Vec3[]; men?: Vec3[] }
 /** The battle, the player looking along +Z, the act's keeper far off, and its whites and reds at `men`. Not started yet. */
-function garden({ areas, ground = WIDE, he = at(0, 0, 0), spots = SPOTS, men = [] }: Opts = {}) {
-  const level: Level = { ...flatLevel(), battles: [{ groupId: G, gap: 0.4, ground, pressing: { max: TURN.pressing.max, within: TURN.pressing.within } }] };
+function garden({ areas, actGround, ground = WIDE, he = at(0, 0, 0), spots = SPOTS, men = [] }: Opts = {}) {
+  const acts = actGround && [{ keeper: KEEPER - 1, ground }, { keeper: KEEPER, ground: actGround }];
+  const level: Level = { ...flatLevel(), battles: [{ groupId: G, gap: 0.4, ground, acts, pressing: { max: TURN.pressing.max, within: TURN.pressing.within } }] };
   const w = setup([], he, level), place = { ...he };
   const dummy = (id: number, pos: Vec3) => {
     const d = new TrainingDummy({ id, pos, groupId: G });
     w.sim.add(d);
     return d;
   };
-  const keeper = dummy(KEEPER, at(22, 0, 32)), all = men.map((pos, i) => dummy(IDS[i], pos));
+  const keeper = dummy(KEEPER, actGround ? at(0, 0, 19) : at(22, 0, 32)), all = men.map((pos, i) => dummy(IDS[i], pos));
+  // With quarters use the real season clock, resuming at the keeper's act. The raised wisps have runtime ids, not roster ids.
+  let clock: Battles | undefined;
+  if (actGround) {
+    const other = dummy(KEEPER - 1, at(22, 0, 32));
+    level.spawns.enemies.push(...[other, keeper].map((a) => spawn(a.id, a.pos, 0, { groupId: G })));
+    clock = new Battles(level);
+    clock.setClearedActs(G, 1);
+  }
   const g = new GardenWisps(level, { groupId: G, spots, areas, members: all.map((m) => m.id), keeper: KEEPER });
   const rises: { t: number; id: number; at: Vec3; far: number }[] = [], strikes: { t: number; id: number }[] = [], cancels: number[] = [], lit: number[] = [];
   w.sim.events.on('groundTell', (e) => {
@@ -45,6 +55,7 @@ function garden({ areas, ground = WIDE, he = at(0, 0, 0), spots = SPOTS, men = [
     Object.assign(w.player.vel, { x: 0, y: 0, z: 0 });
     w.step();
     Object.assign(w.player.pos, place);
+    clock?.step(w.ctx());
     g.step(w.ctx());
     most = Math.max(most, g.active().length);
   };
@@ -71,7 +82,7 @@ function garden({ areas, ground = WIDE, he = at(0, 0, 0), spots = SPOTS, men = [
     throw new Error('no charge');
   };
   const inView = (p: Vec3) => Math.abs(angleDiff(w.player.yaw, yawOf({ x: p.x - place.x, y: 0, z: p.z - place.z }))) <= (VIEW_HALF_DEG * Math.PI) / 180 + 1e-6;
-  return { w, g, keeper, men: all, rises, strikes, cancels, lit, step, run, swipe, cut, toWindup, inView, most: () => most, moveTo: (p: Vec3) => void Object.assign(place, p), turn: () => squadFor(w.sim.physics, G).turn!, start: () => g.start(w.ctx()) };
+  return { w, g, clock, keeper, men: all, rises, strikes, cancels, lit, step, run, swipe, cut, toWindup, inView, most: () => most, moveTo: (p: Vec3) => void Object.assign(place, p), turn: () => squadFor(w.sim.physics, G).turn!, start: () => g.start(w.ctx()) };
 }
 type Garden = ReturnType<typeof garden>;
 const fall = (m: TrainingDummy) => void (m.health.hp = 0);
@@ -181,6 +192,77 @@ describe('a wisp\'s part in the battle', () => {
     expect(strays).toEqual([]);
     expect(most).toBe(TURN.pressing.max);
     expect(f.turn().stats).toMatchObject({ overran: 0, clashes: 0 });
+  });
+});
+
+describe('the keeper’s act, not the whole battle', () => {
+  const actGround = [box3(-7, 0, -10, 7, 0, 20)];
+  const inside = (p: Vec3) => onGround(actGround, p.x, p.z);
+
+  it('checks the named spots and brings a fall in the next act back onto this one', () => {
+    const outside = at(10, 0, 18);
+    expect(() => garden({ actGround, spots: [...SPOTS.slice(0, 2), outside] })).toThrow(/outside/);
+    const f = garden({ actGround, men: [outside] });
+    f.start();
+    fall(f.men[0]);
+    f.run(GARDEN_WISP.riseDelay + TICKS);
+    expect(f.rises).toHaveLength(4);
+    expect(f.rises.every((r) => inside(r.at))).toBe(true);
+  });
+
+  it('two ends on its ground: a dash may cross a seam, not the bite out of the act between them', () => {
+    const f = garden({ actGround: [box3(-7, 0, -10, 7, 0, 9), box3(-7, 0, 11, 7, 0, 20), box3(-7, 0, 9, -3, 0, 11)] });
+    f.start();
+    const [left, middle] = f.g.active();
+    expect(chargeIsClear(f.w.ctx(), left.host, left.pos, Math.PI, 10)).not.toBeNull();
+    expect(chargeIsClear(f.w.ctx(), middle.host, middle.pos, Math.PI, 10)).toBeNull();
+  });
+
+  it('10 m outside during a warning: returns at once, harmless, without stopping the season clock', () => {
+    const f = garden({ actGround });
+    f.start();
+    const q = f.toWindup(), { tellId } = q.tell()!, start = f.w.sim.time;
+    f.moveTo(at(15, 0, 0)); // two metres from it, close enough to hold the clock if it counted as a pursuing member
+    Object.assign(q.pos, at(17, 0, 0));
+    f.step();
+    expect(q.pos.x).toBeCloseTo(17 - WISP.hover.drift * FIXED_DT);
+    expect(f.cancels).toContain(tellId);
+    expect(f.turn().holds(q.id)).toBe(false);
+    const bound = 10 / WISP.hover.drift + 1;
+    while (!inside(q.pos) && f.w.sim.time - start < bound) f.step();
+    const flight = f.w.sim.time - start, outside = f.clock!.reports()[0].outside;
+    console.info(`Wisp 10 m back: ${flight.toFixed(3)} s, outside clock +${outside.toFixed(3)} s`);
+    expect(inside(q.pos)).toBe(true);
+    expect(flight).toBeLessThanOrEqual(bound);
+    expect(outside).toBeCloseTo(flight, 9);
+    expect(q.stats.cuts).toBe(0);
+    expect(f.lit).not.toContain(tellId);
+  });
+
+  it.each([
+    ['edge', at(7, 0, 14), at(5, 0, 14)],
+    ['corner', at(6.996, 0, 19.996), at(5, 0, 18)],
+  ] as const)('backed against the %s: finds room to warn within 2.5 s; neither drift nor dash takes it out', (_, from, player) => {
+    const f = garden({ actGround, spots: [...SPOTS.slice(0, 2), from] });
+    f.start();
+    f.run(WISP.rise.time);
+    f.cut();
+    f.cut();
+    const [q] = f.g.active();
+    expect(distXZ(q.pos, from)).toBeLessThan(1e-6);
+    f.moveTo(player);
+    const start = f.w.sim.time, off: string[] = [];
+    let dashed = false;
+    f.run(6, () => {
+      const tell = q.tell();
+      if (!inside(q.pos) || (tell && (!inside(tell.a) || !inside(tell.b)))) off.push(q.currentSeq());
+      if (q.currentSeq() === 'dash' && Math.hypot(q.vel.x, q.vel.z) > WISP.hover.drift) dashed = true;
+    });
+    expect(off).toEqual([]);
+    expect(f.strikes[0]?.id).toBe(q.id);
+    console.info(`Wisp from (${from.x}, ${from.z}): warning after ${(f.strikes[0].t - start).toFixed(3)} s, ${off.length} outside ticks`);
+    expect(f.strikes[0].t - start).toBeLessThanOrEqual(2.5);
+    expect(dashed).toBe(true);
   });
 });
 
