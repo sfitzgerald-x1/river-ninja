@@ -2,6 +2,7 @@ import * as T from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import type { CharacterView, GameEvents, Level, Solid, Zone } from '../../core/contract';
 import type { EventBus } from '../../core/events';
+import { Stretches } from './stretches';
 import { Stem } from './stems';
 import { BodyCover } from './bodyCover';
 import { trunkBaseRadius } from '../../world/trunks';
@@ -303,8 +304,8 @@ export class Grove {
   private shot?:T.PerspectiveCamera;
   private cover?:GroundCover;
   private readonly springs=new CaneField();
-  private readonly visibleStems=new Range<Stem>(forestReach);
-  private readonly crowns=new Range<Crown>(forestReach);
+  private readonly visibleStems=new Stretches<Stem>(s=>s.transform,(run,s)=>run.include(s));
+  private readonly crowns=new Stretches<Crown>(c=>c.matrix,(run,c)=>{ run.moving ||= c.stem.bamboo; });
   private projection = new T.Matrix4();
   private previous = new T.Matrix4();
   private frustum = new ViewPlanes();
@@ -688,36 +689,61 @@ export class Grove {
       this.bambooStands.refresh(eye);
       this.activeStands.refresh(eye);
     }
-    this.visibleStems.pick(this.eye,survey);
-    for(let i=0;i<this.visibleStems.count;i++) {
-      const stem=this.visibleStems.nearby[i];
-      stem.visible=!camera||this.frustum.intersectsSphere(stem.bounds);
-    }
+    this.selectView(!!camera,survey);
     this.forest?.update(this.eye, horizonDistance, survey);
     this.crest?.update(eye,camera?this.frustum:undefined,survey);
+    this.selectCards(horizonDistance,survey);
+    return true;
+  }
+
+  private selectView(camera:boolean,survey:boolean) {
+    const runs=this.visibleStems.select(this.eye,survey);
+    for(let j=0;j<runs.count;j++) {
+      const run=runs.nearby[j],rows=run.rows;
+      const side=camera?this.frustum.classify(run.x,run.y,run.z,run.view):1;
+      if(side) {
+        for(let i=run.start;i<run.end;i++) rows[i].visible=side>0;
+      } else {
+        this.visibleStems.singles+=run.end-run.start;
+        for(let i=run.start;i<run.end;i++) rows[i].visible=this.frustum.intersectsSphere(rows[i].bounds);
+      }
+    }
+  }
+
+  private selectCards(horizonDistance:number,survey:boolean) {
     for (let i=0; i<this.horizonMeshes.length; i++) this.horizonMeshes[i].count = 0;
     const cardStartSq = (FADE_START*horizonDistance) ** 2;
-    this.crowns.pick(this.eye,survey);
-    for(let i=0;i<this.crowns.count;i++) {
-      const {kind,matrix,stem}=this.crowns.nearby[i];
-      if (!stem.visible) continue;
-      // Once installed, deciduous grafts thin in place all the way to fog.
-      if (this.forest && (kind==='blossom' || maple(kind))) continue;
-      // On ascent the unbacked fallback continues to TREE_FAR without a card.
-      if (!stem.active && horizonDistance !== HORIZON.journey) continue;
-      // Overlap only the fade band. Complementary Bayer masks keep a single
-      // opaque silhouette at every pixel, even on a turn between snapshots.
-      const e = matrix.elements;
-      const d2 = (e[12] - this.eye.x) ** 2 + (e[13] - this.eye.y) ** 2 + (e[14] - this.eye.z) ** 2;
-      if (d2 <= cardStartSq || (!survey && (e[12]-this.eye.x)**2+(e[14]-this.eye.z)**2>forestReach**2)) continue;
-      const mesh = this.horizon.get(kind)!;
-      mesh.setMatrixAt(mesh.count++, matrix);
+    const runs=this.crowns.select(this.eye,survey),start=FADE_START*horizonDistance;
+    for(let j=0;j<runs.count;j++) {
+      const run=runs.nearby[j],r=run.radius;
+      const flat=Math.sqrt((run.x-this.eye.x)**2+(run.z-this.eye.z)**2);
+      const d=Math.sqrt(flat*flat+(run.y-this.eye.y)**2);
+      // Springs shift the crown origin as the cane bends.
+      if(!run.moving && (d+r<start || (!survey && flat-r>forestReach))) continue;
+      const whole=!run.moving && d-r>start && (survey || flat+r<forestReach);
+      if(!whole) this.crowns.singles+=run.end-run.start;
+      for(let i=run.start;i<run.end;i++) {
+        const {kind,matrix,stem}=run.rows[i];
+        if (!stem.visible) continue;
+        // Once installed, deciduous grafts thin in place all the way to fog.
+        if (this.forest && (kind==='blossom' || maple(kind))) continue;
+        // On ascent the unbacked fallback continues to TREE_FAR without a card.
+        if (!stem.active && horizonDistance !== HORIZON.journey) continue;
+        // Overlap only the fade band. Complementary Bayer masks keep a single
+        // opaque silhouette at every pixel, even on a turn between snapshots.
+        if(!whole) {
+          const e = matrix.elements;
+          const d2 = (e[12] - this.eye.x) ** 2 + (e[13] - this.eye.y) ** 2 + (e[14] - this.eye.z) ** 2;
+          if (d2 <= cardStartSq || (!survey && (e[12]-this.eye.x)**2+(e[14]-this.eye.z)**2>forestReach**2)) continue;
+        }
+        const mesh = this.horizon.get(kind)!;
+        mesh.setMatrixAt(mesh.count++, matrix);
+      }
     }
     for (let i=0; i<this.horizonMeshes.length; i++) {
       const mesh = this.horizonMeshes[i];
       mesh.visible = mesh.count > 0;
       if (mesh.visible) sendUsed(mesh.instanceMatrix,mesh.count);
     }
-    return true;
   }
 }
