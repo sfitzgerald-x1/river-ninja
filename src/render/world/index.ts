@@ -2,7 +2,7 @@ import * as T from 'three';
 import { look } from '../look/state';
 import {bracken} from './bracken';
 import {clock,drift,morning} from './dawn';
-import { GHOST_LAYER, Sight } from '../ink/sight';
+import { chaseSight, GHOST_LAYER, Sight } from '../ink/sight';
 import { LooseCover } from './looseCover';
 import { gorgeBanks, withNib } from '../ink/nib';
 import { reedBeds, riverMouths } from './confluence';
@@ -33,6 +33,8 @@ import { trodden } from './trodden';
 import { forestWay } from './furrow';
 import { snowBanks } from './snowBanks';
 import { SnowTracks } from './snowTracks';
+import { gardenSeasons, bindGarden, gardenWeight, gardenRidge, type GardenSeasons } from './gardenSeasons';
+import { gardenGrass } from './gardenGrass';
 import { forestReeds } from './forestReeds';
 import { isCrag } from './snowCrag';
 import { gateBridge, naturalRock, outcrops, rockJoints } from './forms';
@@ -51,10 +53,19 @@ import { Pond, stillWater } from './pond';
 import { Koi } from './koi';
 import { cobbleBridges } from './cobbleBridge';
 import { waterfall } from './falls';
+import { borderFall } from './gardenBorder';
 import { inkCaches, Waymarks } from './waymarks';
 import { isPortalPost, matchingPost, portalPosts } from './portal';
 import { treeSight } from './foliageFade';
 import { SwingGate } from './gate';
+import { gardenSeal, type SealSeason } from './gardenSeal';
+import { GARDEN_PLAN } from '../../world/journey/palace/gardenPlan';
+import { GardenCues } from './gardenCues';
+import { PAGODA } from '../../world/journey/palace/courtPagoda';
+import { waterGuardian } from './waterGuardian';
+import { leafGroup } from './gardenLeaves';
+import { DOOR_PARTS } from '../../world/journey/palace/gardenDoors';
+import { GardenView } from './gardenView';
 import { SealedRooms } from './sealedRoom';
 import { CourtBars } from './palaceGates';
 import { VillageGates } from './villageGates';
@@ -63,7 +74,7 @@ import { forecourt, paving } from './forecourt';
 import { drillYard } from './drillYard';
 import { audienceHall } from './audienceHall';
 import { kingWall } from './kingWall';
-import { watchCliff, watchTower } from './watchTower';
+import { watchTower } from './watchTower';
 import { watchWheel } from './watchWheel';
 import { sakuraWatch } from './sakuraWatch';
 import { bellMarker, FortRites } from './shrine';
@@ -89,6 +100,10 @@ import { isShoot, youngCane, mixedDrifts } from './youngCane';
 import { campfires, sakuraCamp } from './campfire';
 import { shogunCourt } from './shogunCourt';
 import { courtFloor } from './courtFloor';
+import { dressGarden } from './keepersWash';
+import { gravelCurb } from './gardenGravel';
+import { cherryWalk, drawWalk } from './cherryWalk';
+import { gravelStone } from './gravelStones';
 import { ambushRustle } from './rustle';
 import { snowAt } from '../../core/snow';
 import { createInkMaterial } from '../ink/material';
@@ -117,6 +132,11 @@ export class InkWorldRenderer implements WorldRenderer {
   private opening?:T.Group;
   private slopes:{group:T.Group;bounds:T.Box3}[]=[];
   private tracks?: SnowTracks;
+  private seasons?: GardenSeasons;
+  private seal?: ReturnType<typeof gardenSeal>;
+  private gardenCues?: GardenCues;
+  private guardian?: ReturnType<typeof waterGuardian>;
+  private gardenTrees?: (eye:T.Vector3,dt:number,actors?:readonly CharacterView[])=>void;
   private snowBanks?: ReturnType<typeof snowBanks>;
   private hearth?: ReturnType<typeof campfires>;
   private rustle?: ReturnType<typeof ambushRustle>;
@@ -128,6 +148,7 @@ export class InkWorldRenderer implements WorldRenderer {
   private cover: T.Box3[] = [];
   private gates = new Map<number, SwingGate>();
   private sealed?: SealedRooms;
+  private gardenView?: GardenView;
   private wells?: ReturnType<typeof drinkingWells>;
   private finds?: FindStones;
   private patio?: ReturnType<typeof forecourt>;
@@ -174,8 +195,10 @@ export class InkWorldRenderer implements WorldRenderer {
     sun.shadow.bias = -.00036; sun.shadow.normalBias = .039;
     const field = inkField(b.seed);
     this.sky = skydome(b);
+    const seasons=this.seasons=gardenSeasons(level);
+    const ridge=seasons ? gardenRidge(level) : undefined;
     for(const ridge of farGround(level,field)) this.root.add(ridge);
-    this.root.add(new T.HemisphereLight('#fffaf2', '#9dafc0', 1.96), sun, sun.target, this.sky, ...mountains(level));
+    this.root.add(new T.HemisphereLight('#fffaf2', '#9dafc0', 1.96), sun, sun.target, this.sky, ...mountains(level,ridge));
     this.renderer=renderer;
     const terrain = new Heightfield(level.terrain);
     if (new URLSearchParams(globalThis.location?.search).get('clouds') !== '0') {
@@ -185,7 +208,7 @@ export class InkWorldRenderer implements WorldRenderer {
     }
     const plots=paddies(level);
     const pools=level.rivers.filter(r=>stillWater(r)&&!plots.has(r));
-    this.ponds=Pond.planes(pools,field,level.rivers,terrain,level.falls);
+    this.ponds=Pond.planes(pools,field,level.rivers,terrain,level.falls,!!seasons);
     const surfaces=this.ponds.flatMap(p=>p.strips);
     if(plots.size) {
       const surface=terraceWash(plots,field,b);
@@ -199,6 +222,7 @@ export class InkWorldRenderer implements WorldRenderer {
     const camp = sakuraCamp(level.decor);
     const spill=surfaces.find(pond=>pond.mouth?.spill)?.mouth?.spill;
     const wash = washMaterial(field, b, true, spill);
+    bindGarden(wash,seasons);
     const memorial=this.memorial=MOURNERS.on ? mourners(level,terrain,field) : undefined;
     if(memorial) {
       this.root.add(memorial.root);
@@ -312,15 +336,18 @@ export class InkWorldRenderer implements WorldRenderer {
     if(moat) wash.defines.MOAT_BANKS=1;
     const cherry=level.decor.find(d=>d.kind==='blossom' && d.tag==='snow-sakura');
     const floor = ground(level.terrain, wash, solids, pathMap ? level.rivers : undefined, moat??scarps.mask,
-      mountainLeg ? cherry?.pos : undefined, crossing?.deck);
+      mountainLeg ? ridge??cherry?.pos : undefined, crossing?.deck);
     if(floor.geometry.hasAttribute('ice')) {
       wash.defines.LAKE_ICE=1;
-      wash.uniforms.winterCherry={value:cherry ? new T.Vector3(cherry.pos.x,cherry.pos.z,cherry.scale) : new T.Vector3()};
+      // A negative scale keeps the ridge datum without painting an island.
+      wash.uniforms.winterCherry={value:ridge ? new T.Vector3(ridge.x,ridge.z,-1)
+        : cherry ? new T.Vector3(cherry.pos.x,cherry.pos.z,cherry.scale) : new T.Vector3()};
       const {paint,heights}=level.terrain;
       // Bank vertices may lie on the transition to snow. The lowest painted
       // point is the level of the ice, regardless of the garden's altitude.
       let line=Infinity;
       paint?.forEach((id,i)=>{if(id===5) line=Math.min(line,heights[i]);});
+      if(ridge) line=ridge.y-1.3;
       wash.uniforms.islandY={value:new T.Vector2(line,Math.max(.1,(cherry?.pos.y??line)-line))};
     }
     const audience = audienceHall(level, terrain, floor.geometry);
@@ -337,6 +364,7 @@ export class InkWorldRenderer implements WorldRenderer {
       if (!batches.has(key)) batches.set(key, []);
       batches.get(key)!.push(draw);
     }
+    if(seasons && ridge) batch(ridge,f=>f.litter(gardenGrass(seasons,terrain,paths),true),true);
     if(toll) {
       batch(toll.bridge.box.max,f=>f.litter(tollBanks(toll,terrain,paths)),true);
       const gate=level.forts.find(f=>f.id===1)?.gate;
@@ -423,10 +451,14 @@ export class InkWorldRenderer implements WorldRenderer {
     for(const group of crags.values()) batch(group[0].box.min,f=>f.snowOutcrop(group));
     for(const d of level.drawn??[]) if(d.kind==='paving' && d.tag==='forecourt-patio') this.root.add(paving(d.box,field));
     const patio=this.patio=forecourt(level,events,eventTime);
+    const walk=cherryWalk(walls);
     const arches=cobbleBridges(walls,level.rivers);
     for(const span of arches.spans) batch(span.anchor.box.min,f=>f.litter(span.draw(),true));
+    const guardian=this.guardian=waterGuardian(walls,field);
+    if(guardian) this.root.add(guardian.body,guardian.veil);
+    const gardenDoors:Solid[]=[];
+    let garden=false,curb=false;
     const watch=watchTower(walls);
-    if(watch) for(const s of watch.cliffs) this.root.add(watchCliff(s,wash));
     const rampart = kingWall(walls, terrain);
     if (rampart) this.root.add(rampart.mesh);
     // Only the thousand gates share this opening. Keep the original solid
@@ -442,9 +474,23 @@ export class InkWorldRenderer implements WorldRenderer {
       for(const gate of tunnel) f.markProp(()=>f.decor(gate,terrain,portalSolids));
     }]);
     for (const s of walls) if (!isCrag(s)&&!upright(s)&&!villageSolid(s)&&!stable?.has(s)&&!memorials?.has(s)&&!patio?.handled.has(s)&&!gates.sakura?.handled.has(s)) {
+      // The great cherry's upper collider shares the bole in gardenWoods.
+      if(s.tag==='cherry-walk-trunk') continue;
+      const plank=walk?.get(s);
+      if(plank) { batch(s.box.min,f=>drawWalk(f,plank)); continue; }
       if(shafts.has(s)) continue;
       // (the run on the gate tops: these pieces lie inside the drawn beams and only carry the player)
       if(s.tag==='torii-top'||tomb?.parts.has(s)||(memorial && isMemorial(s))||summerFork?.parts.has(s)) continue;
+      if(leafGroup(s.tag)||s.tag===DOOR_PARTS.shutter||s.tag===PAGODA.door.tag||s.tag===PAGODA.shutter.tag) {
+        gardenDoors.push(s); continue;
+      }
+      if(s.tag?.startsWith('garden-tree-')) { garden=true; continue; }
+      if(s.tag==='garden-set-rock') {
+        if(!curb) batch(s.box.min,f=>f.litter(gravelCurb(terrain),true));
+        curb=true;
+        batch(s.box.min,f=>f.litter(gravelStone(s),true));
+        continue;
+      }
       if(s.tag==='find-stone'||s.tag==='heart-well'||s.tag==='heart-well-roof') continue;
       if(arches.parts.has(s)) continue;
       if (rampart?.parts.has(s)||watch?.handled.has(s)) continue;
@@ -582,11 +628,11 @@ export class InkWorldRenderer implements WorldRenderer {
     if (events && this.grove.canes.length) {
       // Only a court's group carries a `leash`: the forest and every other ambush keep their leaves.
       const courts=new Set(level.spawns.enemies.filter(e=>e.ambush?.leash).map(e=>e.groupId));
-      this.rustle=ambushRustle(events,this.grove.canes,(id,pos)=>courts.has(id) && snowAt(level,pos.y)>=.5);
+      this.rustle=ambushRustle(events,this.grove.canes,(id,pos)=>courts.has(id) && snowAt(level,pos.y)*gardenWeight(seasons,pos.x,pos.z,3)>=.5);
       this.root.add(this.rustle.mesh,this.rustle.flecks);
     }
-    if (level.decor.some(d => d.kind==='pine'||d.kind==='bamboo'||d.kind==='maple'||d.kind==='blossom')) {
-      this.leaves = mapleLeaves(level, paths, camp);
+    if (seasons || level.decor.some(d => d.kind==='pine'||d.kind==='bamboo'||d.kind==='maple'||d.kind==='blossom')) {
+      this.leaves = mapleLeaves(level, paths, camp, seasons);
       this.root.add(this.leaves.mesh);
     }
     const finds=this.finds=new FindStones(level,events);
@@ -599,7 +645,13 @@ export class InkWorldRenderer implements WorldRenderer {
     forms.paperRanges=this.papers?.ranges;
     const hallFloor = formMaterial ? courtFloor(level, wash, formMaterial) : undefined;
     if(formMaterial) {
+      bindGarden(formMaterial,seasons);
       forms.hallEaves = hallFloor;
+      if(walls.some(s=>s.tag==='pagoda-stair')) {
+        forms.dressTempleCourt(walls,dressGarden(level,wash,formMaterial));
+        const cues=this.gardenCues=new GardenCues(formMaterial.uniforms.pagodaLight);
+        this.root.add(...cues.panels(gardenDoors,forms,formMaterial,this.sight));
+      }
       if (mountainLeg) formMaterial.defines.DRIFT_LEDGE = 1;
       formMaterial.defines.INK_SIGHT=1;
       formMaterial.uniforms.sightPass=this.sight.pass;
@@ -787,7 +839,7 @@ export class InkWorldRenderer implements WorldRenderer {
     if (b.snow) {
       hallFloor?.projectSnow?.(this.cover);
       this.tracks = new SnowTracks(level,scene,pathMap,this.stables[0]?.material as T.MeshBasicMaterial | undefined,
-        this.cover, audience?.bare);
+        this.cover, audience?.bare,seasons);
       this.root.add(this.tracks.mesh);
     }
     const falls=level.falls??[];
@@ -796,19 +848,46 @@ export class InkWorldRenderer implements WorldRenderer {
     const joins=tributaries(level);
     const water=level.rivers.flatMap(r=>stillWater(r) ? [] : riverMeshes(r,field,b,falls,crossings,toll,
       riverMouths(r,surfaces), joins.get(r)));
-    for (const m of [...water, ...falls.flatMap(f=>waterfall(f,field,level.rivers,terrain)), mist(level, field, toll)]) {
+    const cascade=seasons&&walls.find(s=>s.tag==='border-cascade'&&s.slideTop);
+    const spring=cascade?waterfall(borderFall(cascade),field):[];
+    // Four soft blooms suffice for the 2 m garden spill. The broad river’s
+    // fifteen overlap into solid white here. Keep every fourth spray quad.
+    if(spring.length) {
+      const spray=spring[1].geometry;
+      spray.setIndex(Array.from(spray.index!.array).filter((_,i)=>i%24<6));
+    }
+    for (const m of [...water,...spring,...falls.flatMap(f=>waterfall(f,field,level.rivers,terrain)), mist(level, field, toll)]) {
       m.receiveShadow = true;
       this.root.add(m); this.animated.push(m.material);
     }
     for(const item of this.root.children) if(item instanceof T.Light) item.layers.enable(GHOST_LAYER);
     scene.add(this.root);
     const grove = this.grove;
+    if(garden && seasons) {
+      const seal=this.seal=gardenSeal(terrain.height(...GARDEN_PLAN.seal.at));
+      this.root.add(seal.mesh);
+      this.ready=Promise.all([this.ready,seal.ready]).then(()=>{});
+    }
     if(this.snowBanks) this.ready=Promise.all([this.ready,this.snowBanks.ready]).then(()=>{});
+    // Use the forest’s own cutouts for the 16 garden cultivars; no second fetch.
+    const plant=(forest:Promise<Awaited<ReturnType<typeof readForest>>|undefined>)=>{
+      if(garden && formMaterial) this.ready=Promise.all([this.ready,import('./gardenPlants'),forest]).then(([,art,kit])=>{
+        if(this.grove===grove) this.gardenTrees=art.plantCourt(level,terrain,formMaterial,this.sight,grove.fade,this.root,this.rubble,seasons,kit,grove.bodyCover);
+      });
+    };
     const sealed = this.sealed = new SealedRooms(level, this.gates);
     // Also after a failed load: the fallback forest is final then. Once
     // disposed the rooms are gone and a late call lists nothing.
-    const list = () => sealed.list(this.root, { sky: this.sky, grove, stems: this.stems, village: this.village });
-    if (!grove.trees.length) { void this.ready.then(list, list); return; }
+    const view = this.gardenView = garden ? new GardenView(level) : undefined;
+    const list = () => {
+      const planted = { sky: this.sky, grove, stems: this.stems, village: this.village };
+      sealed.list(this.root, planted);
+      view?.list(this.root, planted);
+    };
+    if (!grove.trees.length) {
+      plant(Promise.resolve(undefined));
+      void this.ready.then(list, list); return;
+    }
     const load = this.forestLoad = new AbortController();
     const { signal } = load;
     const deadline = setTimeout(() => load.abort(new Error('Forest stream timed out after 15 s')), 15_000);
@@ -819,7 +898,7 @@ export class InkWorldRenderer implements WorldRenderer {
     // attach it to the fallback scene or to a subsequent level.
     // The old valley has green maples too. Only the two-bank maze needs
     // the lighter summer kit; the thickets are present on every maze seed.
-    const installed = readForest(signal,b,!!cherry,grove.fade).then(kit => {
+    const installed = readForest(signal,b,!!cherry || !!seasons,grove.fade).then(kit => {
       if (signal.aborted) { kit.dispose(); throw signal.reason; }
       // Let only the distant autumn crowns recede behind the winter veil.
       if(memorial) for(const parts of kit.variants.values()) for(const {material} of parts)
@@ -829,13 +908,18 @@ export class InkWorldRenderer implements WorldRenderer {
       this.forest = { meshes, dispose: kit.dispose };
       this.root.add(...meshes);
       for(const pond of this.ponds) pond.forest(grove);
+      return kit;
     });
-    const assets = Promise.all([installed, this.ready]).then(() => {});
+    if(garden) plant(Promise.race([installed,cancelled]).catch(()=>undefined));
+    const gardenReady = this.ready;
+    const assets = Promise.all([installed, gardenReady]).then(() => {});
     this.ready = Promise.race([assets, cancelled]).finally(() => {
       clearTimeout(deadline);
       if (this.forestLoad === load) this.forestLoad = undefined;
     });
-    void this.ready.then(list, list);
+    // A failed forest fetch can beat the garden chunk. List the fallback
+    // crowns only once they exist, without delaying the forest deadline.
+    void this.ready.then(list, garden ? () => gardenReady.then(list, list) : list);
     // Keep fallback-only callers safe without swallowing errors for warm-up.
     void this.ready.catch(err => {
       if (err?.name !== 'AbortError') console.warn('Using fallback forest:', err);
@@ -843,6 +927,7 @@ export class InkWorldRenderer implements WorldRenderer {
   }
 
   weatherCover(): readonly Box3[] { return this.cover; }
+  gardenSeasons() { return this.seasons; }
   snowOnSurface(x:number,y:number,z:number) { return this.tracks?.snowOnSurface(x,y,z) ?? false; }
 
   /** Borrow the ponds’ off-scene passes for load-time GPU warm-up. */
@@ -863,6 +948,13 @@ export class InkWorldRenderer implements WorldRenderer {
     if (gate) gate.closed = closed;
   }
 
+  setBerserkerGateOpen(open:boolean) { this.setGardenDoorOpen(1,open); }
+  setGardenShutterOpen(open:boolean|'closing') { this.gardenCues?.setShutterOpen(open); }
+  setGardenDoorOpen(group:1|2|3|4,open:boolean|'waiting'|'closing') { this.gardenCues?.setGateOpen(open,group); }
+  setGardenSeal(season:SealSeason,strength:number) { this.seal?.set(season,strength); }
+  setPagodaOpen(open:boolean|'closing') { this.gardenCues?.setPagodaOpen(open); }
+  setPagodaLit(lit:boolean) { this.gardenCues?.setLit(lit); }
+
   setBattles(list:readonly BattleView[]) {
     this.wells?.setBattles(list);
     this.memorial?.setBattles(list);
@@ -878,13 +970,16 @@ export class InkWorldRenderer implements WorldRenderer {
       this.opening.visible=!!look?.enabled.value && z< -238 && z> -492 && Math.abs(x-60)<75;
     }
     look?.bodies(actors);
-    this.bars?.update(time);
+    this.bars?.update(time,dt);
+    // The berserker's entrance freezes sim time, not the shot. A real pause zeroes dt.
+    this.gardenCues?.update(dt);
+    this.guardian?.update(time,this.gardenCues?.doorProgress ?? 0);
     this.wheel?.update(time);
     if(this.finds?.any) this.finds.update(camera,time);
     this.patio?.update(time);
     this.rites?.update(dt);
     this.papers?.update(dt);
-    this.memorial?.update(time,camera.userData.overview ? [] : actors??[]);
+    this.memorial?.update(time,chaseSight(camera) ? actors??[] : []);
     this.mistBed?.update(camera.position,time,actors);
     for (const gate of this.gates.values()) gate.update(time);
     this.sky?.position.copy(camera.position);
@@ -910,11 +1005,13 @@ export class InkWorldRenderer implements WorldRenderer {
       far.visible = !near.visible;
     }
     if (this.grove?.update(camera, dt, actors, simDt, this.root.parent?.userData.pressed)) this.stems?.update(camera.position,camera.userData.overview);
+    this.gardenTrees?.(camera.position,dt,actors);
     this.canes?.update(camera,dt,actors);
     this.sight.update(camera,dt,actors);
     // After the gates and Sight: a panel that turns see-through on this frame shows the valley on this frame.
     this.sealed?.update(camera);
-    if(camera.userData.overview) this.loose.reset();
+    this.gardenView?.update(camera, this.sealed?.inside);
+    if(!chaseSight(camera)) this.loose.reset();
     else this.loose.update(camera.position,actors,dt,this.root.parent?.userData.hiddenMark);
     if (this.sun) {
       // Snap the shadow volume in light space so static edges do not swim while running.
@@ -932,6 +1029,7 @@ export class InkWorldRenderer implements WorldRenderer {
   }
 
   dispose() {
+    this.gardenView?.dispose(); this.gardenView = undefined;
     for(const off of this.coverListeners) off();
     this.coverListeners.length=0;
     this.grove?.bodyCover.reset();
@@ -963,6 +1061,12 @@ export class InkWorldRenderer implements WorldRenderer {
     // Stables owns its atlas (and releases it with the timber material).
     if (this.tracks) this.tracks.mesh.material.uniforms.yard.value = null;
     const resources = new Set<T.Texture | T.Material | T.BufferGeometry>();
+    if(this.seasons) resources.add(this.seasons.texture);
+    this.seasons=undefined;
+    this.gardenTrees=undefined;
+    this.seal=undefined;
+    this.gardenCues=undefined;
+    this.guardian=undefined;
     // The original owns the inkMap lease even if only its clones were drawn.
     if (this.formMaterial) resources.add(this.formMaterial);
     this.formMaterial = null;

@@ -275,7 +275,7 @@ export class CourtBars {
 // No new program, transparent replay or shadow variant when a gate opens.
 function barMaterial(field:T.Texture,falls:boolean) {
   const great=(source:string)=>falls?source:'';
-  return new T.ShaderMaterial({
+  const material = new T.ShaderMaterial({
     name:'Court bars',side:T.DoubleSide, fog:true,
     uniforms:{...T.UniformsUtils.clone(T.UniformsLib.fog),now:{value:0},frameTime:{value:0},field:{value:field}},
     vertexShader:`

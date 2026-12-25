@@ -1,3 +1,4 @@
+import { lightWash } from '../look/wash';
 import * as T from 'three';
 import { bodySight, chaseSight } from '../ink/sight';
 import { playerView } from './looseCover';
