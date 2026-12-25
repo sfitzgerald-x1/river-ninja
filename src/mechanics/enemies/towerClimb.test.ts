@@ -12,6 +12,7 @@ import { box3 } from '../../core/math';
 import { Sim } from '../../core/sim';
 import { buildJourney } from '../../world/ascent/journey';
 import { navFor, PURSUIT } from './nav';
+import { Squad } from './squad';
 import { at, flatLevel, setup, spawn } from './testkit';
 
 const TOP_ID = 103;
@@ -190,4 +191,107 @@ describe('multi-floor round tower climb (nav.ts + ninja.ts)', () => {
     expect(boxMax, '2-floor box tower stays capped at maxInTransit = 2').toBeLessThanOrEqual(2);
     expect(cylMax, '2-floor wide cylinder tower allows > 2 climbers at once').toBeGreaterThanOrEqual(3);
   }, 60_000);
+});
+
+describe('tower take-offs: one blade at a time from a lower platform', () => {
+  /** Two neighbouring ledges from the first platform to the second; the first is the westernmost. */
+  const ledges = () => {
+    const nav = navFor(new Sim(flatLevel(towerSolids())).physics);
+    const ups = nav.out.get(101)!.filter((l) => l.to === 102 && l.kind !== 'walk' && l.kind !== 'drop');
+    const gap = (l: (typeof ups)[number], m: (typeof ups)[number]) => Math.hypot(l.start.x - m.start.x, l.start.z - m.start.z);
+    const first = ups.reduce((a, b) => (b.normal.x < a.normal.x ? b : a));
+    const second = ups.filter((l) => l !== first).reduce((a, b) => (gap(b, first) < gap(a, first) ? b : a));
+    return { first, second };
+  };
+  const steps = (seconds: number) => Math.ceil(seconds / FIXED_DT) + 1;
+
+  it('a lone blade keeps its take-off however long it stands there', () => {
+    const sq = new Squad(1), { first } = ledges();
+    for (let i = 0; i < steps(3 * PURSUIT.takeoffTurn); i++) expect(sq.requestTakeoff(1, first, 0, i * FIXED_DT)).toBe(true);
+  });
+
+  it('two blades at separate ledges never wait for each other', () => {
+    const sq = new Squad(1), { first, second } = ledges();
+    for (let i = 0; i < steps(3 * PURSUIT.takeoffTurn); i++) {
+      expect(sq.requestTakeoff(1, first, 0, i * FIXED_DT)).toBe(true);
+      expect(sq.requestTakeoff(2, second, 0, i * FIXED_DT)).toBe(true);
+    }
+  });
+
+  it('a holder that does not launch goes to the back of the queue: each waiting blade gets its turn, never two at once', () => {
+    const sq = new Squad(1), { first } = ledges();
+    const turns: number[] = [], began: number[] = [];
+    for (let i = 0; i < steps(3.5 * PURSUIT.takeoffTurn); i++) {
+      const t = i * FIXED_DT;
+      const has = [1, 2, 3].filter((id) => sq.requestTakeoff(id, first, 0, t));
+      expect(has.length).toBeLessThanOrEqual(1);
+      if (has.length && has[0] !== turns[turns.length - 1]) {
+        turns.push(has[0]);
+        began.push(t);
+      }
+    }
+    expect(turns).toEqual([1, 2, 3, 1]);
+    for (let i = 1; i < began.length; i++) expect(began[i] - began[i - 1]).toBeGreaterThanOrEqual(PURSUIT.takeoffTurn - FIXED_DT);
+  });
+
+  it('a holder still getting nearer keeps its turn; once it launches (asks no more) the next has it', () => {
+    const sq = new Squad(1), { first } = ledges();
+    const n = steps(2 * PURSUIT.takeoffTurn);
+    for (let i = 0; i < n; i++) {
+      expect(sq.requestTakeoff(1, first, 20 - i * 0.1, i * FIXED_DT)).toBe(true);
+      expect(sq.requestTakeoff(2, first, 1, i * FIXED_DT)).toBe(false);
+    }
+    sq.requestTakeoff(2, first, 1, n * FIXED_DT);
+    expect(sq.requestTakeoff(2, first, 1, (n + 1) * FIXED_DT)).toBe(true);
+  });
+
+  const climbFrom = (offsets: [back: number, along: number][], seconds: number) => {
+    const { first } = ledges(), n = first.normal;
+    const spawns = offsets.map(([b, a], i) => spawn(900 + i, at(first.start.x + n.x * b - n.z * a, first.start.y, first.start.z + n.z * b + n.x * a), 0, { groupId: 90 }));
+    const w = setup(spawns, TOP_CENTER, flatLevel(towerSolids()));
+    w.run(0.05);
+    for (const m of w.ninjas) m.notice(w.ctx(), w.player.pos, 'group');
+    const up = new Set<number>();
+    w.run(seconds, undefined, () => {
+      w.player.health.invuln = 5;
+      for (const m of w.ninjas) if (m.pos.y >= 6.9) up.add(m.id);
+    });
+    return up.size;
+  };
+
+  it('a lone blade on the first platform goes straight up', () => {
+    expect(climbFrom([[1.2, 0]], 5)).toBe(1);
+  });
+
+  it('three blades crowded round one ledge all get off the first platform', () => {
+    expect(climbFrom([[0, 0], [0.9, 0], [0, 0.9]], 15)).toBe(3);
+  });
+});
+
+// The last foothold under the summer rim, centred on the middle platform, without the rest of the garden.
+// The rectangular stone is distinct from the two round surfaces. Standing on the stone is not a climb token.
+describe('last tower step', () => {
+  const middle: Solid = { id: 901, box: box3(-7.625, -0.5, -7.625, 7.625, 3.5, 7.625), material: 'stone', shape: 'cylinder' };
+  const top: Solid = { id: 902, box: box3(-5.36, -0.5, -7.3, 7.14, 7, 5.2), material: 'stone', shape: 'cylinder' };
+  const stone: Solid = { id: 903, box: box3(-1.45, 3.5, 4.66, 1.05, 4.8, 6.11), material: 'stone' };
+  function arrivals(xs: [number, number][]): number[] {
+    const spawns = xs.map(([x, z], i) => spawn(3226 + i, at(x, 4.8, z), Math.PI, { groupId: 17 }));
+    const w = setup(spawns, at(1.55, 7, -0.54), flatLevel([middle, top, stone]));
+    w.run(0.05);
+    for (const n of w.ninjas) n.notice(w.ctx(), w.player.pos, 'group');
+    const ticks = xs.map(() => Infinity);
+    for (let frame = 1; frame <= 600 && ticks.includes(Infinity); ++frame) {
+      w.player.health.invuln = 5;
+      w.step();
+      w.ninjas.forEach((n, i) => { if (n.pos.y >= 6.99 && n.view().grounded && ticks[i] === Infinity) ticks[i] = frame; });
+    }
+    return ticks;
+  }
+  it('a single red reaches the upper floor at the usual pace', () => {
+    expect(arrivals([[0.35, 5.56]])[0]).toBe(84); // same contact frame as without take-off arbitration
+  });
+  it('all three get from the crowded stone onto the top within ten seconds', () => {
+    // Without arbitration this layout takes 550 steps. Require headroom below the ten-second budget.
+    expect(Math.max(...arrivals([[0.35, 5.56], [-0.35, 5.46], [0.05, 6.08]]))).toBeLessThanOrEqual(480);
+  });
 });
