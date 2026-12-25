@@ -1039,6 +1039,7 @@ export class InkWorldRenderer implements WorldRenderer {
 
   update(camera: T.PerspectiveCamera, time: number, dt: number, actors?: readonly CharacterView[], projectiles?: readonly ProjectileView[]) {
     if(this.arriving) return; // nothing stands yet
+    if(look?.fx.shafts) look.daylight.track(camera.position);
     this.tracks?.update(camera.position,time,dt,actors);
     if(this.opening) {
       clock.value=time;
