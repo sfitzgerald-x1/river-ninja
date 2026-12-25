@@ -1134,10 +1134,12 @@ const hooks: LoopHooks = {
     if (battles.any && !runEnded && !entering) {
       hv.keepers = battles.line(player, hv.keepers ?? null); // (one line: the nearest of gate, seal and well)
       hv.battleAway = battles.away(); // (takes precedence over `keepers` in the UI while outside an active battle's ground)
+      hv.battleReturn = seasons?.returnToSeal ?? null; // ("Return to the seal" after a live garden restart until stepping back on the mark; Garrison deb03081)
     }
     if (entering) {
       hv.keepers = null;
       hv.battleAway = null;
+      hv.battleReturn = null;
       hv.affordances = [];
       hv.lockOn = null;
       hv.prompt = null;

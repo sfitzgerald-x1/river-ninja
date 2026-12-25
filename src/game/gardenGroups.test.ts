@@ -767,4 +767,34 @@ describe("the garden's four seasons in the game (seed 1)", () => {
     p.until(() => garden.pagodaOpen === false, 2, 'seats shut in 1.2 s once player is out');
     expect(pSolids(p), 'all pagoda solids restored when shut').toBe(total);
   }, T);
+
+  it('returnToSeal (HudView.battleReturn) for all four seasons: set on live restart until stepping back on mark; empty on load, during entrance, after death, or all four won (Garrison deb03081)', () => {
+    for (const won of [0, 1, 2, 3] as const) {
+      const p = page(won ? emptySave({ gardenSeasons: won }) : null), { garden } = p;
+      expect(garden.returnToSeal, `season ${won + 1}: empty on load`).toBeNull();
+      p.go(p.foot);
+      p.until(() => garden.entrance.active, 0.5, `season ${won + 1} opens`);
+      expect(garden.returnToSeal, `season ${won + 1}: empty during entrance`).toBeNull();
+      p.until(() => !garden.entrance.active, 10, `season ${won + 1} entrance ends`);
+      expect(garden.returnToSeal, `season ${won + 1}: empty while fighting`).toBeNull();
+      // Leave battle ground while alive until it restarts -> returnToSeal points to the seal!
+      p.go(p.outside);
+      p.until(() => p.state() === 'waiting', 16, `season ${won + 1} resets while alive`);
+      expect(garden.returnToSeal, `season ${won + 1}: set after live restart`).not.toBeNull();
+      expect(Math.hypot(garden.returnToSeal!.pos.x - GARDEN_SEAL_XZ.x, garden.returnToSeal!.pos.z - GARDEN_SEAL_XZ.z), 'seal XZ').toBeLessThan(0.1);
+      // Step back onto the mark -> entrance begins and returnToSeal clears immediately!
+      p.go(p.foot);
+      p.until(() => garden.entrance.active, 0.5, `season ${won + 1} restarts on mark`);
+      expect(garden.returnToSeal, `season ${won + 1}: cleared on mark & during entrance`).toBeNull();
+      p.until(() => !garden.entrance.active, 10, `season ${won + 1} second entrance ends`);
+      expect(garden.returnToSeal, `season ${won + 1}: stays null in fight`).toBeNull();
+      // Death -> never sets returnToSeal!
+      p.die(p.outside);
+      expect(garden.returnToSeal, `season ${won + 1}: empty after death`).toBeNull();
+    }
+    // All four seasons won -> always empty
+    const done = page(emptySave({ gardenSeasons: 4 }));
+    done.garden.onReset?.(G);
+    expect(done.garden.returnToSeal, 'empty once all four seasons are won').toBeNull();
+  }, T);
 });
