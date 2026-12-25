@@ -167,6 +167,43 @@ describe('a wisp\'s part in the battle', () => {
     expect(f.lit).not.toContain(tellId);
   });
 
+  it('inside: four press already, but a summoned wisp can warn on its blade turn without a place', () => {
+    const f = garden(), four = [1, 2, 3, 4];
+    f.turn().setCloseQuarters(true);
+    const fill = () => { for (const id of four) f.turn().mayPress(id, f.w.sim.time, 3); };
+    fill();
+    f.start();
+    f.run(10, () => {
+      fill();
+      expect([...placed(f).keys()]).toEqual(four);
+    });
+    expect(f.strikes.length).toBeGreaterThan(0);
+    expect(f.turn().stats).toMatchObject({ overran: 0, clashes: 0 });
+  });
+
+  it('crossing indoors: a far wisp yields to a red at the ring, never at the cost of an open warning', () => {
+    const f = garden(), turn = f.turn();
+    f.start();
+    const q = f.toWindup(), tell = q.tell()!;
+    expect(placed(f).has(q.id)).toBe(true);
+    // The player has moved away: the wisp was last seen well beyond the ring.
+    const press = (id: number, d = 3) => turn.mayPress(id, f.w.sim.time, d);
+    expect(press(q.id, 20)).toBe(true);
+    for (const id of [1, 2, 3]) press(id);
+    turn.setCloseQuarters(true);
+    expect(press(4)).toBe(false);
+    expect(turn.holds(q.id)).toBe(true);
+    expect(placed(f).has(q.id)).toBe(true);
+    while (f.w.sim.time < tell.at + tell.dangerStart + FIXED_DT) {
+      f.step();
+      for (const id of [1, 2, 3, 4]) press(id);
+    }
+    expect(f.cancels).toEqual([]);
+    expect(f.lit).toContain(tell.tellId);
+    expect(placed(f).has(q.id)).toBe(false);
+    expect(placed(f).has(4)).toBe(true);
+  });
+
   it('four press him already: it keeps to the ring and does not charge; it comes in turn, and there is never a fifth', () => {
     // GUARDS wisp.ts hover(): `ready && !ring`; askPlace(): `turn.mayPress(...)`
     const f = garden(), fakes = [1, 2, 3, 4], strays: number[] = [];
