@@ -1321,8 +1321,9 @@ export interface Battle {
    *  opens, each other one at half its keeper's health or when few reds are left, descending 2 at a time while fewer than 8 reds are on the floor. */
   waves?: { ids: number[] }[];
   /** TWO TURNS side by side instead of one: `far` are the members (ids) who shoot, all others are the blades. One warning open in each, and no two hits of
-   *  different members within `sep` s (absent: 1). Absent = one turn for all. */
-  lanes?: { far: number[]; sep?: number };
+   *  different members within `sep` s (absent: 1). `gap`: the far turn's own pause after an attack that was let go, in s (absent: the battle's `gap`).
+   *  Absent = one turn for all. */
+  lanes?: { far: number[]; sep?: number; gap?: number };
   /** Wisps of a battle: one rises as it begins, one from `from` (a point on the ground) after each member's fall, two at a time at
    *  most. Never a kill. The battle is won when the last member AND the last wisp are gone. Needs `ground`. Absent = none. */
   wisps?: { from: Vec3 };
@@ -1334,6 +1335,8 @@ export interface Battle {
   well?: Vec3;
   /** Reds who press him go through doors and up inner stairs after him, at most 3 inside (the garden's pagoda). Absent = false, as today. */
   indoors?: boolean;
+  /** With indoors: one box per room, in world metres, excluding balconies. Omit for the ceiling test. */
+  indoorRooms?: Box3[];
   /** After descending, the Sorceress may cast her lights at a player standing above her on this battle’s active ground. Absent: she still waits below. */
   sorceressCastsUp?: boolean;
   /** Tree crowns / overhead canopies the sorcerer may neither hover nor charge with his head inside (passing below is fine). Absent = none. */

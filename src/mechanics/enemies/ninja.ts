@@ -7,7 +7,7 @@ import { battleOf, closedGround, edgeBetween, feetOfThrow, standsBy, wrongSide }
 import { TURN } from '../shared/turn';
 import { ACTIVATION, BODY_SIZE, FIXED_DT } from '../../core/contract';
 import type { Box3, Vec3 } from '../../core/math';
-import { angleDiff, boxesOverlap, clamp, dampAngle, dist3, distXZ, forwardFromYaw, norm3, Rng, sub3, wrapAngle, yawOf, boxCenter } from '../../core/math';
+import { angleDiff, boxesOverlap, clamp, dampAngle, dist3, distXZ, forwardFromYaw, norm3, Rng, sub3, wrapAngle, yawOf, boxCenter, boxContains } from '../../core/math';
 import { bodyBox, type Body } from '../../core/physics';
 import { deliverHit, Health, launchOf, makeHit, NO_HIT, type HitResultEx } from '../shared/damage';
 import { bodyNearby } from '../shared/rest';
@@ -2976,9 +2976,22 @@ export class NinjaActor implements EnemyActor {
   indoorWay(now: number): 'asking' | 'walking' | null {
     return this.indoor?.status(now) ?? null;
   }
+  /** The cap belongs to the player's floor, not to the building's whole footprint. */
+  private admittedRoom?: Box3;
+  private fullRoom(room: Box3, aim: Vec3, within: number, max: number): boolean {
+    let count = 0;
+    for (const m of this.squad!.members.values()) {
+      if (m === this || !(m instanceof NinjaActor) || !m.alive() || m.admittedRoom !== room) continue;
+      if (distXZ(m.pos, aim) <= within && boxContains(room, m.pos) && Math.abs(m.pos.y - aim.y) < INDOORS.floorTolerance && ++count >= max) return true;
+    }
+    return false;
+  }
   private goIndoors(ctx: SimContext, aim: Vec3): boolean {
     const w = (this.indoor ??= new IndoorWay()), box = this.guardBox, squad = this.squad!;
+    const rooms = battleOf(ctx.level, this.groupId)?.indoorRooms;
+    const room = rooms?.find(b => boxContains(b, aim));
     const dec = w.step(ctx, {
+      room, admitted: this.admittedRoom === room,
       pos: this.pos, grounded: this.grounded, mayClose: this.mayClose, following: this.steer.following,
       climbingApproaching: this.link !== null && this.link.kind !== 'walk' && this.apprT < INDOORS.stuckSec,
       limits: { closed: this.steer.closed, inBox: box && ((x, z) => insideBox({ x, y: 0, z }, box)) },
@@ -4167,6 +4180,16 @@ export class NinjaActor implements EnemyActor {
       return;
     }
     const d = distXZ(this.pos, p.pos);
+    // A blade waiting outside a full floor must not reserve one of its places.
+    const room = battleOf(ctx.level, this.groupId)?.indoorRooms?.find(b => boxContains(b, p.pos));
+    const atDoor = room && boxContains(room, this.pos) && Math.abs(this.pos.y - p.pos.y) < INDOORS.floorTolerance && d <= (near ?? INDOORS.beside);
+    if (!atDoor || room !== this.admittedRoom) this.admittedRoom = undefined;
+    if (room && !this.admittedRoom && this.fullRoom(room, p.pos, near ?? INDOORS.beside, Math.max(1, (t.limit(ctx.time)?.max ?? TURN.pressing.max) - 1))) {
+      if (!t.holds(this.id)) t.drop(this.id, ctx.time);
+      this.mayClose = false;
+      return;
+    }
+    if (atDoor) this.admittedRoom = room;
     // (one that rests between two cuts out there asks for no place, and has none; without a limit only one who stands by is kept off)
     this.mayClose = (near === undefined || d < near + TURN.clear || (!this.unreachable && this.meleeRearm <= 0)) && t.mayPress(this.id, ctx.time, d);
   }

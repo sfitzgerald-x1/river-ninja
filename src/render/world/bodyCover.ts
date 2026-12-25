@@ -36,6 +36,7 @@ export class BodyCover {
 
   reset() {
     this.surfaces.reset();
+    this.previousEye.x=Infinity; // the next valid chase frame starts a new shot
     this.phase=this.covered=this.nearTime=this.visible=this.strength.value=this.hits=0;
     this.open=false;
   }
@@ -93,11 +94,13 @@ export class BodyCover {
   update(eye:Vector3,player:CharacterView|undefined,dt:number,warning=false,
     crowns?:{sample:(cover:BodyCover,eye:Vector3)=>void}) {
     if(!player || player.hp<=0 || player.anim==='dead' || player.phased) return this.reset();
-    // A paused frame must not interrupt a streak or switch the tell override.
-    if(dt<=0) return;
     const p=player.pos,dx=p.x-eye.x,dz=p.z-eye.z,d=Math.hypot(dx,dz);
-    if(d<.01 || d>16) { this.reset();return; }
-    if(this.previous.distanceToSquared(p)>9 || this.previousEye.distanceToSquared(eye)>9) this.reset();
+    const cut=this.previous.distanceToSquared(p)>9 || this.previousEye.distanceToSquared(eye)>9;
+    // A paused shot holds its streak and tell override. A cut can land on
+    // a frozen frame, though: sample the destination before drawing it.
+    if(dt<=0 && !cut) return;
+    if(d<.01 || d>16) return this.reset();
+    if(cut) this.reset();
     this.previous.copy(p);
     this.previousEye.copy(eye);
     this.nx=dx/d;this.nz=dz/d;this.distance=d;
@@ -131,6 +134,12 @@ export class BodyCover {
     crowns?.sample(this,eye);
     this.snow?.(this,eye);
     this.hits=count(this.mask);
+    // No transition between unrelated views. Seed the latch as well as
+    // the fade, so the next frame cannot close a freshly cleared shot.
+    if(cut && this.hits>=start) {
+      this.open=true;
+      this.phase=1;
+    }
     // A dropped frame is not evidence of sustained cover. Once open the
     // timer belongs to the shot, not an individual trunk or instance slot.
     dt=MathUtils.clamp(dt,0,.05);

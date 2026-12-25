@@ -98,6 +98,7 @@ it('unites welded triangles, not their empty boxes; shares the near, far, warnin
     for(let i=0;i<n;i++) {cover.update(eye,player,dt,warning);sight.update(camera,dt,[player]);}
     return [0,6,12,18].map(i=>g.attributes.sightFade.getX(i));
   };
+  mesh.visible=false;frame(1);mesh.visible=true; // enter cover in a continuous shot
   expect(frame(23)).toEqual([0,0,0,0]);expect(cover.hits).toBe(16);
   expect(frame(1)[0]).toBeLessThan(0);
   expect(frame(12)).toEqual([-1,1,0,0]);
@@ -105,9 +106,12 @@ it('unites welded triangles, not their empty boxes; shares the near, far, warnin
   expect(frame(14)).toEqual([-1,1,0,0]);expect(cover.hits).toBe(0);
   expect(frame(50,0)).toEqual([-1,1,0,0]);
   expect(frame(16)).toEqual([0,0,0,0]);
+  eye.set(1.8,1.08,1);frame(1); // avoid a >3 m camera cut
   eye.set(0,1.08,2);
   expect(frame(8)).toEqual([0,0,0,0]);expect(frame(1)[0]).toBeLessThan(0);
-  cover.reset();expect(frame(1,1/60,true)).toEqual([-1,1,0,0]);
+  cover.reset();expect(frame(1)).toEqual([-1,1,0,0]);
+  eye.x=-2.4;cover.reset();expect(frame(1)).toEqual([0,0,0,0]);
+  eye.x=0;expect(frame(1,1/60,true)).toEqual([-1,1,0,0]);
   expect(frame(1)).toEqual([0,0,0,0]);
   sight.dispose();g.dispose();mesh.material.dispose();
 });

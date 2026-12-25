@@ -295,4 +295,20 @@ describe('sorcerer on a high built floor (26.7 m deck, Lead 6122c838)', { timeou
     expect(dAtThrow, 'actually threw from <= 5.0 m').toBeLessThanOrEqual(5.0);
     expect(hitsFirstThree, 'rolling as charge ends takes 0 of the first three').toBe(0);
   });
+
+  it('14. ground sorcerer held without a turn for 12 s (one-lane battle): safetyWarps=0, safetyCastWarps=0, never warps (Lead d9354a5b)', () => {
+    const w = arena([spawn(2169, at(12, 0, 0), -Math.PI / 2)], at(0, 0, 0), { level: flat(), maxHp: 5000 });
+    const s = w.sorcerers[0];
+    w.step();
+    w.alertAll();
+    w.run(12.5, () => {
+      (s as unknown as { holdUntil: number }).holdUntil = 999;
+      return lookAt(w.player.pos, s.pos);
+    });
+    const st = s.stats as unknown as { safetyWarps: number; safetyCastWarps: number; warps: number };
+    console.log(`[highFloor] 14. ground 12 s no-turn: safetyWarps=${st.safetyWarps}, safetyCastWarps=${st.safetyCastWarps}, warps=${st.warps}`);
+    expect(st.safetyWarps).toBe(0);
+    expect(st.safetyCastWarps).toBe(0);
+    expect(st.warps).toBe(0);
+  });
 });

@@ -438,7 +438,9 @@ describe('(b′) a jump in a hang whose mantle is BLOCKED lets go, and that ledg
   // overhanging lintel at y = 3.3..4.5 right in front of the face (z = 8.8..10.0). ledgeAhead finds free room on top (z = 10.75)
   // so he grabs ledgeHang, while tryMantle's vertical rise in front of the face is blocked by the lintel.
   function blockedHang(floorY = 0) {
-    const solids = [S(1, -3, 0, 10, 3, 3, 12), S(2, -3, 3.3, 8.8, 3, 4.5, 10)];
+    // Lintel sits 0.45 m in front of the rim (z = 8.4..9.55) so the rim itself is free for ledgeAhead, while
+    // tryMantle's vertical rise in front of the face hits the lintel (exercises the blocked-mantle let-go fallback).
+    const solids = [S(1, -3, 0, 10, 3, 3, 12), S(2, -3, 3.3, 8.4, 3, 4.5, 9.55)];
     if (floorY > 0) solids.push(S(3, -3, 0, 7, 3, floorY, 10));
     const r = rig({ x: 0, y: floorY, z: 9.3 }, { level: lv(solids) });
     let hung = false;
@@ -618,7 +620,7 @@ describe('the reviewer\'s two should-fixes (57d47714)', () => {
     }
   });
   it('a blocked hang with ground 0.38 m under the hang (replaces #187 spot −32.15, −55.51): W + jump mashed 4 s — one hang, one let-go, no re-grab', () => {
-    const solids = [S(1, -3, 0, 10, 3, 3, 12), S(2, -3, 3.3, 8.8, 3, 4.5, 10), S(3, -3, 0, 7, 3, 0.92, 10)];
+    const solids = [S(1, -3, 0, 10, 3, 3, 12), S(2, -3, 3.3, 8.4, 3, 4.5, 9.55), S(3, -3, 0, 7, 3, 0.92, 10)];
     const r = rig({ x: 0, y: 0.92, z: 9.3 }, { level: lv(solids) });
     for (let k = 0; k < 80 && r.p.motor.mode !== 'ledgeHang'; k++) {
       r.step({ move: { x: 0, y: 0.3 }, down: ['jump'], pressed: k === 1 ? ['jump'] : [] });
