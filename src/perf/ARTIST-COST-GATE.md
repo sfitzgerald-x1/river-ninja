@@ -6,7 +6,7 @@ Every visible change (new look, slope woods, garden, seasonal art, VFX, characte
 2. **Triangles:** main-pass **world** triangles (excluding characters & VFX) and **total** main-pass triangles at the affected views.
 3. **Draw calls:** main-pass **world** draw calls at the affected views.
 4. **Programs at start (and in play):** total WebGL programs at boot, and **0** new shader programs or textures allocated during play.
-5. **Download size (KiB):** delta in `dist/` non-video runtime assets (gzipped) — including `public/look/surfaces.bin` (currently 7.2 MB raw; tracked for compression).
+5. **Download size (KiB):** delta in `dist/` non-video runtime assets (gzipped), plus `public/look/**` counted separately (`≤ 1,950 KiB` while opt-in; counted in the main total once default).
 
 ## One command
 
@@ -32,6 +32,6 @@ PERF_BASE=http://127.0.0.1:<your-port>/ node src/perf/aaa.mjs --tier high --roun
 | Main-pass world draws | **≤ 420** (garden slice ≤ 340) | **≤ 280** |
 | Main-pass world / total tris | **≤ 5.0 M** / **≤ 6.0 M** | **≤ 2.5 M** / **≤ 3.2 M** |
 | Runtime compiles / textures | **0 created during play** | **0 created during play** |
-| Non-video download (gz) | **≤ 16.4 MB** (`level-journey-1.json` ≤ 1.80 MB gz, JS ≤ 2.30 MB gz, GLB ≤ 3.05 MB gz, `surfaces.bin` ≤ 7.6 MB raw) | same |
+| Non-video download (gz) | **≤ 13.5 MB** (`level-journey-1.json` ≤ 1,130 KiB gz, JS ≤ 2,010 KiB gz, GLB ≤ 1,975 KiB gz; `public/look/**` ≤ 1,950 KiB) | same |
 
 **Rule:** any increase to the limits in `src/perf/costGate.mjs` requires explicit approval from the Captain (with measured before/after figures).
