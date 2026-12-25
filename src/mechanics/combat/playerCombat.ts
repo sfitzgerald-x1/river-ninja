@@ -457,6 +457,8 @@ export const chargeFor = (holdT: number): number => {
 };
 /** Touch `chargeAttack` wind-up time from entry (200 ms after touch-down) to full spin ring (1.00 s total, matching desktop). */
 export const TOUCH_CHARGE_FULL = 0.8;
+/** (Lead 73a6bcf7 / Captain 99dcc0d9) Trial switch for remembered taps across the third light blow (`?fiveTaps=1` / `?fiveTaps=0`). */
+export const FIVE_TAPS_ON = { on: true };
 /** (Lead 73a6bcf7, Option B) Longest time a tap queued across the third light blow (`swipe[2]`) may live: the blow's own length (0.50 s). */
 const FIN_QUEUE_TTL = COMBAT.swipes[2].startup + COMBAT.swipes[2].active + COMBAT.swipes[2].recovery + 1e-4;
 
@@ -1082,7 +1084,7 @@ export class PlayerCombat implements PlayerCombatModule {
     // (V2.2 B1: each button's buffer owns its snapshot; the action that wins dispatch consumes ITS look and stick)
     // (V2.6 ruling: the RAW stick at the click, always — the motor's moveIntent is its previous step and is NOT read)
     const stickNow = (): { x: number; y: number } => ({ ...input.move });
-    const onThirdNow = this.action?.kind === 'swipe' && !this.action.air && this.action.index === 2;
+    const onThirdNow = FIVE_TAPS_ON.on && this.action?.kind === 'swipe' && !this.action.air && this.action.index === 2;
     const queueSecondOnThird = input.pressed.attack && onThirdNow && this.buffer > EPS;
     if (input.pressed.attack && !queueSecondOnThird) this.pressSnap = { cameraYaw: input.cameraYaw, move: stickNow() };
     if (input.pressed.heavy) this.heavySnap = { cameraYaw: input.cameraYaw, move: stickNow() };

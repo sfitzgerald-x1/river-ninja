@@ -10,7 +10,7 @@ import { flatLevel } from '../archer/testkit';
 import { createPlayer } from '../player';
 import { deliverHit, makeHit } from '../shared/damage';
 import { stubShuriken, TrainingDummy } from '../shared/testing/stubs';
-import { PlayerCombat } from './playerCombat';
+import { FIVE_TAPS_ON, PlayerCombat } from './playerCombat';
 
 function makeRig(withEnemy: boolean) {
   const level = flatLevel();
@@ -167,5 +167,32 @@ describe('Five quick taps — Option B (1 extra queued tap across swipe[2], Lead
     expect(w.jumps.length, 'jump fired').toBe(1);
     const blowsAfterJump = w.swipes.filter((s) => s.t - t0 >= jumpTick * FIXED_DT - 1e-6).length;
     expect(blowsAfterJump, 'aged 0.40 s tap produces no air swipe on jump (matches today)').toBe(0);
+  });
+
+  it('7. FIVE_TAPS_ON address switch: off reverts to main behavior (0 extended/queued uses), on restores 5 blows (Captain 99dcc0d9)', () => {
+    const prev = FIVE_TAPS_ON.on;
+    try {
+      FIVE_TAPS_ON.on = false;
+      const off = makeRig(true);
+      const taps = new Set([0, 185, 370, 555, 740].map((ms) => Math.round(ms / 1000 / FIXED_DT)));
+      for (let k = 0; k < Math.round(1.6 / FIXED_DT); k++) {
+        if (taps.has(k)) off.step(['attack'], ['attack']);
+        else off.step();
+      }
+      expect(off.swipes.length, 'switch off: drops taps inside finisher just like main (3 blows)').toBe(3);
+      expect(off.combat.finExtendedUses).toBe(0);
+      expect(off.combat.finQueueUses).toBe(0);
+
+      FIVE_TAPS_ON.on = true;
+      const on = makeRig(true);
+      for (let k = 0; k < Math.round(1.6 / FIXED_DT); k++) {
+        if (taps.has(k)) on.step(['attack'], ['attack']);
+        else on.step();
+      }
+      expect(on.swipes.length, 'switch on: 5 blows').toBe(5);
+      expect(on.combat.finQueueUses).toBe(1);
+    } finally {
+      FIVE_TAPS_ON.on = prev;
+    }
   });
 });

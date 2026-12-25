@@ -4,6 +4,7 @@
 import { PauseControl } from './pauseControl';
 import { installLookPreview, prepareLook } from '../render/look/state';
 import { chooseLook, phoneChoice } from '../render/look/choice';
+import { FIVE_TAPS_ON } from '../mechanics/combat';
 import { InkPost } from '../render/ink/post';
 import { cemeterySolids } from '../render/world/cemetery';
 import { windStartsAt } from '../render/vfx/wind';
@@ -71,6 +72,10 @@ await bootStage('shaping the valley…', BOOT.level);
 const loadingLevel = loadLevel(new URLSearchParams(gatedSearch()), components.buildLevel, PREBUILT_LEVELS);
 const touchFirst = matchMedia('(pointer: coarse)').matches;
 const useNewLook = chooseLook(new URLSearchParams(location.search), touchFirst);
+// Trial switch for remembered taps across the third light blow (?fiveTaps=1 / ?fiveTaps=0; Captain 99dcc0d9)
+const fiveTapsParam = new URLSearchParams(location.search).get('fiveTaps');
+if (fiveTapsParam === '0' || fiveTapsParam === 'off') FIVE_TAPS_ON.on = false;
+else if (fiveTapsParam === '1' || fiveTapsParam === 'on') FIVE_TAPS_ON.on = true;
 const loadingLook = useNewLook ? prepareLook(stage.renderer, loadingLevel.then(({level}) => level), touchFirst) : undefined;
 const { level, source: levelSource } = await loadingLevel;
 await yieldFrame();
