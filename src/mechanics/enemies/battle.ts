@@ -54,6 +54,10 @@ export const GARDEN = {
   actGapSec: 4,
   /** (acts with a ground of their own) s to walk over as one opens, in which the clock outside stands; over as soon as he is on it. */
   actGraceSec: 4,
+  /** (acts with a ground of their own) THE FIGHT GOES WITH HIM: the clock outside stands while one of the open act's people is off its ground too, within so many m of the player, or has begun
+   *  a warning at him, from however far, in the last so many s. It gives nothing back. */
+  followWithin: 12,
+  followWarnSec: 4,
   /** (an act's `second`) the two change places after so many hits on the one who fights, or after so many s. */
   duelSwapHits: 3,
   duelSwapSec: 12,
@@ -411,6 +415,8 @@ class Garden {
   private readonly lastFall = new Map<ActLater, number>();
   /** A damaging exchange in the engagement box, recorded at impact (before knockback or landing). */
   private readonly engaged = new Set<ActLater>();
+  /** (an act with a ground of its own) who of it has begun a warning, and when last, by `t` */
+  private readonly warnedAt = new Map<number, number>();
   private stopWatching?: () => void;
   /** set off, and not due yet */
   private due: { ids: number[]; from: readonly string[]; at: number }[] = [];
@@ -463,6 +469,18 @@ class Garden {
     }
     this.grace -= dt;
     return true;
+  }
+  /** Each step he is outside: does the open act's fight go with him, so that the clock stands (GARDEN.followWithin, followWarnSec)? The strip is not its ground here: whoever has stepped out on it has followed him.
+   *  Whoever has been called counts as soon as he is there, `landed` or not: he may have come down beyond its edge. */
+  follows(ctx: SimContext, left: readonly Member[]): boolean {
+    const p = ctx.player;
+    if (!p || this.fellT !== null || !this.acts[this.act - 1]?.ground) return false;
+    return left.some((a) => this.takesPart(a.id) && (this.t - (this.warnedAt.get(a.id) ?? -Infinity) <= GARDEN.followWarnSec + 1e-9
+      || (distXZ(a.pos, p.pos) <= GARDEN.followWithin && !onActiveGround(ctx.physics, this.spec, a.pos.x, a.pos.z, a.pos.y, false))));
+  }
+  /** Is he in the open act's fight: one of its leaders, or called? Not who waits, stands by or has broken off. */
+  private takesPart(id: number): boolean {
+    return this.inOpenAct(id) && (this.leads(id) || this.called.has(id)) && !this.aside(id) && !this.stands.has(id) && this.standing?.id !== id;
   }
   /** Between two acts: the keeper (or everybody) of the open one is down and the next has not come. All its grounds are its ground then, and no clock runs. */
   between(): boolean {
@@ -620,6 +638,7 @@ class Garden {
   }
   /** Nobody of it waits any more (it is won, at rest or starts over), and no act's ground is the battle's. */
   dismiss(world: PhysicsWorld, now: number): void {
+    this.warnedAt.clear();
     if (this.moves) setActiveActGround(world, this.groupId, null);
     if (this.casterHeld !== null) {
       squadFor(world, this.groupId).turn?.hold(this.casterHeld, now);
@@ -991,22 +1010,29 @@ class Garden {
     if (places.length) this.streams.push({ ids: [...ids], from: places, batch: Math.max(1, batch), signSec });
     else this.other.push(...ids);
   }
-  /** Only split triggers listen for blows either way. A guard's blow, a parry or an old wound cannot bring the siege. */
+  /** Only split triggers listen for blows either way. A guard's blow, a parry or an old wound cannot bring the siege.
+   *  And only an act with a ground of its own listens for its people's warnings (follows). One called off, `duration` 0, is none. */
   private watchEngagement(ctx: SimContext, act: GardenAct): void {
     this.stopWatching?.();
     const p = ctx.player, waves = act.later?.filter(({ when }) => when.kind === 'engagedOn' && when.fallbackBox);
-    if (!p || !waves?.length) return;
-    const off = ctx.events.on('hit', ({ attackerId, targetId, damage }) => {
+    if (!p) return;
+    const offs: (() => void)[] = [];
+    if (act.ground) offs.push(ctx.events.on('enemyTelegraph', ({ enemyId, duration }) => {
+      if (duration > 0 && this.inOpenAct(enemyId)) this.warnedAt.set(enemyId, this.t);
+    }));
+    if (waves?.length) offs.push(ctx.events.on('hit', ({ attackerId, targetId, damage }) => {
       if (damage <= 0) return;
       const other = attackerId === p.id ? targetId : targetId === p.id ? attackerId : null;
       for (const l of waves) {
         const w = l.when;
         if (w.kind === 'engagedOn' && other === w.id && boxContains(w.box, p.pos)) this.engaged.add(l);
       }
-    });
+    }));
+    if (!offs.length) return;
     this.stopWatching = () => {
-      off();
+      for (const off of offs) off();
       this.engaged.clear();
+      this.warnedAt.clear();
       this.stopWatching = undefined;
     };
   }
@@ -1544,6 +1570,8 @@ export class Battles {
       } else {
         run.passageT = 0;
       }
+      // (the fight goes with him: what he has used up stays used up, and is still shown)
+      if (garden?.follows(ctx, left)) added = 0;
       report.outside += added;
       run.visit += added;
       const leftNow = Math.max(0, BATTLE.outside - report.outside);

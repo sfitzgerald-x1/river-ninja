@@ -1345,7 +1345,7 @@ describe('the garden by quarters: its grounds', () => {
     const p = new Play(0.5, [], byQuarters(more));
     p.enter();
     p.run(3);
-    stand(p, -15, 20);
+    stand(p, -15, 5);
     p.run(1);
     expect([outsideOf(p), p.b.away()], 'act 1 is his').toEqual([0, null]);
     p.leave(0);
@@ -1374,12 +1374,12 @@ describe('the garden by quarters: its grounds', () => {
     stand(p, -6, 20);
     p.run(1);
     expect(p.b.away(), 'nothing is said meanwhile').toBeNull();
-    stand(p, -15, 20);
+    stand(p, -15, 5);
     p.run(1);
     expect(outsideOf(p)).toBe(0);
     stand(p, 0, 20);
     p.step();
-    stand(p, -15, 20);
+    stand(p, -15, 5);
     p.run(1);
     expect(outsideOf(p)).toBeCloseTo(1, 1);
   });
@@ -1497,7 +1497,7 @@ describe('the garden by quarters: its grounds', () => {
       expect([outsideOf(p), p.b.away(), p.entrances.at(-1)!.act], `between, ${x}`).toEqual([was, null, 2]);
       expect(edges().slice(0, 2), `between, ${x}`).toEqual([false, false]);
     }
-    stand(p, 15, 20);
+    stand(p, 15, 5);
     expect(p.until(() => p.entrances.at(-1)!.act === 3, 3)).toBeLessThan(3);
     p.run(GARDEN.actGraceSec + 1);
     expect(outsideOf(p), 'act 3 is the west\'s: the clock runs again').toBeGreaterThan(was + 0.9);
@@ -1628,6 +1628,222 @@ describe('the garden by quarters: the strip', () => {
     p.run(1);
     expect(outsideOf(p)).toBeGreaterThan(0.9);
     expect(p.b.away()!.warning).toBeUndefined();
+  });
+});
+
+describe('the garden by quarters: the fight goes with him', () => {
+  const HERS = 9020, BOW = 9025, MATE = 9026, FAR = -20;
+  /** The walk is act 2: its warden K3, and two who have come (they end it too). Act 1 was K2's and HERS's, act 3 is K4's. The ground of all three ends at z 0: beyond it is the river. */
+  const acts = (): BigAct[] => [{ keeper: K2, company: [HERS], ground: GROUND }, { keeper: K3, company: [BOW, MATE], ends: 'all', ground: GROUND }, { keeper: K4, ground: GROUND }];
+  const play = (more: object = {}, climb = 0.5): Play => new Play(climb, [], { acts: acts(), waves: [], ...more } as unknown as Partial<BattleWithParts>);
+  /** Act 2 is open, he has been on its ground, and whoever comes has come (`climb`: Infinity, nobody). */
+  const walk = (more: object = {}, climb = 0.5): Play => {
+    const p = play(more, climb);
+    p.enter();
+    p.step();
+    p.hp(K2, 0);
+    expect(p.until(() => p.entrances.at(-1)!.act === 2, 6)).toBeLessThan(6);
+    p.run(GARDEN.actGraceSec + 1);
+    expect([p.state(), outsideOf(p), p.b.away()]).toEqual(['fighting', 0, null]);
+    return p;
+  };
+  const place = (p: Play, id: number, x: number, z: number): void => void Object.assign(p.men.get(id)!.actor.pos, { x, z });
+  const warn = (p: Play, id: number, duration = 0.9): void => p.w.sim.events.emit('enemyTelegraph', { enemyId: id, pos: { ...p.men.get(id)!.actor.pos }, kind: 'shoot', duration });
+  /** From here on the clock runs in every step, and it starts over in the very one that fills the ten seconds. */
+  const startsOver = (p: Play, used: number, why = ''): void => {
+    p.run(BATTLE.outside - used - FIXED_DT);
+    expect([p.resets, p.state()], `${why}: one step short`).toEqual([0, 'fighting']);
+    p.step();
+    expect([p.resets, p.state()], `${why}: ten seconds`).toEqual([1, 'waiting']);
+  };
+  /** Only the archer is left of the walk. */
+  const lastArcher = (): Play => {
+    const p = walk();
+    p.hp(K3, 0);
+    p.hp(MATE, 0);
+    p.step();
+    expect([p.state(), p.fights(BOW), p.entrances.at(-1)!.act]).toEqual(['fighting', true, 2]);
+    return p;
+  };
+  const listeners = (p: Play, type: string): number => (p.w.sim.events as unknown as { handlers: Map<string, Set<unknown>> }).handlers.get(type)?.size ?? 0;
+
+  it('the last archer of the walk comes after him across the river: within 12 m the clock stands and gives nothing back, beyond that it runs on', () => {
+    // GUARDS battle.ts step(): `garden?.follows(ctx, left)`; Garden.follows: GARDEN.followWithin
+    const p = lastArcher();
+    stand(p, 0, FAR);
+    p.run(3);
+    const used = outsideOf(p);
+    expect(used).toBeCloseTo(3, 9);
+    place(p, BOW, 0, FAR + GARDEN.followWithin);
+    p.run(30);
+    expect([outsideOf(p), p.resets, p.b.away()]).toEqual([used, 0, { groupId: G, left: 10 - used, of: 10, visit: used }]);
+    place(p, BOW, 0, FAR + GARDEN.followWithin + 0.1);
+    p.step();
+    expect(outsideOf(p)).toBeCloseTo(used + FIXED_DT, 9);
+    startsOver(p, 3 + FIXED_DT);
+  });
+  it('... or shoots at him again and again from 50 m: it stands for 4 s from each warning, and not a step longer', () => {
+    // GUARDS Garden.watchEngagement: 'enemyTelegraph'; Garden.follows: GARDEN.followWarnSec, whatever the distance
+    const p = lastArcher();
+    place(p, BOW, 0, 30);
+    stand(p, 0, FAR);
+    for (let i = 0; i < 10; i++) {
+      warn(p, BOW);
+      p.run(GARDEN.followWarnSec - 0.5);
+    }
+    p.run(0.5);
+    expect([outsideOf(p), p.resets]).toEqual([0, 0]);
+    p.step();
+    expect(outsideOf(p)).toBeCloseTo(FIXED_DT, 9);
+    warn(p, BOW, 0); // (called off: no warning)
+    p.step();
+    expect(outsideOf(p)).toBeCloseTo(2 * FIXED_DT, 9);
+    startsOver(p, 2 * FIXED_DT);
+  });
+  it('the warden steps out after him: the clock stands while he lives, and runs from the step of his fall', () => {
+    // GUARDS Garden.takesPart: `leads`; Garden.follows: `left`
+    const p = walk();
+    place(p, K3, 0, FAR + 8);
+    stand(p, 0, FAR);
+    p.run(15);
+    expect([outsideOf(p), p.resets]).toEqual([0, 0]);
+    p.hp(K3, 0);
+    p.step();
+    expect(outsideOf(p)).toBeCloseTo(FIXED_DT, 9);
+    startsOver(p, FIXED_DT);
+  });
+  it('one who has only just come, and never set foot on the ground, counts as well', () => {
+    // GUARDS Garden.takesPart: `called`, not `landed`
+    const p = walk({}, Infinity);
+    p.men.set(BOW, man(BOW, 0, FAR + 8));
+    stand(p, 0, FAR);
+    p.run(15);
+    expect([outsideOf(p), p.resets]).toEqual([0, 0]);
+  });
+  it('one in plain view beyond 12 m who does nothing holds nothing, nor does anybody near him who has stayed on the ground: ten seconds to the step', () => {
+    const p = walk();
+    place(p, BOW, 0, -6);
+    stand(p, 0, FAR);
+    expect(inPicture(p.ctx(), at(0, 0.85, -6))).toBe(true);
+    startsOver(p, 0, 'far');
+    const q = walk();
+    place(q, K3, 0, 1);
+    place(q, BOW, 2, 0);
+    stand(q, 0, -2);
+    startsOver(q, 0, 'inside');
+  });
+  it('with a strip: whoever has come out on it has followed him, and he himself is warned on it as ever', () => {
+    // GUARDS Garden.follows: `onActiveGround(..., false)`
+    const p = walk({ strip: 4 });
+    stand(p, 0, -3);
+    p.run(1);
+    expect(p.b.away()).toEqual({ groupId: G, left: 10, of: 10, visit: 0, warning: true });
+    stand(p, 0, -5);
+    place(p, K3, 0, -3);
+    p.run(12);
+    expect([outsideOf(p), p.b.away()?.warning]).toEqual([0, undefined]);
+    place(p, K3, 0, 1);
+    startsOver(p, 0);
+  });
+  it('a warning dies with whoever gave it', () => {
+    const p = walk();
+    stand(p, 0, FAR);
+    warn(p, BOW);
+    p.run(1);
+    expect(outsideOf(p)).toBe(0);
+    p.hp(BOW, 0);
+    p.step();
+    expect(outsideOf(p)).toBeCloseTo(FIXED_DT, 9);
+  });
+  it('nobody of another season, broken off or in no act holds it, near him or warning', () => {
+    // GUARDS Garden.takesPart
+    for (const [who, id] of [['broken off with act 1', HERS], ['the keeper of act 3', K4], ['an archer of the tower', TOWER[0]]] as const) {
+      const p = walk();
+      if (!p.men.has(id)) p.men.set(id, man(id, 0, 0));
+      place(p, id, 0, FAR + 5);
+      stand(p, 0, FAR);
+      warn(p, id);
+      startsOver(p, 0, who);
+    }
+  });
+  it('the ten seconds are added up over all his ways out, whatever has stood between', () => {
+    const p = walk();
+    stand(p, 0, FAR);
+    p.run(4);
+    warn(p, BOW);
+    p.run(GARDEN.followWarnSec);
+    expect(outsideOf(p)).toBeCloseTo(4, 9);
+    p.enter();
+    p.run(2);
+    expect(outsideOf(p)).toBeCloseTo(4, 9);
+    stand(p, 0, FAR);
+    startsOver(p, 4);
+  });
+  it('the 4 s are the garden\'s own: they stand while an entrance is shown', () => {
+    // GUARDS Garden.warnedAt: by `t`
+    const p = walk();
+    stand(p, 0, FAR);
+    warn(p, BOW);
+    p.run(1);
+    p.b.holdEntrance(p.ctx(), G);
+    p.run(10);
+    p.b.releaseEntrance(p.ctx(), G);
+    p.run(GARDEN.followWarnSec - 1);
+    expect(outsideOf(p)).toBe(0);
+    p.step();
+    expect(outsideOf(p)).toBeCloseTo(FIXED_DT, 9);
+  });
+  it('acts without a ground of their own: as it was, and nobody listens', () => {
+    const p = new Play().to(2, 2);
+    place(p, K2, 0, -4);
+    stand(p, 0, -5);
+    warn(p, K2);
+    expect(listeners(p, 'enemyTelegraph')).toBe(0);
+    startsOver(p, 0);
+  });
+  it('one listener while an act is open, none between two, after a new start or once it is won', () => {
+    // GUARDS Garden.watchEngagement: `stopWatching`
+    const p = play(), n = () => listeners(p, 'enemyTelegraph');
+    p.run(1);
+    expect(n(), 'not begun').toBe(0);
+    p.enter();
+    p.step();
+    expect(n(), 'act 1').toBe(1);
+    p.hp(K2, 0);
+    p.step();
+    expect(n(), 'between').toBe(0);
+    expect(p.until(() => p.entrances.at(-1)!.act === 2, 6)).toBeLessThan(6);
+    expect(n(), 'act 2').toBe(1);
+    p.run(1);
+    for (const id of [K3, BOW, MATE]) p.hp(id, 0);
+    p.step();
+    expect(n(), 'between').toBe(0);
+    expect(p.until(() => p.entrances.at(-1)!.act === 3, 6)).toBeLessThan(6);
+    expect(n(), 'act 3').toBe(1);
+    p.hp(K4, 0);
+    p.step();
+    expect([p.state(), n()]).toEqual(['won', 0]);
+    const q = walk();
+    q.b.restart(G);
+    expect(listeners(q, 'enemyTelegraph'), 'a new start').toBe(0);
+  });
+  it('beside a siege that waits for a blow both are heard, and both are let go', () => {
+    // GUARDS Garden.watchEngagement: 'hit' and 'enemyTelegraph' together
+    const when = { kind: 'engagedOn' as const, id: K2, box: box3(-20, 0, 0, 20, 4, 40), fallbackBox: box3(-3, 3, 25, 3, 4, 30) };
+    const p = play({ acts: [{ keeper: K2, mains: [K2], ground: GROUND, later: [{ ids: [...RES], when }] }], hides: HIDES }), before = listeners(p, 'hit');
+    p.enter();
+    p.step();
+    expect([listeners(p, 'hit') - before, listeners(p, 'enemyTelegraph')]).toEqual([1, 1]);
+    stand(p, 0, FAR);
+    warn(p, K2);
+    p.run(1);
+    expect(outsideOf(p)).toBe(0);
+    p.enter();
+    p.w.sim.events.emit('hit', { attackerId: p.w.player.id, targetId: K2, damage: 1, kind: 'shuriken', pos: at(0, 0, 20), dir: at(0, 0, 1), killed: false, heavy: false });
+    expect(p.step().arrivals?.map((a) => a.ids)).toEqual([[...RES]]);
+    p.hp(K2, 0);
+    p.step();
+    expect([p.state(), listeners(p, 'hit') - before, listeners(p, 'enemyTelegraph')]).toEqual(['won', 0, 0]);
   });
 });
 
