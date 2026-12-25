@@ -133,6 +133,7 @@ export const descentDuration = (height: number): number => clamp(height / WALL_W
 
 export class WallWave {
   private readonly wave: Member[] = [];
+  private asking = 0;
 
   /** `make`: a red for this spawn (createNinja with the level and its weapons). He is put into the simulation here. */
   constructor(
@@ -151,9 +152,14 @@ export class WallWave {
     if (this.wave.length > 0 || !ctx.player?.alive()) return;
     const { groupId, ids, points } = this.spec;
     // (without a shared turn nothing could hold a landed red back: better no wave at all than one that strikes as it lands)
-    if (!squadFor(ctx.physics, groupId).turn) throw new Error(`[enemies] wall wave: group ${groupId} is no battle of this level, so it has no shared turn`);
+    const squad = squadFor(ctx.physics, groupId);
+    if (!squad.turn) throw new Error(`[enemies] wall wave: group ${groupId} is no battle of this level, so it has no shared turn`);
     const chosen = chooseDescent(ctx, points, ids.length);
-    if (!chosen) return;
+    if (!chosen) {
+      this.asking += ctx.dt;
+      for (const id of ids) squad.wallRequests.set(id, this.asking);
+      return;
+    }
     chosen.forEach((point, i) => {
       // (seated until his first step, in which he learns of the player: so he STANDS UP on the top)
       const ninja = this.make({ id: ids[i], kind: 'ninja', pos: { ...point.top }, yaw: point.yaw, groupId, rest: 'sit' });
