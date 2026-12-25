@@ -57,4 +57,26 @@ describe('places on the ring round a player', () => {
     sq.ringSlot(1, 2, counted);
     expect([lists, points], 'he has moved on').toEqual([2, 0]);
   });
+
+  it('two squads in one step, round players on two floors: each goes by its own ground, whoever comes first', () => {
+    // (floors 1.5 m and more over the terrain that carry all three places: without their own solids there is none)
+    const over = (q: Vec3) => q.y - phys.terrainHeight(q.x, q.z) > 1.5;
+    let time = 0;
+    const slots = (order: readonly Vec3[]) => {
+      time++;
+      const squads = order.map((c, i) => { const sq = new Squad(i + 1); for (let id = 1; id <= 3; id++) sq.join(member(id, { x: c.x + id, y: c.y, z: c.z + 2 })); sq.share(c, time); return sq; });
+      const out = order.map((): Vec3[] => []);
+      for (let id = 1; id <= 3; id++) squads.forEach((sq, i) => { const q = sq.ringSlot(id, time, phys)!; if (!sq.isHolding(id)) out[i].push(q); });
+      return out;
+    };
+    const floors = level.solids.filter((s) => s.box.max.x - s.box.min.x > 6 && s.box.max.z - s.box.min.z > 6).map(({ box: b }) => ({ x: (b.min.x + b.max.x) / 2, y: b.max.y, z: (b.min.z + b.max.z) / 2 }))
+      .filter((c) => over(c) && slots([c])[0].filter(over).length === 3);
+    const one = floors[0], two = floors.find((c) => Math.hypot(c.x - one.x, c.z - one.z) > 50)!;
+    expect(two, 'two such floors').toBeDefined();
+    for (const order of [[one, two], [two, one]])
+      slots(order).forEach((places, i) => {
+        expect(places.length, 'members with a place').toBe(3);
+        for (const q of places) expect(q.y, 'its ground').toBe(innerSupport(phys, q.x, q.z, order[i].y + 1));
+      });
+  });
 });
