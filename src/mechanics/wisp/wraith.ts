@@ -723,7 +723,8 @@ export class WraithActor implements EnemyActor {
       }
     }
     if (!p || !p.alive() || this.across(ctx, p)) return;
-    if (inPicture(ctx, { x: this.pos.x, y: this.pos.y + WISP.chest, z: this.pos.z })) this.inPictureT += ctx.dt;
+    const picPt = this.battle?.acts?.length ? { x: this.pos.x, y: this.pos.y + WISP.chest, z: this.pos.z } : this.pos;
+    if (inPicture(ctx, picPt)) this.inPictureT += ctx.dt;
 
     const d = distXZ(this.pos, p.pos);
     this.yaw = yawToward(this.pos, p.pos);
