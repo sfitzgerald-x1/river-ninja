@@ -18,7 +18,7 @@
 import type { Actor, ProjectileLike, ProjectileView, SimContext } from '../../core/contract';
 import type { Vec3 } from '../../core/math';
 import { isOpenRail } from '../../core/physics';
-import { boxCenter, closestPointOnBox, inflateBox, segmentBox } from '../../core/math';
+import { boxCenter, closestPointOnBox, segmentBoxT } from '../../core/math';
 import { deliverHit, makeHit } from '../shared/damage';
 import type { ShurikenFactory, ShurikenSpec } from '../shared/enemy';
 import { COMBAT } from '../shared/tuning';
@@ -338,18 +338,18 @@ export class Shuriken implements Cuttable {
         const c = boxCenter(body);
         if ((c.x - this.origin.x) * this.dir0.x + (c.y - this.origin.y) * this.dir0.y + (c.z - this.origin.z) * this.dir0.z <= 0) continue;
       }
-      const h = segmentBox(this.pos, d, inflateBox(body, this.radius));
-      if (!h || h.t >= bestT) continue;
+      const ht = segmentBoxT(this.pos, d, body, this.radius);
+      if (ht < 0 || ht >= bestT) continue;
       // the inflated box reaches out by the projectile's radius; thin cover can sit inside that margin, so the contact
       // only counts when the entry point actually sees the body (no damage through a wall the body leans on). When it
       // does not, the same segment may still cross the exposed REAL body further on: fall back to the uninflated box
       // (the solid raycast t still competes, so cover in front of that direct hit wins)
-      const entry = { x: this.pos.x + d.x * h.t, y: this.pos.y + d.y * h.t, z: this.pos.z + d.z * h.t };
-      let t = h.t;
+      const entry = { x: this.pos.x + d.x * ht, y: this.pos.y + d.y * ht, z: this.pos.z + d.z * ht };
+      let t = ht;
       if (!ctx.physics.lineOfSight(entry, closestPointOnBox(body, entry), this.railSkip())) {
-        const direct = segmentBox(this.pos, d, body);
-        if (!direct || direct.t >= bestT) continue;
-        t = direct.t;
+        const direct = segmentBoxT(this.pos, d, body);
+        if (direct < 0 || direct >= bestT) continue;
+        t = direct;
       }
       bestT = t;
       target = a;

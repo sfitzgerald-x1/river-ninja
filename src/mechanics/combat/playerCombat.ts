@@ -15,7 +15,7 @@
 import type { AbilityId, Action, Actor, AnimState, CharacterView, ControlCue, GameEvents, HitInfo, HitKind, InputState, ProjectileLike, SimContext, Solid } from '../../core/contract';
 import { BODY_SIZE, FIXED_DT, MAX_WALK_SLOPE_DEG, moveDirWorld } from '../../core/contract';
 import type { Box3, Vec3 } from '../../core/math';
-import { addScaled3, boxCenter, clamp, dist3, distXZ, forwardFromYaw, lerp, norm3, sub3, yawOf } from '../../core/math';
+import { addScaled3, boxCenter, clamp, dist3, distXZ, forwardFromYaw, lerp, norm3, segmentBoxT, sub3, yawOf } from '../../core/math';
 import { attackBegan } from '../shared/arrival';
 import { hitCrossesEdge, standsBy } from '../shared/battle';
 import { deliverHit, makeHit } from '../shared/damage';
@@ -490,33 +490,7 @@ const PV_REAL: Box3 = { min: { x: 0, y: 0, z: 0 }, max: { x: 0, y: 0, z: 0 } };
 const PV_ENTRY = { x: 0, y: 0, z: 0 };
 const PV_CP = { x: 0, y: 0, z: 0 };
 const PV_GROUND: { y: number; solid: Solid | null } = { y: 0, solid: null };
-/** T1.2: segment `o + d·t` (t ∈ [0, 1]) against `b`: the entry t, or −1 on a miss — no allocation (math.ts segmentBox
- *  returns a result object). */
-function segT(o: Vec3, d: Vec3, b: Box3): number {
-  let tmin = 0;
-  let tmax = 1;
-  for (let k = 0; k < 3; k++) {
-    const od = k === 0 ? d.x : k === 1 ? d.y : d.z;
-    const oo = k === 0 ? o.x : k === 1 ? o.y : o.z;
-    const lo = k === 0 ? b.min.x : k === 1 ? b.min.y : b.min.z;
-    const hi = k === 0 ? b.max.x : k === 1 ? b.max.y : b.max.z;
-    if (Math.abs(od) < 1e-12) {
-      if (oo < lo || oo > hi) return -1;
-      continue;
-    }
-    let t1 = (lo - oo) / od;
-    let t2 = (hi - oo) / od;
-    if (t1 > t2) {
-      const x = t1;
-      t1 = t2;
-      t2 = x;
-    }
-    if (t1 > tmin) tmin = t1;
-    if (t2 < tmax) tmax = t2;
-    if (tmin > tmax) return -1;
-  }
-  return tmin;
-}
+const segT = segmentBoxT;
 /** How far gravity has pulled a player's shuriken down `t` seconds after it left: the closed form of the semi-implicit
  *  whole steps of Shuriken.flightStep (½·g·tg·(tg + dt) at every step's end). */
 function shurikenDropAt(t: number): number {

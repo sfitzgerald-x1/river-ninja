@@ -137,6 +137,36 @@ export function segmentBox(o: Vec3, d: Vec3, b: Box3): { t: number; normal: Vec3
   return { t: tmin, normal: n };
 }
 
+/** Zero-alloc segment (o → o+d, t in [0,1]) vs box (optionally padded by `pad` on every side).
+ *  Returns entry t in [0, 1] (0 when o is inside), or -1 on miss or an inverted box (b.min - pad > b.max + pad).
+ *  Bit-identical to `segmentBox(o, d, pad ? inflateBox(b, pad) : b)?.t ?? -1` for every non-inverted box. */
+export function segmentBoxT(o: Vec3, d: Vec3, b: Box3, pad = 0): number {
+  let tmin = 0;
+  let tmax = 1;
+  for (let k = 0; k < 3; k++) {
+    const od = k === 0 ? d.x : k === 1 ? d.y : d.z;
+    const oo = k === 0 ? o.x : k === 1 ? o.y : o.z;
+    const lo = (k === 0 ? b.min.x : k === 1 ? b.min.y : b.min.z) - pad;
+    const hi = (k === 0 ? b.max.x : k === 1 ? b.max.y : b.max.z) + pad;
+    if (lo > hi) return -1;
+    if (Math.abs(od) < 1e-12) {
+      if (oo < lo || oo > hi) return -1;
+      continue;
+    }
+    let t1 = (lo - oo) / od;
+    let t2 = (hi - oo) / od;
+    if (t1 > t2) {
+      const tmp = t1;
+      t1 = t2;
+      t2 = tmp;
+    }
+    if (t1 > tmin) tmin = t1;
+    if (t2 < tmax) tmax = t2;
+    if (tmin > tmax) return -1;
+  }
+  return tmin;
+}
+
 // ---------------------------------------------------------------------------- RNG
 /** Deterministic seeded RNG (mulberry32). Use for anything that must be reproducible (world gen, brush jitter). */
 export class Rng {
