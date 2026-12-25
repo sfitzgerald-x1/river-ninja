@@ -244,9 +244,10 @@ void (async () => {
   // time the level build on the real load path (the registry's buildLevel, called by the game entry)
   const { components } = await import('../../game/registry');
   const buildLevel = components.buildLevel;
-  components.buildLevel = () => {
+  // (its time includes loading the builder's module, which this page mostly has already: BUILD_PROFILE above)
+  components.buildLevel = async () => {
     const tb = performance.now();
-    const level = buildLevel();
+    const level = await buildLevel();
     perf.load.buildLevelMs = performance.now() - tb;
     standStart?.apply(level); // (a refusal throws out of the game's boot, before anything spawns)
     for (const [k, v] of Object.entries(BUILD_PROFILE)) perf.load[`build:${k}`] = v;
