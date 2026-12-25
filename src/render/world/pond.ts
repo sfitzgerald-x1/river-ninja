@@ -9,6 +9,7 @@ import { riverGeometry } from './river';
 import type * as GardenBundle from './gardenBundle';
 import { confluence, fanWash, moatStrip, mouthWash } from './confluence';
 import type { Heightfield } from '../../core/terrain';
+import type { MirrorSight } from './mirrorSight';
 
 type GardenArt=Pick<typeof GardenBundle,'gardenSurface'|'gardenWater'|'joinedCourses'|'joinedWash'>;
 
@@ -206,7 +207,7 @@ export class Pond {
   /** Warm the same scene and render target that will draw the reflection. */
   warmExtra() { return { scene:this.scene, target:this.target }; }
 
-  update(renderer:T.WebGLRenderer,camera:T.Camera,time:number) {
+  update(renderer:T.WebGLRenderer,camera:T.Camera,time:number,sight?:MirrorSight) {
     for(const s of this.strips) s.mesh.material.uniforms.time.value=time;
     this.vp.multiplyMatrices(camera.projectionMatrix,camera.matrixWorldInverse);
     if(this.last.equals(this.vp)) return;
@@ -218,6 +219,9 @@ export class Pond {
         inView=false;
         for(const box of s.reaches) if(this.frustum.intersectsBox(box)) { inView=true;break; }
       }
+      if(inView && sight && camera instanceof T.PerspectiveCamera && camera.near<=.1 && camera.fov<=80 &&
+         camera.aspect<=3 && camera.zoom>=1 && !camera.parent && !camera.view?.enabled && !camera.filmOffset &&
+         sight.hidden(camera.position,s.mesh.geometry.boundingBox!)) inView=false;
       s.mesh.visible=inView;
       visible ||= inView;
     }

@@ -1,6 +1,7 @@
 import * as T from 'three';
 import type { Solid } from '../../core/contract';
 import { blankMap } from './blankMap';
+import type { Panel } from './mirrorSight';
 import { Rng, type Box3 } from '../../core/math';
 import type { Heightfield } from '../../core/terrain';
 
@@ -43,6 +44,7 @@ export function kingWall(solids: readonly Solid[], terrain: Heightfield) {
   const parts = solids.filter(s=>s.tag==='king-wall');
   if (!parts.length) return;
   const {runs,towers} = spans(parts);
+  const panels:Panel[]=[];
   const grate = solids.find(s=>s.tag==='sakura-water-grate')?.box;
   const lintel = grate && riverLintel(parts,grate);
   const positions: number[] = [], colors: number[] = [], uv: number[] = [], indices: number[] = [];
@@ -93,6 +95,7 @@ export function kingWall(solids: readonly Solid[], terrain: Heightfield) {
       const start=a[axis], end=b[axis];
       const light=across?(sign>0?.86:.77):(sign>0?1:.84);
       quad(p(start,a.y,-.034),p(end,a.y,-.034),p(end,crest,-.034),p(start,crest,-.034),'#48453e',light);
+      panels.push({alongX:across,plane:face-sign*.034,left:start,right:end,foot:a.y,top:crest});
       for(let row=0;row<layers;row++) {
         const high=crest-(layers-row-1)*step-.015;
         const base=row===0?a.y:crest-(layers-row)*step;
@@ -166,5 +169,5 @@ export function kingWall(solids: readonly Solid[], terrain: Heightfield) {
   geometry.setIndex(indices);
   const mesh=new T.Mesh(geometry,new T.MeshBasicMaterial({side:T.DoubleSide,vertexColors:true,alphaTest:.44,map:blankMap()}));
   mesh.name='King rampart';
-  return {mesh,parts:new Set(parts)};
+  return {mesh,parts:new Set(parts),panels};
 }
