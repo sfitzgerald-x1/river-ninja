@@ -1038,6 +1038,7 @@ const hooks: LoopHooks = {
     sim.step(si, stepDt);
     const scene = stepOpening(stepDt, spawnT <= 0 && !run.falling); // (before the battles: his first step onto their ground begins the scene, not the fight)
     if (scene.begins) swing?.stop();
+    if (spawnT > 0 && !run.falling && battles.any) battles.prepare(sim.context(si, stepDt)); // (he appears after a load, and no battle is stepped yet: only the enemies' ways are prepared)
     if (!scene.held && spawnT <= 0 && !run.falling && battles.any && battles.step(sim.context(si, stepDt))) saveDue = true; // a battle won: saved in this very step
     lapseOpening();
     pickups.step(player, sim.events); // ink caches: heal one pip on touch (Level.pickups rule)
