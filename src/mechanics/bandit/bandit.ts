@@ -26,7 +26,7 @@ import { deliverHit, EVADED, Health, makeHit, NO_HIT, type HitResultEx, type Mec
 import { classVariance, hasCorpse, isEnemyActor, type AlertReason, type EnemyActor, type EnemyDeps } from '../shared/enemy';
 import { boxInWedge, clearPath, facingWedge, HitOnce, hostileTo, swipePlaneNormal, targetsInWedge, type Wedge } from '../shared/hitbox';
 import { applyGravity, arriveOnCap, isUnstandableTop, offTrunkTop, placeOnGround, supportOnCap } from '../shared/kinematics';
-import { assassinationOpening, canSee, detectionRate, isPhased, isUnawareForAssassination, sensesWaiting, springsWaiting, stealthOf, walkerSpeed, type Sighting, type SpringCause } from '../shared/perception';
+import { assassinationOpening, investigatingAssassination, canSee, detectionRate, isPhased, isUnawareForAssassination, sensesWaiting, springsWaiting, stealthOf, walkerSpeed, type Sighting, type SpringCause } from '../shared/perception';
 import { denseDepth, denseSpeed } from '../shared/growth';
 import { applySeparation } from '../shared/separation';
 import { clearStarGuard, makeStarGuard, starEvadeView, underStarRule, type StarEvasion, type StarGuard, type StarThrow } from '../shared/starGuard';
@@ -855,6 +855,13 @@ export class BanditActor implements EnemyActor, HoldMember {
     this.setAwareness(ctx, 'unaware', this.alertReason);
   }
 
+  noticeAssassination(ctx: SimContext, at: Vec3): void {
+    if (!this.lurking) return this.notice(ctx, at, 'noise');
+    if (!this.admit(ctx) || this.dead || this.sentOff()) return;
+    this.becomeSuspicious(ctx, at, 'noise');
+    this.spring(ctx, ctx.time); // this guard alone, not the road trigger
+  }
+
   notice(ctx: SimContext, at: Vec3, reason: AlertReason): void {
     if (!this.admit(ctx) || this.dead) return;
     if (!ctx.player || !ctx.player.alive()) return; // K-RESUME: a dead player is nobody's quarry
@@ -1296,6 +1303,7 @@ export class BanditActor implements EnemyActor, HoldMember {
   }
   /** The rise is over: perception decides — a seen player is engaged, an unseen one is searched for at the road point. */
   private endRise(ctx: SimContext): void {
+    if (investigatingAssassination(this)) return; // investigate the victim with ordinary sight, not an ambush's all-round look
     if (this.aware === 'alert' || this.aware === 'searching') return; // a struck member already knows where the blow came from
     const p = ctx.player;
     if (p && p.alive() && this.seesRound(ctx, p)) {

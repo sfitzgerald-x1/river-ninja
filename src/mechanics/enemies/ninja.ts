@@ -16,7 +16,7 @@ import { deg, facingWedge, HitOnce, hostileTo, swipePlaneNormal, targetsInWedge,
 import { applyGravity, arriveOnCap, isUnstandableTop, offTrunkTop, placeOnGround, supportOnCap } from '../shared/kinematics';
 import { applySeparation, passesThroughBodies } from '../shared/separation';
 import { isPlayerActor } from '../shared/player';
-import { inPicture, assassinationOpening, canHear, canSee, detectionRate, isPhased, isUnawareForAssassination, sensesWaiting, springsWaiting, stealthOf, walkerSpeed, type Sighting, type SpringCause } from '../shared/perception';
+import { inPicture, assassinationOpening, investigatingAssassination, canHear, canSee, detectionRate, isPhased, isUnawareForAssassination, sensesWaiting, springsWaiting, stealthOf, walkerSpeed, type Sighting, type SpringCause } from '../shared/perception';
 import { denseDepth } from '../shared/growth';
 import { chestOf, yawToward } from '../shared/targeting';
 import { clearStarGuard, makeStarGuard, starEvadeView, type StarEvasion, type StarThrow } from '../shared/starGuard';
@@ -902,6 +902,13 @@ export class NinjaActor implements EnemyActor {
       return;
     }
     this.becomeAlert(ctx, 'group', at, null, KNOW.relayed, observedAt);
+  }
+
+  noticeAssassination(ctx: SimContext, at: Vec3): void {
+    if (!this.lurking) return this.notice(ctx, at, 'noise');
+    if (!this.admit(ctx) || this.dead) return;
+    this.becomeSuspicious(ctx, at, 'noise');
+    this.spring(ctx, ctx.time, null); // this guard alone, not the road trigger
   }
 
   notice(ctx: SimContext, at: Vec3, reason: AlertReason): void {
@@ -4238,6 +4245,7 @@ export class NinjaActor implements EnemyActor {
   /** The rise is over: a seen player is engaged; for an ambusher posted ABOVE its road (NINJA_AI.ambushAlertAbove) one the
    *  road trigger found is engaged where it found him, whatever its eyes see now; else investigated at the road point. */
   private endRise(ctx: SimContext): void {
+    if (investigatingAssassination(this)) return; // keep the stimulus; ordinary sight, not the ambush's all-round look
     if (this.aware === 'alert' || this.aware === 'searching') return; // a struck member already knows where the blow came from
     const p = ctx.player && ctx.player.alive() ? ctx.player : null;
     const know = this.springKnow;

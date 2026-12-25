@@ -747,6 +747,18 @@ export class HeavyActor implements EnemyActor {
     this.becomeSuspicious(ctx, at, reason);
   }
 
+  /** Nearby assassination (shared/perception): wakes this individual (even if lying in wait) to investigate the victim as
+   *  suspicious, with no shout, no squad spring, and no player knowledge; preserves battle, towerHold, and armAfter gates. */
+  noticeAssassination(ctx: SimContext, at: Vec3): void {
+    if (!this.waiting) return this.notice(ctx, at, 'noise');
+    if (this.retired || this.dead || this.entrance || !this.claimId(ctx)) return;
+    if (ctx.player && !ctx.player.alive()) return;
+    if (this.aware !== 'unaware' || this.held || this.towerWatching) return;
+    if (this.wait && this.wait.after.length > 0 && ctx.actors.some((a) => isEnemyActor(a) && this.wait!.after.includes(a.groupId) && a.hp() > 0 && !(a as { retired?: boolean }).retired && !a.gone?.())) return;
+    this.waiting = false;
+    this.becomeSuspicious(ctx, at, 'noise');
+  }
+
   // ---------------------------------------------------------------- hits: armour + poise, never a flinch
   receiveHit(hit: HitInfo, ctx: SimContext): HitResultEx {
     const result = this.takeHit(hit, ctx);

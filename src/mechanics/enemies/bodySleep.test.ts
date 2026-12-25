@@ -4,7 +4,7 @@ import { expect,it } from 'vitest';
 import { FIXED_DT, type Actor, type SimContext } from '../../core/contract';
 import { emptyInput } from '../../core/input';
 import { box3 } from '../../core/math';
-import { at,setup,setupActivated,spawn,wideFlat,zone } from './testkit';
+import { at,setup,setupActivated,solid,spawn,wideFlat,zone } from './testkit';
 import { createHeavy } from '../heavy/heavy';
 import { createNinja } from './index';
 import { stubShuriken } from '../shared/testing/stubs';
@@ -15,7 +15,28 @@ const guard=()=>spawn(15001,at(0,0,0),0,{groupId:g});
 const mate=(z:number,id=15002,grp=g)=>spawn(id,at(0,0,z),0,{groupId:grp});
 const build=(on:boolean,range:number,sp:ReturnType<typeof spawn>[]=[guard()],level=wideFlat())=>(on?setupActivated:setup)(sp,at(0,0,range),level);
 const watch=(a:Actor)=>{const old=a.update.bind(a);let n=0;a.update=c=>{n++;old(c);};return ()=>n;};
-const kill=(w:ReturnType<typeof build>,c:Actor,kind:'assassination'|'swipe'='assassination')=>{const was={...w.player.pos};Object.assign(w.player.pos,{x:c.pos.x,y:c.pos.y,z:c.pos.z-2});try{expect(deliverHit(w.ctx(),c,makeHit(w.player,c,{kind,heavy:kind==='swipe',damage:999,knockback:0})).killed).toBe(true);}finally{Object.assign(w.player.pos,was);}};
+// These probes isolate corpse discovery. Apply the victim's death without deliverHit's
+// separate 5 m sound; the live assassination control below takes the full path.
+const kill=(w:ReturnType<typeof build>,c:Actor,kind:'assassination'|'swipe'='assassination',live=false)=>{
+ const was={...w.player.pos};Object.assign(w.player.pos,{x:c.pos.x,y:c.pos.y,z:c.pos.z-2});
+ try {
+  const hit=makeHit(w.player,c,{kind,heavy:kind==='swipe',damage:999,knockback:0});
+  const result=live||kind==='swipe'?deliverHit(w.ctx(),c,hit):c.receiveHit(hit,w.ctx());
+  expect(result.killed).toBe(true);
+ } finally {Object.assign(w.player.pos,was);}
+};
+it('assassination sound alone: no 600-step wake beyond 5 m or across a wall',()=>{
+ for(const [z,wall] of [[5.01,false],[3,true],[5,false]] as const){
+  // A foreign body cannot itself wake the guard. The player returns to 130 m before the next step.
+  const level=wideFlat(wall?[solid(box3(-2,0,0.5,2,3,0.7))]:[]);
+  const w=build(true,130,[guard(),mate(z,15002,g+1)],level);w.run(2);
+  const [b,c]=w.ninjas,n=watch(b);kill(w,c,'assassination',true);
+  const audible=!wall&&z<=5;
+  expect(b.awareness()).toBe(audible?'suspicious':'unaware');
+  for(let i=0;i<600;i++)w.step();
+  expect(n()>0).toBe(audible);
+ }
+});
 const frame=(a:ReturnType<typeof createNinja>)=>JSON.stringify([a.pos,a.yaw,a.awareness(),a.debug().meter]);
 const bodyEv=(w:ReturnType<typeof build>,s:number,t0:number)=>w.log.filter(e=>e.type==='awareness'&&e.p.enemyId===s&&e.p.reason==='body'&&e.time>=t0).map(e=>[Math.round((e.time-t0)/FIXED_DT),e.p.level]);
 it('fresh close body: tick and update counts at 130 m',()=>{

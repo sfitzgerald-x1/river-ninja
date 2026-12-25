@@ -1939,6 +1939,17 @@ export class PhantomActor implements EnemyActor, Hunter {
     this.becomeSuspicious(ctx, at, reason);
   }
 
+  /** Nearby assassination (shared/perception): wakes this individual (even if lying in wait) to investigate the victim as
+   *  suspicious, with no shout, no ambush spring, and no player knowledge; preserves asleep hunter, unseen/not-there, battle, and armAfter gates. */
+  noticeAssassination(ctx: SimContext, at: Vec3): void {
+    if (!(this.ambush && this.aware === 'unaware')) return this.notice(ctx, at, 'noise');
+    if (!this.claimId(ctx) || this.dead) return;
+    if (this.held || this.heldDown(ctx) || this.unseenNow || this.areaAway) return;
+    if (this.hunter && this.hRole === 'asleep') return;
+    if (this.prerequisiteLives(ctx)) return;
+    this.becomeSuspicious(ctx, at, 'noise');
+  }
+
   /** The launcher's cue asks the receiver (shared EnemyActor.launchable?): on its feet, physical, not in its leap. */
   /** Is there a kill volume / deep water in the column under its feet at `p` (down to the ground there)? */
   private columnHazard(ctx: SimContext, p: Vec3): boolean {

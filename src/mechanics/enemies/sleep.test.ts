@@ -1162,26 +1162,30 @@ describe('E-SLEEP.5: an UNSEEN fresh body of its group within discovery range ke
     expect(act.frames).toEqual(full.frames);
   });
   it('a body it has ALREADY seen, one beyond its discovery range, or an expired one does not keep it awake', () => {
+    // Test body eligibility alone. A real assassination also wakes the guard by sound before discovery.
+    const corpse = ({ w, mate }: ReturnType<typeof build>) => {
+      expect(mate.receiveHit(makeHit(w.player, mate, { kind: 'assassination', damage: 999, knockback: 0 }), w.ctx()).killed).toBe(true);
+    };
     // seen
     const a = build(true);
-    deliverHit(a.w.ctx(), a.mate, makeHit(a.w.player, a.mate, { kind: 'assassination', damage: 999, knockback: 0 }));
+    corpse(a);
     const ctxA = a.w.sim.context(emptyInput(), FIXED_DT);
     expect(a.blade.canSleep(ctxA)).toBe(false);
     (a.blade['bodiesSeen'] as Set<object>).add(a.mate);
     expect(a.blade.canSleep(ctxA)).toBe(true);
     // beyond range (14 m away)
     const b = build(true, at(3, 0, 14));
-    deliverHit(b.w.ctx(), b.mate, makeHit(b.w.player, b.mate, { kind: 'assassination', damage: 999, knockback: 0 }));
+    corpse(b);
     expect(b.blade.canSleep(b.w.sim.context(emptyInput(), FIXED_DT))).toBe(true);
     // expired
     const c = build(true);
-    deliverHit(c.w.ctx(), c.mate, makeHit(c.w.player, c.mate, { kind: 'assassination', damage: 999, knockback: 0 }));
+    corpse(c);
     (c.mate as unknown as { deadTime: number }).deadTime = 1e6;
     expect(c.mate.corpseExpired()).toBe(true);
     expect(c.blade.canSleep(c.w.sim.context(emptyInput(), FIXED_DT))).toBe(true);
     // atRest() reads the same rule
     const d = build(true);
-    deliverHit(d.w.ctx(), d.mate, makeHit(d.w.player, d.mate, { kind: 'assassination', damage: 999, knockback: 0 }));
+    corpse(d);
     d.blade.canSleep(d.w.sim.context(emptyInput(), FIXED_DT));
     expect(d.blade.atRest()).toBe(false);
   });

@@ -183,19 +183,21 @@ describe("a gate's alarm", () => {
     expect(w.player.pos.z).toBeGreaterThan(-1);
     expect(w.ninjas.map((n) => n.awareness())).toEqual(['alert', 'alert']);
   });
-  it('the quiet way is worth it: sneaked in through the gate, he assassinates both at their fire, one after the other', () => {
+  it('sneaking through bypasses the alarm: he gets the first at the fire, but his neighbour hears the kill', () => {
     const w = setupReal(pair(), at(-1.2, 0, -3), wideFlat());
     w.run(0.4, scriptedInput(['sneak']));
-    for (const n of w.ninjas) {
-      for (let i = 0; i < 2400 && n.hp() > 0; i++) {
-        const back = at(n.pos.x, 0, n.pos.z - 1), d = distXZ(w.player.pos, back);
-        const yaw = d > 0.35 ? yawOf({ x: back.x - w.player.pos.x, y: 0, z: back.z - w.player.pos.z }) : 0;
-        w.step(d > 0.35 ? scriptedInput(['forward', 'sneak'], [], [], yaw) : scriptedInput(['sneak'], i % 20 === 0 ? ['attack'] : [], [], 0));
-      }
-      expect(n.hp(), `red ${n.id}`).toBe(0);
+    const [n, mate] = w.ninjas;
+    for (let i = 0; i < 2400 && n.hp() > 0; i++) {
+      const back = at(n.pos.x, 0, n.pos.z - 1), d = distXZ(w.player.pos, back);
+      const yaw = d > 0.35 ? yawOf({ x: back.x - w.player.pos.x, y: 0, z: back.z - w.player.pos.z }) : 0;
+      w.step(d > 0.35 ? scriptedInput(['forward', 'sneak'], [], [], yaw) : scriptedInput(['sneak'], i % 20 === 0 ? ['attack'] : [], [], 0));
     }
-    expect(w.events('assassinate').map((e) => e.p.targetId)).toEqual([2000, 2001]);
-    expect(w.events('awareness', (e) => e.level === 'alert').length, 'and no alarm').toBe(0);
+    expect(n.hp()).toBe(0);
+    expect(w.events('assassinate').map((e) => e.p.targetId)).toEqual([2000]);
+    expect(w.events('gateAlarm')).toHaveLength(0);
+    expect(mate.awareness()).toBe('suspicious');
+    w.run(2, scriptedInput(['sneak']));
+    expect(mate.awareness()).toBe('alert');
   });
   // ------------------------------------------------------------------------------------------ the second reading's findings
   const called = (w: W, secs: number) => {

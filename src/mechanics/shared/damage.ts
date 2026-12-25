@@ -13,6 +13,7 @@ import type { Vec3 } from '../../core/math';
 import { boxCenter, clamp, norm3 } from '../../core/math';
 import { evadesStar, starWasted, struckUnderStarRule, underStarRule } from './starGuard';
 import { ABILITY, FEEL } from './tuning';
+import { assassinationNoise } from './perception';
 
 /**
  * Mechanics-internal hit: the contract HitInfo plus poise damage. Everything built by makeHit() is one.
@@ -268,6 +269,7 @@ export function deliverHit(ctx: SimContext, target: Actor, hit: MechanicsHitInfo
   const res = target.receiveHit(hit, ctx) as HitResultEx;
   if (res.withheld) return res; // a conditional hit that would have landed: nothing applied, nothing emitted
   if (res.applied) {
+    if (res.killed && hit.kind === 'assassination' && hit.attackerId === ctx.player?.id) assassinationNoise(ctx, target);
     if (ruled && !res.killed) struckUnderStarRule(ctx, ruled, hit);
     // a finisher the receiver did not execute landed as an ordinary swipe: the event and the hit-stop say so
     const kind = (hit.kind as string) === 'finisher' && !res.executed ? ('swipe' as typeof hit.kind) : hit.kind;
