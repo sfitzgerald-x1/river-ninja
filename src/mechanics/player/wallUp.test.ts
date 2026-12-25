@@ -115,4 +115,30 @@ describe('wall Space favors climbing a valid ledge above over kicking off backwa
     expect(kicked, 'entered along-wall run and kicked').toBe(true);
     expect(maxBack, 'parallel wall-run Space kicks off instead of snagging on ledge above').toBeGreaterThan(1.5);
   });
+
+  it('HUD hint advertises "mantle" (Space · Pull up) instead of "wallJump" when a valid ledge is above, and "wallJump" when holding away', () => {
+    const wall: Solid = { id: 9109, box: box3(-4, 0, 5, 4, 4.0, 8), material: 'stone', tag: 'wall' };
+    const r = rig({ x: 0, y: 0, z: 3.6 }, { yaw: 0, level: flatLevel([wall]) });
+    let sawMantle = false;
+    let sawWallJumpInto = false;
+    let sawWallJumpAway = false;
+    for (let k = 0; k < 45; k++) {
+      const pr: ('jump')[] = k === 2 ? ['jump'] : [];
+      const down: ('forward' | 'jump')[] = k >= 2 && k < 14 ? ['forward', 'jump'] : ['forward'];
+      r.step(inp({ yaw: 0, down, pressed: pr }));
+      const m = r.p.motor.mode;
+      if (m === 'wallRun' || m === 'wallSlide') {
+        const cues = r.p.hud().affordances;
+        if (cues.includes('mantle')) sawMantle = true;
+        if (cues.includes('wallJump')) sawWallJumpInto = true;
+        // Check holding away ('back') on the same wall still advertises 'wallJump'
+        r.step(inp({ yaw: 0, down: ['back'] }));
+        if (r.p.hud().affordances.includes('wallJump')) sawWallJumpAway = true;
+        break;
+      }
+    }
+    expect(sawMantle, 'HUD shows mantle (Pull up) when pushing into wall with ledge above').toBe(true);
+    expect(sawWallJumpInto, 'HUD does NOT show wallJump (Kick up and away) when ledge wins').toBe(false);
+    expect(sawWallJumpAway, 'HUD still shows wallJump when holding away from the wall').toBe(true);
+  });
 });

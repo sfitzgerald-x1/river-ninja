@@ -3607,6 +3607,29 @@ export class Motor implements MotorView {
     return true;
   }
 
+  /** True if pressing Space right now on this wall would climb up onto a valid ledge above rather than kick away. */
+  private wouldWallUp(input: InputState): boolean {
+    if (this.kicks >= 1) return false;
+    const wish = moveDirWorld(input.move, input.cameraYaw);
+    const wishMag = lenXZ(wish);
+    const n = this.attachN;
+    const away = wishMag > 0.1 ? dotXZ(wish, n) / wishMag : 0;
+    if (away > 0.25) return false;
+    if (this.mode === 'wallRun' && !this.runUp) {
+      if (away >= -0.65) return false;
+    } else if (wishMag <= 0.1) {
+      const ox = this.pos.x + n.x * (BODY_R + 0.05), oy = this.pos.y + STAND_HEIGHT * 0.5, oz = this.pos.z + n.z * (BODY_R + 0.05);
+      if (this.ctx.physics.raycast({ x: ox, y: oy, z: oz }, { x: ox + n.x * 5, y: oy, z: oz + n.z * 5 })) return false;
+    }
+    const capLeft = Math.max(0, this.kickBaseY + LOCAL.liftCap - this.pos.y);
+    const djApex = (MOVE.doubleJumpSpeed * MOVE.doubleJumpSpeed) / (2 * MOVE.gravity);
+    const rise = this.kickedSame(this.attachSolid, n) ? 0 : Math.min(LOCAL.kickApex, capLeft);
+    const maxRise = this.mode === 'wallRun' && this.runUp
+      ? (this.airJumpAvailable && this.kickLog.length <= 1 ? Math.min(djApex, capLeft) : Math.max(0.5, Math.min(2.2, capLeft)))
+      : Math.max(rise, this.airJumpAvailable && this.kickLog.length <= 1 ? Math.min(djApex, capLeft) : 0);
+    return maxRise > 0.05 && this.ledgeAbove(n, maxRise);
+  }
+
   /** True if a valid, reachable, unblocked ledge lies directly above on this wall within `rise` (same rules as ledgeAhead). */
   private ledgeAbove(n: Vec3, rise: number): boolean {
     const L = this.ledgeAhead(n, rise + MOVE.ledgeReachUp, 0);
@@ -6279,7 +6302,8 @@ export class Motor implements MotorView {
     // wallJump only when Space would really kick (or leap off a climb); otherwise the double jump, if that is what Space does
     if (m === 'climb') out.push('wallJump');
     else if (m === 'wallRun' || m === 'wallSlide') {
-      if (this.kickReady() && this.attachSolid && (this.activeRunLine !== null || this.stickable(this.attachSolid, this.attachN) || hasRunSide(this.attachSolid, this.attachN))) out.push('wallJump');
+      if (this.wouldWallUp(input)) out.push('mantle');
+      else if (this.kickReady() && this.attachSolid && (this.activeRunLine !== null || this.stickable(this.attachSolid, this.attachN) || hasRunSide(this.attachSolid, this.attachN))) out.push('wallJump');
       else if (this.airJumpAvailable) out.push('doubleJump');
     }
     if (m === 'ledgeHang') out.push('ledge', 'mantle');
