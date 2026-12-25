@@ -1,3 +1,4 @@
+import { buildRiverValley } from '../../world/riverValley';
 // GARDEN POST-CAST SWORD WINDOW (Lead 25027a43):
 // In a garden battle (`acts`) over open ground (`deckY === null`), after every cast's last bolt leaves,
 // the sorcerer sinks to <= 0.8 m over walkable ground within 12 m of the player (and >= 2 m clear of his own fire)
@@ -114,6 +115,9 @@ describe('garden post-cast sword window (Lead 25027a43)', { timeout: 90_000 }, (
     let minMoveBetween = Infinity;
     let maxMoveBetween = 0;
     let prevCastPos: Vec3 | null = null;
+    const castPos: Vec3[] = [];
+    const castPlayerPos: Vec3[] = [];
+    let minCastDistP = Infinity, maxCastDistP = 0;
     let wasCharge = false;
     let outsideAnchor = { ...s.pos }, outsideStill = 0, maxOutsideStill = 0, noCastRun = 0, maxNoCast = 0;
     for (let k = 0; k < Math.round(60 / FIXED_DT); k++) {
@@ -149,6 +153,11 @@ describe('garden post-cast sword window (Lead 25027a43)', { timeout: 90_000 }, (
           if (mv > maxMoveBetween) maxMoveBetween = mv;
         }
         prevCastPos = { ...s.pos };
+        castPos.push({ ...s.pos });
+        castPlayerPos.push({ ...w.player.pos });
+        const dp = distXZ(s.pos, w.player.pos);
+        if (dp < minCastDistP) minCastDistP = dp;
+        if (dp > maxCastDistP) maxCastDistP = dp;
       }
       wasCast = act === 'cast';
       wasCharge = act === 'charge';
@@ -158,7 +167,15 @@ describe('garden post-cast sword window (Lead 25027a43)', { timeout: 90_000 }, (
     expect(minLowPerCast, '>= 0.8 s in sword reach after every cast').toBeGreaterThanOrEqual(0.8);
     expect(minMoveBetween, 'consecutive casts differ by >= 3.0 m').toBeGreaterThanOrEqual(2.9);
     // When chased on foot, keepAway/hasRoom may back away further; post-window move-on itself is capped at <= 8.5 m in stepDeckReloc.
-    expect(maxMoveBetween, 'does not cross the entire lawn (> 28 m)').toBeLessThanOrEqual(28.0);
+    let maxExcess = 0;
+    for (let i = 1; i < castPos.length; i++) {
+      const sMove = distXZ(castPos[i - 1], castPos[i]);
+      const pMove = distXZ(castPlayerPos[i - 1], castPlayerPos[i]);
+      if (sMove - pMove > maxExcess) maxExcess = sMove - pMove;
+    }
+    expect(minCastDistP, 'at every cast >= 4.5 m from player').toBeGreaterThanOrEqual(4.5 - 1e-3);
+    expect(maxCastDistP, 'at every cast <= 22 m from player').toBeLessThanOrEqual(22.0 + 1e-3);
+    expect(maxExcess, 'between two casts moves <= playerMove + 12 m').toBeLessThanOrEqual(12.0);
     expect(maxOutsideStill, '<= 6 s on one spot outside windows').toBeLessThanOrEqual(6.0);
     expect(maxNoCast, 'longest stretch without a cast <= 11 s').toBeLessThanOrEqual(11.0);
   });
@@ -322,23 +339,24 @@ describe('garden post-cast sword window (Lead 25027a43)', { timeout: 90_000 }, (
     const s = w.sorcerers[0];
     w.step();
     w.alertAll();
-    let inWin = false, wasWin = false, winCount = 0, nearLowSec = 0, minNearLow = Infinity, minChargeDist = Infinity, wasCharge = false;
+    let inWin = false, wasWin = false, winCount = 0, nearLowSec = 0, minNearLow = Infinity, minChargeDist = Infinity, wasCharge = false, winEndPos: Vec3 | null = null, maxPostWinMove = 0;
     for (let k = 0; k < Math.round(35 / FIXED_DT); k++) {
       const yaw = yawOf({ x: s.pos.x - w.player.pos.x, y: 0, z: s.pos.z - w.player.pos.z });
       w.step(scriptedInput([], [], [], yaw));
       const ch = s.debug().act === 'charge';
-      if (ch && !wasCharge) minChargeDist = Math.min(minChargeDist, distXZ(w.player.pos, s.pos));
+      if (ch && !wasCharge) { minChargeDist = Math.min(minChargeDist, distXZ(w.player.pos, s.pos)); if (winEndPos) { maxPostWinMove = Math.max(maxPostWinMove, distXZ(winEndPos, s.pos)); winEndPos = null; } }
       wasCharge = ch;
       inWin = s.view().castPhase === 'land';
       if (inWin && !wasWin) { winCount++; nearLowSec = 0; }
       if (inWin && s.pos.y <= 0.85 && distXZ(w.player.pos, s.pos) <= 5.3) nearLowSec += FIXED_DT;
-      if (!inWin && wasWin) minNearLow = Math.min(minNearLow, nearLowSec);
+      if (!inWin && wasWin) { minNearLow = Math.min(minNearLow, nearLowSec); winEndPos = { ...s.pos }; }
       wasWin = inWin;
     }
-    console.log(`[gardenWindow] (i) standing still: windows=${winCount}, minNearLow5m=${minNearLow.toFixed(2)}s (bar >=1.9s), minChargeDist=${minChargeDist.toFixed(2)}m`);
+    console.log(`[gardenWindow] (i) standing still: windows=${winCount}, minNearLow5m=${minNearLow.toFixed(2)}s (bar >=1.9s), minChargeDist=${minChargeDist.toFixed(2)}m, maxPostWinMove=${maxPostWinMove.toFixed(2)}m (bar <=10.5m)`);
     expect(winCount).toBeGreaterThanOrEqual(2);
     expect(minNearLow, 'low within 5 m for full 2.0 s after every cast').toBeGreaterThanOrEqual(1.9);
     expect(minChargeDist, 'never begins a charge nearer than today').toBeGreaterThanOrEqual(8.5);
+    expect(maxPostWinMove, 'post-window move on standing player <= 10.5 m').toBeLessThanOrEqual(10.5);
   });
 
   it('(j) walking-only player, never sprinting (Lead ab192a6a): strikes tell in every window, 1/3 limit ends it, falls in window >= 3', () => {
@@ -453,5 +471,38 @@ describe('garden post-cast sword window (Lead 25027a43)', { timeout: 90_000 }, (
     expect(arrived, 'reaches windowSpot cleanly from >= 8 m').toBe(true);
     expect(maxDriftAfterArrive, 'stays within 0.5 m of spot until window ends (0 overshoot)').toBeLessThanOrEqual(0.5);
     expect(freeStepsInWin, 'far lane is free during window once balls land').toBeGreaterThanOrEqual(60);
+  });
+
+  it('(n) real riverValley(1) summer tower top at (93, 90.5, 843) (Garrison dc76bdc8): 0 steps inside battlements, 0 capUses, lands cleanly on top', () => {
+    const lv = buildRiverValley(1);
+    const b = lv.battles?.find((x: { groupId: number }) => x.groupId === 3100) ?? { groupId: 3100, gap: 0.4, acts: [{}] };
+    const w = arena([spawn(3105, at(86, 80.5, 838), 0, { groupId: b.groupId })], at(93, 90.5, 843), {
+      level: lv,
+      maxHp: 5000,
+    });
+    const s = w.sorcerers[0];
+    w.step();
+    w.alertAll();
+    let stoneSteps = 0, windows = 0, wasWin = false, reachedLow = 0, winLowSec = 0;
+    for (let k = 0; k < Math.round(45 / FIXED_DT); k++) {
+      const yaw = yawOf({ x: s.pos.x - w.player.pos.x, y: 0, z: s.pos.z - w.player.pos.z });
+      const inWin = s.view().castPhase === 'land';
+      if (inWin && !wasWin) { windows++; winLowSec = 0; }
+      if (inWin && Math.abs(s.pos.y - 91.0) <= 0.45 && distXZ(w.player.pos, s.pos) <= 5.5) winLowSec += FIXED_DT;
+      if (!inWin && wasWin && winLowSec >= 0.8) reachedLow++;
+      wasWin = inWin;
+      // Keep player holding the tower top near (93, 90.5, 843)
+      w.step(scriptedInput([], [], [], yaw));
+      const hits = w.sim.physics.querySolids({
+        min: { x: s.pos.x - 0.25, y: s.pos.y, z: s.pos.z - 0.25 },
+        max: { x: s.pos.x + 0.25, y: s.pos.y + 1.7, z: s.pos.z + 0.25 },
+      });
+      if (hits.some((h) => String((h as { tag?: string }).tag ?? '').includes('battlement') || h.box.max.y > 90.6)) stoneSteps++;
+    }
+    console.log(`[gardenWindow] (n) real summer tower (93,90.5,843): windows=${windows}, reachedLow=${reachedLow}/${windows}, stoneSteps=${stoneSteps}, capUses=${s.stats.windowCapUses}`);
+    expect(windows).toBeGreaterThanOrEqual(2);
+    expect(stoneSteps, '0 steps overlapping summer-tower-battlement').toBe(0);
+    expect(s.stats.windowCapUses, '0 safety-cap timeouts on real tower').toBe(0);
+    expect(reachedLow * 3, '>= 2/3 of windows reach low on the real tower top').toBeGreaterThanOrEqual(windows * 2);
   });
 });
