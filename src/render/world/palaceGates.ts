@@ -6,10 +6,13 @@ import type { Box3 } from '../../core/math';
 
 // Local X spans the opening; +Z faces the clearing court. The four shapes
 // are all cut from a single instanced cube in the vertex shader.
-const timber=0, spike=1, stud=2, badge=3;
+const timber=0, spike=1, stud=2, badge=3, chain=4;
 const ink='#211c25', steel='#48515b', iron='#30323e', cedar='#863b28',
   red='#c0311d', gold='#d49344', umber='#512924', wood='#ab6640';
 const sides=[-1,1];
+// The garden's great portcullis. With the garden off no gate matches, and
+// the batch keeps the plain shader source and takes no notice of a shutting.
+const greatGrille=(g:BarredGate)=>g.look==='portcullis' && !!g.keepers && g.only?.length===3;
 
 export function barFrame({min,max}:Box3, court:Box3) {
   const dx=max.x-min.x, dz=max.z-min.z, x=(max.x+min.x)/2, z=(max.z+min.z)/2;
@@ -60,18 +63,27 @@ class Bars {
     this.part(timber,c,x,y,z,w,h,d,angle);
   }
 
-  private grille() {
+  private grille(great:boolean) {
     this.mode=1;
-    const {w,h,d}=this.f, bars=Math.max(5,Math.round(w/.34));
+    const {w,h,d}=this.f, bars=Math.max(5,Math.round(w/(great?.91:.34)));
     for(let i=0;i<bars;i++) {
       const x=w*((i+.5)/bars-.5);
-      this.beam(i%3?steel:iron,x,h*.5+.15,0,.097,h-.3,d*.46);
-      this.part(spike,ink,x,.25,0,.21,.5,.25,Math.PI);
+      this.beam(great?ink:i%3?steel:iron,x,h*.5+.15,0,great?.18:.097,h-.3,d*.46);
+      this.part(spike,ink,x,.25,0,great?.4:.21,.5,.25,Math.PI);
     }
-    for(const y of [.15,.43,.69,.91]) {
+    for(const y of great?[.12,.78,.94]:[.15,.43,.69,.91]) {
       this.beam(ink,0,h*y,0,w,.16,d*.65);
       for(const s of sides) for(let i=0;i<bars;i+=2)
         this.part(stud,gold,w*((i+.5)/bars-.5),h*y,d*s*.33,.10,.10,.056);
+    }
+    if(great) {
+      // Three chains meet under the lock on the court side. Carry the same
+      // lift clock and clipping plane as the ironwork, not another gate.
+      for(const dir of [-1,0,1]) {
+        const rise=h*.56*dir;
+        this.part(chain,red,0,h*.46,d*(.46+dir*.06),Math.hypot(w,rise),.32,.025,Math.atan2(rise,w));
+      }
+      return;
     }
     for(const s of sides) {
       const angle=Math.atan2(h*.46,w*.94);
@@ -168,7 +180,7 @@ class Bars {
         case 'doors': this.doors('heal' in gate && !!gate.heal); break;
         case 'drawbridge': this.bridge(); break;
         case 'barricade': this.stakes(); break;
-        default: this.grille();
+        default: this.grille(greatGrille(gate));
       }
       const size=Math.min(w*.61,h*.53,2.17)*(keeper?.88:1);
       for(const s of sides) {
@@ -178,7 +190,7 @@ class Bars {
     }
   }
 
-  mesh(clock:T.InstancedBufferAttribute, field:T.Texture) {
+  mesh(clock:T.InstancedBufferAttribute, field:T.Texture, falls:boolean) {
     const g=new T.InstancedBufferGeometry(), cube=new T.BoxGeometry();
     g.setIndex(cube.index);
     g.setAttribute('position',cube.attributes.position);
@@ -193,7 +205,7 @@ class Bars {
     g.setAttribute('clock',clock);
     g.boundingBox=this.bounds;
     g.boundingSphere=this.bounds.getBoundingSphere(new T.Sphere());
-    const mesh=new T.Mesh(g,barMaterial(field));
+    const mesh=new T.Mesh(g,barMaterial(field,falls));
     mesh.name='Court bars';
     return mesh;
   }
@@ -210,45 +222,65 @@ export class CourtBars {
       kit.add(gate,toll);
       if(kit.count>start) spans.set(gate.id,{start,end:kit.count});
     }
-    // (0,0) locked; (start,duration) lifting; (0,-1) restored.
+    // (0,0) locked; (simStart,duration) lifting; (0,-1) standing open;
+    // (frameStart,-1-duration) falling during a shot with frozen sim time.
     const clock=new T.InstancedBufferAttribute(new Float32Array(2*kit.count),2).setUsage(T.DynamicDrawUsage);
-    this.mesh=kit.mesh(clock,field);
+    const falls=gates.some(greatGrille);
+    this.mesh=kit.mesh(clock,field,falls);
     if(!events) return;
-    // Every instance of a gate (including both seals) shares the same clock.
+    // The garden replaces G5's drawbridge with the temple portcullis. Only
+    // its opening shot delays the hardware until the camera leaves the stairs.
+    const temple=gates.find(g=>g.id===4 && g.look==='portcullis')?.id;
+    const {anchor,part}=this.mesh.geometry.attributes;
     // A reset writes the initial state, not a reverse animation. A restored
     // lift later in the same step can then settle an already-cleared court.
     const setClock=(id:number,duration:number)=>{
       const span=spans.get(id);
       if(!span) return;
       const previous=clock.getY(span.start);
-      if(duration>0 ? previous!==0 : previous===duration) return;
-      const start=duration>0?(eventTime?.()??this.mesh.material.uniforms.now.value):0;
-      for(let i=span.start;i<span.end;i++) clock.setXY(i,start,duration);
+      if(duration>0 ? previous>=-1 && previous!==0 : Math.fround(duration)===previous) return;
+      const {now,frameTime}=this.mesh.material.uniforms;
+      const start=duration< -1?frameTime.value:duration>0?(eventTime?.()??now.value):0;
+      const opening=id===temple && duration< -1 && previous===-1;
+      for(let i=span.start;i<span.end;i++) {
+        const hardware=opening && (anchor.getW(i)===chain || part.getW(i)===7);
+        clock.setXY(i,start,hardware?duration-1.8:duration);
+      }
       clock.addUpdateRange(span.start*2,2*(span.end-span.start));
       clock.needsUpdate=true;
     };
     const offLift=events.on('barredGate',({gateId,liftIn,restored})=>{
       setClock(gateId,!restored&&liftIn>0?liftIn:-1);
     });
+    const offShut=falls?events.on('barredGateShut',({gateId,state,shutIn=0,restored})=>{
+      if(state==='open') setClock(gateId,-1);
+      else if(state==='shutting'&&!restored&&shutIn>0) setClock(gateId,-1-shutIn);
+      else setClock(gateId,0);
+    }):undefined;
     const offReset=events.on('worldReset',({shut})=>{
       for(const id of shut) setClock(id,0);
     });
-    this.unbind=()=>{ offLift(); offReset(); };
+    this.unbind=()=>{ offLift(); offShut?.(); offReset(); };
   }
-  update(time:number) { this.mesh.material.uniforms.now.value=time; }
+  update(time:number,dt=0) {
+    const {now,frameTime}=this.mesh.material.uniforms;
+    now.value=time;
+    frameTime.value+=dt;
+  }
   // InkWorldRenderer releases the shared batch along with the other opaque meshes.
   dispose() { this.unbind?.(); }
 }
 
 // A single opaque pass, including both faces of the seal and the brush flames.
 // No new program, transparent replay or shadow variant when a gate opens.
-function barMaterial(field:T.Texture) {
+function barMaterial(field:T.Texture,falls:boolean) {
+  const great=(source:string)=>falls?source:'';
   const material=new T.ShaderMaterial({
     name:'Court bars',side:T.DoubleSide, fog:true,
-    uniforms:{...T.UniformsUtils.clone(T.UniformsLib.fog),now:{value:0},field:{value:field}},
+    uniforms:{...T.UniformsUtils.clone(T.UniformsLib.fog),now:{value:0},frameTime:{value:0},field:{value:field}},
     vertexShader:`
       #include <fog_pars_vertex>
-      uniform float now;
+      uniform float now${great(`,frameTime`)};
       attribute vec4 part, frame, anchor, fit;
       attribute vec3 wash;
       attribute vec2 clock;
@@ -257,7 +289,11 @@ function barMaterial(field:T.Texture) {
       varying float margin;
       varying vec2 grain;
       void main() {
-        float t=clock.y<0.?1.:(clock.y>0.?smoothstep(0.,clock.y,now-clock.x):0.);
+        ${great(`// A fall can finish without a second event. At the sill it must
+        // already look locked, never like a cleared court's green seal.
+        bool falling=clock.y< -1.;
+        `)}float t=${great(`falling?1.-smoothstep(0.,-1.-clock.y,frameTime-clock.x):
+          `)}clock.y<0.?1.:(clock.y>0.?smoothstep(0.,clock.y,now-clock.x):0.);
         float w=frame.x,h=frame.y,d=frame.z;
         vec2 axis=abs(frame.w)>1.5?vec2(0.,sign(frame.w)):vec2(sign(frame.w),0.);
         vec3 p=position*fit.xyz;
@@ -273,7 +309,8 @@ function barMaterial(field:T.Texture) {
         dye=wash*(part.w==6.?.83+.6*position.y:.8+dot(rot*normal.xy,vec2(.18,.32)));
         grain=(part.w==4.?p.yx:p.xy)*vec2(.78,.18)+.37*p.z;
         mark=vec4(0.);
-        margin=1.;
+        margin=1.;${great(`
+        if(anchor.w==4.) mark=vec4(position.x*fit.x,-1.,position.y,0.);`)}
         if(part.w==1.) {
           // Lift into a slot, never up through the wall-walk floor.
           p.y+=h*t;
@@ -307,7 +344,7 @@ function barMaterial(field:T.Texture) {
           // Leave the cleared seal by the header, not on the moving leaf.
           mark=vec4(p.x,p.y-part.y,sign(p.z),fit.x);
           mark.xy*=2./mark.w;
-          if(clock.y!=0.) mark.w=-mark.w;
+          if(clock.y!=0.${great(` && !falling`)}) mark.w=-mark.w;
           float rise=min(1.,t*1.7);
           p.x*=1.-.32*rise;
           p.y=mix(p.y,h-.44+(mark.y-1.)*abs(mark.w)*.34,rise);
@@ -315,9 +352,10 @@ function barMaterial(field:T.Texture) {
           // clears its leading edge, then drift back to the header.
           if(fit.z==2. && p.z>0.) p.z+=h*.74*sin(t*3.14159265);
           // Opaque ink dissolves into the paper over half a second.
-          if(clock.y<0.) margin=0.;
+          if(clock.y<0.${great(` && !falling`)}) margin=0.;
           else if(clock.y>0.) margin=1.-smoothstep(0.,.5,now-clock.x-clock.y);
-        }
+        }${great(`
+        if(falling && t>0. && (anchor.w==4. || part.w==7.)) margin=0.;`)}
         vec3 world=anchor.xyz+vec3(dot(p.xz,axis.yx),p.y,dot(p.xz,axis*vec2(-1.,1.)));
         vec4 mvPosition=modelViewMatrix*vec4(world,1.);
         gl_Position=projectionMatrix*mvPosition;
@@ -362,7 +400,15 @@ function barMaterial(field:T.Texture) {
           if((mark.z>0.)!=gl_FrontFacing) discard;
           if(margin<1. && pigment.g>margin) discard;
           rgb=seal(vec2(mark.x*mark.z,mark.y),mark.w<0.);
-        } else if(mark.y>0.) {
+        }${great(` else if(mark.y<0.) {
+          // Alternating face-on and edge-on lacquered links in the existing
+          // opaque draw. A narrow bronze shoulder catches the stair light.
+          vec2 p=vec2(fract(mark.x/.48+.5)-.5,mark.z);
+          float ring=length(vec2(max(0.,abs(p.x)-.22),p.y*.65));
+          bool bar=abs(p.x)>.25 && abs(p.y)<.14;
+          if(!bar && (ring>.307 || ring<.128)) discard;
+          rgb=bar?vec3(.29,.029,.008):mix(vec3(.7,.026,.006),vec3(1.,.48,.08),smoothstep(.22,.46,p.y));
+        }`)} else if(mark.y>0.) {
           // Campfire's curling bristles and hot cores, cut by the field's
           // dry grain rather than replaying a second transparent pass.
           float t=mark.y;

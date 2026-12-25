@@ -16,7 +16,9 @@ export const courtStands = (level: Level): boolean => level.solids.some((s) => s
 /** Built height of the palace wall-walk deck (`LADDER.deck` in `kit.ts`). */
 export const PALACE_WALK_DECK = 70.5;
 
-/** How far the level stands over the heights the palace was built at: 0 without the new valley and during the build. */
+/** How far the level stands over the heights the palace was built at: 0 without the new valley and during the build. Read from what is built (every
+ *  wall-walk's deck is built at `PALACE_WALK_DECK`, the landing before gate 11's door lower: so the highest of them), not from the lift's own record: a
+ *  copied level has lost that record, and every height would be the old one without anybody noticing. */
 export function palaceLift(level: Level): number {
   let top = -Infinity;
   for (const s of level.solids) if (s.tag === 'walk-deck') top = Math.max(top, s.box.max.y);

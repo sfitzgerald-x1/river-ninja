@@ -22,7 +22,8 @@ export function breachEnd(s:Solid,w:number,d:number) {
   return s.box.min.x<0?1:-1;
 }
 
-export function ruinStone(s:Solid,w:number,h:number,d:number,tooth=0,shrine=false) {
+export function ruinStone(s:Solid,w:number,h:number,d:number,tooth=0,shrine=false,
+  gardenJoint?:(x:number,y:number,z:number)=>void) {
   // Do not reshuffle the courses when an upstream solid is added.
   const {min,max}=s.box, r=new Rng(Math.round(419*min.x+257*min.z+113*max.y)+tooth*127);
   // The shrine's backing stone is sheer. shrineStage owns the entire
@@ -30,7 +31,7 @@ export function ruinStone(s:Solid,w:number,h:number,d:number,tooth=0,shrine=fals
   const cap=s.tag==='merlons';
   const rubble=s.tag==='rubble', fallen=s.tag==='fallen-section';
   const hall=s.tag?.startsWith('hall-'), flags=s.tag==='fort-tower';
-  const fractured=rubble||fallen||hall||s.tag==='gatehouse'||s.tag==='arch-springer'||
+  const fractured=!!gardenJoint||rubble||fallen||hall||s.tag==='gatehouse'||s.tag==='arch-springer'||
     (s.tag==='fort-tower' && h<6) || s.tag==='fort-wall';
   const xyz:number[]=[],rgb:number[]=[],indices:number[]=[];
   const paint=new T.Color();
@@ -60,7 +61,8 @@ export function ruinStone(s:Solid,w:number,h:number,d:number,tooth=0,shrine=fals
         const nick=Math.min(a,b)*r.range(shrine?.006:.04,shrine?.059:broken?.25:.085);
         const inset=Math.min(.034,a*.07,b*.07);
         const moss=Math.sin(x*1.5+end*.6+min.z)+Math.cos(y*.83+min.x)+r.range(-.55,.55);
-        const patina=moss>(top?1.04:1.34);
+        const patina=moss>(gardenJoint?.76:top?1.04:1.34);
+        if(top && gardenJoint && j>0) gardenJoint(...face(x,y+.5*b,.031));
         const wet=!top && h>2 && min.y+y<r.range(6.36,7.93) && r.chance(.8);
         const bleached=!top && y>height-1.65 && r.chance(.84);
         const color=shrine ? r.pick(top?weathered:patina?lichen:row===rows-1?granite:damp) :
@@ -80,7 +82,8 @@ export function ruinStone(s:Solid,w:number,h:number,d:number,tooth=0,shrine=fals
           // On a flat deck the four grout strips must own disjoint areas.
           // Clip along 45° corner bisectors: a one-sided nick can invert a
           // thin triangle and overpaint the neighbouring flagstone.
-          point(face(u+sx*(along||shrine?cut:inset),v+sy*(!along||shrine?cut:inset),lift),color,
+          const chipped=shrine || (gardenJoint && broken);
+          point(face(u+sx*(along||chipped?cut:inset),v+sy*(!along||chipped?cut:inset),lift),color,
             light*r.range(.78,1.16)*(sy>0?.79:1));
           const next=k+(i+1)%4;
           indices.push(k+i,next,k+4+i, next,next+4,k+4+i);
