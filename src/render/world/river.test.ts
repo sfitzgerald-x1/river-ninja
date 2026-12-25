@@ -14,6 +14,7 @@ import { WalkingPaths } from './paths';
 import { riverMeshes, washMaterial } from './pigment';
 import { makeTestLevel } from '../../core/testLevel';
 import { riverGeometry } from './river';
+import { cutPool } from './waterline';
 
 const fall:Fall={lip:{x:-12,y:20,z:-56},foot:{x:-11.4,y:8,z:-57.4},dir:{x:-.486,z:-.874},halfWidth:5,drop:12};
 const course=(pts:number[][],flow=1.4):River=>({points:pts.map(([x,,y])=>({x,y})),widths:pts.map(()=>10),surfaceY:pts.map(p=>p[1]),flow});
@@ -216,6 +217,45 @@ it('turns at the full straight lip and tracks a sloping face even when both reac
     }
   }
   for(const m of [head,pool,sheet,mist]) {m.geometry.dispose();m.material.dispose();} field.dispose();
+});
+
+it('carries one bank and one brush phase through a narrowing turn',()=>{
+  const r=course([[0,3,0],[0,3,3.5],[2,3,6.5]]);
+  r.widths=[7.4,5,5];
+  const g=riverGeometry(r), {position,uv,run}=g.attributes;
+  const angle=Math.atan2(2,3), side=2.5*Math.tan(angle/2);
+  // The shorter bank used to stop 31 cm behind the wider one. Both
+  // inside corners and both edges of the outer fan must agree in XYZ/UV.
+  for(const [x,z] of [[-2.5,3.5],[2.5,3.5-side],[-2.5*Math.cos(angle),3.5+2.5*Math.sin(angle)]]) {
+    const samples=[];
+    for(let i=0;i<position.count;i++) if(Math.hypot(position.getX(i)-x,position.getZ(i)-z)<1e-5)
+      samples.push([uv.getX(i),run.getX(i)]);
+    expect(samples.length).toBeGreaterThanOrEqual(2);
+    for(const sample of samples) expect(sample).toEqual(samples[0]);
+  }
+  g.dispose();
+});
+
+it('removes a doubled surface without losing either side of a split pool',()=>{
+  const terrain=new Heightfield(terrainFromFn(-30,-30,2,31,31,()=>2));
+  const arm=course([[-15,3,0],[15,3,0]],0), river=course([[0,3,-15],[0,3,0],[0,3,15]]);
+  const ink=new T.Texture(), pond=new Pond(arm,ink,[arm,river],terrain);
+  const [stream]=riverMeshes(river,ink,makeTestLevel().backdrop,[],[],undefined,pond.mouth);
+  expect(pond.mesh.receiveShadow && pond.mesh.material.lights).toBe(true);
+  expect(stream.material.polygonOffset).toBe(false);
+  const g=pond.mesh.geometry, before=g.index!.count;
+  cutPool(g,[stream.geometry]);
+  expect(g.index!.count).toBeLessThanOrEqual(before);
+  const ray=new T.Raycaster(new T.Vector3(),new T.Vector3(0,-1,0));
+  for(const z of [-4.9,.23,4.9]) for(const x of [-14,-5.001,-4.999,1,4.999,5.001,14]) {
+    ray.ray.origin.set(x,6,z);
+    const hits=ray.intersectObjects([pond.mesh,stream]);
+    expect(hits).toHaveLength(1);
+    expect(hits[0].object===stream).toBe(Math.abs(x)<5);
+    expect(hits[0].point.y).toBeCloseTo(3,5);
+  }
+  for(const m of [pond.mesh,stream]) {m.geometry.dispose();m.material.dispose();}
+  pond.mouth!.uniforms.wetMap.value.dispose();pond.dispose();ink.dispose();
 });
 
 it('shares both pond masks with one stream, in either pond order',()=>{

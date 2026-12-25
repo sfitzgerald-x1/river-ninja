@@ -87,6 +87,7 @@ import { trunkBaseRadius } from '../../world/trunks';
 import { Stem, StemBatches, SHADOW_LAYER } from './stems';
 import { casterIndex, castWith } from './shadowCasters';
 import { ground, inkField, riverMeshes, snowLip, washMaterial } from './pigment';
+import { cutPool } from './waterline';
 import { farGround } from './ground';
 import { mapleLeaves } from './leaves';
 import { tollBanks, tollCrossing } from './toll';
@@ -917,8 +918,12 @@ export class InkWorldRenderer implements WorldRenderer {
     const crossings=walls.filter(s=>s.tag==='ford-paving'||(s.tag==='stepping-stone' && s.group!==2003)||
       s===gorge?.west || s===gorge?.east);
     const joins=tributaries(level);
-    const water=level.rivers.flatMap(r=>stillWater(r) ? [] : riverMeshes(r,field,b,falls,crossings,toll,
-      riverMouths(r,surfaces), joins.get(r)));
+    const courses=new Map(level.rivers.filter(r=>!stillWater(r)).map(r=>[r,
+      riverMeshes(r,field,b,falls,crossings,toll,riverMouths(r,surfaces),joins.get(r))]));
+    const water=[...courses.values()].flat();
+    for(const {mesh,mouth} of surfaces) if(mouth) {
+      cutPool(mesh.geometry,mouth.streams.flatMap(r=>courses.get(r)!.map(m=>m.geometry)));
+    }
     const cascade=seasons&&walls.find(s=>s.tag==='border-cascade'&&s.slideTop);
     const spring=gardenArt&&cascade?waterfall(gardenArt.borderFall(cascade),field):[];
     // Four soft blooms suffice for the 2 m garden spill. The broad river’s
