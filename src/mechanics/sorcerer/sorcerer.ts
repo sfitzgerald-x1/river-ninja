@@ -482,6 +482,7 @@ export class SorcererActor implements EnemyActor, PressureArcher {
     }
     this.ground = new Ground(ctx.level, { ...(this.fightAt ?? this.post) });
     this.ground.deckY = this.deckY;
+    this.ground.canopies = ctx.level.battles?.find((b) => b.groupId === this.groupId)?.canopies ?? [];
     this.fire.deckY = this.deckY;
     (this.fire as unknown as { balls: { deckY: number | null } }).balls.deckY = this.deckY;
     this.fire.shut = (at) => wrongSide(ctx.physics, this, at.x, at.z);
@@ -908,7 +909,7 @@ export class SorcererActor implements EnemyActor, PressureArcher {
       sees: (c, x, z, p) => this.sees(c, x, z, p, this.act === 'charge' ? 0 : undefined),
       rng: this.rng,
       // (never to the other side of a gate or a seal; and one who waits up on a roof goes home by the way he came: never past a wall he could not fly back round)
-      inside: (x, z) => !G.parted(this.pos, { x, z }) && (this.deckY === null || G.at(ctx, x, z) !== null) && (!(this.way || this.perched) || G.open(ctx, this.pos, { x, y: 0, z })) && (this.deckY === null || this.seenByCamera(ctx, { x, y: Math.min(this.floor(ctx, x, z) + SORCERER.height, this.ceilingAt(ctx, x, z, this.floor(ctx, x, z)) - H), z })),
+      inside: (x, z) => !G.parted(this.pos, { x, z }) && !G.inCanopy(x, this.floor(ctx, x, z) + this.raiseOver(this.floor(ctx, x, z)) + SORCERER.height, z) && (this.deckY === null || G.at(ctx, x, z) !== null) && (!(this.way || this.perched) || G.open(ctx, this.pos, { x, y: 0, z })) && (this.deckY === null || this.seenByCamera(ctx, { x, y: Math.min(this.floor(ctx, x, z) + SORCERER.height, this.ceilingAt(ctx, x, z, this.floor(ctx, x, z)) - H), z })),
       // (mid-cast he comes out where he can throw from)
       ...(Math.max(minFromPlayer ?? 0, this.respect.state() === 'away' ? BERSERK_RESPECT.keep : this.act !== 'none' ? SORCERER.keepMin : 0) > 0 ? { minFromPlayer: Math.max(minFromPlayer ?? 0, this.respect.state() === 'away' ? BERSERK_RESPECT.keep : this.act !== 'none' ? SORCERER.keepMin : 0) } : {}),
     };
@@ -1635,6 +1636,7 @@ export class SorcererActor implements EnemyActor, PressureArcher {
     const sheltered = nearShrine(ctx.level, P, ARCHER_AI.noDraw.shrineR, ARCHER_AI.noDraw.shrineDy) || (!this.ground!.held && distXZ(P, this.fightAt ?? this.post) > SORCERER.leash)
       || (this.fightAt !== null && this.offHisBank(ctx, P));
     if (sheltered && !this.answers.length) return no('shrine, or off his ground');
+    if (this.ground!.inCanopy(this.pos.x, this.pos.y, this.pos.z)) return no('canopy');
     if (!ctx.physics.lineOfSight({ x: this.pos.x, y: this.pos.y + PALM, z: this.pos.z }, chestOf(p))) return no('line');
     if (this.deckY !== null && this.deckCastSpot && distXZ(this.pos, this.deckCastSpot) < 3.0 - 1e-6) return no('move');
     if (this.deckY !== null && !this.nearDeck(ctx, this.pos.x, this.pos.z)) return no('sight');
@@ -1878,15 +1880,24 @@ export class SorcererActor implements EnemyActor, PressureArcher {
       return;
     }
     this.keepAway(ctx, P);
-    // Built deck only (Lead 73555233): when a cast is due (waiting === 'no spell', never during cooldown), seen, and no heading for 2.0 s, warp to a clear spot on his deck in view.
-    if (this.deckY !== null && castDue && this.seen && this.waiting === 'no spell') {
+    // Canopy-only clear warp (inert when battle.canopies is absent): if a canopy box blocks charging, warp to a clear spot after 2.0 s.
+    if (this.ground!.canopies.length > 0 && castDue && this.aware === 'alert' && this.waiting === 'canopy') {
+      this.deckIdleFor += ctx.dt;
+      if (this.deckIdleFor >= 2.0 - 1e-6) {
+        this.deckIdleFor = 0;
+        const to = this.warpSpot(ctx, P, SORCERER.fan.near) ?? this.warpSpot(ctx, P, 4);
+        if (to) this.vanish(ctx, to);
+      }
+      this.deckStuckFor = 0;
+    } else if (this.deckY !== null && castDue && this.seen && this.waiting === 'no spell') {
+      this.deckIdleFor = 0;
       this.deckStuckFor += ctx.dt;
       if (this.deckStuckFor >= 2.0 - 1e-6) {
         this.deckStuckFor = 0;
         const to = this.warpSpot(ctx, P, SORCERER.fan.near) ?? this.warpSpot(ctx, P, 4);
         if (to) { this.stats.deckWarps++; this.vanish(ctx, to); }
       }
-    } else this.deckStuckFor = 0;
+    } else { this.deckStuckFor = 0; this.deckIdleFor = 0; }
   }
   /** Over the built deck floor or within 2.0 m outside its rail (Lead 12ba8387 A1: charge & volleys never > 2 m past rail). */
   private nearDeck(ctx: SimContext, x: number, z: number): boolean {
