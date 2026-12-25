@@ -276,6 +276,11 @@ describe('the four groups of the garden', () => {
     expect(threes.map((l) => l.ids)).toEqual([0, 3, 6, 9].map((i) => W.reds.slice(i, i + 3)));
     expect(threes.map((l) => (l.when as { count: number }).count)).toEqual([6, 9, 12, 15]);
     expect(threes.map((l) => [...(l.when as { ids: readonly number[] }).ids])).toEqual([0, 3, 6, 9].map((n) => [...eight, ...W.reds.slice(0, n)]));
+    // EACH THREE OUT OF ANOTHER PLACE than the one before (with one list for all he stood at the only door: 28 of 60 threes fell before one of them could begin anything), and every place is open to it if the first is taken
+    const doors = threes.map((l) => l.from![0]), at = (id: string) => B.hides!.find((h) => h.id === id)!.exit;
+    expect(doors).toEqual(['summer-west', 'summer-southwest', 'summer-north', 'summer-west']);
+    for (const [i, d] of doors.slice(1).entries()) expect(Math.hypot(at(d).x - at(doors[i]).x, at(d).z - at(doors[i]).z), `${doors[i]} to ${d}`).toBeGreaterThan(14);
+    for (const l of threes) expect([...l.from!].sort()).toEqual(B.hides!.map((h) => h.id).filter((id) => id.startsWith('summer')).sort());
     const R = B.acts![1].refill!, again = R.ids.filter((id) => classOfGroups(id) === 'blade');
     expect([again, again.map((id) => R.for![R.ids.indexOf(id)]), R.to], 'each for one of the first six').toEqual([W.back.reds.slice(0, 6), W.reds.slice(0, 6), R.ids.length]);
     expect([...eight, 3222, 3223, ...threes.flatMap((l) => l.ids), ...again].length, 'the reds of the season at most, 27 to 30 in the first count').toBe(28);
