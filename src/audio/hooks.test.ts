@@ -710,6 +710,26 @@ describe('what the engine does with it', () => {
     expect(shout.stopped).toBe(true);
   });
 
+  it('one group starts over: only its own shouts are taken back, and the next one keeps its distance from the last that was heard', async () => {
+    const enemies = [1, 2, 3].map((g): EnemySpawn => ({ id: 500 + g, kind: 'ninja', class: 'berserker', pos: v3(g, 0, 4), yaw: 0, groupId: g }));
+    const { events, ctx } = await play({}, { spawns: { ...makeTestLevel().spawns, enemies } });
+    const alert = (enemyId: number) => events.emit('awareness', { enemyId, pos: v3(3, 0, 4), level: 'alert' });
+    alert(501); // at 10 s
+    ctx.currentTime = 10.2;
+    events.emit('battleReset', { groupId: 3, posts: [] });
+    alert(502);
+    const [first, second] = ctx.sources;
+    expect(first.stopped, 'group 3 has nothing to do with it').toBe(false);
+    expect(second.when, '1.5 s after the first').toBeCloseTo(11.5);
+    ctx.currentTime = 10.4;
+    events.emit('battleReset', { groupId: 2, posts: [] });
+    expect([first.stopped, second.stopped], 'group 2: its own, which still waited').toEqual([false, true]);
+    alert(503);
+    expect(ctx.sources[2].when, 'the place is free again, the distance stays').toBeCloseTo(11.5);
+    events.emit('battleReset', { groupId: 1, posts: [] });
+    expect([first.stopped, ctx.sources[2].stopped], 'group 1: its own, which sounds').toEqual([true, false]);
+  });
+
   it('within two seconds after his shout his blow on the player is heard all the same, and nothing else generated of him; after them, from another one, or if he never shouted, that is too', async () => {
     const strike: GameEvents['hit'] = { attackerId: 501, targetId: ME, pos: v3(), damage: 1, kind: 'enemySlash', dir: up, killed: false, heavy: false };
     const alert: GameEvents['awareness'] = { enemyId: 501, pos: v3(3, 0, 4), level: 'alert' };

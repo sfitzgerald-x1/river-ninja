@@ -234,7 +234,7 @@ export class Engine {
     this.pz = m[14];
     if (paused !== this.paused) {
       this.paused = paused;
-      if (paused) this.forget(false); // (it would begin unheard, or long after he went for the player)
+      if (paused) this.forget('waiting'); // (it would begin unheard, or long after he went for the player)
       this.fadeMaster();
     }
     if (!paused && this.places && !this.lost && this.ready) this.surround(this.places, m, me, fires);
@@ -264,16 +264,17 @@ export class Engine {
     return false;
   }
 
-  /** Shouts that wait never begin. `all`: the fight begins anew, so those that sound fade as well, and nobody has shouted. */
-  forget(all: boolean): void {
+  /** Shouts are taken back: those that still wait; or this one's, whose fight begins anew: his fades too, and he has not shouted; or everybody's.
+   *  When the last one was heard is forgotten with everybody's only: others may be fighting on, and the next shout keeps its distance from it. */
+  forget(whose: 'waiting' | 'all' | number): void {
     const now = this.ctx?.currentTime ?? 0;
     for (let i = 0; i < this.voices.length; i++) {
       const v = this.voices[i];
-      if (v.name && SOUNDS[v.name].roar && !v.leaving && now < v.end && (all || v.begins > now)) this.cut(v, now);
+      if (v.name && SOUNDS[v.name].roar && !v.leaving && now < v.end && (whose === 'all' || (whose === 'waiting' ? v.begins > now : v.owner === whose))) this.cut(v, now);
     }
-    if (!all) return;
-    this.roaredAt = this.roaredBefore = -Infinity;
-    for (const s of this.shouts) s.owner = NaN;
+    if (whose === 'waiting') return;
+    for (const s of this.shouts) if (whose === 'all' || s.owner === whose) s.owner = NaN;
+    if (whose === 'all') this.roaredAt = this.roaredBefore = -Infinity;
   }
 
   play(cue: Cue): void {

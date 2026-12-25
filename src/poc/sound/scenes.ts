@@ -146,7 +146,7 @@ export const SCENES: readonly Scene[] = [
     script: () => ({ steps: 170, stick: [{ from: 20, to: 40, x: 0, y: 1 }, { from: 90, to: 110, x: 0, y: 1 }], keys: [{ key: 'ability3', at: 30, hold: 2 }, { key: 'ability3', at: 100, hold: 2 }] }) },
   { id: 'phase-still', part: 'game', name: 'Phase, standing', sounds: ['phase-still', 'phase-on'], place: 'open', power: 'phase', lasts: true, script: () => ({ steps: 40 + s(4), keys: [{ key: 'ability3', at: 40, hold: 2 }] }) },
   // (1.75 s for the last level; no 'breath-out', which has a scene of its own, and no 'fire-zone': his fire leaves no burning ground, ABILITY.fire.burn is 0)
-  { id: 'breath-held', part: 'game', name: "Dragon's Breath, held", sounds: ['breath-charge', 'breath-burst'], place: 'blast', power: 'fire', script: () => ({ steps: 20 + s(1.9) + s(2.1), keys: [{ key: 'ability2', at: 20, hold: s(1.9) }] }) },
+  { id: 'breath-held', part: 'game', name: "Dragon's Breath, held", sounds: ['breath-charge', 'breath-charge-2', 'breath-charge-3', 'breath-burst'], place: 'blast', power: 'fire', script: () => ({ steps: 20 + s(2.6) + s(2.1), keys: [{ key: 'ability2', at: 20, hold: s(2.6) }] }) },
   { id: 'stream', part: 'game', name: 'Towards a small stream', sounds: ['stream'], place: 'stream', lasts: true, script: walk(WALK) },
   { id: 'river', part: 'game', name: 'Towards a river', sounds: ['river'], place: 'river', lasts: true, script: walk(WALK) },
   { id: 'waterfall', part: 'game', name: 'Towards a waterfall', sounds: ['waterfall-far', 'waterfall-near'], place: 'waterfall', lasts: true, script: walk(RUN) },

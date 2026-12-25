@@ -75,7 +75,8 @@ export function createAudio(o: {
         const cue = listener.hear(type, e);
         const over = listener.over();
         if (over !== null) engine.hush(over, listener.dies());
-        if (type === 'battleReset' || type === 'playerRespawn') engine.forget(true);
+        if (type === 'playerRespawn') engine.forget('all');
+        if (type === 'battleReset') for (const s of o.level.spawns.enemies) if (s.groupId === (e as GameEvents['battleReset']).groupId) engine.forget(s.id);
         if (cue) engine.play(cue);
         for (let more = listener.next(); more; more = listener.next()) engine.play(more);
       } catch (err) {

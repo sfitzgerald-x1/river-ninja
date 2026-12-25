@@ -348,7 +348,7 @@ describe('a roar', () => {
     e.play(cue('berserker-roar', 1));
     e.play(cue('berserker-roar', 2));
     ctx.currentTime = 10.4;
-    e.forget(true);
+    e.forget('all');
     expect(ctx.sources.map((s) => s.stopped)).toEqual([true, true]);
     e.play(cue('petal-wave', 1));
     expect(ctx.sources, 'he is heard at once').toHaveLength(3);
