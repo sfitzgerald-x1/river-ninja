@@ -30,6 +30,8 @@ const H = BODY_SIZE.ninja.height;
 
 export class Squad {
   readonly members = new Map<number, SquadMember>();
+  /** Seconds spent asking for a wall drop. WallWave reports failed choices; the garden consumes each report once. */
+  readonly wallRequests = new Map<number, number>();
   /** First step any member saw each fallen member dead (a body's "time of death" for body discovery; any class). */
   private readonly deaths = new WeakMap<object, number>();
   deathTime(member: object, now: number): number {

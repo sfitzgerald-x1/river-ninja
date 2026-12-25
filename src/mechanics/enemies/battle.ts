@@ -67,6 +67,8 @@ export const GARDEN = {
   waveStep: 2,
   /** s one who has been called may take to the floor. Until then a place is kept for him and the next pair waits; after it nobody waits for him any more. */
   arriveSec: 10,
+  /** s of actual requests for a free descent before a counted act cancels a wall wave. */
+  wallRequestSec: 20,
   /** The caster of an act warps in at a post at least so many m from the player, in his picture, and begins nothing for so many s. */
   warpMinDist: 15,
   warpQuietSec: 1.5,
@@ -365,6 +367,7 @@ class Garden {
   /** who has been called, and when; who of them has come down on the floor */
   private readonly called = new Map<number, number>();
   private readonly landed = new Set<number>();
+  private readonly choosingWall = new Set<number>();
   /** whose keeper has fallen: they begin nothing more and leave */
   private readonly broken = new Set<number>();
   /** whose act or turn to come has not come: they stand by, and no blow makes them join (setCompanyWaits) */
@@ -498,6 +501,8 @@ class Garden {
     this.other = [];
     this.called.clear();
     this.landed.clear();
+    this.choosingWall.clear();
+    if (world) squadFor(world, this.groupId).wallRequests.clear();
     this.broken.clear();
     this.grace = 0;
     this.met = true;
@@ -644,6 +649,16 @@ class Garden {
     this.t += ctx.dt;
     this.actT += ctx.dt;
     this.claim(ctx.physics); // (also after a rest)
+    // The game's WallWave can still be choosing after arriveSec. Don't give its places to a refill
+    // while it asks; on timeout breakOff cancels the queued wave BEFORE those places are reused.
+    const requests = squadFor(ctx.physics, this.groupId).wallRequests;
+    this.choosingWall.clear();
+    if (requests.size && this.counted()) for (const [id, seconds] of requests) {
+      if (!this.called.has(id) || up.has(id) || fallen.has(id) || this.broken.has(id)) continue;
+      if (seconds < GARDEN.wallRequestSec - 1e-9) this.choosingWall.add(id);
+      else if (this.leave(ctx, id, undefined, turn)) (out.breakOff ??= []).push({ groupId: this.groupId, ids: [id] });
+    }
+    requests.clear();
     // who has come down, and is after him from then on (only those called, never those still waiting on the wall)
     for (const id of this.called.keys()) {
       const a = up.get(id);
@@ -861,7 +876,8 @@ class Garden {
   /** Called, and not on the floor yet, but not for too long: a place is kept for him. */
   private coming(id: number, fallen: ReadonlySet<number>): boolean {
     const at = this.called.get(id);
-    return at !== undefined && !this.landed.has(id) && !this.broken.has(id) && !fallen.has(id) && this.t - at < GARDEN.arriveSec - 1e-9;
+    return at !== undefined && !this.landed.has(id) && !this.broken.has(id) && !fallen.has(id)
+      && (this.choosingWall.has(id) || this.t - at < GARDEN.arriveSec - 1e-9);
   }
   /** WHO COMES NOW: as many as there are places on the floor. Down the walls two at a time, and the next pair when the last is down; by the other ways all at once. */
   private call(ctx: SimContext, up: ReadonlyMap<number, Member>, fallen: ReadonlySet<number>, turn: SharedTurn | null, out: BattleStep): void {

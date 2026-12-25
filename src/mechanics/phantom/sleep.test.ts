@@ -2,7 +2,8 @@
 // Only a HIDDEN AMBUSH MEMBER lying in wait may sleep (thinned beyond ACTIVATION.full, paused beyond dormant), and only
 // while skipping its update cannot be noticed: activation ON must give the SAME world, tick for tick, as OFF — through
 // every wake: the road trigger (entered from the thinned band and from the dormant one), a hit, a squad-mate's alert.
-// A boss's escorts never sleep (Squad.atRest: a living boss in the group); every other phantom never sleeps.
+// A boss's escorts never sleep (Squad.atRest: a living boss in the group). A LONE GUARD who has never noticed anything sleeps by the
+// same terms (the Mechanics Lead, 2026-12-25: `lonePost`); every other phantom never sleeps.
 import { afterEach, describe, expect, it } from 'vitest';
 import type { EnemySpawn } from '../../core/contract';
 import { ACTIVATION } from '../../core/contract';
@@ -69,14 +70,17 @@ const toward = (w: B, to: { x: number; z: number }, sprint = true) => scriptedIn
 const still = () => scriptedInput([], [], [], 0);
 
 describe('E-SLEEP: the white assassin', () => {
-  it('who sleeps: a hidden member at rest, far off — and nobody else', () => {
-    const w = setupReal([...trio(), spawn(710, at(20, 0, 40), Math.PI, 'phantom', { groupId: 8 })], at(0, 0, -55), flatLevel(), 0) as B;
+  it('who sleeps: a hidden member at rest and a lone guard, far off — and nobody else', () => {
+    const pair = [spawn(711, at(30, 0, 40), Math.PI, 'phantom', { groupId: 9 }), spawn(712, at(36, 0, 40), Math.PI, 'phantom', { groupId: 9 })];
+    const route = spawn(713, at(-20, 0, 40), Math.PI, 'phantom', { groupId: 10, patrol: [at(-20, 0, 40), at(-26, 0, 40)] });
+    const w = setupReal([...trio(), spawn(710, at(20, 0, 40), Math.PI, 'phantom', { groupId: 8 }), ...pair, route], at(0, 0, -55), flatLevel(), 0) as B;
     for (let k = 0; k < 30; k++) w.step(still());
     const ctx = w.ctx();
     const hidden = (w.phantoms as B[]).filter((q) => q.groupId === 7);
     const plain = (w.phantoms as B[]).find((q) => q.id === 710);
     expect(hidden.every((q) => q.canSleep(ctx))).toBe(true);
-    expect(plain.canSleep(ctx)).toBe(false); // an unflagged phantom never sleeps
+    expect(plain.canSleep(ctx)).toBe(true); // a lone guard, nothing noticed yet
+    for (const id of [711, 712, 713]) expect((w.phantoms as B[]).find((q) => q.id === id).canSleep(ctx), `${id}: a mate, a route`).toBe(false);
     // a pending RE-ARM (a respawn) keeps the group awake until its check has run at full rate
     w.sim.events.emit('playerRespawn', { pos: { ...w.player.pos } });
     expect(hidden.some((q) => q.canSleep(ctx))).toBe(false);

@@ -25,6 +25,7 @@ import type { GardenActV3, HidePlace, HideSignCall } from './battle';
 import { FODDER_HP, NinjaActor } from './ninja';
 import { BanditActor } from '../bandit/bandit';
 import { squadFor } from './squad';
+import { WallWave } from './wallWave';
 import { slashReach } from './tactics';
 import { at, flatLevel, setup, setupReal, solid, spawn, zone, type World } from './testkit';
 
@@ -2935,6 +2936,50 @@ describe('the big waves: a later wave by how many have fallen (`fallenCount`)', 
       p.hp(K2, 0);
       expect(watch(p, 3).calls.some(c => c.ids.includes(four[0]))).toBe(false);
     }
+  });
+  // Spring, 45f870f6. Two wall reds were still choosing after 10 s. The door spent their places
+  // while they were waiting (ordinary s7), or signed the next bandit just as they dropped (s11).
+  function delayedDrop(pair: number[], seconds: number, cancel = false) {
+    const company = ids(9300, 14), relief = ids(3144, 6);
+    const p = begin(bigPlay([{ keeper: K2, mains: [K2, K3], maxAlive: 16, company,
+      later: [{ ids: pair, when: { kind: 'fallenCount', ids: company, count: 2 } }],
+      refill: { ids: relief, to: 18, from: ['gate'], batch: 2 },
+    }, { keeper: K4 }], HIDES, Infinity));
+    for (const id of company) p.men.set(id, man(id, 0, 20));
+    fall(p, company.slice(0, 2));
+    expect(p.step().arrivals?.[0].ids).toEqual(pair);
+    const wave = new WallWave({ groupId: G, ids: pair, points: [] }, () => { throw Error('no descent yet'); });
+    let peak = 0, reserved = 0;
+    const released: number[] = [];
+    const refillAt = seconds < 11 ? 10 : 9;
+    for (let i = 0; i <= Math.round(seconds / FIXED_DT); i++) {
+      if (i === Math.round(refillAt / FIXED_DT)) p.hp(K2, 0);
+      if (i < Math.round(seconds / FIXED_DT)) wave.step(p.ctx());
+      const step = p.step();
+      for (const a of step.arrivals ?? []) for (const id of a.ids) {
+        released.push(id);
+        p.men.set(id, man(id, 0, 20));
+      }
+      for (const sign of step.hideSigns ?? []) reserved += sign.ids.length;
+      if (i === Math.round(seconds / FIXED_DT) && !cancel) for (const id of pair) p.men.set(id, man(id, 0, 20));
+      peak = Math.max(peak, [...p.men.values()].filter(m => m.hp > 0 && (m.actor.id === K3 || company.includes(m.actor.id) || relief.includes(m.actor.id) || pair.includes(m.actor.id))).length);
+    }
+    return { p, peak, reserved, released };
+  }
+  it('ordinary 7 at 84.23: two late wall reds and the gate refill never make seventeen', () => {
+    const q = delayedDrop([3276, 3277], 16);
+    expect(q.peak).toBe(16);
+    expect(q.released).toHaveLength(1);
+  });
+  it('ordinary 11 at 56.30: no second bandit signs against the two occupied descent places', () => {
+    const q = delayedDrop([3173, 3174], 10.5);
+    expect(q.reserved).toBe(1);
+    expect(q.peak).toBeLessThanOrEqual(16);
+  });
+  it('after twenty seconds asking, the game cancels the queued wave and the gate can use its places', () => {
+    const q = delayedDrop([3173, 3174], 20, true);
+    expect(sorted(q.p.offs.flat())).toEqual([3173, 3174]);
+    expect(q.reserved).toBe(3);
   });
   it('refill.own: only the wall bows pass the two whole groups at the gate, and never the cap', () => {
     const main = 9200, lieutenant = 9201, reds = [ids(9210, 3), ids(9220, 3)], bows = ids(9230, 6), bandit = 9240;

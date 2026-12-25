@@ -187,8 +187,8 @@ export const BANDIT_AI = {
   walkInMax: 8, // …as after this long
 } as const;
 
-/** For the tests only. `hang` false: the rules for a player who hangs, and for a ledge no way up leads off, are off, and all is as it was. */
-export const BANDIT_TEST = { hang: true };
+/** For the tests only. `news` false: news of where the player stands now has no time, as before. `hang` false: the rules for a player who hangs, and for a ledge no way up leads off, are off, and all is as it was. */
+export const BANDIT_TEST = { hang: true, news: true };
 
 /** He hangs from an edge, or moves along it by his hands. (Not one who climbs, pulls himself over or runs along a wall.) */
 const HANGS: ReadonlySet<AnimState> = new Set<AnimState>(['ledgeHang', 'shimmy']);
@@ -836,7 +836,9 @@ export class BanditActor implements EnemyActor, HoldMember {
       // never a relay older than what this bandit already knows (S3)
       const sq = this.squad;
       if (sq?.center && Math.hypot(sq.center.x - at.x, sq.center.z - at.z) < 0.01) this.relay(ctx, sq.center, sq.centerTime);
-      else this.relay(ctx, at, -Infinity);
+      // (an alert one who is told where the player stands NOW, as a battle's runner tells him once a second: as good as seen now. Without a time it
+      // would lose to the squad's last sighting, however old, and the last man standing would be told his own old place again and again)
+      else this.relay(ctx, at, BANDIT_TEST.news && this.aware === 'alert' && dist3(at, ctx.player.pos) < 0.01 ? ctx.time : -Infinity);
       return;
     }
     if (reason === 'hit' || reason === 'boss') {

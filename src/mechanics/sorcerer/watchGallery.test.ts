@@ -439,4 +439,155 @@ describe('Watch v2 real gallery — unified deckY cure (Lead d1223500)', { timeo
     expect(st.casts.ring * 3, 'rings at most a third of casts').toBeLessThanOrEqual(st.casts.fan + st.casts.ring + 1);
     expect(maxChargeToCharge, 'chargeToCharge <= 8.0 s').toBeLessThanOrEqual(8.0);
   });
+
+  it('9. NE corner (113.0, 523.4) during restLeft (10 s): glides along gallery (<= 1.5 s still, >= 6 m flown, stays on deck)', () => {
+    const sp2157 = level.spawns.enemies.find((e) => e.id === 2157)!;
+    const sim = new Sim(level);
+    const player = createPlayer({ spawn: { x: 110.5, y: GALLERY_Y, z: 523.0 }, yaw: Math.PI / 2, maxHp: 5000 });
+    Object.assign(player.pos, { x: 110.5, y: GALLERY_Y, z: 523.0 });
+    sim.add(player);
+    const sorc = new SorcererActor(sp2157, DEPS);
+    sim.add(sorc);
+    const inp0 = chaseInput(sim, player.pos, Math.PI / 2);
+    sim.step(inp0, FIXED_DT);
+    Object.assign(sorc.pos, { x: 112.0, y: GALLERY_Y + SORCERER.height, z: 522.4 });
+    sorc.notice(sim.context(inp0, FIXED_DT), { ...player.pos }, 'group');
+    let flown = 0, stillRun = 0, maxStill = 0, offDeck = 0;
+    let prev = { ...sorc.pos }, anchor = { ...sorc.pos };
+    for (let k = 0; k < Math.round(10 / FIXED_DT); k++) {
+      Object.assign(player.pos, { x: 110.5, y: GALLERY_Y, z: 523.0 });
+      (sorc as unknown as { restLeft: number }).restLeft = 10;
+      const yaw = yawOf({ x: sorc.pos.x - player.pos.x, y: 0, z: sorc.pos.z - player.pos.z });
+      sim.step(chaseInput(sim, player.pos, yaw), FIXED_DT);
+      flown += distXZ(sorc.pos, prev);
+      prev = { ...sorc.pos };
+      if (distXZ(sorc.pos, anchor) <= 0.5) { stillRun += FIXED_DT; if (stillRun > maxStill) maxStill = stillRun; }
+      else { anchor = { ...sorc.pos }; stillRun = 0; }
+      const gh = sim.physics.groundHeight(sorc.pos.x, sorc.pos.z, GALLERY_Y + 2.5);
+      if (gh.solid === null || Math.abs(gh.y - GALLERY_Y) > 2.0) offDeck++;
+    }
+    console.log(`[watchGallery] 9. NE corner restLeft (10 s): flown=${flown.toFixed(1)} m, maxStill=${maxStill.toFixed(2)} s, offDeck=${offDeck}`);
+    expect(maxStill, 'never > 1.5 s motionless in NE corner during restLeft').toBeLessThanOrEqual(1.5);
+    expect(flown, 'covers >= 6 m over 10 s').toBeGreaterThanOrEqual(6.0);
+    expect(offDeck, 'never leaves gallery floor').toBe(0);
+  });
+
+  it('10. NE corner (113.0, 523.4) during shared-turn wait (10 s): glides along gallery (<= 1.5 s still, >= 6 m flown, stays on deck)', () => {
+    const sp2157 = level.spawns.enemies.find((e) => e.id === 2157)!;
+    const sim = new Sim(level);
+    const player = createPlayer({ spawn: { x: 110.5, y: GALLERY_Y, z: 523.0 }, yaw: Math.PI / 2, maxHp: 5000 });
+    Object.assign(player.pos, { x: 110.5, y: GALLERY_Y, z: 523.0 });
+    sim.add(player);
+    const sorc = new SorcererActor(sp2157, DEPS);
+    sim.add(sorc);
+    const inp0 = chaseInput(sim, player.pos, Math.PI / 2);
+    sim.step(inp0, FIXED_DT);
+    Object.assign(sorc.pos, { x: 112.0, y: GALLERY_Y + SORCERER.height, z: 522.4 });
+    sorc.notice(sim.context(inp0, FIXED_DT), { ...player.pos }, 'group');
+    let flown = 0, stillRun = 0, maxStill = 0, offDeck = 0;
+    let prev = { ...sorc.pos }, anchor = { ...sorc.pos };
+    for (let k = 0; k < Math.round(10 / FIXED_DT); k++) {
+      Object.assign(player.pos, { x: 110.5, y: GALLERY_Y, z: 523.0 });
+      (sorc as unknown as { holdUntil: number }).holdUntil = 999;
+      const yaw = yawOf({ x: sorc.pos.x - player.pos.x, y: 0, z: sorc.pos.z - player.pos.z });
+      sim.step(chaseInput(sim, player.pos, yaw), FIXED_DT);
+      flown += distXZ(sorc.pos, prev);
+      prev = { ...sorc.pos };
+      if (distXZ(sorc.pos, anchor) <= 0.5) { stillRun += FIXED_DT; if (stillRun > maxStill) maxStill = stillRun; }
+      else { anchor = { ...sorc.pos }; stillRun = 0; }
+      const gh = sim.physics.groundHeight(sorc.pos.x, sorc.pos.z, GALLERY_Y + 2.5);
+      if (gh.solid === null || Math.abs(gh.y - GALLERY_Y) > 2.0) offDeck++;
+    }
+    console.log(`[watchGallery] 10. NE corner shared-turn wait (10 s): flown=${flown.toFixed(1)} m, maxStill=${maxStill.toFixed(2)} s, offDeck=${offDeck}`);
+    expect(maxStill, 'never > 1.5 s motionless in NE corner during turn wait').toBeLessThanOrEqual(1.5);
+    expect(flown, 'covers >= 6 m over 10 s').toBeGreaterThanOrEqual(6.0);
+    expect(offDeck, 'never leaves gallery floor').toBe(0);
+  });
+
+  it('11. NE corner (113.0, 523.4) during berserk:wary (10 s): glides along gallery (<= 1.5 s still, >= 6 m flown, stays on deck)', () => {
+    const sp2157 = level.spawns.enemies.find((e) => e.id === 2157)!;
+    const sim = new Sim(level);
+    const player = createPlayer({ spawn: { x: 110.5, y: GALLERY_Y, z: 523.0 }, yaw: Math.PI / 2, maxHp: 5000 });
+    Object.assign(player.pos, { x: 110.5, y: GALLERY_Y, z: 523.0 });
+    sim.add(player);
+    const sorc = new SorcererActor(sp2157, DEPS);
+    sim.add(sorc);
+    const inp0 = chaseInput(sim, player.pos, Math.PI / 2);
+    sim.step(inp0, FIXED_DT);
+    Object.assign(sorc.pos, { x: 112.0, y: GALLERY_Y + SORCERER.height, z: 522.4 });
+    sorc.notice(sim.context(inp0, FIXED_DT), { ...player.pos }, 'group');
+    // Put BerserkRespect into 'wary'
+    (sorc as unknown as { respect: { state: () => string } }).respect.state = () => 'wary';
+    let flown = 0, stillRun = 0, maxStill = 0, offDeck = 0;
+    let prev = { ...sorc.pos }, anchor = { ...sorc.pos };
+    for (let k = 0; k < Math.round(10 / FIXED_DT); k++) {
+      Object.assign(player.pos, { x: 110.5, y: GALLERY_Y, z: 523.0 });
+      const yaw = yawOf({ x: sorc.pos.x - player.pos.x, y: 0, z: sorc.pos.z - player.pos.z });
+      sim.step(chaseInput(sim, player.pos, yaw), FIXED_DT);
+      flown += distXZ(sorc.pos, prev);
+      prev = { ...sorc.pos };
+      if (distXZ(sorc.pos, anchor) <= 0.5) { stillRun += FIXED_DT; if (stillRun > maxStill) maxStill = stillRun; }
+      else { anchor = { ...sorc.pos }; stillRun = 0; }
+      const gh = sim.physics.groundHeight(sorc.pos.x, sorc.pos.z, GALLERY_Y + 2.5);
+      if (gh.solid === null || Math.abs(gh.y - GALLERY_Y) > 2.0) offDeck++;
+    }
+    console.log(`[watchGallery] 11. NE corner berserk:wary (10 s): flown=${flown.toFixed(1)} m, maxStill=${maxStill.toFixed(2)} s, offDeck=${offDeck}`);
+    expect(maxStill, 'never > 1.5 s motionless in NE corner during berserk:wary').toBeLessThanOrEqual(1.5);
+    expect(flown, 'covers >= 6 m over 10 s').toBeGreaterThanOrEqual(6.0);
+    expect(offDeck, 'never leaves gallery floor').toBe(0);
+  });
+
+  it('12. post-cast >= 3 m relocation (Lead c52c6a2b): between any two casts place differs by >= 3 m (or warp), <= 4.5 s within 0.25 m, >= 8 casts/min', () => {
+    const sp2157 = level.spawns.enemies.find((e) => e.id === 2157)!;
+    const spRonin = level.spawns.enemies.find((e) => e.id === 2156);
+    const sim = new Sim(level);
+    const player = createPlayer({ spawn: { x: 108, y: GALLERY_Y, z: 505 }, yaw: 0, maxHp: 5000 });
+    sim.add(player);
+    const sorc = new SorcererActor(sp2157, DEPS);
+    sim.add(sorc);
+    if (spRonin) sim.add(createWanderer(spRonin, level, DEPS));
+    sim.step(chaseInput(sim, player.pos, 0), FIXED_DT);
+    sorc.notice(sim.context(chaseInput(sim, player.pos, 0), FIXED_DT), { ...player.pos }, 'group');
+
+    let prevCastSpot: Vec3 | null = null;
+    let prevWarps = 0;
+    let wasCharging = false;
+    let sameSpotCasts = 0;
+    let minCastShift = Infinity;
+    let tightAnchor = { ...sorc.pos };
+    let tightRun = 0, maxTightStill = 0;
+    let casts = 0;
+
+    for (let k = 0; k < Math.round(60 / FIXED_DT); k++) {
+      const ang = (k * FIXED_DT) * 0.45;
+      Object.assign(player.pos, { x: 108 + Math.cos(ang) * 9.0, y: GALLERY_Y, z: 514 + Math.sin(ang) * 9.0 });
+      const yaw = yawOf({ x: sorc.pos.x - player.pos.x, y: 0, z: sorc.pos.z - player.pos.z });
+      sim.step(chaseInput(sim, player.pos, yaw), FIXED_DT);
+
+      if (Math.hypot(sorc.pos.x - tightAnchor.x, sorc.pos.y - tightAnchor.y, sorc.pos.z - tightAnchor.z) <= 0.25) {
+        tightRun += FIXED_DT;
+        if (tightRun > maxTightStill) maxTightStill = tightRun;
+      } else {
+        tightAnchor = { ...sorc.pos };
+        tightRun = 0;
+      }
+      const ch = sorc.debug().act === 'charge';
+      if (ch && !wasCharging) {
+        casts++;
+        if (prevCastSpot) {
+          const shift = distXZ(sorc.pos, prevCastSpot);
+          const warped = (sorc.stats.warps + (sorc.stats as unknown as { deckWarps: number }).deckWarps) > prevWarps;
+          minCastShift = Math.min(minCastShift, shift);
+          if (shift < 3.0 - 0.05 && !warped) sameSpotCasts++;
+        }
+        prevCastSpot = { ...sorc.pos };
+        prevWarps = sorc.stats.warps + (sorc.stats as unknown as { deckWarps: number }).deckWarps;
+      }
+      wasCharging = ch;
+    }
+    console.log(`[watchGallery] 12. post-cast >=3m rule (60 s): casts=${casts}/min, minCastShift=${minCastShift.toFixed(2)} m, sameSpotCasts=${sameSpotCasts}, maxWithin025=${maxTightStill.toFixed(2)} s (bar <=4.5)`);
+    expect(sameSpotCasts, 'every cast pair differs by >= 3 m or a warp').toBe(0);
+    expect(maxTightStill, 'longest time within 0.25 m of one spot <= 4.5 s').toBeLessThanOrEqual(4.5);
+    expect(casts, 'at least 8 casts/min (9 less 1)').toBeGreaterThanOrEqual(8);
+  });
 });
