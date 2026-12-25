@@ -897,16 +897,15 @@ export function createGardenGroupsBattle(opts: GardenGroupsOptions): GardenGroup
           if (!tl.gateOpened && tl.elapsed >= 3.15 - 1e-9) {
             tl.gateOpened = true;
             openDoor(2);
-            let runIdx = 0;
+            const openS = stage.doors[2].opens;
             for (const { ids, caster } of tl.pendingCalls) {
               arrive(2, ids, caster, undefined, true);
-              // Readable pace over the 1.80 s gate shot (3.00..4.80 s): leaves part visibly, then reds charge out toward camera so 2-3 are clearly through before cut (Captain a9bef4ac).
+              // Honor SUMMER_ROW's exact 0.55..1.55 s stagger from gate open (3.15 s) so all 8 stream out cleanly in two rows before the 6.15 s cut (Garrison 1e270fbe).
               for (const id of ids) {
                 const l = leads.get(id);
                 if (l) {
-                  l.wait = Math.min(l.wait, 0.25 + runIdx * 0.12);
+                  l.wait = Math.max(0.25, l.wait - openS);
                   l.secs = Math.min(l.secs, 1.15);
-                  runIdx++;
                 }
               }
             }
@@ -1317,10 +1316,10 @@ export function createGardenGroupsBattle(opts: GardenGroupsOptions): GardenGroup
         { until: 2.15, camPos: [L(84.2, 79.6, 851.6), L(85.0, 79.1, 850.6)], lookAt: [L(89.8, 79.9, 847.0), L(88.6, 80.1, 847.8)], fov: 44 },
         // Shot 3 (2.15..3.00 s): wider low shot showing Lord + all 3 ledges as gust runs down the tower
         { until: 3.0, camPos: [L(72, 75.5, 858), L(74, 77.0, 856.5)], lookAt: [L(87.2, 79.8, 848.8)], fov: 50 },
-        // Shot 4 (3.00..5.40 s): 2.40 s gate shot (+0.60 s longer per Garrison 0ed9a827) so all four reds run clearly out onto the grass before cutting back
-        { until: 5.4, camPos: [L(52.9, 70.9, 845.6), L(53.2, 70.85, 846.4), L(53.7, 70.8, 847.6)], lookAt: [L(54, 70.2, 834), L(54, 70.4, 837), L(54, 70.6, 841)], fov: 48 },
+        // Shot 4 (3.00..6.15 s): +0.75 s longer & slightly elevated/wider (y 72.0..72.6, fov 52) so all 8 SUMMER_ROW red ninjas stream out across the 10.8 m arc without hiding each other (Garrison 1e270fbe)
+        { until: 6.15, camPos: [L(53.0, 72.0, 846.0), L(53.6, 72.4, 848.8), L(54.0, 72.6, 851.0)], lookAt: [L(54, 70.3, 834), L(54, 70.5, 837.5), L(54, 70.5, 839.5)], fov: 52 },
       ];
-      const duration = 5.4;
+      const duration = 6.15;
       const cues: EntranceCue[] = [
         { at: 0.6, cue: 'run', seconds: 0.65 },
         { at: 1.25, cue: 'draw', seconds: 0.3, pos: swipePos },
