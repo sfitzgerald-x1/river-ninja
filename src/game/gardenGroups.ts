@@ -50,11 +50,11 @@ const SHOTS: Readonly<Record<Season, Shot>> = {
 type Point = readonly [number, number, number];
 const SPRING_OPENING: { id: string; duration: number; floor: number; shots: readonly { until: number; camPos: readonly Point[]; lookAt: readonly Point[]; fov: number }[] } = {
   // Hard cut back behind the player at 3.0 s (duration === last shot's until) so the return never clips through the cherry walk's planks (Garrison 3b15abca).
-  id: 'garden-spring-opening', duration: 3.5, floor: 73,
+  id: 'garden-spring-opening', duration: 3.85, floor: 73,
   shots: [
-    // Closer & +0.50 s longer gate burst so the storming bandits fill the gate large and clear (Garrison 1147d967).
-    { until: 2.0, camPos: [[101, 70.3, 879.0], [103.5, 70.3, 879.5]], lookAt: [[111.4, 70.6, 880]], fov: 46 },
-    { until: 3.5, camPos: [[84, 76.5, 880.5], [104, 75, 880]], lookAt: [[112.6, 74.3, 880]], fov: 46 },
+    // +0.35 s longer & 1 m wider so all six (3 bandits + 3 red ninjas 3283..3285 overtaking them) are clearly out on the plaza before the cut (Garrison 4b70f322).
+    { until: 2.35, camPos: [[100.0, 70.4, 879.0], [102.0, 70.4, 879.5]], lookAt: [[111.4, 70.6, 880]], fov: 48 },
+    { until: 3.85, camPos: [[84, 76.5, 880.5], [104, 75, 880]], lookAt: [[112.6, 74.3, 880]], fov: 46 },
   ],
 };
 /** m between those who come out of one door together and have no places of their own there. */
@@ -1093,10 +1093,10 @@ export function createGardenGroupsBattle(opts: GardenGroupsOptions): GardenGroup
     battles.holdEntrance(ctx, groupId);
     dropAirShots();
     const secs = keeper?.enter?.(ctx, copy3(butcher.from), copy3(to)) ?? 0;
-    const WALK_S = 3.0;
-    const LEAP_AT = WALK_S + BUTCHER_CROUCH_S; // 3.55 s
-    const LAND_AT = WALK_S + BUTCHER_LAND_S; // 4.85 s
-    const TOTAL_S = WALK_S + BUTCHER_TOTAL_S; // 6.60 s
+    const WALK_S = 3.35;
+    const LEAP_AT = WALK_S + BUTCHER_CROUCH_S; // 3.90 s
+    const LAND_AT = WALK_S + BUTCHER_LAND_S; // 5.20 s
+    const TOTAL_S = WALK_S + BUTCHER_TOTAL_S; // 6.95 s
     const { floor } = SPRING_OPENING, up = butcher.from.y - floor, lifted = ([x, y, z]: Point): Vec3 => ({ x, y: y + up, z });
     for (const l of leads.values()) l.secs = Math.min(l.secs, Math.max(0.5, WALK_S - l.wait));
     const { camPos, faceYaw } = pickClearButcherCam(to, butcher.from, butcher.id);
