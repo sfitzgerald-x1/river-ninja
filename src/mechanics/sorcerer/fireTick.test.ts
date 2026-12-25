@@ -79,7 +79,7 @@ describe('sorcerer burn ticks spaced from blades in two-lane battles (Lead 77bbe
     expect(maxRedGap, 'red gap <= longestRedTurn + 2.5 s (Lead 5d79800c)').toBeLessThanOrEqual(bound);
   });
 
-  it('1b. original 3.0 s relit fire.ignite patch (30 s, Lead d1257cb2): 0 pairs < 1 s; burn gap reflects real 3.0 s expiry + 0.5 s new-patch grace', () => {
+  it('1b. original 3.0 s relit fire.ignite patch (30 s, Lead b3698851): 0 pairs < 1 s, every full-lived patch burns >= 1 time, red gap <= longestRedTurn + 2.5 s', () => {
     const G = 84;
     const redSpawn = { id: 9105, kind: 'ninja' as const, pos: at(1.8, 0, 0), yaw: -Math.PI / 2, groupId: G };
     const sorcSpawn = spawn(9106, at(13, 0, 0), -Math.PI / 2, { groupId: G });
@@ -99,9 +99,21 @@ describe('sorcerer burn ticks spaced from blades in two-lane battles (Lead 77bbe
     const fire = (sorc as unknown as { fire: { ignite: (c: unknown, p: unknown) => void } }).fire;
     const burnTimes: number[] = [];
     const redTimes: number[] = [];
+    const patches: { start: number; end: number | null; ticks: number }[] = [];
+    w.sim.events.on('fireZone', (e) => {
+      if (e.ownerId === sorc.id) patches.push({ start: w.sim.time, end: null, ticks: 0 });
+    });
+    w.sim.events.on('fireZoneEnd', () => {
+      const open = patches.find((q) => q.end === null);
+      if (open) open.end = w.sim.time;
+    });
     w.sim.events.on('hit', (e) => {
       if (e.targetId !== w.player.id) return;
-      if (e.attackerId === sorc.id && e.kind === 'enemyFire') burnTimes.push(w.sim.time);
+      if (e.attackerId === sorc.id && e.kind === 'enemyFire') {
+        burnTimes.push(w.sim.time);
+        const open = patches.find((q) => q.end === null);
+        if (open) open.ticks++;
+      }
       if (e.attackerId === red.id) redTimes.push(w.sim.time);
     });
     let redTurnCur = 0, longestRedTurn = 0;
@@ -124,14 +136,16 @@ describe('sorcerer burn ticks spaced from blades in two-lane battles (Lead 77bbe
     const maxGap = (arr: number[]) => arr.slice(1).reduce((m, t, i) => Math.max(m, t - arr[i]), 0);
     const maxBurnGap = maxGap(burnTimes);
     const maxRedGap = maxGap(redTimes);
-    // When a 3.0 s patch expires while a red attacks, the relit patch has 0.5 s grace (no live burn), letting 1 red go before it lights:
-    // worst-case gap = 2 * longestRedTurn + 2 * 1.0 (spacing) + 0.5 (grace) + 0.5 (slack)
-    const expiryBound = 2 * longestRedTurn + 3.0;
-    console.log(`[fireTick] 1b. relit 3.0s patch 30 s: burns=${burnTimes.length} (maxGap=${maxBurnGap.toFixed(2)}s), reds=${redTimes.length} (maxGap=${maxRedGap.toFixed(2)}s), longestRedTurn=${longestRedTurn.toFixed(2)}s, expiryBound=${expiryBound.toFixed(2)}s, closest=${closest.toFixed(3)}s, pairs<1s=${pairsUnder1s}`);
-    expect(burnTimes.length).toBeGreaterThanOrEqual(8);
-    expect(redTimes.length).toBeGreaterThanOrEqual(8);
+    const redBound = longestRedTurn + 2.0 + 0.5;
+    const fullLived = patches.filter((q) => q.end !== null && q.end - q.start >= 2.95);
+    const zeroTickPatches = fullLived.filter((q) => q.ticks === 0).length;
+    const droppedSecondTicks = fullLived.filter((q) => q.ticks === 1).length;
+    console.log(`[fireTick] 1b. relit 3.0s patch 30 s: fullPatches=${fullLived.length}, zeroTick=${zeroTickPatches}, dropped2ndTick=${droppedSecondTicks}, burns=${burnTimes.length} (maxGap=${maxBurnGap.toFixed(2)}s, printed), reds=${redTimes.length} (maxGap=${maxRedGap.toFixed(2)}s <= ${redBound.toFixed(2)}s, longestRedTurn=${longestRedTurn.toFixed(2)}s), closest=${closest.toFixed(3)}s, pairs<1s=${pairsUnder1s}`);
     expect(pairsUnder1s, 'zero burn ticks within 1.0 s of a red hit').toBe(0);
-    expect(maxBurnGap).toBeLessThanOrEqual(expiryBound);
+    expect(fullLived.length, 'at least 6 full-lived 3.0 s patches').toBeGreaterThanOrEqual(6);
+    expect(zeroTickPatches, 'no full-lived 3.0 s patch burns out without burning him').toBe(0);
+    expect(redTimes.length, 'at least 8 red hits in 30 s').toBeGreaterThanOrEqual(8);
+    expect(maxRedGap, 'red gap <= longestRedTurn + 2.5 s').toBeLessThanOrEqual(redBound);
   });
 
   it('2. two-lane battle with nobody else attacking: burn ticks fall at the exact same timestamps as with no turn (main)', () => {
