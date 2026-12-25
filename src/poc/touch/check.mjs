@@ -14,6 +14,11 @@ try {
   page.on('pageerror', onError);
   const cdp = await page.context().newCDPSession(page);
   const send = (type, ...touchPoints) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints });
+  // Chromium won't let Playwright resize a window in automatic fullscreen.
+  const resize = async (width, height) => {
+    await page.evaluate(() => document.fullscreenElement && document.exitFullscreen());
+    await page.setViewportSize({ width, height });
+  };
   const read = selector => page.locator(selector).textContent();
   const expectText = (selector, text) => page.waitForFunction(([s, t]) => document.querySelector(s).textContent.includes(t), [selector, text]);
   const button = name => page.locator(`[data-action="${name}"]`);
@@ -123,7 +128,7 @@ try {
   await expectText('#held', 'attack');
   await expectText('#held', 'sprint');
   assert.equal(await read('#move'), '0.00, 1.00');
-  await page.setViewportSize({ width: 844, height: 390 });
+  await resize(844, 390);
   await expectText('#held', '—');
   assert.equal(await read('#move'), '0.00, 0.00');
   assert.equal(await page.locator('.stick.live').count(), 0);
@@ -137,7 +142,7 @@ try {
   await send('touchEnd');
   await page.goto(url + '?target&abilities', { waitUntil: 'networkidle' });
   // The lesson can expire during a slow WebGL load. Only the HUD harness tests its lifetime.
-  if (await hint.isVisible()) await shot('shuriken');
+  if (await hint.isVisible()) await shot('first-lesson');
   await button('sneak').tap();
   await expectText('#held', 'sneak');
   await expectText('.touch-hint', 'Tap — Assassinate');
@@ -150,12 +155,12 @@ try {
   await hint.waitFor({ state: 'hidden' });
 
   for (const [name, width, height] of [['landscape', 844, 390], ['portrait', 390, 844]]) {
-    await page.setViewportSize({ width, height });
+    await resize(width, height);
     await page.goto(url + '?heavy&abilities', { waitUntil: 'networkidle' });
     await button('heavy').waitFor();
     await shot('heavy-' + name);
     await button('heavy').tap();
-    await expectText('#last', 'heavy');
+    await expectText('#last', 'attack');
   }
   await page.goto(url + '?abilities', { waitUntil: 'networkidle' });
   const ammo = Number(await read('.ammo'));
@@ -213,7 +218,7 @@ try {
       const guard = { kind: 'ninja', ninjaClass: 'heavy', pos: { x: 0, y: 0, z: 6 }, hp: 5 };
       touch.update({
         player, run: { state }, paused: false, dead: state === 'dead', prompt: null, lockOn: null,
-        shuriken, affordances: nearby ? ['throw'] : [],
+        shuriken, affordances: typeof nearby === 'string' && nearby !== 'heavy' ? [nearby] : nearby ? ['throw'] : [],
         abilities: ABILITY_ORDER.map((id, i) => ({ id, ...slots[i], unlocked: i < count, cooldown, cooldownMax: 8 })),
       }, nearby === 'heavy' ? [player, guard] : [player]);
     };
@@ -223,6 +228,18 @@ try {
   assert.equal(await hint.isVisible(), false);
   await page.evaluate(() => window.hud('running', 0, 0, 1, true));
   assert.equal(await hint.isVisible(), true);
+  const swordLesson = 'Tap: quick, hold: heavy';
+  assert.equal(await hint.textContent(), swordLesson);
+  assert.equal(await button('heavy').getAttribute('aria-label'), swordLesson);
+  for (let i = 0; i < 10; i++) {
+    assert.equal(await page.locator('.sword-caption').isVisible(), true);
+    await button('heavy').tap();
+    const quick = await page.evaluate(() => window.sample());
+    assert.ok(quick.pressed.attack && !quick.pressed.heavy);
+    assert.equal(await page.evaluate(() => window.sample().released.attack), true);
+  }
+  assert.equal(await page.locator('.sword-caption').isVisible(), false);
+  await page.evaluate(() => window.hud('running', 0, 0, 1, true));
   assert.equal(await hint.textContent(), 'Tap to throw (auto‑aims)');
   await button('throw').tap();
   const thrown = await page.evaluate(() => window.sample());
@@ -248,9 +265,9 @@ try {
     await page.evaluate(() => window.sample());
   }
   await page.evaluate(() => window.hud('running', 3, 0, 0, 'heavy'));
-  assert.equal(await hint.isVisible(), true);
-  assert.equal(await hint.textContent(), 'Heavy');
+  assert.equal(await hint.isVisible(), false);
   await send('touchStart', heavyTap);
+  await page.waitForTimeout(250);
   const stroke = await page.evaluate(() => window.sample());
   assert.ok(stroke.pressed.heavy && !stroke.pressed.attack && !stroke.pressed.throw);
   assert.equal(await hint.isVisible(), false);
@@ -291,7 +308,7 @@ try {
   const invisible = await page.evaluate(() => window.sample());
   assert.ok(invisible.pressed.ability3 && !invisible.move.x && !invisible.move.y);
   for (const [width, height] of [[320, 568], [568, 320], [390, 844], [844, 390], [768, 1024], [1024, 768]]) {
-    await page.setViewportSize({ width, height });
+    await resize(width, height);
     const boxes = await page.locator('.rn-touch button:visible').evaluateAll(bs => bs.map(b => b.getBoundingClientRect().toJSON()));
     assert.equal(boxes.length, 9);
     const blade = await button('heavy').boundingBox();
@@ -314,14 +331,14 @@ try {
     assert.equal(await page.locator('.ability:visible:not(.locked)').count(), 0);
     assert.equal(await page.evaluate(() => window.sample().released.attack), true);
   }
-  // Fresh player, same guard throughout. Heavy stays up until tapped, then yields to throw.
+  // Fresh player, same guard throughout. Sword lesson stays up until tapped, then yields to throw.
   await page.evaluate(() => {
     window.resetLessons();
     window.hud('running', 3, 0, 5, 'heavy');
     window.hud('running', 3, 0, 5, 'heavy');
   });
   assert.equal(await hint.isVisible(), true);
-  assert.equal(await hint.textContent(), 'Heavy');
+  assert.equal(await hint.textContent(), swordLesson);
   await button('heavy').tap();
   await page.evaluate(() => window.hud('running', 3, 0, 5, 'heavy'));
   assert.equal(await hint.isVisible(), true);
@@ -329,6 +346,16 @@ try {
   await button('throw').tap();
   await page.evaluate(() => window.hud('running', 3, 0, 5, 'heavy'));
   assert.equal(await hint.isVisible(), false);
+  for (const action of ['finish', 'assassinate', 'plunge']) {
+    await page.evaluate(cue => {
+      window.sample();
+      window.hud('running', 3, 0, 5, cue);
+    }, action);
+    assert.equal(await hint.textContent(), 'Tap — ' + action[0].toUpperCase() + action.slice(1));
+    await button('heavy').tap();
+    const strike = await page.evaluate(() => window.sample());
+    assert.ok(strike.pressed.attack && !strike.pressed.heavy);
+  }
   await page.close();
   const desktop = await browser.newPage();
   desktop.on('pageerror', onError);

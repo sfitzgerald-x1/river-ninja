@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { Input } from '../../core/input';
 import { Gestures, RADIUS } from './gestures';
 
 function setup() {
@@ -121,8 +122,87 @@ describe('look and sword share the right thumb', () => {
   });
 });
 
-describe('heavy stroke', () => {
-  it('fires once on contact, never charges, and leaves the stick direction intact', () => {
+describe('sword button', () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  // Contact onsets from the S24 recordings; the video shows flashes, not exact lift times.
+  it.each([
+    [5, [0, 230, 340, 520, 690]],
+    [12, [0, 490, 730, 940, 1170, 1370, 1740, 1960, 2160, 2500, 2640, 2820]],
+  ] as const)('delivers all %i taps as quick presses through Input, no heavy', (count, onsets) => {
+    vi.useFakeTimers();
+    vi.stubGlobal('window', new EventTarget());
+    const input = new Input();
+    const g = new Gestures(input, 1);
+    let t = 0, quick = 0;
+    for (const start of onsets) {
+      vi.advanceTimersByTime(start - t);
+      g.start(0, 738, 170, 'heavy');
+      expect(g.swordHeld).toBe(true);
+      expect(input.sample().pressed.attack).toBe(false);
+      vi.advanceTimersByTime(80);
+      t = start + 80;
+      g.end(0, 738, 170, false);
+      const stroke = input.sample();
+      if (stroke.pressed.attack) quick++;
+      expect(stroke.pressed.heavy).toBe(false);
+      expect(input.sample().released.attack).toBe(true);
+    }
+    vi.advanceTimersByTime(500);
+    expect(input.sample().pressed.heavy).toBe(false);
+    expect(quick).toBe(count);
+    expect(g.swordUses).toBe(count);
+    input.dispose();
+  });
+
+  it('taps up to 199 ms; catches a late timer using touch event time', () => {
+    vi.useFakeTimers();
+    const { g, input, attack } = setup();
+    g.start(0, 0, 0, 'heavy', 5);
+    vi.advanceTimersByTime(199);
+    g.end(0, 0, 0, false, 204);
+    expect(attack).toEqual([true, false]);
+    const heavy: boolean[] = [];
+    input.setVirtual.mockImplementation(down => heavy.push(!!down.heavy));
+    g.start(0, 0, 0, 'heavy', 210);
+    g.end(0, 0, 0, false, 410);
+    vi.advanceTimersByTime(250);
+    expect(heavy).toEqual([true, false]);
+  });
+
+  it('cancels pending strokes on lost contact, reuse, cancellation and reset', () => {
+    vi.useFakeTimers();
+    const { g, input } = setup();
+    const blows: string[] = [];
+    input.setVirtual.mockImplementation(down => {
+      if (down.attack || down.heavy) blows.push('unexpected');
+    });
+    for (const cancel of [() => g.reconcile([]), () => g.reconcile([{ identifier: 1 }], [{ identifier: 1 }]),
+      () => g.end(1, 0, 0, true), () => g.reset()]) {
+      g.start(1, 0, 0, 'heavy');
+      vi.advanceTimersByTime(199);
+      cancel();
+      vi.advanceTimersByTime(250);
+      g.end(1, 0, 0, false);
+      expect(g.swordHeld).toBe(false);
+    }
+    expect(blows).toEqual([]);
+    expect(g.swordUses).toBe(0);
+  });
+
+  it('does not release or restart an open-screen charge when another finger taps the sword', () => {
+    vi.useFakeTimers();
+    const { g } = setup();
+    g.start(1, 0, 0, 'look');
+    vi.advanceTimersByTime(200);
+    g.start(2, 0, 0, 'heavy');
+    g.end(2, 0, 0, false);
+    expect(g.down.attack).toBe(true);
+    g.end(1, 0, 0, false);
+    expect(g.down.attack).toBe(false);
+  });
+
+  it('fires once at 200 ms, never charges, and leaves the stick and camera independent', () => {
     vi.useFakeTimers();
     const { g, input, attack } = setup();
     g.start(1, 60, 400, 'stick');
@@ -131,7 +211,14 @@ describe('heavy stroke', () => {
     g.start(2, 310, 380, 'heavy');
     g.start(3, 311, 380, 'heavy');
     g.drag(2, 210, 360, 20);
-    vi.advanceTimersByTime(1500);
+    g.start(4, 240, 200, 'look');
+    g.drag(4, 280, 220, 50);
+    expect(input.addLook).toHaveBeenCalledWith(40, 20);
+    vi.advanceTimersByTime(199);
+    expect(input.setVirtual).not.toHaveBeenCalled();
+    vi.advanceTimersByTime(1);
+    expect(g.down.heavy).toBe(true);
+    vi.advanceTimersByTime(1300);
     expect(input.setVirtual).toHaveBeenCalledTimes(1);
     expect(g.down.heavy).toBe(true);
     expect(g.move.y).toBe(1);
