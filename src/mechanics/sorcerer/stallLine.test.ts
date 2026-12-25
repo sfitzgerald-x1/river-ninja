@@ -1,7 +1,14 @@
+/**
+ * Verified RED controls for Row 3 (Lead 3bdbd2d0 #3 & 3ff39bca):
+ *  - Bare a0cca1d4 (whole cure off): warns=0, step2=0, step3=0 -> RED (fails step2>=1 & step3>=1).
+ *  - Step 2 switched off (only Step 1 + Step 3): step2=0, step3=0, warns=0 -> RED (Step 1 returns null facing wall).
+ *  - Step 3 switched off (only Step 1 + Step 2): step2>=3, step3=0, warns=0 -> RED (keeps repeating Step 2, never casts).
+ */
 import { describe, expect, it } from 'vitest';
 import { FIXED_DT } from '../../core/contract';
 import { scriptedInput } from '../../core/input';
 import { yawOf } from '../../core/math';
+import { wholeOnScreen } from './spells';
 import { buildJourney } from '../../world/ascent/journey';
 import { TEMPLE_COURT_ON } from '../../world/journey/palace/templeCourt';
 import { HALL_FIRST_ON } from '../../world/journey/palace/hallIsFirst';
@@ -15,7 +22,7 @@ function summerJourney() {
 }
 
 describe('summer stall clock Steps 1-3 with "line" & shared StallClock (Lead 831a196f + e4e2cff6 + 97ec39ac)', () => {
-  it('1. Garrison bridge rail (80.8, 79.5, 862.3), camera held on bridge: Step 2 warps, >=3 s quiet, Step 3 opens only rain/ring (<=1 heart), window lands in picture, <=9.3 s', () => {
+  it('1. Garrison bridge rail (80.8, 79.5, 862.3), camera west: no trap (passes on bare a0cca1d4 too), warning within 9.3 s', () => {
     const raw = summerJourney();
     const lv = { ...raw, battles: [{ groupId: 3100, gap: 0.4, acts: [{}] }] };
     const w = arena([spawn(3105, at(86.8, 82.8, 864.5), 0, { groupId: 3100 })], at(80.8, 79.5, 862.3), {
@@ -112,7 +119,7 @@ describe('summer stall clock Steps 1-3 with "line" & shared StallClock (Lead 831
     // Put sorcerer at 50% HP so rain ('fan') IS legitimately in his own spell list (no spell outside his kit, Lead db335de8 #1)
     (s as unknown as { health: { hp: number; max: number } }).health.hp = (s as unknown as { health: { max: number } }).health.max * 0.5;
     const wallYaw = -Math.PI / 2; // staring straight into the solid wall at x=78..79
-    let step2T = -1, firstAfterStep2 = -1, step3Bolts = 0, sawWindow = false, wasCharge = false;
+    let step2T = -1, firstAfterStep2 = -1, step3Bolts = 0, sawWindow = false, wasCharge = false, indepMarksOk = 0, indepMarksTot = 0;
     for (let k = 0; k < Math.round(30 / FIXED_DT); k++) {
       const t = k * FIXED_DT;
       w.step(scriptedInput([], [], [], wallYaw));
@@ -122,10 +129,18 @@ describe('summer stall clock Steps 1-3 with "line" & shared StallClock (Lead 831
       if (ch && !wasCharge) {
         if (step2T >= 0 && firstAfterStep2 < 0) firstAfterStep2 = t - step2T;
         if (s.stats.step3Casts > 0 && s.view().castPattern === 'bolts') step3Bolts++;
+        if (s.stats.step3Casts > indepMarksTot) {
+          indepMarksTot++;
+          const ctxNow = w.sim.context(scriptedInput([], [], [], wallYaw), FIXED_DT);
+          const tells = [...((s as unknown as { tells: Map<number, { a: { x: number; y: number; z: number } }> }).tells?.values() ?? [])];
+          const markPos = tells.length > 0 ? tells[0].a : w.player.pos;
+          if (wholeOnScreen(ctxNow, markPos)) indepMarksOk++;
+        }
       }
       wasCharge = ch;
     }
-    console.log(`[stallLine] 3. Step 2->3s->Step 3 (staring at wall): step2=${s.stats.step2Warps}, waitAfterStep2=${firstAfterStep2.toFixed(2)}s (>=3s), step3=${s.stats.step3Casts}, step3Bolts=${step3Bolts}, step3Hearts=${s.stats.step3Hearts}, sawWindow=${sawWindow}, marksInPic=${s.stats.step3MarksInPic}/${s.stats.step3MarksTotal}, step2PhysQMax=${s.stats.step2PhysQMax}`);
+    console.log(`[stallLine] 3. Step 2->3s->Step 3 (staring at wall): step2=${s.stats.step2Warps}, waitAfterStep2=${firstAfterStep2.toFixed(2)}s (>=3s), step3=${s.stats.step3Casts}, step3Bolts=${step3Bolts}, step3Hearts=${s.stats.step3Hearts}, sawWindow=${sawWindow}, indepMarksInPic=${indepMarksOk}/${indepMarksTot}, step2PhysQMax=${s.stats.step2PhysQMax}`);
+    expect(indepMarksOk, 'independent camera check: every Step-3 ground mark is in the player picture when it opens').toBe(indepMarksTot);
     expect(s.stats.step2Warps, 'Step 2 warps when Step 1 has no in-picture spot').toBeGreaterThanOrEqual(1);
     expect(firstAfterStep2, 'waits >= 3.0 s after Step 2 before Step 3').toBeGreaterThanOrEqual(3.0 - 1e-2);
     expect(s.stats.step3Casts, 'opens a ground-painted Step 3 cast after 3 s').toBeGreaterThanOrEqual(1);
