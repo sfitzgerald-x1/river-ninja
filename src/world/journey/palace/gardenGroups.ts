@@ -29,7 +29,7 @@ export const GARDEN_COMPANY = {
   // (spring's crowd, `gardenWaves.ts`: the lieutenant, nine bandits and nine bows; who comes back for them in the refill: 3132 to 3140 bows, 3141 to 3149 bandits)
   1: { keepers: [3081], door: [3098, 3120, 3121, 3094, 3095, 3096, 3097, 3122, 3123, 3124], wall: [], posted: [3088, 3089, 3130, 3131, 3125, 3126, 3127, 3128, 3129], caster: undefined, ghost: undefined },
   // (summer's crowd, `gardenWaves.ts`: 3222 and 3223 stand guard beside the knight on the tower; the siege and who comes back for it: SIEGE_IDS. The sorcerer comes with the siege)
-  2: { keepers: [3110], door: [3090, 3091, 3222, 3223], wall: [3092, 3093], posted: [3111, 3112, 3113], caster: 3105, ghost: undefined },
+  2: { keepers: [3110], door: [3090, 3091, 3092, 3093, 3222, 3223], wall: [], posted: [3111, 3112, 3113], caster: 3105, ghost: undefined },
   3: { keepers: [3084], door: [3106, 3108], wall: [3107, 3109], posted: [3085, 3086, 3087, 3114], caster: undefined, ghost: undefined },
   4: { keepers: [3080, 3115], door: [3103, 3104], wall: [3116, 3117], posted: [], caster: undefined, ghost: 3118 },
 } as const;
@@ -150,8 +150,8 @@ export function groupStage(level: Level): GardenGroups | null {
     return { from: at([cx + d * Math.cos(a), cz + d * Math.sin(a)], top), by: [], to: at([x, z], top) };
   });
   // THE PAGODA's come out of the upper room by its door in the east, and round the balcony to the side toward the garden's middle
-  const A = pagodaAt(), sill = HER[1], [ax, az] = P.pagoda, doorZ = (A.upperDoor.z0 + A.upperDoor.z1) / 2, high = (x: number, z: number): Vec3 => at([x, z], sill);
-  const out = high(ax + 7.4, doorZ), corner = high(ax + 7.4, az + 6.2), stands: readonly [P2, boolean][] = [[[ax + 4, az + 7.3], true], [[ax + 6.4, az + 7.3], true], [[ax + 8.7, az + 5], false], [[ax + 8.7, az + 1.6], false]];
+  const A = pagodaAt(), sill = HER[1], [ax, az] = P.pagoda, high = (x: number, z: number): Vec3 => at([x, z], sill);
+  const stands: readonly P2[] = [[ax + 4, az + 7.3], [ax + 6.4, az + 7.3], [ax + 8.7, az + 5], [ax + 8.7, az + 1.6]];
 
   const pagodaLeaves = level.solids.filter((s) => s.tag === PAGODA.door.tag).map((s) => s.box);
   if (pagodaLeaves.length !== 2) throw new Error(`the garden's groups: ${pagodaLeaves.length} leaves in the pagoda's door, not 2`);
@@ -182,13 +182,15 @@ export function groupStage(level: Level): GardenGroups | null {
       ],
       2: [
         come(3090, behind(2, -1.7, ROW), by(2, -2.6, 3.4), NORTH, 0.8, { by: [by(2, -1.7, CLEAR)] }), come(3091, behind(2, 1.7, ROW), by(2, 2.6, 3.4), NORTH, 0.8, { by: [by(2, 1.7, CLEAR)] }),
+        // (four abreast, so that a group is seen to come in (the user, 25 Dec: "we should show the fodder entering"); the two in the middle run out in front)
+        come(3092, behind(2, -0.57, ROW), by(2, -1, 5.4), NORTH, 0.6, { by: [by(2, -0.57, CLEAR)] }), come(3093, behind(2, 0.57, ROW), by(2, 1, 5.4), NORTH, 0.6, { by: [by(2, 0.57, CLEAR)] }),
         ...C[2].posted.map((id, i) => come(id, tower[i].from, tower[i].to, WEST, 0.4 + i * 0.3, { by: tower[i].by })),
         ...siege.guards.map((g) => come(g.id, g.from, g.post, g.yaw, 0, { fodder: true })),
       ],
       3: [
         come(3106, behind(3, -1.2, ROW3), by(3, -1.8, 4), NORTH, 0.6, { by: [by(3, -1.2, CLEAR)] }), come(3108, behind(3, 1.2, ROW3), by(3, 2, 4), NORTH, 0.6, { by: [by(3, 1.2, CLEAR)] }),
-        // (whoever has the farthest way goes first)
-        ...C[3].posted.map((id, i) => { const [to, round] = stands[i]; return come(id, high(ax + 4.2, doorZ), high(...to), EAST, i * 0.7, { by: round ? [out, corner] : [out] }); }),
+        // (they stand on the pagoda from the start: the entrance's last look goes to them (the user, 25 Dec: "we should pan to the archers on the pagoda before cutting"))
+        ...C[3].posted.map((id, i) => come(id, high(...stands[i]), high(...stands[i]), EAST)),
       ],
       // (straight through the door, then to the side)
       4: [come(3103, by(4, -2, -3), by(4, -3.4, 3), EAST, 0.8, { by: [by(4, -2, 1.4)] }), come(3104, by(4, 2, -3.6), by(4, 4.4, 3), EAST, 1.6, { by: [by(4, 2, 1.4)] })],
