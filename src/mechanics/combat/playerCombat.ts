@@ -1040,14 +1040,20 @@ export class PlayerCombat implements PlayerCombatModule {
         this.bufferFromFin = true;
       }
     }
-    // (Lead 73a6bcf7 #1) dodge, jump, heavy, chargeAttack, throw, or Fire empties any finisher queue immediately so it never costs them a step
-    if (input.pressed.dodge || input.pressed.jump || input.pressed.heavy || input.pressed.chargeAttack || input.pressed.throw || input.pressed.ability2) {
+    // (Lead 73a6bcf7 #1) dodge, jump, heavy, chargeAttack, throw, or Fire empties the finisher queue immediately so it never costs them a step
+    // (for jump with only a single buffered tap, preserve the normal 1-tap jump-cancel → air swipe contract tested in seam.test.ts)
+    if (input.pressed.dodge || input.pressed.heavy || input.pressed.chargeAttack || input.pressed.throw || input.pressed.ability2) {
       this.finQueue = null;
       if (this.bufferFromFin || this.finPromoted) {
         this.buffer = 0;
         this.bufferFromFin = false;
         this.finPromoted = false;
       }
+    } else if (input.pressed.jump && (this.finQueue !== null || this.finPromoted)) {
+      this.finQueue = null;
+      this.buffer = 0;
+      this.bufferFromFin = false;
+      this.finPromoted = false;
     }
     this.heavyBuffer = input.pressed.heavy ? COMBAT.attackBuffer : Math.max(0, this.heavyBuffer - dt);
     if (input.pressed.chargeAttack) {
