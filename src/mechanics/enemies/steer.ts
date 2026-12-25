@@ -340,9 +340,16 @@ export class Steering {
     this.walls = walls;
   }
 
+  /** A grounded red blocked on a level indoor leg: try just that bearing again, with his actual headroom. */
+  fitsUnder(phys: PhysicsWorld, pos: Vec3, dir: Vec3, cap: number): boolean {
+    if (this.gaveUp || this.pressed(dir)) return false;
+    const p = this.probe(phys, pos, dir, cap, true);
+    return p.ok && !p.jump;
+  }
+
   /** Probe one direction from `pos` (each probe distance clamped to `cap`). */
-  private probe(phys: PhysicsWorld, pos: Vec3, dir: Vec3, cap = Infinity): Probe {
-    let jump = false;
+  private probe(phys: PhysicsWorld, pos: Vec3, dir: Vec3, cap = Infinity, indoor = false): Probe {
+    let jump = false, neededHeadroom = false;
     let carry = -Infinity; // feet height carried over a jumped obstacle
     // (the three probe distances read in order — indexed, so no per-call array or iterator)
     for (let i = 0; i < 3; i++) {
@@ -368,13 +375,20 @@ export class Steering {
       const obstacle = step && gSolid; // a discontinuous rise: must be jumped
       if (obstacle && !this.jumps) return probeResult(false, jump, this.lowAt(phys, x, pos.y, z));
       const feetY = Math.max(step ? gy + 0.02 : Math.max(gy, pos.y) + MOVE.stepHeight + 0.02, carry);
-      if (!phys.isFree(bodyBoxAt(x, feetY, z, this.feelR, step ? this.feelTop : this.feelH))) return probeResult(false, jump, this.jumps ? tTrunk : this.lowAt(phys, x, pos.y, z));
+      if (!phys.isFree(bodyBoxAt(x, feetY, z, this.feelR, step ? this.feelTop : this.feelH))) {
+        // The usual feeler adds a step to his height. Under a stairwell lip the whole standing body can fit without that extra step.
+        if (indoor && !step && !tTrunk && phys.isFree(bodyBoxAt(x, Math.max(gy, pos.y), z, R, H))) {
+          neededHeadroom = true;
+          continue;
+        }
+        return probeResult(false, jump, this.jumps ? tTrunk : this.lowAt(phys, x, pos.y, z));
+      }
       if (obstacle) {
         carry = gy + 0.02;
         if (d <= STEER.probeNear) jump = true;
       }
     }
-    return probeResult(true, jump);
+    return probeResult(!indoor || neededHeadroom, jump); // a retry must account for the refusal
   }
 
   /** What blocks a walker who never jumps at x/z, feet at `y`: is it low (nothing of it between jump height and the top of his head)? Taller

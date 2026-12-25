@@ -13,7 +13,7 @@ import { MAX_WALK_SLOPE_DEG } from '../core/contract';
 import { box3, clamp, Rng, smoothstep, type Box3 } from '../core/math';
 import { PhysicsWorld } from '../core/physics';
 import { Heightfield } from '../core/terrain';
-import type { AscentLayout, AscentPath, AscentStop, Rect } from './ascent/layout';
+import type { AscentLayout, AscentPath, Rect } from './ascent/layout';
 import { SPAWN_GATE } from './ascent/layout';
 import { LevelBuilder } from './builder';
 import { applyFallsHill, fallsHillRock, FALLS_HILL_ON } from './fallsHill';
@@ -143,7 +143,7 @@ export interface ReliefInfo {
   /** Rock work at the falls that close no arena. */
   fallWork: { x: number; z: number; drop: number; pieces: number; climb: boolean }[];
   grid: { originX: number; originZ: number; cellSize: number; cols: number; rows: number };
-  /** Per vertex: 1 where `roughenCliffs` raised a crag or a buttress (± 1 cell): bare rock — no tree, no cane (a tree on a
+  /** Per vertex: 1 where the cliff roughening raised a crag or a buttress (± 1 cell): bare rock — no tree, no cane (a tree on a
    *  raised crag would be a perch the skyline cap never saw). Set by `ascentWater`. */
   cliffs?: Uint8Array;
 }
@@ -194,8 +194,6 @@ export interface AscentLeg {
   z0: number;
   z1: number;
 }
-/** How far (m) a per-leg pass reads and writes past its leg's band: every rule a pass enforces reaches ≤ 30 m. */
-export const LEG_MARGIN = 32;
 
 /** The legs of `layout`, south to north (they partition its bounds in z). */
 export function ascentLegs(layout: AscentLayout): AscentLeg[] {
@@ -208,13 +206,6 @@ export function ascentLegs(layout: AscentLayout): AscentLeg[] {
 export function legOfZ(legs: readonly AscentLeg[], z: number): LegId {
   for (const L of legs) if (z <= L.z1) return L.leg;
   return legs[legs.length - 1].leg;
-}
-
-/** A leg's rectangle: the full width, its band in z grown by `margin` (clamped to the bounds). */
-export function legRect(layout: AscentLayout, leg: LegId, margin = LEG_MARGIN): Rect {
-  const L = ascentLegs(layout).find((q) => q.leg === leg)!;
-  const B = layout.bounds;
-  return { x0: B.x0, z0: Math.max(B.z0, L.z0 - margin), x1: B.x1, z1: Math.min(B.z1, L.z1 + margin) };
 }
 
 /** A leg's WRITE band: exactly the ground `legOfZ` gives the leg (its band in z, half-open at its south edge), the full
@@ -2417,7 +2408,7 @@ export interface AscentWater {
   depths: number[];
   /** Plunge pools of the falls (centre, drop): the two biggest are proposed as deep-water hazards. */
   plunges: { x: number; z: number; drop: number; hazard: boolean }[];
-  /** What `roughenCliffs` did to the cliff faces (skyline, buttresses, paint). */
+  /** What the cliff roughening did to the cliff faces (skyline, buttresses, paint). */
   rough: CliffRoughening;
 }
 
@@ -3660,208 +3651,13 @@ export function lipShelf(tc: TerrainComposer, falls: readonly Fall[], water: rea
   return n;
 }
 
-/** What `roughenCliffs` did: vertices raised for the broken skyline, buttress vertices, cliff vertices painted rock. */
+/** What the cliff roughening did: vertices raised for the broken skyline, buttress vertices, cliff vertices painted rock. */
 export interface CliffRoughening {
   skyline: number;
   buttress: number;
   painted: number;
   maxRaise: number;
 }
-
-/**
- * THE CLIFF FACES READ AS ROCK, NOT EXTRUDED PANELS (the captain, from the user's frame), within the containment rule —
- * every change RAISES ground, never lowers it, and nothing standable is added within the motor's reach of a hard line:
- *  - BROKEN SKYLINE: behind every sheer lip (a ≥ 6 m drop to a 4-neighbour) the top rises by 0–4.5 m of noise (8–14 m
- *    wavelength) fading out 10 m back — crags and notches along the rim, never below the rule's minimum (it only adds);
- *  - BUTTRESSES (plan-view relief): at the foot of a sheer face, floor vertices come up to the lip's height in noise
- *    patches 1–2 cells (2–4 m) deep — ribs that stand out of the face, the recesses between them (so no straight panel
- *    runs for long); a buttress top joins the upper side and is as unreachable as the lip; a vertex left boxed in by
- *    buttresses comes up with them (no pit);
- *  - CLIFF PAINT: every vertex on a ≥ 3 m face is painted `rock` (PAINT.rock = 2: World Art's strata / cracks);
- *  - LEFT ALONE: paths (± 8 m), pads (+ 6 m; arenas + 24 m), the water (+ 4 m), the cuts, the falls (± 16 m), the
- *    sight lines and the spawn's view axis (± 12 m); near a containment line (≤ 22 m) the arena's low side gets no
- *    skyline raise and no buttress at all (the margins and the reach report stay as the rims set them).
- */
-export function roughenCliffs(tc: TerrainComposer, info: ReliefInfo, water: readonly River[]): CliffRoughening {
-  const H = tc.heights;
-  const C = tc.cols;
-  const R = tc.rows;
-  const cs = tc.cellSize;
-  const L = info.layout;
-  const vx = (i: number) => tc.originX + (i % C) * cs;
-  const vz = (i: number) => tc.originZ + Math.floor(i / C) * cs;
-  const sights = [...sightLines(L)];
-  const va = viewAxis(L);
-  if (va) sights.push([va.from[0], va.from[2], va.to[0], va.to[2]]);
-  const { points, fallAfter } = layoutRiver(L);
-  const falls = [...fallAfter].map((k) => points[k]);
-  const cutRects = info.cuts.map((c) => {
-    const [w0, , , w3] = c.wall;
-    const ln = c.lane;
-    return c.axis === 'z' ? { x0: w0 - 4, z0: ln.z0 - 14, x1: w3 + 4, z1: ln.z1 + 14 } : { x0: ln.x0 - 14, z0: w0 - 4, x1: ln.x1 + 14, z1: w3 + 4 };
-  });
-  const waters = water.map((w) => new RiverIndex(w, 6));
-  const keep = new Uint8Array(C * R);
-  for (let i = 0; i < C * R; i++) {
-    const x = vx(i);
-    const z = vz(i);
-    let k = info.pathD[i] < 8;
-    if (!k)
-      k = L.stops.some((q) => {
-        const m = q.boss ? 24 : 6;
-        return [...(q.pad ? [q.pad] : []), ...(q.annex ?? [])].some((r) => x > r.x0 - m && x < r.x1 + m && z > r.z0 - m && z < r.z1 + m) || Math.hypot(x - q.centre[0], z - q.centre[1]) < m + 4;
-      });
-    if (!k) k = falls.some((f) => Math.hypot(f.x - x, f.z - z) < 7); // (the lip and the pool; the gorge walls beside a fall are roughened too — the user's frame)
-    if (!k) k = cutRects.some((r) => x >= r.x0 && x <= r.x1 && z >= r.z0 && z <= r.z1);
-    if (!k) k = sights.some(([ax, az, bx, bz]) => segNear(ax, az, bx, bz, x, z).d < 12);
-    if (!k)
-      k = waters.some((w) => {
-        const h = w.sample(x, z);
-        return !!h && h.dist <= h.halfWidth + 4;
-      });
-    if (!k && info.containD[i] <= 22 && info.arenaGroups.includes(info.shelfIndex(x, z))) k = true;
-    if (k) keep[i] = 1;
-  }
-  const nb = (i: number): number[] => {
-    const c = i % C;
-    const r = Math.floor(i / C);
-    const o: number[] = [];
-    if (c > 0) o.push(i - 1);
-    if (c < C - 1) o.push(i + 1);
-    if (r > 0) o.push(i - C);
-    if (r < R - 1) o.push(i + C);
-    return o;
-  };
-  const n2 = (x: number, z: number, sd: number) => clamp((valueNoise(x / 7, z / 7, sd) * 0.65 + valueNoise(x / 3.2, z / 3.2, sd + 1) * 0.35 - 0.3) / 0.55, 0, 1);
-  // a buttress top must be out of reach of everything round it: every vertex within the longest hop (22 m) stands
-  // either ≥ 8.2 m below the top or at / above it (a buttress is part of a true wall, never a relay up a stepped one)
-  const KB = Math.ceil(22 / cs);
-  const wallTop = (i: number, top: number): boolean => {
-    const c0 = i % C;
-    const r0 = Math.floor(i / C);
-    for (let dr = -KB; dr <= KB; dr++)
-      for (let dc = -KB; dc <= KB; dc++) {
-        const rr = r0 + dr;
-        const cc = c0 + dc;
-        if (rr < 0 || rr >= R || cc < 0 || cc >= C || (dr * dr + dc * dc) * cs * cs > 484) continue;
-        const h = H[rr * C + cc];
-        if (h < top - 0.05 && top - h < 8.2) return false;
-      }
-    return true;
-  };
-  // BUTTRESSES: two passes (depth 1, then 2 cells), each low vertex at the foot of a ≥ 6 m face
-  let buttress = 0;
-  const raisedDir = new Int32Array(C * R).fill(0);
-  for (let i = 0; i < C * R; i++) {
-    if (keep[i] || info.containD[i] <= 22) continue;
-    let best = -1;
-    for (const j of nb(i)) if (H[j] - H[i] >= 6 && (best < 0 || H[j] > H[best])) best = j;
-    if (best < 0) continue;
-    if (n2(vx(i), vz(i), 4711) < 0.45) continue;
-    // (no new access: every other neighbour stands no higher than this foot, so the buttress top is as far above
-    // everything round it as the lip was)
-    if (nb(i).some((j) => j !== best && H[j] > H[i] + 0.05)) continue;
-    if (!wallTop(i, H[best])) continue;
-    raisedDir[i] = best - i;
-  }
-  for (let i = 0; i < C * R; i++)
-    if (raisedDir[i]) {
-      H[i] = H[i + raisedDir[i]];
-      buttress++;
-    }
-  const deep: number[] = [];
-  for (let i = 0; i < C * R; i++) {
-    const d = raisedDir[i];
-    if (!d) continue;
-    const f = i - d; // the vertex in front (away from the face)
-    if (f < 0 || f >= C * R || keep[f] || raisedDir[f] || info.containD[f] <= 22) continue;
-    if (Math.abs((f % C) - (i % C)) > 1) continue;
-    if (H[i] - H[f] < 6 || n2(vx(f), vz(f), 4711) < 0.7) continue;
-    if (nb(f).some((j) => j !== i && H[j] > H[f] + 0.05)) continue;
-    if (!wallTop(f, H[i])) continue;
-    H[f] = H[i];
-    deep.push(f);
-    buttress++;
-  }
-  // no pit: a vertex whose 4-neighbours all stand ≥ 3 m over it comes up to the lowest of them
-  for (let pass = 0; pass < 2; pass++)
-    for (let i = 0; i < C * R; i++) {
-      const ns = nb(i);
-      if (ns.length < 4 || keep[i]) continue;
-      const m = Math.min(...ns.map((j) => H[j]));
-      if (m - H[i] >= 3) H[i] = m;
-    }
-  // BROKEN SKYLINE: distance back from each sheer lip over the plateau behind it (not down the face), ≤ 10 m
-  const dist = new Float32Array(C * R).fill(Infinity);
-  const q: number[] = [];
-  for (let i = 0; i < C * R; i++) {
-    if (keep[i]) continue;
-    if (nb(i).some((j) => H[i] - H[j] >= 6)) {
-      dist[i] = 0;
-      q.push(i);
-    }
-  }
-  for (let h = 0; h < q.length; h++) {
-    const i = q[h];
-    for (const j of nb(i)) {
-      const d = dist[i] + cs;
-      if (d > 10 || d >= dist[j] || keep[j] || H[j] < H[i] - 1.5) continue;
-      dist[j] = d;
-      q.push(j);
-    }
-  }
-  let skyline = 0;
-  let maxRaise = 0;
-  const lift = new Float32Array(C * R);
-  for (let i = 0; i < C * R; i++) {
-    if (!(dist[i] <= 10)) continue;
-    const x = vx(i);
-    const z = vz(i);
-    const crag = clamp((valueNoise(x / 11, z / 11, 977) * 0.7 + valueNoise(x / 4.5, z / 4.5, 978) * 0.3 - 0.25) / 0.6, 0, 1);
-    let r = 4.5 * crag * (1 - dist[i] / 10);
-    if (r <= 0.05) continue;
-    // EVERY UP-GAP THAT WAS A WALL STAYS ONE: ground within the motor's longest hop (22 m) standing ≥ 8.2 m over this
-    // vertex keeps ≥ 8.2 m over it after the raise (a raised plateau must not become a relay up the stepped walls)
-    const c0 = i % C;
-    const r0 = Math.floor(i / C);
-    const K = Math.ceil(22 / cs);
-    for (let dr = -K; dr <= K && r > 0.05; dr++)
-      for (let dc = -K; dc <= K; dc++) {
-        const rr = r0 + dr;
-        const cc = c0 + dc;
-        if (rr < 0 || rr >= R || cc < 0 || cc >= C || (dr * dr + dc * dc) * cs * cs > 484) continue;
-        const g = H[rr * C + cc] - H[i];
-        if (g >= 8.2) r = Math.min(r, g - 8.2);
-      }
-    if (r > 0.05) lift[i] = r;
-  }
-  const mark = new Uint8Array(C * R);
-  for (let i = 0; i < C * R; i++)
-    if (lift[i] > 0) {
-      H[i] += lift[i];
-      skyline++;
-      maxRaise = Math.max(maxRaise, lift[i]);
-      mark[i] = 1;
-    }
-  for (let i = 0; i < C * R; i++) if (raisedDir[i]) mark[i] = 1;
-  for (const f of deep) mark[f] = 1;
-  const cliffs = info.cliffs ?? new Uint8Array(C * R);
-  for (let i = 0; i < C * R; i++)
-    if (mark[i]) {
-      cliffs[i] = 1;
-      for (const j of nb(i)) cliffs[j] = 1;
-    }
-  info.cliffs = cliffs;
-  // CLIFF PAINT
-  let painted = 0;
-  for (let i = 0; i < C * R; i++)
-    if (nb(i).some((j) => H[i] - H[j] >= 3)) {
-      tc.paint[i] = PAINT_ROCK;
-      painted++;
-    }
-  return { skyline, buttress, painted, maxRaise };
-}
-const PAINT_ROCK = 2;
 
 // ---------------------------------------------------------------------------------------------- relief solids
 /**
@@ -5895,8 +5691,6 @@ export function sheetHidden(level: Level, eye: [number, number, number], fall: {
   return { hidden, total };
 }
 
-/** The reference levels' stops used for the bypass test (arenas in order). */
-export const arenaOrder = (layout: AscentLayout): AscentStop[] => layout.stops.filter((s) => s.boss);
 /** Re-export for the POC. */
 export { siteField };
 export type { AscentPath };
@@ -9889,8 +9683,6 @@ export function applySpawnValley(b: LevelBuilder, info: ReliefInfo): number {
   return n;
 }
 
-/** The summit's shoulders: the width over which each end falls to the ground beside it (m). */
-export const SHOULDER = 16;
 export function applyTempleSummit(b: LevelBuilder, info: ReliefInfo): number {
   if (!TEMPLE_SUMMIT_ON.on || !info.layout.paths.some((p) => p.id === 'gorge-far')) return 0;
   info.summitRaised = true;
@@ -11020,12 +10812,9 @@ export interface LevelYard {
   /** Levelled to every vertex within `r + full` m (the knolls included); to `r + full + 0.5` m only those within 1.6 m. */
   full: number;
 }
-export const GATE_STAIRS_YARD: LevelYard = { x: -20, z: -121, r: 8, full: 1.5 };
 export const KEEPER_YARD: LevelYard = { x: 45.1, z: -173.7, r: 8, full: 3 };
-export const yardRect = (y: LevelYard): Rect => ({ x0: y.x - y.r, z0: y.z - y.r, x1: y.x + y.r, z1: y.z + y.r });
 /** The keeper's yard's keep-out (the world coder's 17 m square). */
 export const KEEPER_YARD_RECT: Rect = { x0: 36.6, z0: -182.2, x1: 53.6, z1: -165.2 };
-export const GATE_STAIRS_YARD_RECT: Rect = yardRect(GATE_STAIRS_YARD);
 /** Levels a yard to `y`. Returns the vertices changed. */
 export function levelYard(tc: TerrainComposer, Y: LevelYard, y: number): number {
   const H = tc.heights;

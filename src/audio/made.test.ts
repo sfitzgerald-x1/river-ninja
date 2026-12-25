@@ -83,7 +83,7 @@ describe('no sound twice the same', () => {
   });
 
   it('pitch within 6 % for an enemy and 3 % for his sword, loudness within 2 dB, each up and down and well spread', async () => {
-    for (const [name, vary] of [['foe-swing', 0.06], ['sword-swish', 0.03]] as const) {
+    for (const [name, vary] of [['bow-release', 0.06], ['sword-swish', 0.03]] as const) {
       const all = await plays(name, 200, 5, 3);
       for (const [what, values, most] of [['pitch', all.map((p) => p.speed - 1), vary], ['loudness', all.map((p) => p.db), 2]] as const) {
         expect(Math.max(...values.map(Math.abs)), `${name}: ${what}`).toBeLessThanOrEqual(most + 1e-9);
@@ -92,6 +92,14 @@ describe('no sound twice the same', () => {
           expect(Math.max(...values.map((v) => v * side)), `${name}: ${what}, near the bound`).toBeGreaterThan(most * 0.9);
         }
       }
+    }
+  });
+
+  it('a real recording is played at its own speed; only its loudness changes', async () => {
+    for (const name of ['warn-heavy', 'foe-swing', 'heavy-step-earth', 'berserker-roar'] as const) {
+      const all = await plays(name, 40, 3, 3);
+      expect(new Set(all.map((p) => p.speed)), name).toEqual(new Set([1]));
+      expect(new Set(all.map((p) => p.db)).size, name).toBeGreaterThan(30);
     }
   });
 
@@ -246,6 +254,184 @@ describe('two of one sound', () => {
   });
 });
 
+describe('a roar', () => {
+  const DOWN = 10 ** (-12 / 20);
+  /** What its gain was told after it began. */
+  const told = (n: FakeNode) => n.to!.gain.calls.slice(1);
+
+  // (7.3: there the sum of the two times is a hair more than 1.5 s off, at 10 it is not)
+  it.each([10, 7.3])('begins 1.5 s after the last one, and one that would have to wait longer is dropped (at %s s)', async (t) => {
+    const { e, ctx } = await engine(1);
+    ctx.currentTime = t;
+    e.play(cue('berserker-roar', 1));
+    e.play(cue('berserker-roar', 2));
+    expect(ctx.sources).toHaveLength(2);
+    expect(ctx.sources[0].when).toBe(0);
+    expect(ctx.sources[1].when).toBeCloseTo(t + 1.5);
+    e.play(cue('berserker-roar', 3));
+    ctx.currentTime = t + 1;
+    e.play(cue('berserker-roar', 4));
+    expect(ctx.sources, 'it would wait 2 s').toHaveLength(2);
+    ctx.currentTime = t + 1.6;
+    e.play(cue('berserker-roar', 5));
+    expect(ctx.sources[2].when).toBeCloseTo(t + 3);
+    ctx.currentTime = t + 5;
+    e.play(cue('berserker-roar', 6));
+    expect(ctx.sources[3].when, 'long after the last one: at once').toBe(0);
+  });
+
+  it('does not begin while a warning sounds, and one so dropped keeps the next from nothing', async () => {
+    const { e, ctx } = await engine(1);
+    ctx.currentTime = 10;
+    e.play(cue('warn-light', 9)); // (3 s long)
+    ctx.currentTime = 12.5;
+    e.play(cue('berserker-roar', 1));
+    expect(ctx.sources).toHaveLength(1);
+    ctx.currentTime = 13.5;
+    e.play(cue('berserker-roar', 2));
+    expect(ctx.sources).toHaveLength(2);
+    expect(ctx.sources[1].when).toBe(0);
+  });
+
+  it('that sounds is turned down by 12 dB as a warning begins, and by the next warning no further', async () => {
+    const { e, ctx } = await engine(1);
+    ctx.currentTime = 10;
+    e.play(cue('berserker-roar', 1));
+    const [roar] = ctx.sources, full = roar.to!.gain.value;
+    e.play(cue('foe-swing', 9));
+    expect(told(roar), 'a swing is no warning').toEqual([]);
+    ctx.currentTime = 10.5;
+    e.play(cue('warn-light', 9));
+    expect(told(roar)).toEqual([{ how: 'target', to: expect.closeTo(full * DOWN), at: 10.5, glide: 0.03 }]);
+    ctx.currentTime = 10.8;
+    e.play(cue('warn-heavy', 8));
+    expect(told(roar)).toHaveLength(1);
+    expect(roar.stopped).toBe(false);
+  });
+
+  it('that still waits is called off by a warning', async () => {
+    const { e, ctx } = await engine(1);
+    ctx.currentTime = 10;
+    e.play(cue('berserker-roar', 1));
+    e.play(cue('berserker-roar', 2));
+    ctx.currentTime = 10.5;
+    e.play(cue('warn-light', 9));
+    const [sounds, waits] = ctx.sources;
+    expect([sounds.stopped, waits.stopped]).toEqual([false, true]);
+    expect(waits.stopAt, 'it never begins').toBeLessThan(waits.when);
+    e.play(cue('petal-wave', 1));
+    expect(ctx.sources, 'who has shouted is heard with nothing generated').toHaveLength(3);
+    e.play(cue('petal-wave', 2));
+    expect(ctx.sources, 'who has not, is').toHaveLength(4);
+  });
+
+  it('that still waits never begins once the game is paused or its enemy dies, not even if it was about to', async () => {
+    for (const how of ['pause', 'death'] as const) {
+      const { e, ctx } = await engine(1);
+      ctx.currentTime = 10;
+      e.play(cue('berserker-roar', 1));
+      e.play(cue('berserker-roar', 2));
+      const waits = ctx.sources[1];
+      ctx.currentTime = waits.when - 0.02;
+      if (how === 'pause') e.frame(camera(), true);
+      else e.hush(2, true);
+      expect(waits.stopped, how).toBe(true);
+      expect(waits.stopAt, how).toBeLessThan(waits.when);
+      expect(waits.to!.gain.value, `${how}: and no gain is left`).toBe(0);
+      expect(ctx.sources[0].stopped, `${how}: the one that sounds goes on`).toBe(false);
+    }
+  });
+
+  it('is forgotten when the fight begins anew: none waits, none sounds on, nobody has shouted', async () => {
+    const { e, ctx } = await engine(1);
+    ctx.currentTime = 10;
+    e.play(cue('berserker-roar', 1));
+    e.play(cue('berserker-roar', 2));
+    ctx.currentTime = 10.4;
+    e.forget('all');
+    expect(ctx.sources.map((s) => s.stopped)).toEqual([true, true]);
+    e.play(cue('petal-wave', 1));
+    expect(ctx.sources, 'he is heard at once').toHaveLength(3);
+    e.play(cue('berserker-roar', 2));
+    expect(ctx.sources[3].when, 'and the next shout waits for none').toBeLessThanOrEqual(10.4);
+  });
+
+  it('silences what is generated from its own beginning on, not while it waits', async () => {
+    const { e, ctx } = await engine(1);
+    ctx.currentTime = 10;
+    e.play(cue('berserker-roar', 1));
+    e.play(cue('berserker-roar', 2));
+    const at = ctx.sources[1].when;
+    ctx.currentTime = 10.2;
+    e.play(cue('petal-wave', 2));
+    expect(ctx.sources, 'before it').toHaveLength(3);
+    e.play(cue('petal-wave', 2, { after: at - 10.2 + 0.5 }));
+    expect(ctx.sources, 'asked for before it, to begin after it').toHaveLength(3);
+    ctx.currentTime = at + 0.1;
+    e.play(cue('petal-wave', 2));
+    expect(ctx.sources).toHaveLength(3);
+    ctx.currentTime = at + 2.1;
+    e.play(cue('petal-wave', 2));
+    expect(ctx.sources, 'two seconds later').toHaveLength(4);
+  });
+
+  it('called off while it waits, it keeps the next one from nothing: that has its place', async () => {
+    const { e, ctx } = await engine(1);
+    ctx.currentTime = 10;
+    e.play(cue('berserker-roar', 1));
+    e.play(cue('berserker-roar', 2));
+    ctx.currentTime = 10.5;
+    e.hush(2, true);
+    expect(ctx.sources[1].stopped).toBe(true);
+    e.play(cue('berserker-roar', 3));
+    expect(ctx.sources).toHaveLength(3);
+    expect(ctx.sources[2].when).toBeCloseTo(11.5);
+  });
+
+  it('that has been turned down fades from there, not from its full loudness', async () => {
+    const { e, ctx } = await engine(1);
+    ctx.currentTime = 10;
+    e.play(cue('berserker-roar', 1));
+    const [roar] = ctx.sources, full = roar.to!.gain.value;
+    ctx.currentTime = 10.5;
+    e.play(cue('warn-light', 9));
+    ctx.currentTime = 10.53; // (one time constant into it)
+    e.hush(1, true);
+    const [set, ramp] = told(roar).slice(-2);
+    expect(set).toMatchObject({ how: 'set', at: 10.53 });
+    expect(set.to).toBeCloseTo(full * (DOWN + (1 - DOWN) * Math.exp(-1)));
+    expect(ramp).toMatchObject({ how: 'ramp', to: 0 });
+  });
+
+  it('ends with his death, and with nothing else that ends what he has announced', async () => {
+    const { e, ctx } = await engine(1);
+    ctx.currentTime = 10;
+    e.play(cue('berserker-roar', 1));
+    e.hush(1);
+    e.hush(2, true);
+    expect(ctx.sources[0].stopped).toBe(false);
+    e.hush(1, true);
+    expect(ctx.sources[0].stopped).toBe(true);
+  });
+
+  it('that found no place has not roared: the next one need not wait for it', async () => {
+    const { e, ctx } = await engine(1);
+    ctx.currentTime = 10;
+    for (let k = 0; k < 4; k++) { // (all 24 voices, each louder than a roar)
+      for (const n of ['hit-body', 'blade-on-blade', 'land-hard', 'shuriken-wood', 'gate-shut', 'breath-burst'] as const) e.play(cue(n, 100 + k, { gain: 100 }));
+      ctx.currentTime += 0.1;
+    }
+    expect(ctx.sources).toHaveLength(24);
+    ctx.currentTime = 12.5;
+    e.play(cue('berserker-roar', 1));
+    expect(ctx.sources).toHaveLength(24);
+    ctx.currentTime = 13.6; // (now they are over)
+    e.play(cue('berserker-roar', 2));
+    expect(ctx.sources).toHaveLength(25);
+    expect(ctx.sources[24].when).toBe(0);
+  });
+});
+
 describe('a warning', () => {
   const LOUD: SoundName[] = ['hit-body', 'blade-on-blade', 'land-hard', 'shuriken-wood', 'gate-shut', 'breath-burst'];
   /** All 24 voices, each louder than a far warning, within 0.4 s (two of one sound have to begin apart). */
@@ -255,7 +441,7 @@ describe('a warning', () => {
   });
 
   it('is there for all who announce something of their own', () => {
-    expect([...WARNINGS].sort()).toEqual(['bow-draw', 'cast-charge', 'cast-light', 'cry-berserker', 'petal-swell', 'ronin-draw', 'warn-heavy', 'warn-light']);
+    expect([...WARNINGS].sort()).toEqual(['bow-draw', 'cast-charge', 'cast-light', 'petal-swell', 'ronin-draw', 'warn-heavy', 'warn-light']);
     for (const n of WARNINGS) expect(SOUNDS[n].calledOff, n).toBe(n.startsWith('warn-') ? undefined : 'always');
   });
 

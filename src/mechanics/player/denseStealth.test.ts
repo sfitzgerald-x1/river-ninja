@@ -52,31 +52,43 @@ describe('dense growth: what the player publishes', () => {
     w.step(['forward', 'sprint'], 90);
     expect(w.p.stealth()).toMatchObject({ hidden: true, hiddenRange: D.seenRun, noiseRadius: D.noiseRun });
   });
-  it('a roll begun inside is seen and heard as a run, sneak key held or not; the same roll outside is not', () => {
-    for (const keys of [['forward'], ['forward', 'sneak']] as Action[][]) {
-      const roll = (kind: Kind) => {
-        const w = world(kind);
-        w.step(keys, 60);
-        w.step(keys, 6, ['dodge']);
-        return w.p.stealth();
-      };
-      expect(roll('dense')).toMatchObject({ sneaking: false, hiddenRange: D.seenRun, noiseRadius: D.noiseRun });
-      const open = roll('open');
-      expect(open.noiseRadius).toBe(STEALTH.noiseRun);
-      expect(open.hiddenRange).toBeUndefined();
-    }
+  it('a standing or alerted roll begun inside dense growth is seen and heard as a run; an unalerted crouched stealth roll stays quiet and seen as a sneak', () => {
+    const roll = (kind: Kind, keys: Action[], alerted = false) => {
+      const w = world(kind);
+      if (alerted) w.p.body.enemiesAlerted = true;
+      w.step(keys, 60);
+      if (alerted) w.p.body.enemiesAlerted = true;
+      w.step(keys, 6, ['dodge']);
+      return w.p.stealth();
+    };
+    // Standing roll in dense growth: still seen and heard as a run (12 m)
+    expect(roll('dense', ['forward'])).toMatchObject({ sneaking: false, hiddenRange: D.seenRun, noiseRadius: D.noiseRun });
+    const openStand = roll('open', ['forward']);
+    expect(openStand.noiseRadius).toBe(STEALTH.noiseRun);
+    expect(openStand.hiddenRange).toBeUndefined();
+    // Unalerted crouched stealth roll (user, 25 Dec): stays quiet (0 m) and seen as a sneak (2.5 m)
+    expect(roll('dense', ['forward', 'sneak'])).toMatchObject({ sneaking: true, hiddenRange: D.seenSneak, noiseRadius: STEALTH.noiseSneak });
+    const openStealth = roll('open', ['forward', 'sneak']);
+    expect(openStealth.noiseRadius).toBe(STEALTH.noiseSneak);
+    expect(openStealth.sneaking).toBe(true);
   });
-  it('a waiting ambush 9 m off misses him sneaking, and springs when he rolls with the sneak key held', () => {
-    const run = (roll: boolean): number => {
+  it('a waiting ambush 9 m off misses him sneaking and misses an unalerted crouched stealth roll, and springs on a standing roll', () => {
+    const run = (mode: 'sneak' | 'stealthRoll' | 'standRoll'): number => {
       const L = flatLevel([], [{ ...zone('thicket', box3(-30, -1, -30, 30, 8, 30)), dense: true } as Zone]);
       const w = setupReal([spawn(3101, at(0, 0, 0), 0, { groupId: 31, ambush: { at: at(0, 0, 4), radius: 9 } })], at(8.2, 0, 3.6), L, 0);
       for (let i = 0; i < 60; i++) w.step(scriptedInput(['sneak']));
-      expect(w.events('ambush').length, 'sneaking').toBe(0);
-      for (let i = 0; i < 30; i++) w.step(scriptedInput(['forward', 'sneak'], roll && i === 0 ? ['dodge'] : []));
+      expect(w.events('ambush').length, 'before roll').toBe(0);
+      if (mode === 'standRoll') {
+        w.step(scriptedInput(['forward'])); // stand up before rolling
+        for (let i = 0; i < 30; i++) w.step(scriptedInput(['forward'], i === 0 ? ['dodge'] : []));
+      } else {
+        for (let i = 0; i < 30; i++) w.step(scriptedInput(['forward', 'sneak'], mode === 'stealthRoll' && i === 0 ? ['dodge'] : []));
+      }
       return w.events('ambush').length;
     };
-    expect(run(false)).toBe(0);
-    expect(run(true)).toBe(1);
+    expect(run('sneak')).toBe(0);
+    expect(run('stealthRoll')).toBe(0);
+    expect(run('standRoll')).toBe(1);
   });
   it('a slide into it is heard as a run there, and so is braking out of it, until he creeps', () => {
     const w = world('dense');

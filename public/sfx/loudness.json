@@ -146,6 +146,39 @@
  "cry-king/a": {
   "db": -6.0
  },
+ "berserker-roar/a": {
+  "db": -7.0
+ },
+ "heavy-roar/a": {
+  "db": -8.1
+ },
+ "warn-light/a": {
+  "db": -8.0
+ },
+ "warn-heavy/a": {
+  "db": -4.0
+ },
+ "foe-swing/a": {
+  "db": -16.0
+ },
+ "foe-swing-long/a": {
+  "db": -13.0
+ },
+ "foe-swing-heavy/a": {
+  "db": -9.0
+ },
+ "foe-overhead/a": {
+  "db": -8.0
+ },
+ "heavy-step-earth/a": {
+  "db": -16.0
+ },
+ "heavy-step-stone/a": {
+  "db": -16.0
+ },
+ "heavy-step-wood/a": {
+  "db": -16.0
+ },
  "berserk-on/a": {
   "db": -22.0
  },

@@ -372,7 +372,7 @@ export const mournersAfterStretch: PostStretchJob = (level, _parts, stretch) => 
       level.battles = [...(level.battles ?? []), battle];
     }
   }
-  // (QUIET_PLACES: any hunt whose bounds overlap the Mourners' ground marks it quiet so no outside hunter strikes into the graveyard)
+  // (QUIET_PLACES: every hunt carries them, so that no hunter from anywhere strikes into the graveyard)
   const quietDiscs = mournersGround().map((b) => ({
     pos: { x: r3((b.min.x + b.max.x) / 2), y: r3(hf.height((b.min.x + b.max.x) / 2, (b.min.z + b.max.z) / 2)), z: r3((b.min.z + b.max.z) / 2) },
     radius: r3(Math.hypot((b.max.x - b.min.x) / 2, (b.max.z - b.min.z) / 2) + 0.5),

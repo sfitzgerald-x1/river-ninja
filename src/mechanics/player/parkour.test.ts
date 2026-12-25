@@ -105,7 +105,9 @@ describe('walls', () => {
     r.run(20, { down: ['forward'], yaw: EAST });
     expect(r.p.motor.mode).toBe('wallSlide');
     expect(r.p.vel.y).toBeCloseTo(-MOVE.wallSlideSpeed, 3);
-    r.step({ down: ['forward', 'jump'], pressed: ['jump'], yaw: EAST });
+    // Restated for user's 25 Dec wall-up rule: holding away from the wall ('back') kicks off it even with a ledge above
+    // (pressing into the wall with a valid ledge above now favors climbing up — see wallUp.test.ts).
+    r.step({ down: ['back', 'jump'], pressed: ['jump'], yaw: EAST });
     expect(r.p.vel.x).toBeGreaterThan(LOCAL.kickAway - 0.1);
     expect(r.p.vel.y).toBeGreaterThan(LOCAL.kickUp - 1);
     // input toward the wall does not steer the push away for the kick's flight

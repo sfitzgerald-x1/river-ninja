@@ -4,7 +4,7 @@
 // solved shot passes through its aim point to within a few millimetres at any range — no analytic approximation.
 import { FIXED_DT } from '../../core/contract';
 import type { Box3, Vec3 } from '../../core/math';
-import { inflateBox, segmentBox } from '../../core/math';
+import { segmentBoxT } from '../../core/math';
 import { isOpenRail, type PhysicsWorld } from '../../core/physics';
 import { ARCHER } from '../shared/tuning';
 
@@ -135,20 +135,26 @@ export function flightClear(phys: PhysicsWorld, origin: Vec3, vel: Vec3, flight:
   return true;
 }
 
+const _segD: Vec3 = { x: 0, y: 0, z: 0 };
+
 /** Does the straight first `len` metres along `dir` from `origin` pass through any of `boxes` (inflated by `r`)? */
 export function pathHitsBoxes(origin: Vec3, dir: Vec3, len: number, boxes: readonly Box3[], r: number): boolean {
-  const d = { x: dir.x * len, y: dir.y * len, z: dir.z * len };
-  for (const b of boxes) if (segmentBox(origin, d, inflateBox(b, r))) return true;
+  _segD.x = dir.x * len;
+  _segD.y = dir.y * len;
+  _segD.z = dir.z * len;
+  for (const b of boxes) if (segmentBoxT(origin, _segD, b, r) >= 0) return true;
   return false;
 }
 
 /** Does the polyline `pts` pass within `r` of any of `boxes` (each segment against the box inflated by r)? */
 export function pathNearBoxes(pts: readonly Vec3[], boxes: readonly Box3[], r: number): boolean {
   for (const b of boxes) {
-    const ib = inflateBox(b, r);
     for (let i = 1; i < pts.length; i++) {
       const a = pts[i - 1];
-      if (segmentBox(a, { x: pts[i].x - a.x, y: pts[i].y - a.y, z: pts[i].z - a.z }, ib)) return true;
+      _segD.x = pts[i].x - a.x;
+      _segD.y = pts[i].y - a.y;
+      _segD.z = pts[i].z - a.z;
+      if (segmentBoxT(a, _segD, b, r) >= 0) return true;
     }
   }
   return false;

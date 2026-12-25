@@ -24,8 +24,9 @@ export interface Stage {
   beginOverlay(): CanvasRenderingContext2D;
 }
 
-/** Pass `signal` to remove the canvases and the resize listener on teardown (HMR). Renderer disposal stays with the caller. */
-export function createStage(parent: HTMLElement = document.body, signal?: AbortSignal): Stage {
+/** Pass `signal` to remove the canvases and the resize listener on teardown (HMR). Renderer disposal stays with the caller.
+ *  `antialias: false` drops the canvas's MSAA buffers: only for a page that always draws its scene off-screen (InkPost). */
+export function createStage(parent: HTMLElement = document.body, signal?: AbortSignal, antialias = true): Stage {
   const canvas = document.createElement('canvas');
   canvas.id = 'game';
   canvas.tabIndex = 0;
@@ -33,7 +34,7 @@ export function createStage(parent: HTMLElement = document.body, signal?: AbortS
   const overlay = document.createElement('canvas');
   overlay.id = 'overlay';
   parent.appendChild(overlay);
-  const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
+  const renderer = new THREE.WebGLRenderer({ canvas, antialias, powerPreference: 'high-performance' });
   renderer.outputColorSpace = THREE.SRGBColorSpace;
   const scene = new THREE.Scene();
   const camera = new THREE.PerspectiveCamera(60, 16 / 9, 0.1, 4000);

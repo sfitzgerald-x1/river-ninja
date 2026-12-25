@@ -34,6 +34,11 @@ const GONE = 0.001; // so near to its aim, a glide is over
 /** What says, beside every warning, that there is a fight: the places step back at once, and come back when nothing of it has been heard for so long. */
 const BLOWS: ReadonlySet<SoundName> = new Set<SoundName>(['blade-on-blade', 'hit-body', 'hit-body-heavy']);
 const CALM = 4; // s
+/** s between the beginnings of two roars; dB a roar is turned down by as a warning begins, and the time constant of that (s) */
+const ROARS = 1.5, HUSHED = -12, TURN = 0.03;
+/** s after a shout in which nothing generated is heard from the one who shouted, but these: right after a man's voice it was heard as an animal's. (His blow on the player is one of them: he must hear that he was hit) */
+const ALONE = 2;
+const BESIDE: ReadonlySet<SoundName> = new Set<SoundName>(SOUND_NAMES.filter((n) => /^(step-|land-|jump$|hit-body)/.test(n)));
 const BACK = { to: dB(-7), glide: 0.15, home: 1.2 }; // time constants (s)
 /** These last too, but are of the fight and of him: they do not step back. */
 const STAYS: ReadonlySet<LastingName> = new Set<LastingName>(['berserk-on', 'phase-on', 'breath-charge', 'breath-charge-2', 'breath-charge-3', 'fire-zone']);
@@ -71,8 +76,11 @@ interface Voice {
   /** Which start of all it was: many may share one tick of the audio clock. */
   nth: number;
   end: number;
-  /** Gain as set on the node. */
+  /** Gain as set on the node; of one that was turned down, where it glides to. */
   level: number;
+  /** When a roar was turned down, and from which gain; -Infinity: it was not. */
+  turnedAt: number;
+  turnedFrom: number;
   /** Gain times how loud the file is made: what voices are compared by. */
   loud: number;
   /** Already replaced, fading out. */
@@ -125,6 +133,11 @@ export class Engine {
   private back = false; // the places have stepped back
   /** Who let one of many go (`Sound.volley`), and when his last one began. */
   private readonly volleys = Array.from({ length: 8 }, () => ({ owner: NaN, last: -Infinity }));
+  private roaredAt = -Infinity; // when the last roar begins
+  private roaredBefore = -Infinity; // … and the one before it: that counts again if the last one is called off while it waits
+  /** Who shouted last, and until when he is `ALONE`: two shouts at most lie within that time, and one that waits. */
+  private readonly shouts = Array.from({ length: 4 }, () => ({ owner: NaN, from: Infinity, until: -Infinity }));
+  private nextShout = 0;
   private readonly voices: Voice[] = [];
   private readonly banks = new Map<SoundName, Bank>();
   private files: Files | null = null;
@@ -221,9 +234,47 @@ export class Engine {
     this.pz = m[14];
     if (paused !== this.paused) {
       this.paused = paused;
+      if (paused) this.forget('waiting'); // (it would begin unheard, or long after he went for the player)
       this.fadeMaster();
     }
     if (!paused && this.places && !this.lost && this.ready) this.surround(this.places, m, me, fires);
+  }
+
+  /** A warning begins: whoever roars steps back behind it, and whoever is about to does not. */
+  private quieten(now: number): void {
+    for (let i = 0; i < this.voices.length; i++) {
+      const v = this.voices[i];
+      if (!v.name || !SOUNDS[v.name].roar || v.leaving || now >= v.end) continue;
+      if (v.begins > now) this.cut(v, now);
+      else if (v.turnedAt === -Infinity) { // (once: a second warning does not turn it down again)
+        v.turnedAt = now;
+        v.turnedFrom = v.level;
+        v.level *= dB(HUSHED);
+        v.loud *= dB(HUSHED);
+        v.gain.gain.setTargetAtTime(v.level, now, TURN);
+      }
+    }
+  }
+
+  private hasShouted(owner: number, at: number): boolean {
+    for (let i = 0; i < this.shouts.length; i++) {
+      const s = this.shouts[i];
+      if (s.owner === owner && at >= s.from && at < s.until) return true; // (one that still waits silences nothing yet)
+    }
+    return false;
+  }
+
+  /** Shouts are taken back: those that still wait; or this one's, whose fight begins anew: his fades too, and he has not shouted; or everybody's.
+   *  When the last one was heard is forgotten with everybody's only: others may be fighting on, and the next shout keeps its distance from it. */
+  forget(whose: 'waiting' | 'all' | number): void {
+    const now = this.ctx?.currentTime ?? 0;
+    for (let i = 0; i < this.voices.length; i++) {
+      const v = this.voices[i];
+      if (v.name && SOUNDS[v.name].roar && !v.leaving && now < v.end && (whose === 'all' || (whose === 'waiting' ? v.begins > now : v.owner === whose))) this.cut(v, now);
+    }
+    if (whose === 'waiting') return;
+    for (const s of this.shouts) if (whose === 'all' || s.owner === whose) s.owner = NaN;
+    if (whose === 'all') this.roaredAt = this.roaredBefore = -Infinity;
   }
 
   play(cue: Cue): void {
@@ -233,6 +284,7 @@ export class Engine {
     const sound = SOUNDS[cue.name];
     const bank = this.banks.get(cue.name);
     if (sound.made && !bank) return;
+    if (sound.openai && !BESIDE.has(cue.name) && this.hasShouted(cue.owner, now + cue.after)) return;
     const first = sound.first === true;
 
     const dx = cue.x - this.px;
@@ -268,7 +320,21 @@ export class Engine {
       const spare = (take.buffer.duration - from) / speed - cue.ends;
       if (spare > 0) from += spare * speed;
       else after = -spare;
+    } else if (cue.falls !== undefined && sound.thud !== undefined) {
+      const spare = sound.thud / speed - cue.falls;
+      if (spare > 0) from += spare * speed;
+      else after = -spare;
     }
+    if (sound.roar) {
+      // it gives way to every warning; and one at a time: the next waits, but not so long that nobody knows any more whose it is
+      for (let i = 0; i < this.voices.length; i++) {
+        const v = this.voices[i];
+        if (v.name && SOUNDS[v.name].first && !v.leaving && now < v.end) return;
+      }
+      const wait = this.roaredAt + ROARS - now;
+      if (wait > ROARS + 1e-6) return; // (two who notice him in the same step: the sum is a hair off, and the second one waits all the same)
+      if (wait > after) after = wait;
+    } else if (first) this.quieten(now);
     const begins = now + after;
     const his = cue.his ?? cue.own;
     /** till when it has to be heard: a warning, as long as it warns */
@@ -343,8 +409,19 @@ export class Engine {
     free.nth = ++this.starts;
     free.end = begins + (take.buffer.duration - from) / speed;
     free.level = g;
+    free.turnedAt = -Infinity;
     free.loud = loud;
     free.leaving = false;
+    if (sound.roar) {
+      // (only now: one that found no place has not roared, and keeps nobody else from it)
+      this.roaredBefore = this.roaredAt;
+      this.roaredAt = begins;
+      const shout = this.shouts[this.nextShout];
+      this.nextShout = (this.nextShout + 1) % this.shouts.length;
+      shout.owner = cue.owner;
+      shout.from = begins;
+      shout.until = begins + ALONE;
+    }
 
     this.note(cue.name, version, false);
     this.fought(cue.name, now);
@@ -388,8 +465,9 @@ export class Engine {
     return 0;
   }
 
-  /** What this enemy had announced is called off: its sounds fade, and those that wait never begin. One that sounds for another enemy too goes on for him. */
-  hush(owner: number): void {
+  /** What this enemy had announced is called off: its sounds fade, and those that wait never begin. One that sounds for another enemy too goes on for him.
+   *  `dies`: he is dead, and that ends his roar as well. */
+  hush(owner: number, dies = false): void {
     const ctx = this.ctx;
     if (!ctx) return;
     const now = ctx.currentTime;
@@ -400,7 +478,7 @@ export class Engine {
       if (also >= 0) v.others.splice(also, 1);
       if (v.owner !== owner) continue;
       const how = SOUNDS[v.name].calledOff;
-      if (!how || (how === 'waiting' && now >= v.begins)) continue;
+      if (!how || (how === 'waiting' && now >= v.begins) || (how === 'death' && !dies)) continue;
       const heir = v.others.pop();
       if (heir !== undefined) {
         v.owner = heir;
@@ -439,11 +517,22 @@ export class Engine {
   }
 
   private cut(v: Voice, now: number, fade = CUT): void {
+    if (v.name && SOUNDS[v.name].roar && v.begins > now) { // (it never begins; and only the last one can still wait)
+      this.roaredAt = this.roaredBefore;
+      for (const s of this.shouts) if (s.owner === v.owner && s.from > now) s.owner = NaN;
+    }
     v.leaving = true;
-    v.end = now + fade + CUT;
     const g = v.gain.gain;
     g.cancelScheduledValues(now);
-    g.setValueAtTime(v.level, now);
+    if (v.begins > now) { // it has not begun: no fade, or it would be heard in it if it was about to
+      v.end = now;
+      g.setValueAtTime(0, now);
+      v.src?.stop(now);
+      return;
+    }
+    v.end = now + fade + CUT;
+    // (one that was turned down fades from where it is by now, not from its full loudness)
+    g.setValueAtTime(v.turnedAt === -Infinity ? v.level : v.level + (v.turnedFrom - v.level) * Math.exp(-(now - v.turnedAt) / TURN), now);
     g.linearRampToValueAtTime(0, now + fade);
     v.src?.stop(now + fade + CUT);
   }
@@ -606,7 +695,7 @@ export class Engine {
         gain.connect(pan);
         pan.connect(master);
       } else gain.connect(master);
-      this.voices.push({ gain, pan, src: null, name: null, owner: 0, his: false, others: [], begins: 0, nth: 0, end: 0, level: 0, loud: 0, leaving: false });
+      this.voices.push({ gain, pan, src: null, name: null, owner: 0, his: false, others: [], begins: 0, nth: 0, end: 0, level: 0, turnedAt: -Infinity, turnedFrom: 0, loud: 0, leaving: false });
     }
     const world = ctx.createGain();
     world.connect(master);
