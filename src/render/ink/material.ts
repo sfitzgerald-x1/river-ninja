@@ -1,7 +1,9 @@
+import {look} from '../look/state';
 import * as T from 'three';
 import { lightWash } from '../look/wash';
 import { sightAlpha, sightFragment, sightSelect, sightVertex } from './sight';
 import { Rng, clamp } from '../../core/math';
+import {clock,season,morning} from '../world/dawn';
 import { pigment } from './brush';
 
 /** R = wet pools, G = combed hairs, B = pressure ramp across a frayed brush,
@@ -100,7 +102,8 @@ export function createInkMaterial({ color, shadowColor, bands = 3, strength = 1,
     });
     const spray=nature==='bloom'||nature==='summer'||nature==='maple' ? 'varying float vSpray;' : '';
     const fan=foliage?'varying float vFanWash;':'';
-    shader.vertexShader = `${spray}
+    if(morning()) Object.assign(shader.uniforms,{reedLight:look!.enabled,reedClock:clock});
+    shader.vertexShader = `${morning()?season:''}${spray}
       ${spray?'attribute float sprayLight;':''}
       ${fan}
       #ifdef INK_GROVE
@@ -116,6 +119,13 @@ export function createInkMaterial({ color, shadowColor, bands = 3, strength = 1,
       #endif
       ${spray?'vSpray=sprayLight;':''}
       #include <begin_vertex>
+      ${morning()?`#if defined(INK_CANE_TIPS) && defined(USE_INSTANCING)
+        vec3 foot=instanceMatrix[3].xyz;
+        float stemWind=bower(foot)*smoothstep(4.2,8.5,position.y);
+        vec2 breeze=vec2(.18,.25);
+        vec2 sway=breeze*stemWind*(gust(foot)*1.85-.66+.28*sin(4.7*reedClock+position.y*4.+foot.x));
+        transformed.xz+=(sway*mat2(instanceMatrix[0].xz,instanceMatrix[2].xz));
+#endif`:''}
       #if defined(INK_CROWN_END) && defined(USE_INSTANCING)
         // Continuous, camera-relative detail reduction, not alpha dithering.
         // Keep the original rest-space wash and full-sized landmark trees.
@@ -139,7 +149,7 @@ export function createInkMaterial({ color, shadowColor, bands = 3, strength = 1,
       uniform vec3 inkShade;
       uniform float inkScale;
       uniform bool inkCustom;
-      ${shader.fragmentShader}`.replace('#include <opaque_fragment>', `
+      ${morning()?season:''}${shader.fragmentShader}`.replace('#include <opaque_fragment>', `
       float facing = abs(dot(normalize(vViewPosition),normal));
       vec3 key = outgoingLight/max(diffuseColor.rgb,vec3(.003));
       float intensity = dot(key,vec3(.29,.59,.12));
@@ -192,7 +202,15 @@ export function createInkMaterial({ color, shadowColor, bands = 3, strength = 1,
         #ifdef INK_CANE_TIPS
           // A dilute, distant stroke rather than a solid fringe over the ridge.
           float haze=smoothstep(12.,76.,length(vViewPosition));
+          ${morning()?`            vec3 frond=cameraPosition-vViewPosition*mat3(viewMatrix);
+            float tipLight=.42+.38*sin(1.1*frond.z+.59*frond.x-.65*frond.y)+.19*gust(frond);
+              vec3 fresh=mix(vec3(.055,.228,.006),vec3(.75,1.06,.077),tipLight*tipLight);
+            diffuseColor.rgb=mix(diffuseColor.rgb,fresh,.94*bower(frond));
+`:''}
           outgoingLight=mix(mix(outgoingLight,diffuseColor.rgb,.58),vec3(.66,.68,.63),.59*haze);
+          ${morning()?`            float vein=.72+.21*facing+.43*(texture2D(inkMap,inkPos.xz*.47+inkPos.y*.77).g-.4);
+            outgoingLight=mix(outgoingLight,fresh*vein, .89*bower(frond));
+`:''}
         #else
         if(vMapUv.x > .15) {
           // Opposing faces share one wet bloom, not a faceted normal response.
@@ -218,7 +236,15 @@ export function createInkMaterial({ color, shadowColor, bands = 3, strength = 1,
         }
         #endif
       #endif
+      ${morning()?`#if defined(INK_GROUND_COVER)
+        vec3 mossPoint=cameraPosition-vViewPosition*mat3(viewMatrix);
+        float fern=smoothstep(.01,.56,inkPos.y+vColor.g*.26+.14*sin(inkPos.y*8.+mossPoint.x*4.));
+        outgoingLight=mix(outgoingLight,mix(vec3(.024,.067,.004),vec3(.286,.55,.013),fern)*(.38+.68*gust(mossPoint)),bower(mossPoint));
+#endif`:''}
       #include <opaque_fragment>
+      ${morning()?`#if (defined(INK_CANE_TIPS) || defined(INK_GROUND_COVER))
+        gl_FragColor.a=mix(gl_FragColor.a,.27,bower(cameraPosition-vViewPosition*mat3(viewMatrix)));
+#endif`:''}
       // Nib pressure only: the depth-writing cutouts stay fully opaque.
       #if defined(INK_BLOOM) || defined(INK_MAPLE) || defined(INK_SUMMER)
         gl_FragColor.a=.17+.18*(1.-i);

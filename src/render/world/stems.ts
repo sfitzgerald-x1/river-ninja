@@ -5,6 +5,7 @@ import { sendUsed } from './sendUsed';
 import type { Solid } from '../../core/contract';
 import { TRUNK_COLUMN_HEIGHT, trunkVariantIndex } from '../../world/trunks';
 import { Forms } from './forms';
+import {inBower,morning} from './dawn';
 import { caneDepth, caneProfile } from './bamboo';
 
 /** Shared conservative bound for both draws; never drop a tree whose bark or
@@ -92,7 +93,7 @@ export class Stem {
     // (45.75°) projects to 2.05× its size in the middle. Both thresholds
     // keep the silhouette within a pixel. Only bark needs the extra metre
     // on retreat to keep a shaking camera from flipping its face normals.
-    const detail=this.bamboo ? 28 : Math.max(28,224*Math.max(size.x,size.z));
+    const detail=this.bamboo ? (morning() && inBower(p.x,p.z) ? 12 : 28) : Math.max(28,224*Math.max(size.x,size.z));
     this.detailDistanceSq=detail*detail;
     this.releaseDistanceSq=this.bamboo ? this.detailDistanceSq : (detail+1)**2;
     // Always draw the actual diameter, never an undersized decorative
