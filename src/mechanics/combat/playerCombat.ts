@@ -238,6 +238,8 @@ interface WindupAction {
   kind: 'windup';
   t: number;
   first: boolean;
+  /** Touch single-button hold (`chargeAttack`): release before full strikes heavy/launcher, at full strikes spin; cancel drops with no blow. */
+  touch?: { heavyKind: 'heavy' | 'launcher'; chain: boolean };
 }
 interface SpinAction {
   kind: 'spin';
@@ -453,6 +455,8 @@ export const chargeFor = (holdT: number): number => {
   const c = (holdT - COMBAT.chargeHold) / (COMBAT.chargeFull - COMBAT.chargeHold);
   return c <= EPS ? 0 : c >= 1 - EPS ? 1 : c; // snap only the exact boundaries (n · FIXED_DT float residue)
 };
+/** Touch `chargeAttack` wind-up time from entry (200 ms after touch-down) to full spin ring (1.00 s total, matching desktop). */
+export const TOUCH_CHARGE_FULL = 0.8;
 
 /** Spin numbers for a charge value. */
 export function spinFor(charge: number) {
@@ -632,6 +636,9 @@ export class PlayerCombat implements PlayerCombatModule {
   // assassination prompt
   private assassin: AssassinationTarget | null = null;
   private chargeNow = 0;
+  private chargeStageNow: 'heavy' | 'spin' | undefined = undefined;
+  private touchChargeBuffer = 0;
+  private touchChargeQuickRelease = false;
   /** The swipe lunge velocity forced this step (see swipeDrive), else null. */
   private drive: { x: number; z: number } | null = null;
   /** The attack press that started the current hold was released THIS step (its time is already in holdT). */
@@ -816,6 +823,7 @@ export class PlayerCombat implements PlayerCombatModule {
       shuriken: this.ammo,
       shurikenMax: this.shurikenMax,
       charge: this.chargeNow,
+      ...(this.chargeStageNow ? { chargeStage: this.chargeStageNow } : {}),
       prompt: this.assassin && this.action === null ? 'Assassinate' : this.finishTarget && (this.action === null || this.recoveryCancelsToFinisher()) ? ('Finish' as never) : null,
       lockOn,
       // (a shuriken flies at the lock all the same and drops short: it never goes at somebody he did not lock; a Fire
@@ -871,6 +879,10 @@ export class PlayerCombat implements PlayerCombatModule {
     this.kickAt = -Infinity;
     this.dodgeQueued = false;
     this.pendingSpin = false;
+    this.chargeNow = 0;
+    this.chargeStageNow = undefined;
+    this.touchChargeBuffer = 0;
+    this.touchChargeQuickRelease = false;
     this.sprintT = 0;
     this.pressSnap = null;
     this.heavySnap = null;
@@ -1007,6 +1019,16 @@ export class PlayerCombat implements PlayerCombatModule {
     if (this.carryAttack) this.carryAttack = false;
     else this.buffer = Math.max(0, this.buffer - dt);
     this.heavyBuffer = input.pressed.heavy ? COMBAT.attackBuffer : Math.max(0, this.heavyBuffer - dt);
+    if (input.pressed.chargeAttack) {
+      this.touchChargeBuffer = COMBAT.attackBuffer;
+      this.touchChargeQuickRelease = !!input.released.chargeAttack && !input.down.chargeAttack;
+    } else {
+      this.touchChargeBuffer = Math.max(0, this.touchChargeBuffer - dt);
+      if (!input.down.chargeAttack && !input.released.chargeAttack) {
+        this.touchChargeBuffer = 0;
+        this.touchChargeQuickRelease = false;
+      }
+    }
     // V2.3 B2: a snapshot never outlives its buffer
     if (this.buffer <= 0 && !input.pressed.attack) this.pressSnap = null;
     if (this.heavyBuffer <= 0) this.heavySnap = null;
@@ -1098,6 +1120,8 @@ export class PlayerCombat implements PlayerCombatModule {
     if (this.action && (splashed || motor.mode === 'hurt' || motor.mode === 'dead' || !keeps(this.action))) {
       this.action = null;
       this.chargeArmed = false;
+      this.chargeStageNow = undefined;
+      this.touchChargeQuickRelease = false;
       this.window = null;
     }
     // a jump-cancel hands this step to the motor's jump: no new action may start on it (a queued attack keeps its
@@ -1121,7 +1145,14 @@ export class PlayerCombat implements PlayerCombatModule {
     if (this.releasedNow && this.chargeArmed && this.holdT >= COMBAT.chargeHold - EPS && this.action?.kind === 'swipe') this.pendingSpin = true;
     if (input.pressed.attack || (this.action && this.action.kind !== 'swipe')) this.pendingSpin = false;
     if (!this.holding && this.action?.kind !== 'windup' && !this.pendingSpin) this.chargeArmed = false;
-    this.chargeNow = this.action?.kind === 'windup' ? chargeFor(this.holdT) : 0;
+    if (this.action?.kind === 'windup' && this.action.touch) {
+      const c = this.action.t / TOUCH_CHARGE_FULL;
+      this.chargeNow = c <= EPS ? 0 : c >= 1 - EPS ? 1 : c;
+      this.chargeStageNow = this.chargeNow >= 1 - EPS ? 'spin' : 'heavy';
+    } else {
+      this.chargeNow = this.action?.kind === 'windup' ? chargeFor(this.holdT) : 0;
+      this.chargeStageNow = undefined;
+    }
     const pogo = this.strike(ctx, self, motor);
     this.drive = this.swipeDrive(ctx, self, motor); // after the strike: contact brakes the lunge on the same tick
     // C4: while a throw is possible keep the auto-target pick fresh (sticky); otherwise it waits
@@ -1483,6 +1514,19 @@ export class PlayerCombat implements PlayerCombatModule {
         }
         return false;
       case 'windup':
+        if (a.touch) {
+          const full = a.t / TOUCH_CHARGE_FULL >= 1 - EPS;
+          if (ctx.input.released.chargeAttack || this.touchChargeQuickRelease) {
+            this.touchChargeQuickRelease = false;
+            this.releaseTouchCharge(ctx, self, motor, a.touch, full);
+          } else if (!ctx.input.down.chargeAttack) {
+            // cancelled without release (Input.cancelTouchCharge / blur / menu / entrance): break off with no blow
+            this.action = null;
+            this.chargeNow = 0;
+            this.chargeStageNow = undefined;
+          }
+          return false;
+        }
         if (!this.holding) this.startSpin(ctx, self, motor);
         return false;
       case 'spin': {
@@ -1806,6 +1850,34 @@ export class PlayerCombat implements PlayerCombatModule {
           this.airSwipes++;
           return;
         }
+      }
+    }
+    // TOUCH SINGLE-BUTTON HOLD (`chargeAttack`, Captain cde98da6): starts dedicated wind-up at 200 ms without a preliminary
+    // quick blow; release before full ring → heavy/launcher, release at full ring → spin; cancel (!down && !released) → no blow.
+    if (this.touchChargeBuffer > 0 && !airborne && (live.input.down.chargeAttack || live.input.released.chargeAttack || this.touchChargeQuickRelease)) {
+      if (!a) {
+        const heavyKind = this.heavyPressBecomes(null) === 'launcher' ? 'launcher' : 'heavy';
+        const touch = { heavyKind, chain: false } as const;
+        this.touchChargeBuffer = 0;
+        this.action = { kind: 'windup', t: 0, first: true, touch };
+        live.events.emit('chargeStart', { ownerId: self.id, pos: motor.center() });
+        if (live.input.released.chargeAttack || this.touchChargeQuickRelease) {
+          this.touchChargeQuickRelease = false;
+          this.releaseTouchCharge(live, self, motor, touch, false);
+        }
+        return;
+      }
+      const next = this.heavyPressBecomes(a);
+      if (next && a.kind === 'swipe' && a.t >= Math.max(COMBAT.comboChainFrom, a.spec.startup + a.spec.active) - EPS) {
+        const touch = { heavyKind: next, chain: true } as const;
+        this.touchChargeBuffer = 0;
+        this.action = { kind: 'windup', t: 0, first: true, touch };
+        live.events.emit('chargeStart', { ownerId: self.id, pos: motor.center() });
+        if (live.input.released.chargeAttack || this.touchChargeQuickRelease) {
+          this.touchChargeQuickRelease = false;
+          this.releaseTouchCharge(live, self, motor, touch, false);
+        }
+        return;
       }
     }
     if (this.heavyBuffer > 0 && !airborne) {
@@ -2592,9 +2664,33 @@ export class PlayerCombat implements PlayerCombatModule {
     return best ?? waiter;
   }
 
-  private startSpin(ctx: SimContext, self: PlayerActor, motor: MotorView): void {
+  private releaseTouchCharge(ctx: SimContext, self: PlayerActor, motor: MotorView, touch: { heavyKind: 'heavy' | 'launcher'; chain: boolean }, full: boolean): void {
+    this.releaseYaw = ctx.input.cameraYaw;
+    if (full) {
+      this.startSpin(ctx, self, motor, 1);
+    } else if (!(motor.grounded || motor.mode === 'swim')) {
+      // Heavy / launcher are ground-only; if airborne after jumping during wind-up, drop if eligible else cancel cleanly
+      if (this.dropReady(ctx, self, motor)) this.startDrop(ctx, self, motor);
+      else this.action = null;
+    } else {
+      const H = STROKES.heavy;
+      if (DEPTH.riposte && this.riposteOpen()) {
+        this.ripostePending = false;
+        this.riposteUsed = true;
+        this.startStroke(ctx, self, motor, 'heavy', H.counterStartup);
+      } else if (touch.heavyKind === 'launcher') {
+        this.startStroke(ctx, self, motor, 'launcher', STROKES.launcher.startup);
+      } else {
+        this.startStroke(ctx, self, motor, 'heavy', touch.chain ? H.chainStartup : H.startup);
+      }
+    }
+    this.chargeNow = 0;
+    this.chargeStageNow = undefined;
+  }
+
+  private startSpin(ctx: SimContext, self: PlayerActor, motor: MotorView, chargeOverride?: number): void {
     this.lastAttackAt = this.clock;
-    const charge = chargeFor(this.holdT);
+    const charge = chargeOverride ?? chargeFor(this.holdT);
     const lt = this.lock.target;
     const yaw = lt && (lt.alive() || this.lockUnseen) ? yawToward(motor.pos, this.lockAimPos(lt)) : (this.releaseYaw ?? ctx.input.cameraYaw);
     this.action = { kind: 'spin', t: 0, first: true, charge, yaw, once: new HitOnce(), ground0: motor.grounded, loose: false, done: 0 };

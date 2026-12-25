@@ -558,16 +558,18 @@ export class FireTell {
       this.bound(nx / l, nz / l, (nx * (ax + ex - x) + nz * (az + ez - z)) / l);
     }
   }
+  /** Whether piece `q` lets a ring at `ringRadius` burn `r` m from its middle. (No closure: this is asked for every flame, every frame.) */
+  private free(q: number, ringRadius: number, r: number) { return ringRadius <= this.pieceUntil[q] && r <= this.pieceLimit[q] + 1e-6; }
   /** Whether a ring at `ringRadius` burns at this spot, by the walls round it (rays, `clip`); and its room up to the nearest of them. Starts a
    *  flame's room afresh. */
   private sector(x: number, z: number, ringRadius: number) {
     this.roomL = this.roomR = 99; const dx = x - this.centre.x, dz = z - this.centre.z, r = Math.hypot(dx, dz), turn = (Math.atan2(dz, dx) + Math.PI * 2) % (Math.PI * 2), e = Math.min(this.edges - 1, Math.floor(turn * this.edges / (Math.PI * 2)));
     let j = this.pieceFirst[e]; while (j + 1 < this.pieces && this.pieceEdge[j + 1] === e && this.pieceA1[j] <= turn) j++;
-    const free = (q: number) => ringRadius <= this.pieceUntil[q] && r <= this.pieceLimit[q] + 1e-6; if (j < 0 || !free(j)) return false;
+    if (j < 0 || !this.free(j, ringRadius, r)) return false;
     this.round(dx, dz, this.pieceLimit[j]);
     for (let way = -1; way <= 1; way += 2) for (let k = j, n = 0; n < this.pieces; n++) {
       const edge = way > 0 ? this.pieceA1[k] : this.pieceA0[k], off = ((edge - turn) * way + Math.PI * 4) % (Math.PI * 2); if (off * r > 1.3 || off > 1.5) break;
-      k = (k + way + this.pieces) % this.pieces; if (!free(k)) { this.bound(-way * Math.sin(edge), way * Math.cos(edge), r * Math.sin(off)); break; }
+      k = (k + way + this.pieces) % this.pieces; if (!this.free(k, ringRadius, r)) { this.bound(-way * Math.sin(edge), way * Math.cos(edge), r * Math.sin(off)); break; }
       this.round(dx, dz, this.pieceLimit[k]); // (drawn sideways it lies further out: never past a nearer wall beside it)
     }
     return true;
@@ -683,8 +685,9 @@ export class FireTell {
   }
   /** How far (0..1) the round end of a lane burns towards a spot `past` m beyond it (before its start: less than 0) and `v` m to its side. */
   private endOpen(past: number, v: number) {
-    const n = this.edges, lo = Math.min(quarterCap - 1, Math.floor(Math.atan2(Math.abs(v), Math.abs(past)) * 2 * quarterCap / Math.PI)), at = (k: number) => this.open[past < 0 ? (v > 0 ? k : (n - k) % n) : (v > 0 ? n / 2 - k : n / 2 + k)]; return Math.min(at(lo), at(lo + 1));
+    const lo = Math.min(quarterCap - 1, Math.floor(Math.atan2(Math.abs(v), Math.abs(past)) * 2 * quarterCap / Math.PI)); return Math.min(this.openAt(lo, past, v), this.openAt(lo + 1, past, v));
   }
+  private openAt(k: number, past: number, v: number) { const n = this.edges; return this.open[past < 0 ? (v > 0 ? k : (n - k) % n) : (v > 0 ? n / 2 - k : n / 2 + k)]; }
   /** A lane's flames between its edges: staggered rows, each a little out of place, so that no spot of it is further than half a metre from one. */
   private strewn(tall: number, flare: number) {
     const H = this.laneHalf, cap = this.flatEnds ? 0 : H, d = this.lineDir, long = this.lineLength + 2 * cap, rows = Math.max(1, Math.ceil((2 * H - 0.9) / 0.64) + 1), cols = Math.max(1, Math.ceil(long / 0.66));

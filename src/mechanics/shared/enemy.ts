@@ -205,5 +205,6 @@ export function buildHudView(actors: readonly Actor[], player: Actor | null, pau
     ...(p?.lockOutOfReach ? { lockOutOfReach: true } : {}),
     ...(p?.streak ? { streak: p.streak } : {}),
     ...(p?.fireCharge ? { fireCharge: p.fireCharge } : {}),
+    ...(p?.chargeStage ? { chargeStage: p.chargeStage } : {}),
   };
 }
