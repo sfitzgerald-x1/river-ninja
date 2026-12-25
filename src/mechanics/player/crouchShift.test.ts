@@ -10,6 +10,7 @@ import { TrainingDummy } from '../shared/testing/stubs';
 import { MOVE, STEALTH } from '../shared/tuning';
 import { buildJourney } from '../../world/ascent/journey';
 import { flatLevel } from './kickkit';
+import { STEALTH_ROLL_COOLDOWN } from './motor';
 import { inp, rig } from './testkit';
 
 const STAND_H = BODY_SIZE.player.height;
@@ -180,8 +181,11 @@ describe('crouch + Shift: stealth roll and fast crouched run (user, 25 Dec)', ()
     expect(r.p.body.crouched, 'releasing Shift in a fight stays standing').toBe(false);
   });
 
-  it('stealth-roll repeat cooldown (1.0 s) + 0.2 s early-tap buffer + alerted combat dodge immediate + mid-roll i-frames + 20 m rolling time', () => {
-    // 1. Cooldown blocks repeat at 0.7 s, early tap in last 0.2 s (at 0.85 s) fires automatically at 1.0 s
+  it('stealth-roll repeat cooldown (STEALTH_ROLL_COOLDOWN) + 0.2 s early-tap buffer + alerted combat dodge immediate + mid-roll i-frames + 20 m rolling time', () => {
+    const cdTicks = Math.round(STEALTH_ROLL_COOLDOWN * 60);
+    const earlyTick = cdTicks - 9; // 0.15 s before cooldown ends (inside 0.2 s buffer)
+    const blockedTick = cdTicks - 21; // 0.35 s before cooldown ends (outside 0.2 s buffer)
+    // 1. Cooldown blocks repeat outside buffer; early tap in last 0.2 s fires automatically when cooldown ends
     {
       const r = rig({ x: 0, y: 0, z: 0 }, { yaw: 0, level: flatLevel([]) });
       const foe = new AwarenessDummy(802, { x: 0, y: 0, z: 12 }, Math.PI, 'unaware');
@@ -197,21 +201,19 @@ describe('crouch + Shift: stealth roll and fast crouched run (user, 25 Dec)', ()
         ticks++;
       }
       expect(iframes, 'stealth roll keeps i-frames if noticed mid-roll').toBeGreaterThan(10);
-      // At 0.70 s (tick 42): blocked (outside 0.2 s buffer)
-      while (ticks < 42) { r.step(inp({ down: ['forward', 'sneak'] })); ticks++; }
+      while (ticks < blockedTick) { r.step(inp({ down: ['forward', 'sneak'] })); ticks++; }
       r.step(inp({ down: ['forward', 'sneak'], pressed: ['dodge'] })); ticks++;
-      expect(r.p.motor.mode, 'cannot chain stealth rolls at 0.70 s').toBe('ground');
-      // At 0.85 s (tick 51, 0.15 s left in 1.0 s wait): early tap is buffered and fires automatically at ~1.0 s!
-      while (ticks < 51) { r.step(inp({ down: ['forward', 'sneak'] })); ticks++; }
+      expect(r.p.motor.mode, 'cannot chain stealth rolls outside buffer').toBe('ground');
+      while (ticks < earlyTick) { r.step(inp({ down: ['forward', 'sneak'] })); ticks++; }
       r.step(inp({ down: ['forward', 'sneak'], pressed: ['dodge'] })); ticks++;
-      expect(r.p.motor.mode, 'still waiting at 0.85 s').toBe('ground');
+      expect(r.p.motor.mode, 'still waiting during buffer').toBe('ground');
       let firedAt = -1;
       for (let k = 0; k < 15; k++) {
         r.step(inp({ down: ['forward', 'sneak'] })); ticks++;
         if ((r.p.motor.mode as string) === 'dodge') { firedAt = ticks; break; }
       }
-      expect(firedAt, 'buffered early Shift tap fires right when 1.0 s wait ends').toBeGreaterThanOrEqual(60);
-      expect(firedAt).toBeLessThanOrEqual(63);
+      expect(firedAt, 'buffered early Shift tap fires right when cooldown ends').toBeGreaterThanOrEqual(cdTicks);
+      expect(firedAt).toBeLessThanOrEqual(cdTicks + 3);
     }
 
     // 2. Alerted combat dodge bypasses stealthRollCd immediately

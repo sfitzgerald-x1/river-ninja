@@ -262,8 +262,6 @@ export const LOCAL = {
   autoRollCancelFrom: 0.15,
   /** Fast low crouched run speed (m/s) when holding Shift while crouched with no enemy actively alerted (between sneak 2.2 and run 8.5). */
   crouchSprintSpeed: 4.8,
-  /** Minimum seconds between silent crouch rolls (user choice: Variant B with 1.0 s cooldown). */
-  stealthRollCooldown: 1.0,
   /** Early-tap buffer (s): a Shift tap in the last 0.2 s of the stealth-roll cooldown fires as soon as it ends. */
   stealthRollBuffer: 0.2,
   /** m/s minimum roll speed when moving or steering on landing (preserves faster entry speed up to sprintSpeed). */
@@ -273,6 +271,9 @@ export const LOCAL = {
   /** m minimum safe distance ahead when moving/steering; below this, skip the roll and land standing. */
   autoRollMinLen: 0.8,
 } as const;
+
+/** Minimum seconds between silent crouch rolls (user choice: Variant B with 1.25 s cooldown; single source of truth). */
+export const STEALTH_ROLL_COOLDOWN = 1.25;
 /**
  * A wall FACE identified by its plane (horizontal normal + plane coordinate) and its extent along the plane — NOT by
  * solid id: coplanar pieces of one wall (the world's vinedBlock splits a wall into plain | vine | plain) are the same
@@ -5577,7 +5578,7 @@ export class Motor implements MotorView {
     if (this.stealthRoll) {
       this.stealthCrouchHold = true;
       this.sneakSuppressed = false;
-      this.stealthRollCd = LOCAL.stealthRollCooldown;
+      this.stealthRollCd = STEALTH_ROLL_COOLDOWN;
       this.stealthRollBuf = 0;
     } else if (this.enemiesAlerted) {
       this.stealthCrouchHold = false;
