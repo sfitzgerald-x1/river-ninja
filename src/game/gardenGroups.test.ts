@@ -41,14 +41,15 @@ const BERSERKER = C[1].keepers[0], LIEUTENANT = 3098, SAMURAI = C[2].keepers[0];
 const SPRING: readonly number[] = [...C[1].keepers, ...C[1].door, ...C[1].posted];
 const ARMS: readonly number[] = [3120, 3121];
 const LEAP = 'garden-berserker';
-/** three of the bandits stand on the walk from the start, three storm out of the gate under maxAlive 16 with the Butcher up from second 0 */
-const WALK: readonly number[] = [3120, 3121, 3122], STORM: readonly number[] = [3094, 3095, 3096];
+/** three of the bandits stand on the walk from the start; three bandits + three reds storm out of the gate; three archers nearest the gate come later over the wall */
+const WALK: readonly number[] = [3120, 3121, 3122], STORM: readonly number[] = [3094, 3095, 3096], STORM_REDS: readonly number[] = [...SPRING_REDS.storm];
+const LATE_BOWS: readonly number[] = [3129, 3131, 3127], OPEN_BOWS: readonly number[] = C[1].posted.filter((id) => !LATE_BOWS.includes(id));
 /** so many of the eighteen, and he is called */
-const TWELVE: readonly number[] = [...C[1].posted, ...WALK];
+const TWELVE: readonly number[] = [...OPEN_BOWS, ...WALK, ...STORM_REDS];
 const GATE_REDS: number[] = [...SPRING_REDS.gate], WALL_REDS: number[] = [...SPRING_REDS.wall], HALF_REDS: number[] = [...SPRING_REDS.half], FALL_REDS: number[] = SPRING_REDS.fall.flat(), LAST_REDS: number[] = SPRING_REDS.last.flat();
 const LATER: readonly number[] = [LIEUTENANT, ...GATE_REDS, ...WALL_REDS, ...HALF_REDS, ...FALL_REDS, ...LAST_REDS];
 /** ... and who comes back for the first crowd: 3132 to 3149 */
-const EVERYBODY: readonly number[] = [...SPRING, ...LATER, ...Array.from({ length: 18 }, (_, i) => 3132 + i)];
+const EVERYBODY: readonly number[] = [...SPRING, ...STORM_REDS, ...LATER, ...Array.from({ length: 18 }, (_, i) => 3132 + i)];
 const hits = (a: Box3, b: Box3): boolean => a.min.x < b.max.x && a.max.x > b.min.x && a.min.y < b.max.y && a.max.y > b.min.y && a.min.z < b.max.z && a.max.z > b.min.z;
 const off = (a: Vec3, b: Vec3): number => Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z);
 const emptySave = (more: Partial<RunSave> = {}): RunSave => ({
@@ -230,12 +231,12 @@ describe("the garden's four seasons in the game (seed 1)", () => {
     expect([p.told, p.leaves(1), garden.gateOpen]).toEqual([[[1, true]], 0, true]);
     for (const g of [2, 3, 4] as const) expect(p.leaves(g), `door ${g} stays shut`).toBe(p.setup.doorSolids[g].length);
     expect(garden.entrance.current).toMatchObject({ id: LEAP, keeperId: BERSERKER });
-    expect(garden.entrance.current!.duration).toBeCloseTo(6.6, 3);
-    expect(garden.entrance.current!.shots!.map((s) => s.until)).toEqual([2, 3.55, 6.6]);
+    expect(garden.entrance.current!.duration).toBeCloseTo(6.95, 3);
+    expect(garden.entrance.current!.shots!.map((s) => Math.round(s.until * 100) / 100)).toEqual([2.35, 3.9, 6.95]);
     expect(garden.entrance.skippable, 'the first time it is watched').toBe(false);
-    expect(p.living(C[1].posted), 'nine archers').toEqual([...C[1].posted]);
-    for (const c of stage.arrivals[1].filter((a) => C[1].posted.some((id) => id === a.id) || WALK.includes(a.id))) expect(off(p.enemy(c.id)!.pos, c.to), `${c.id} at the post`).toBeLessThan(0.05);
-    expect(p.living(STORM), 'four behind the gate').toEqual([...STORM]);
+    expect(p.living(OPEN_BOWS), 'six archers at start (three nearest gate come later over the wall)').toEqual([...OPEN_BOWS]);
+    for (const c of stage.arrivals[1].filter((a) => OPEN_BOWS.includes(a.id) || WALK.includes(a.id))) expect(off(p.enemy(c.id)!.pos, c.to), `${c.id} at the post`).toBeLessThan(0.05);
+    expect(p.living([...STORM, ...STORM_REDS]), 'three bandits + three reds behind the gate').toEqual([...STORM, ...STORM_REDS]);
     expect(p.living(LATER), 'nobody of the later ones').toEqual([]);
     expect(p.came.every((s) => s.fodder === true), 'the crowd is fodder').toBe(true);
 
@@ -258,19 +259,23 @@ describe("the garden's four seasons in the game (seed 1)", () => {
     expect(p.warned, 'nobody warns in the grace').toEqual([]);
     expect(garden.entrance.seenIds(), 'unified spring entrance is seen').toEqual([LEAP]);
 
-    // HALF HIS HEALTH (#1008 maxAlive = 16 cap): 3 of 4 HALF_REDS come, 16 of spring's people are up, the 4th waits until one bandit falls (Garrison d9f62cda)
+    // HALF HIS HEALTH (#1008 maxAlive = 16 cap): cap hits 16 before all 4 HALF_REDS fit; felling bandits frees slots so all 4 arrive
     const OTHER_KEEPERS = new Set([3110, 3084, 3080]);
     const springUp = (): number => sim.actors.filter((a) => a.faction === 'enemy' && a.hp() > 0 && !OTHER_KEEPERS.has(a.id)).length;
     p.fell(TWELVE);
     p.until(() => {
       const him = p.enemy(BERSERKER)!;
       if (him.hp() > him.maxHp() * 0.5) p.strike(BERSERKER, him.maxHp() * 0.1);
-      return HALF_REDS.filter((id) => p.came.some((s) => s.id === id)).length === 3 && springUp() === 16;
-    }, 60, 'three of four HALF_REDS come and cap at 16 up');
+      return him.hp() <= him.maxHp() * 0.5 && springUp() === 16;
+    }, 60, 'Butcher at half health and cap at 16 up');
+    const heldAtCap = HALF_REDS.filter((id) => p.came.some((s) => s.id === id)).length;
+    expect(heldAtCap, 'at least one HALF_REDS waits under maxAlive 16').toBeLessThan(4);
     for (let n = 0; n < 30; n++) p.step();
-    expect([springUp(), HALF_REDS.filter((id) => p.came.some((s) => s.id === id)).length], 'fourth waits under maxAlive 16').toEqual([16, 3]);
-    p.fell([3123]);
-    p.until(() => HALF_REDS.every((id) => p.came.some((s) => s.id === id)), 15, 'fourth HALF_REDS arrives once a bandit falls');
+    expect([springUp(), HALF_REDS.filter((id) => p.came.some((s) => s.id === id)).length], 'waiting HALF_REDS stay held at 16').toEqual([16, heldAtCap]);
+    p.until(() => {
+      for (const id of p.living([3094, 3095, 3096, 3097, 3123, 3124])) p.strike(id);
+      return HALF_REDS.every((id) => p.came.some((s) => s.id === id));
+    }, 20, 'remaining HALF_REDS arrive once bandits fall');
     expect(p.living([LIEUTENANT]), 'the lieutenant waits for his fall').toEqual([]);
     p.fell([...GATE_REDS, ...WALL_REDS, ...HALF_REDS]);
 
@@ -372,7 +377,7 @@ describe("the garden's four seasons in the game (seed 1)", () => {
     const p = page();
     p.go(p.foot);
     p.until(() => p.garden.entrance.active, 0.5, 'the entrance begins');
-    for (const id of [...C[1].posted, ...ARMS]) expect(p.enemy(id)!.maxHp(), `${id}`).toBe(20);
+    for (const id of [...OPEN_BOWS, ...ARMS, ...STORM_REDS]) expect(p.enemy(id)!.maxHp(), `${id}`).toBe(20);
   }, T);
 
   it("the lawn before spring's gate is no place of rest: warning or 8 m route approach within 4 s, then never 4 s without a warning", () => {
@@ -448,16 +453,16 @@ describe("the garden's four seasons in the game (seed 1)", () => {
     const spec = garden.entrance.current!;
     expect(spec.id).toBe(LEAP);
     expect(garden.entrance.hudView()?.title?.name).toBe('THE BLOSSOM BUTCHER');
-    expect(garden.entrance.hudView()?.title?.from).toBeCloseTo(4.85 / 6.6, 3);
-    expect(spec.duration, '6.60 s unified opening + leap').toBeCloseTo(6.6, 3);
+    expect(garden.entrance.hudView()?.title?.from).toBeCloseTo(5.2 / 6.95, 3);
+    expect(spec.duration, '6.95 s unified opening + leap').toBeCloseTo(6.95, 3);
     expect(spec.shots?.length).toBe(3);
-    expect(spec.shots![0].until, 'Shot 1 gate & bandits').toBeCloseTo(2, 3);
-    expect(spec.shots![1].until, 'Shot 2 merged cherry walk + niche crouch').toBeCloseTo(3.55, 3);
-    expect(spec.shots![2].until, 'Shot 3 uncut flight + landing + hard cut back').toBeCloseTo(6.6, 3);
+    expect(spec.shots![0].until, 'Shot 1 gate, 3 bandits + 3 reds').toBeCloseTo(2.35, 3);
+    expect(spec.shots![1].until, 'Shot 2 merged cherry walk + niche crouch').toBeCloseTo(3.9, 3);
+    expect(spec.shots![2].until, 'Shot 3 uncut flight + landing + hard cut back').toBeCloseTo(6.95, 3);
     const landCam = spec.shots![2].camPos[30];
     expect(landCam.x, 'Shot 3 landing camera stays on west/player side so gate & blossoms are behind him').toBeLessThan(butcher.to.x);
-    // Advance into the landing hold (~5.1 s) and verify he faces the landing camera
-    for (let n = 0; n < Math.round(5.1 / FIXED_DT); n++) p.step();
+    // Advance into the landing hold (~5.45 s) and verify he faces the landing camera
+    for (let n = 0; n < Math.round(5.45 / FIXED_DT); n++) p.step();
     const bv = p.enemy(BERSERKER)!.view();
     garden.pose(bv);
     const toCamYaw = Math.atan2(landCam.x - bv.pos.x, landCam.z - bv.pos.z);
@@ -646,19 +651,20 @@ describe("the garden's four seasons in the game (seed 1)", () => {
     expect(r2.maxHp()).toBeGreaterThanOrEqual(Math.round(p.enemy(3080)!.maxHp() * 0.9));
   }, T);
 
-  it('the summer tower is no resting place during spring: battles.away() within 1.5 s, fight resets by 10.5 s, no heal (Lead)', () => {
+  it('the summer tower is no resting place during spring: battles.away() within 5.5 s (up to 4 s after last warning on new clock), fight resets by 14.5 s, no heal (Lead)', () => {
     const [tx, tz] = P.tower.platforms[2].at, BANDITS = C[1].door.filter((id) => id !== LIEUTENANT), p = page(), { sim, player, garden, battles } = p;
     p.go(p.foot); p.until(() => garden.entrance.active, 0.5, 'begins'); p.until(() => !garden.entrance.active, 12, 'ends');
     p.go({ x: 31, y: sim.physics.groundHeight(31, 870, 82).y, z: 870 }); for (let n = 0; n < 3 / FIXED_DT; n++) p.step();
     const fallen = BANDITS.slice(0, 3); p.until(() => { for (const id of p.living(fallen)) p.strike(id); return !p.living(fallen).length; }, 30, 'they fall');
     player.health.hp = Math.floor(player.maxHp() / 2); const before = player.hp();
     p.go({ x: tx, y: sim.physics.groundHeight(tx, tz, 95).y + 0.02, z: tz }); const t0 = sim.time; let sign = -1, over = -1;
-    while (sim.time < t0 + 12) { p.step(); const t = sim.time - t0; if (sign < 0 && battles.away()) sign = t; if (over < 0 && p.state() !== 'fighting') over = t; }
+    // Run for 16 s: main's new clock allows up to 4 s after the last warning before the away sign starts (Garrison 4b70f322).
+    while (sim.time < t0 + 16) { p.step(); const t = sim.time - t0; if (sign < 0 && battles.away()) sign = t; if (over < 0 && p.state() !== 'fighting') over = t; }
     p.go({ x: 31, y: sim.physics.groundHeight(31, 857, 82).y, z: 857 }); for (let n = 0; n < 6 / FIXED_DT; n++) p.step();
-    expect(sign, 'away sign within 1.5 s').toBeGreaterThanOrEqual(0);
-    expect(sign, 'away sign within 1.5 s').toBeLessThan(1.5);
-    expect(over, 'fight resets by 10.5 s').toBeGreaterThanOrEqual(0);
-    expect(over, 'fight resets by 10.5 s').toBeLessThan(10.5);
+    expect(sign, 'away sign within 5.5 s (up to 4 s after last warning)').toBeGreaterThanOrEqual(0);
+    expect(sign, 'away sign within 5.5 s (up to 4 s after last warning)').toBeLessThan(5.5);
+    expect(over, 'fight resets by 14.5 s').toBeGreaterThanOrEqual(0);
+    expect(over, 'fight resets by 14.5 s').toBeLessThan(14.5);
     expect(player.hp(), 'not healed by leaving').toBeLessThanOrEqual(before);
   }, T);
 
