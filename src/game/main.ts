@@ -926,6 +926,7 @@ document.addEventListener('visibilitychange', () => tierWatch.sample(0, false));
 window.addEventListener('blur', () => tierWatch.sample(0, false));
 let openingHudAlpha = 1; // the HUD fades out for the Shogun's opening scene, and back in as he has his will again
 let entranceReturnHold = false; // the one picture between an entrance's end and the next sim step
+let entranceSince = 0; // (`entranceT` when it began: how long he has been standing there)
 let debugTag: HTMLDivElement | null = null;
 const prevPos = new Map<number, { x: number; y: number; z: number }>();
 /** A finger on the screen skips an entrance that may be skipped, with the next step. */
@@ -1073,6 +1074,7 @@ const hooks: LoopHooks = {
         saveDue = true; // (seen: written at the end of the next step)
       }
       if (still) {
+        if (player.view().grounded) player.vel.x = player.vel.z = 0; // (he has stopped to watch: no run goes on by itself afterwards)
         if (battles.any) battles.prepare(sim.context(i, FIXED_DT), true); // (no battle is stepped while it is shown: only the enemies' ways are prepared)
         return;
       }
@@ -1141,6 +1143,7 @@ const hooks: LoopHooks = {
     const look = input.takeLook(frameDt);
     const wheel = input.takeWheel();
     const entering = !!sceneEntrance && (sceneEntrance.active || sceneEntrance.chaining);
+    if (!entering && !entranceReturnHold) entranceSince = entranceT;
     if (entering && !paused && !runEnded) entranceT += frameDt;
     // (at a held 30 pictures a second every one is slow by design: that says nothing about the machine)
     tierWatch.sample(frameDt * 1000, !paused && !awaitingStart && !entering && !runEnded && !loop.pace && !document.hidden && document.hasFocus());
@@ -1168,6 +1171,13 @@ const hooks: LoopHooks = {
       pv.hidden = false;
       pv.invulnerable = false;
       pv.presence = 1;
+      // time stands still, but his legs are drawn on: on the ground he stops and stands, whatever he was doing when it began (user 2026-12-26)
+      if (pv.grounded && pv.anim !== 'dead') {
+        pv.anim = pv.anim === 'sneak' || pv.anim === 'crouch' ? 'crouch' : 'idle';
+        pv.animTime = entranceT - entranceSince; // (the sim's clock stands still)
+        pv.animProgress = 0;
+        pv.vel = { x: 0, y: 0, z: 0 };
+      }
     }
     if (vfx) cam.shake = vfx.shakeOffset();
     if (entering) sceneEntrance?.applyCamera(cam, sim.physics, level.bounds);
