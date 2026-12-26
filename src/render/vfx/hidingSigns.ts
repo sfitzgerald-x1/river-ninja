@@ -12,7 +12,7 @@ interface Gathering {
 const ink = new T.Color('#1c232b'),
   reed = new T.Color('#617437'),
   leaf = new T.Color('#d6c967');
-const dust = new T.Color('#e4cfaa'),
+const dust = new T.Color('#c9bfaf'),
   earth = new T.Color('#826952'),
   snow = new T.Color('#efffff'),
   blue = new T.Color('#386077');
@@ -59,7 +59,7 @@ export class HidingSigns {
       const fade = unit(age * 5) * unit(1 + left / tail);
       const s = g.sign,
         power = fade * (0.46 + 0.54 * g.strength);
-      if (s.sign === 'wood' || s.sign === 'bamboo') this.grove(s, age, power);
+      if (s.sign === 'wood' || s.sign === 'bamboo') this.grove(s, age, power, left);
       else if (s.sign === 'sand') this.sand(s, age, power);
       else this.ice(s, age, power, decals);
       // A single low swish through the last metre ties all four signs to the exit.
@@ -105,16 +105,17 @@ export class HidingSigns {
     this.stamps!.add(this.m, tint, alpha, tile);
   }
 
-  private grove(s: Sign, t: number, k: number) {
+  private grove(s: Sign, t: number, k: number, left: number) {
     const bamboo = s.sign === 'bamboo';
     // Let the shaken fringe spill out of dense bamboo so it reads from the clearing.
-    const fringe = bamboo ? 0.62 : 0;
+    const fringe = 0.48;
+    const burst = k * (0.24 + 0.78 * Math.max(0, cos(8 * t)) + unit(1 - Math.abs(left - 0.38) * 3));
     const x = s.at.x + (s.exit.x - s.at.x) * fringe,
       y = s.at.y,
       z = s.at.z + (s.exit.z - s.at.z) * fringe;
     for (let i = 0; i < 7; i++) {
       const a = i * 2.4,
-        sway = k * (0.2 * sin(13 * t + a) + 0.1 * sin(21 * t + a)),
+        sway = burst * (0.72 * sin(24 * t + sin(a)) + 0.18 * sin(33 * t + a)),
         h = 2.3 + 0.35 * i;
       const px = x + sin(a) * 1.65,
         pz = z + cos(a) * 1.15;
@@ -136,50 +137,62 @@ export class HidingSigns {
         this.stroke(px + 0.51 * sin(8 * u + a), y + h * (1 - u), pz + u, 0.52, 0.29, 7 * u + a, j ? leaf : ink, k * sin(Math.PI * u));
       }
     }
-    for (let i = 0; i < s.count; i++) {
-      const u = (t * 0.72 + i * 0.31) % 1,
-        opacity = sin(Math.PI * u) * k * 0.86;
-      const px = x + cos(i * 2.4) * (u - 0.5) * 4,
-        pz = z + sin(i * 2.4) * (u - 0.5) * 4;
-      this.stroke(px, y + 0.85, pz, 1.75, 1.05, 1.23, ink, opacity);
-      this.stroke(px + 0.12, y + 1.42, pz, 0.38, 0.38, 0, ink, opacity, Stamp.Orb);
-    }
-    for (let i = 0; i < 6; i++) {
-      const u = unit((t - i * 0.28 - 0.09) / 1.94),
-        a = i * 2.4,
-        flap = 0.28 + 0.66 * sin(t * 19 + a);
-      // Escape through the clearing rather than disappearing into the canopy.
-      const px = x + (s.exit.x - x) * 1.55 * u + sin(a) * (1 + 2 * u),
-        py = y + 1.8 + u * (4.5 + i * 0.3),
-        pz = z + (s.exit.z - z) * 1.55 * u + cos(a) * (1 + 2 * u);
-      const opacity = unit(u * 6) * unit((1 - u) * 5) * unit(k * 1.5);
-      if (!opacity) continue;
-      this.stroke(px, py, pz, 0.28, 0.19, -0.3, ink, opacity, Stamp.Orb);
-      for (let side = -1; side <= 1; side += 2) {
-        const dx = side * 0.31 * cos(flap),
-          dy = 0.31 * sin(flap);
-        const b = this.view.elements;
+    if (left < 0.68)
+      for (let i = 0; i < 38; i++) {
+        const u = unit((0.68 - left - i * 0.006) / 0.89),
+          a = i * 2.4;
         this.stroke(
-          px + b[0] * dx + b[4] * dy,
-          py + b[1] * dx + b[5] * dy - 0.05,
-          pz + b[2] * dx + b[6] * dy,
-          0.83,
-          0.32,
-          side * flap,
-          dust,
-          opacity * 0.8,
-        );
-        this.stroke(
-          px + b[0] * dx + b[4] * dy,
-          py + b[1] * dx + b[5] * dy,
-          pz + b[2] * dx + b[6] * dy,
-          0.8,
-          0.34,
-          side * flap,
-          ink,
-          opacity,
+          x + (2 + u) * sin(a + u),
+          y + (3.4 + cos(a)) * (1 - u * u),
+          z + 2 * cos(a),
+          0.62,
+          0.35,
+          a + u * 9,
+          i % 4 ? leaf : reed,
+          k * sin(Math.PI * u),
         );
       }
+  }
+
+  // Project the flock in front of the canopy, not behind the outermost leaves.
+  private flock(
+    c: CanvasRenderingContext2D,
+    w: number,
+    h: number,
+    camera: T.PerspectiveCamera,
+    s: Sign,
+    t: number,
+    left: number,
+    ppm: number,
+  ) {
+    for (let i = 0; i < 10; i++) {
+      const u = unit((t - i * 0.047 - 0.23) / 2.32),
+        a = i * 2.4;
+      const opacity = unit(u * 7) * unit((1 - u) * 6) * unit(left * 4);
+      if (!opacity) continue;
+      const p = this.p
+        .set(s.at.x + sin(a) * (1 + 5 * u), s.at.y + 3.2 + u * (5.6 + 0.35 * i), s.at.z + cos(a) * (1 + 5 * u))
+        .project(camera);
+      if (p.z > 1 || Math.abs(p.x) > 1.1 || Math.abs(p.y) > 1.1) continue;
+      const size = Math.min(32, ppm * (0.55 + 0.08 * cos(a))),
+        flap = sin(t * 17 + a);
+      c.save();
+      c.translate(((1 + p.x) * w) / 2, ((1 - p.y) * h) / 2);
+      c.scale(size, size);
+      c.globalAlpha = opacity;
+      c.fillStyle = '#11171d';
+      c.strokeStyle = 'rgba(255,240,198,0.55)';
+      c.lineWidth = 0.07;
+      c.beginPath();
+      c.moveTo(0, 0.24);
+      for (let side = -1; side <= 1; side += 2) {
+        const tip = -0.22 - 0.63 * flap;
+        c.quadraticCurveTo(side * 0.48, tip * 0.72, side, tip);
+        c.quadraticCurveTo(side * 0.53, tip * 0.8 - 0.38, 0, side < 0 ? -0.08 : 0.24);
+      }
+      c.stroke();
+      c.fill();
+      c.restore();
     }
   }
 
@@ -252,6 +265,65 @@ export class HidingSigns {
         k * sin(u * Math.PI) * 0.76,
         Stamp.Mist,
       );
+    }
+  }
+
+  // Project the slits after grading so dark leaves cannot erase them. Stone still blocks the gaze.
+  eyes(
+    c: CanvasRenderingContext2D,
+    w: number,
+    h: number,
+    camera: T.PerspectiveCamera,
+    now: number,
+    visible: (from: T.Vector3, to: T.Vector3) => boolean,
+  ) {
+    const right = camera.matrixWorld.elements;
+    for (const { sign: s, start, end } of this.live.values()) {
+      if (s.sign !== 'wood' && s.sign !== 'bamboo') continue;
+      const age = now - start,
+        left = end - now;
+      if (left <= 0 || age <= 0) continue;
+      const x = s.at.x + (s.exit.x - s.at.x) * 0.48,
+        z = s.at.z + (s.exit.z - s.at.z) * 0.48;
+      const depth = -this.p.set(x, s.at.y + 1.6, z).applyMatrix4(camera.matrixWorldInverse).z;
+      if (depth < 0.8) continue;
+      const ppm = (h * camera.projectionMatrix.elements[5]) / (2 * depth);
+      if (age < 3 && visible(camera.position, this.p.set(x, s.at.y + 3.2, z))) this.flock(c, w, h, camera, s, age, left, ppm);
+      const scale = Math.min(2.4, Math.max(h / 720, ppm / 32));
+      for (let i = 0; i < s.count; i++) {
+        const show = unit((age - i * Math.min(0.19, (s.seconds * 0.45) / s.count)) * 7);
+        if (!show) continue;
+        const duck = unit(1 - left * 4),
+          a = i * 2.4;
+        const offset = (i - (s.count - 1) / 2) * Math.max(1.35, (39 * scale) / ppm);
+        const p = this.p.set(
+          x + offset * right[0],
+          s.at.y + 1.6 + 0.32 * cos(a) + 0.06 * sin(6 * age + a) - duck * 0.82,
+          z + offset * right[2],
+        );
+        if (!visible(camera.position, p)) continue;
+        p.project(camera);
+        if (Math.abs(p.x) > 1.1 || Math.abs(p.y) > 1.1) continue;
+        const blink = unit(Math.abs(((age + i * 0.53) % 1.92) - 1.22) * 14);
+        c.save();
+        c.translate((w * (1 + p.x)) / 2, (h * (1 - p.y)) / 2);
+        c.scale(scale, scale);
+        c.globalAlpha = show * (1 - duck * duck);
+        const shade = c.createRadialGradient(0, 0, 8, 0, 0, 24);
+        shade.addColorStop(0, 'rgba(6,12,16,.98)');
+        shade.addColorStop(1, 'rgba(6,12,16,0)');
+        c.fillStyle = shade;
+        c.fillRect(-24, -24, 48, 48);
+        c.fillStyle = '#fffce3';
+        for (let side = -1; side <= 1; side += 2) {
+          c.beginPath();
+          c.moveTo(side * 1.7, 0);
+          c.lineTo(side * 13, -3.4 * blink);
+          c.quadraticCurveTo(side * 10, 4.5 * blink, side * 2, 1.8 * blink);
+          c.fill();
+        }
+        c.restore();
+      }
     }
   }
 

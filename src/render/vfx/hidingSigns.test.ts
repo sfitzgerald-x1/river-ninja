@@ -68,6 +68,37 @@ it('raises a shadow and cap per buried fighter, independently for simultaneous s
   expect(caps(3.6)).toBe(2);
 });
 
+it('reveals one pair at a time, never through distant stone or beyond emergence', () => {
+  const h = new HidingSigns();
+  h.push({ ...sign, count: 3 }, 0);
+  const noop = () => {};
+  let eyes = 0;
+  const ctx = {
+    save: noop,
+    restore: noop,
+    translate: noop,
+    scale: noop,
+    fillRect: noop,
+    createRadialGradient: () => ({ addColorStop: noop }),
+    beginPath: noop,
+    moveTo: noop,
+    quadraticCurveTo: noop,
+    stroke: noop,
+    fill: noop,
+    // Only eye paths have a straight upper lid.
+    lineTo: () => eyes++,
+  } as unknown as CanvasRenderingContext2D;
+  const count = (time: number, clear = true) => {
+    eyes = 0;
+    h.eyes(ctx, 1280, 720, camera, time, () => clear);
+    return eyes;
+  };
+  expect(count(0.12)).toBe(2);
+  expect(count(1)).toBe(6);
+  expect(count(1, false)).toBe(0);
+  expect(count(3)).toBe(0);
+});
+
 it('a quiet edge flock only for off-camera sites, until emergence', () => {
   const h = new HidingSigns();
   let draws = 0;
