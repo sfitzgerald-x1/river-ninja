@@ -44,13 +44,18 @@ describe("the tunnel from the drill yard to the garden", () => {
     expect(G.ways.main).toEqual(['K0', 'KD', 'K5', 'K8']);
   });
 
-  it('the seven of the lane and the hall are gone, the yard’s archers all stand on the south walk, and shrines 22 and 23 remain', () => {
+  it('the seven of the lane and the hall are gone, nobody stands within 4 m of gate 2’s bars, and shrines 22 and 23 remain', () => {
     const at = new Map(L.spawns.enemies.map((e) => [e.id, e.pos]));
     for (const id of [3009, 3010, 3011, 3012, 3013, 3020, 3021]) expect(at.has(id), `enemy ${id}`).toBe(false);
     for (const id of YARD_BLOCKS.A.men.ids) {
       const p = at.get(id)!;
-      expect(p.y - up, `archer ${id}`).toBeCloseTo(70.5, 2);
+      expect(p.y - up, `archer ${id}`).toBeCloseTo(68, 2);
       expect(room(p.x, p.y - up, p.z), `archer ${id} stands free`).toBe(true);
+    }
+    const bar = L.barredGates!.find((g) => g.id === 2)!.bar[0];
+    for (const e of L.spawns.enemies) {
+      const dx = Math.max(bar.min.x - e.pos.x, 0, e.pos.x - bar.max.x), dz = Math.max(bar.min.z - e.pos.z, 0, e.pos.z - bar.max.z);
+      expect(Math.hypot(dx, dz), `enemy ${e.id} clear of gate 2`).toBeGreaterThanOrEqual(4);
     }
     for (const id of [22, 23]) expect(L.checkpoints.some((c) => c.id === id && c.shrine), `shrine ${id}`).toBe(true);
   });

@@ -47,8 +47,6 @@ const COURTS: Court[] = [
   { gate: 34, name: 'the armoury', first: [MAZE_GROUPS.armoury], behind: 38 },
   { gate: 1, name: "the knights' hall", first: [MAZE_GROUPS.knights], behind: 39 },
   { gate: 2, name: 'the drill yard', first: [501] },
-  { gate: 5, name: 'the audience hall', first: [508, 521] },
-  { gate: 3, name: 'the Arrow Walk', first: [503], over: [504] },
   { gate: 4, name: 'the garden of the four seasons', first: [], won: true },
   { gate: 8, name: 'the forecourt', first: [513], second: [514] },
 ];
