@@ -33,8 +33,8 @@ const cell=(x:number,z:number)=>Math.floor(x/4)+Math.floor(z/4)*65536;
 const maxWidth=1.9, shaft=.116, bow=.12;
 const omega=24;
 
-// Work in plan: a capsule projected onto XZ conservatively clears the whole
-// column at every height, even during a jump, a roll or a vertical scarf fold.
+// Project onto XZ. The first capsule is the actual swept body; the rest
+// protect the sprays and the hunters' opening, not contacts with the shaft.
 class Envelope {
   ax=0; az=0; dx=0; dz=0; inv=0; radius=0;
   set(a:Vec3,b:Vec3,r:number) {
@@ -44,12 +44,11 @@ class Envelope {
   distance(x:number,z:number) {
     x-=this.ax; z-=this.az;
     const t=T.MathUtils.clamp((x*this.dx+z*this.dz)*this.inv,0,1);
-    return Math.sqrt((x-this.dx*t)**2+(z-this.dz*t)**2)-this.radius;
+    return Math.sqrt((x-this.dx*t)**2+(z-this.dz*t)**2);
   }
 }
 
-/** Displaced shaft centre, permissible spray half-width and natural lean
- * per root. Only the small moving neighbourhood needs spring integration.
+/** Bend at chest height, permissible spray half-width and natural lean.
  * The geometry and both GPU draws share the same instance order. */
 export class CaneMotion {
   readonly offset:T.InstancedBufferAttribute;
@@ -65,7 +64,7 @@ export class CaneMotion {
   private following=false;
   private nx=1; private nz=0;
 
-  constructor(readonly roots:Float32Array) {
+  constructor(readonly roots:Float32Array, private readonly stand:'snow'|'garden'='snow') {
     const values=new Float32Array(roots.length);
     this.velocity=new Float32Array(roots.length/2);
     this.powder=new T.InstancedBufferAttribute(new Float32Array(roots.length/4),1).setUsage(T.DynamicDrawUsage);
@@ -77,8 +76,7 @@ export class CaneMotion {
     this.offset=new T.InstancedBufferAttribute(values,4).setUsage(T.DynamicDrawUsage);
   }
 
-  // Same bins as the spring solver. Read displaced axes, not the row of
-  // planted roots the runner has already pushed out of the way.
+  // Vote for cover at the bent chest-height axis, as before.
   sample(cover:BodyCover,eye:Vec3) {
     const o=this.offset.array,r=this.roots;
     for(let z=Math.floor((eye.z-19)/4);z<=Math.floor((eye.z+19)/4);z++)
@@ -105,8 +103,45 @@ export class CaneMotion {
 
   private clearance(x:number,z:number) {
     let d=6;
-    for(let i=0;i<this.count;i++) d=Math.min(d,this.capsules[i].distance(x,z));
+    for(let i=0;i<this.count;i++) {
+      const c=this.capsules[i];
+      d=Math.min(d,c.distance(x,z)-c.radius);
+    }
     return d;
+  }
+
+  // Signed penetration of the actual swept body at the hip. The predicted
+  // step and the scarf may fold leaves, but cannot push a cane. A roll has
+  // a lower contact, not a wider wake.
+  private touch(i:number,hero:Player) {
+    const x=this.roots[i],z=this.roots[i+2];
+    const sweep=this.capsules[0];
+    // Max tip lean plus body and shaft radii: reject the rest of the bin
+    // before evaluating the same seeded rest pose as forestCanes.
+    if(Math.abs(x-hero.pos.x)>1.6+Math.abs(sweep.dx) || Math.abs(z-hero.pos.z)>1.6+Math.abs(sweep.dz)) return 0;
+    const r=this.roots[i+3], h=6.6+5.8*((r*17.3)%1);
+    const rise=hero.pos.y-this.roots[i+1]+(hero.anim==='dodge'?.55:1.05);
+    if(rise<=0 || rise>=h) return 0;
+    const u=1.55*rise/h, cx=x+((97.1*r)%1-.5)*u, cz=z+((43.2*r)%1-.5)*u;
+    const d=sweep.distance(cx,cz);
+    const overlap=BODY_SIZE.player.radius+.054+.061*r-d;
+    if(overlap<=0) return 0;
+    // Don't swap sides during a head-on brush.
+    const cross=(cx-hero.pos.x)*this.nx+(cz-hero.pos.z)*this.nz;
+    const out=this.offset.array, prior=out[i]*this.nx+out[i+1]*this.nz;
+    const side=Math.sign(Math.abs(cross)<.1 && prior ? prior : cross) || (r<.5?-1:1);
+    return side*overlap;
+  }
+
+  private changed(i:number,dx:number,dz:number,width:number,lean:number,age:number) {
+    // Compare at attribute precision. Unchanged rest widths (notably 1.9)
+    // otherwise dirty the whole interval even while the scene is paused.
+    width=Math.fround(width); lean=Math.fround(lean);
+    if(!dx && !dz && lean===1 && width===Math.fround(maxWidth) && !age) this.active.delete(i);
+    const out=this.offset.array;
+    if(out[i]===dx && out[i+1]===dz && out[i+2]===width && out[i+3]===lean) return false;
+    this.offset.setXYZW(i/4,dx,dz,width,lean);
+    return true;
   }
 
   update(hero:Player|undefined, scarf:Scarf, dt:number, actors?:readonly Arrival[], eye?:Vec3) {
@@ -147,6 +182,7 @@ export class CaneMotion {
     }
     const bodyCount=this.count;
     const t=T.MathUtils.clamp(dt,0,.1), decay=Math.exp(-omega*t);
+    const load=1-Math.exp(-36*t), release=1-Math.exp(-10*t);
     const out=this.offset.array, v=this.velocity;
     let first=Infinity, last=-1, shedFirst=Infinity, shedLast=-1;
     for(const i of this.active) {
@@ -161,13 +197,35 @@ export class CaneMotion {
         this.add(p,p,1.1);
         if(dd<best) { best=dd; nearest=p; }
       }
+      // The hunter's telegraph and the garden's hand-built shoots keep
+      // their wider clearance. In the snow only a body can bend a stem.
+      const contact=this.stand==='snow' && !nearest;
+      const overlap=contact && hero ? this.touch(i,hero) : 0;
+      const brush=Math.abs(overlap)>.19;
       const slot=i/4, age=this.powder.getX(slot);
-      // One spill per disturbance, then slowly reveal the remaining snow.
-      const nextAge=Math.fround(nearest?Math.min(hold,(age>hold?0:age)+t):
+      // Reuse the hunter's in-card spill for a direct brush-through.
+      const nextAge=Math.fround(nearest||brush?Math.min(hold,(age>hold?0:age)+t):
         age===0 || age+t>=1.6?0:age+t);
       if(nextAge!==age) {
         this.powder.setX(slot,nextAge);
         shedFirst=Math.min(shedFirst,slot);shedLast=Math.max(shedLast,slot);
+      }
+      let dx=out[i], dz=out[i+1];
+      if(contact) {
+        // Two first-order responses: yield quickly, settle without recoil.
+        // Cap the joint at ~10 degrees even on a dead-centre collision.
+        const target=T.MathUtils.clamp(1.25*overlap,-.24,.24);
+        const gain=target*target>dx*dx+dz*dz?load:release;
+        dx=Math.fround(dx+(this.nx*target-dx)*gain);
+        dz=Math.fround(dz+(this.nz*target-dz)*gain);
+        if(!target && dx*dx+dz*dz<1e-7) dx=dz=0;
+        v[j]=v[j+1]=0;
+        // Keep the natural lean (ease it back after a hunter's opening).
+        // Fold only the sprays, leaving enough card for the spill to show.
+        const lean=Math.min(1,out[i+3]+4*t);
+        const width=T.MathUtils.clamp(this.clearance(x+dx,z+dz),.32,maxWidth);
+        if(this.changed(i,dx,dz,width,lean,nextAge)) { first=Math.min(first,i);last=Math.max(last,i); }
+        continue;
       }
       const d=this.clearance(x,z);
       // The entire shaft fits in this envelope: 11.5 cm radius, plus
@@ -189,7 +247,6 @@ export class CaneMotion {
       }
       // Exact critical response. Clamp residual velocity when unloaded so
       // neither axis can overshoot rest and flutter back through the scarf.
-      let dx=out[i], dz=out[i+1];
       for(let k=0;k<2;k++) {
         const a=out[i+k], target=(k?az:ax)*pressure;
         const speed=pressure?v[j+k]:T.MathUtils.clamp(v[j+k],Math.min(0,-omega*a),Math.max(0,-omega*a));
@@ -217,12 +274,8 @@ export class CaneMotion {
       // Up to 1.10 m of natural lean at the tip. Reserve room before
       // restoring the spray, even when only its outside leaves approach.
       const lean=T.MathUtils.smoothstep(room,maxWidth+bow,maxWidth+bow+1.1);
-      const width=Math.fround(Math.min(maxWidth,room-bow-1.1*lean));
-      if(!dx && !dz && lean===1 && !nextAge) this.active.delete(i);
-      // Compare at attribute precision. Unchanged rest widths (notably 1.9)
-      // otherwise dirty the whole interval even while the scene is paused.
-      if(out[i]===dx && out[i+1]===dz && out[i+2]===width && out[i+3]===Math.fround(lean)) continue;
-      this.offset.setXYZW(i/4,dx,dz,width,lean);
+      const width=Math.min(maxWidth,room-bow-1.1*lean);
+      if(!this.changed(i,dx,dz,width,lean,nextAge)) continue;
       first=Math.min(first,i); last=Math.max(last,i);
     }
     if(shedLast>=shedFirst) {
