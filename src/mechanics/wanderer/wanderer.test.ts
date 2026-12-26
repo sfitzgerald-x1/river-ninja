@@ -1033,7 +1033,7 @@ describe('the basics', () => {
       expect(behind).toBeGreaterThan(0);
       expect(w.events('assassinate')).toHaveLength(0);
       expect(r.alive()).toBe(true);
-      if (wait) expect(phased).toBeGreaterThan(ABILITY.phase.invisible - 0.5); // (the whole of it: a longer Phase fails here)
+      if (wait) expect(phased).toBeGreaterThan(ABILITY.phase.invisible / 2 - 0.5); // (the whole of it: moving drains it twice as fast, and he keeps moving behind him)
       else {
         expect(r.hp()).toBeLessThan(hp); // it did land, on an unguarded back
         const t = w.sim.time; // … and is no guard break: he leaps clear, turned to where it came from, and holds

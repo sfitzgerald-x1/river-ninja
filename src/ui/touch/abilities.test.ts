@@ -7,8 +7,9 @@ const base: AbilityView = { id: 'berserk', unlocked: true, cooldown: 15, cooldow
 describe('touch ability rings', () => {
   it('counts down the active effect before showing cooldown or charge', () => {
     for (const a of [base, { ...base, id: 'phase' as const, charges: 0 }]) {
-      expect(ringOffset({ ...a, active: 5 })).toBe(0);
-      expect(ringOffset({ ...a, active: 1.25 })).toBe(75);
+      const full = a.id === 'phase' ? 10 : 5;
+      expect(ringOffset({ ...a, active: full })).toBe(0);
+      expect(ringOffset({ ...a, active: full / 4 })).toBe(75);
       expect(unavailable({ ...a, cooldown: 0, active: 1 })).toBe(a.id === 'berserk');
     }
     expect(ringOffset({ ...base, active: 0 })).toBe(50);
