@@ -34,16 +34,15 @@ export const MAZE_POSTS: readonly EnemySpawn[] = [
   post(3509, MAZE_GROUPS.stores, 'phantom', 51.5, FLOOR, 782.0, W),
   post(3510, MAZE_GROUPS.stores, 'phantom', 56.0, FLOOR, 783.5, E),
   post(3511, MAZE_GROUPS.stores, 'phantom', 58.5, FLOOR, 780.5, W),
-  // ROOM 3 — THE TALL BEAM HALL (group 543: 4 archers on +5 m beams facing entry arch, 2 on +8 m gallery facing west, 3 reds on floor)
-  post(3512, MAZE_GROUPS.beams, 'archer', 2.0, 71, 765.75, N),
-  post(3513, MAZE_GROUPS.beams, 'archer', 10.0, 71, 765.75, N),
-  post(3514, MAZE_GROUPS.beams, 'archer', 8.0, 71, 758.75, N),
-  post(3515, MAZE_GROUPS.beams, 'archer', 15.2, 71, 758.75, N), // shifted 1.8 m west from 17.0 to clear the loft stair (x 15.9..19.5)
-  post(3516, MAZE_GROUPS.beams, 'archer', 20.75, 74, 757.0, W),
-  post(3517, MAZE_GROUPS.beams, 'archer', 20.75, 74, 769.0, W),
+  // ROOM 3 — THE FOUR-TOWER HALL (group 543: 4 archers 3512..3515 on the 4 corner towers facing hall centre + 4 reds 3518..3520, 3529 on floor; 3516 & 3517 unused)
+  post(3512, MAZE_GROUPS.beams, 'archer', -0.5, INNER_MAZE.towers.top, 754.5, Math.atan2(10.5, 9)),
+  post(3513, MAZE_GROUPS.beams, 'archer', 20.5, INNER_MAZE.towers.top, 754.5, Math.atan2(-10.5, 9)),
+  post(3514, MAZE_GROUPS.beams, 'archer', -0.5, INNER_MAZE.towers.top, 772.5, Math.atan2(10.5, -9)),
+  post(3515, MAZE_GROUPS.beams, 'archer', 20.5, INNER_MAZE.towers.top, 769.0, Math.atan2(-10.5, -5.5)),
   post(3518, MAZE_GROUPS.beams, 'blade', 9.0, FLOOR, 762.2, E),
   post(3519, MAZE_GROUPS.beams, 'blade', 3.0, FLOOR, 770.0, E),
   post(3520, MAZE_GROUPS.beams, 'blade', 12.0, FLOOR, 755.5, N),
+  post(3529, MAZE_GROUPS.beams, 'blade', 16.0, FLOOR, 763.0, N),
   // ROOM 4 — THE ARMOURY (group 544: 1 berserker + 5 bandits)
   post(3521, MAZE_GROUPS.armoury, 'berserker', -24.0, FLOOR, 762.0, W),
   post(3522, MAZE_GROUPS.armoury, 'bandit', -15.0, FLOOR, 755.2, S),
@@ -62,7 +61,7 @@ export function mazeBattles(): Battle[] {
   return [
     { groupId: MAZE_GROUPS.guard, room: true, gap: 0.5, lanes: { ...twoBlades }, ground: [box3(36, 65, 753, 61, 74, 770), box3(54, 65, 770, 61, 74, 777)] },
     { groupId: MAZE_GROUPS.stores, room: true, gap: 0.5, lanes: { ...twoBlades }, ground: [box3(36, 65, 771, 53, 73, 786), box3(53, 65, 778, 61, 73, 786)] },
-    { groupId: MAZE_GROUPS.beams, room: true, gap: 0.5, lanes: { far: [3512, 3513, 3514, 3515, 3516, 3517] }, ground: [box3(-2, 65, 753, 22, 79, 774)] },
+    { groupId: MAZE_GROUPS.beams, room: true, gap: 0.5, lanes: { far: [3512, 3513, 3514, 3515] }, ground: [box3(-2, 65, 753, 22, 79, 774)] },
     { groupId: MAZE_GROUPS.armoury, room: true, gap: 0.5, lanes: { ...twoBlades }, ground: [box3(-28, 65, 753, -9, 74, 770)] },
     { groupId: MAZE_GROUPS.knights, room: true, gap: 0.5, ground: [box3(-28, 65, 771, -3, 75, 786), box3(-3, 65, 782, 34, 75, 787.8)] },
   ];
@@ -113,10 +112,10 @@ export function placeInnerMazeBattles(level: Level): void {
   }
   level.battles = [...(level.battles ?? []), ...mazeBattles()];
   (level.barredGates ??= []).push(...gates);
-  // Retarget Sanmon Gate 1 (and its linked W1 tower door, gate 11) to Room 5 (the 2 blue knights, group 545).
+  // Retarget Sanmon Gate 1 to Room 5 (the 2 blue knights, group 545).
   const knightsCourt = box3(-28, FLOOR - 0.5, 771, 34, 75, 787.8);
   for (const g of level.barredGates) {
-    if (g.id === 1 || g.id === 11) {
+    if (g.id === 1) {
       g.groups = [MAZE_GROUPS.knights];
       g.court = structuredClone(knightsCourt);
       g.courtName = "the knights' hall";
