@@ -172,8 +172,10 @@ export class Light implements ProjectileLike {
   alive(): boolean {
     return this.live;
   }
-  cut(): void {
+  cut(ctx?: SimContext): void {
+    if (!this.live) return;
     this.live = false;
+    ctx?.events.emit('projectileImpact', { projectileId: this.id, pos: { ...this.pos }, normal: { x: 0, y: 1, z: 0 }, onEntity: false });
   }
   private dir(): Vec3 {
     return norm3({ x: this.to.x - this.pos.x, y: this.to.y - this.pos.y, z: this.to.z - this.pos.z });
@@ -338,6 +340,7 @@ export class Tsunami {
     readonly from: Vec3,
     readonly yaw: number,
     private readonly hers: (x: number, z: number) => boolean,
+    private readonly damage: number = SORCERESS.wave.damage,
   ) {
     const W = SORCERESS.wave;
     this.dir = forwardFromYaw(yaw);
@@ -466,7 +469,7 @@ export class Tsunami {
   private strike(ctx: SimContext, a: Actor, caught: (a: Actor) => void): void {
     // (the knock only says which way: `caught` moves him, so that it can never take him where he must not go)
     const from = { x: a.pos.x - this.dir.x, y: a.pos.y, z: a.pos.z - this.dir.z };
-    const res = throughRoll(ctx, a, makeHit({ id: this.ownerId, pos: from }, a, { kind: 'enemyFire', damage: SORCERESS.wave.damage, knockback: 0.01, lift: 0, from }));
+    const res = throughRoll(ctx, a, makeHit({ id: this.ownerId, pos: from }, a, { kind: 'enemyFire', damage: this.damage, knockback: 0.01, lift: 0, from }));
     if (res.applied) {
       this.met.add(a.id);
       if (!res.killed) caught(a);
