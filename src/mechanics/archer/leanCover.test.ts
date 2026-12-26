@@ -5,6 +5,7 @@ import { describe, expect, it } from 'vitest';
 import type { AnimState, Level } from '../../core/contract';
 import { box3, dist3, type Vec3 } from '../../core/math';
 import { buildJourney } from '../../world/ascent/journey';
+import { GARDEN_GROUPS_ON } from '../../world/journey/palace/gardenGroups';
 import { WATCH_V2 } from '../../world/journey/watchV2';
 import { WATCH_V2_ON } from '../../world/journey/watchV2On';
 import { battleOf, onGround } from '../shared/battle';
@@ -190,13 +191,13 @@ describe('outside a battle nothing of it runs', () => {
         expect(drawsOf(w).length).toBe(0);
       });
 
-  it('none of the 13 archers of today’s journey is in a battle', T, () => {
+  it('none of the non-battle journey archers is in a battle (13 without garden, 10 once garden replaces 3012–3014)', T, () => {
     const was = WATCH_V2_ON.on;
     WATCH_V2_ON.on = false;
     try {
       const L = buildJourney(1);
       const archers = L.spawns.enemies.filter((e) => e.class === 'archer');
-      expect(archers.length).toBe(13);
+      expect(archers.length).toBe(GARDEN_GROUPS_ON.on ? 10 : 13);
       expect(archers.filter((e) => battleOf(L, e.groupId)).map((e) => e.id)).toEqual([]);
     } finally {
       WATCH_V2_ON.on = was;
