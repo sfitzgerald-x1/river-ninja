@@ -59,6 +59,43 @@ it('counts arrays, conditional declarations and comma lists against 15',async()=
   expect(overBudget(crowded)).toEqual([crowded[1]]);
 });
 
+// Inspect the actual material on every block, not just the union of programs:
+// a neighbouring block can keep a sampler alive while this one loses its floor.
+function checkFloors(scene:T.Scene, garden:boolean, aaa:boolean) {
+  const seen=new Set<string>();
+  scene.traverse(o=>{
+    if(!(o instanceof T.Mesh && o.material instanceof T.ShaderMaterial && o.material.defines.TERRAIN)) return;
+    const {defines,uniforms:u,fragmentShader}=o.material;
+    const box=o.geometry.boundingBox as T.Box3;
+    const needs=(name:string,texture:string)=>{
+      seen.add(name);
+      const where=`${name} on ${box.min.toArray()} to ${box.max.toArray()}`;
+      expect(defines[name],where).toBeTruthy();
+      expect(u[texture]?.value,where).toBeInstanceOf(T.Texture);
+    };
+    needs('WALKING_PATHS','pathMap');
+    const touches=(lo:number,hi:number)=>box.min.z<=hi && box.max.z>=lo;
+    const court=u.courtCentre.value.z;
+    if(touches(court-15.15,court+38)) needs('DRAGON_COURT','courtSeal');
+    if(touches(u.cherryRoot.value.z-15,u.cherryRoot.value.z+15)) needs('CHERRY_FALL','cherryCarpet');
+    if(touches(u.denRoot.value.z-17,u.denRoot.value.z+17)) needs('DEN_MAPLE','denCarpet');
+    if(touches(418,536)) needs('WATCH_BASIN','watchLitter');
+    const roof=u.fortressBounds.value;
+    if(touches(roof.y,roof.y+1/roof.w)) needs('FORTRESS_SNOW','fortressCeiling');
+    if(garden && touches(820,897)) {
+      needs('GARDEN_SEASONS','gardenMap');
+      needs('KEEPERS','gardenPaving');
+      needs('RAKED_GRAVEL','rakeBed');
+    }
+    if(aaa && defines.DRAGON_COURT) {
+      // #1157 had every sampler, but grass painted over everything off-road.
+      expect(fragmentShader).toContain('floorPrint=max(floorPrint,paving)');
+      expect(fragmentShader).toMatch(/col=mix\(col,grassDye[^;]*\(1\.-floorPrint\)/);
+    }
+  });
+  expect(seen.size).toBe(garden?9:6);
+}
+
 afterEach(()=>{look?.dispose();vi.restoreAllMocks();vi.unstubAllGlobals();});
 it.each([false,true])('keeps all fragment programs within 15 samplers, garden=%s',async garden=>{
   const switches=[TEMPLE_COURT_GROUND_ON,HALL_FIRST_ON,TEMPLE_COURT_ON];
@@ -104,6 +141,7 @@ it.each([false,true])('keeps all fragment programs within 15 samplers, garden=%s
     try {
       renderer.initTexture=()=>{};
       world.init(level,scene,renderer);chars.init(scene);await Promise.all([world.ready,chars.ready]);
+      checkFloors(scene,garden,style==='aaa');
       vfx.init(scene,camera);vfx.setLevel(level);
       vfx.setWeatherCover(world.weatherCover());vfx.setGardenSeasons(world.gardenSeasons());
       const bosses=['banditKing','dragonEmpress','hollowRonin','shogun'];
@@ -132,7 +170,7 @@ it.each([false,true])('keeps all fragment programs within 15 samplers, garden=%s
       expect(rows.some(r=>r.includes('directionalShadowMap')&&r.includes('pathMap'))).toBe(true);
       expect(rows.some(r=>r.includes('pigment')&&r.includes('ghost'))).toBe(true);
       expect(overBudget(rows),`${style} garden=${garden} fragment samplers`).toEqual([]);
-      if(style==='aaa') expect(rows.filter(r=>r.includes('rakeBed')&&r.length>14)).toEqual([]);
+      if(style==='aaa') expect(rows.filter(r=>r.length>14)).toEqual([]);
     }finally{vfx.dispose();chars.dispose();post.dispose();world.dispose();}
   }
 },120000);
