@@ -2,6 +2,7 @@ import * as T from 'three';
 import { expect, it, vi } from 'vitest';
 import { Heightfield } from '../../core/terrain';
 import { buildJourney } from '../../world';
+import { farShape, lowerRim } from './farRibs';
 import { farGround, ground } from './ground';
 
 // The difference between two piecewise-linear edges is linear between
@@ -49,6 +50,8 @@ function checkRim(mesh:T.Mesh, x:number, start:number, end:number) {
 function checkRidges(seed:number, diagnostic=false) {
   const level=buildJourney(seed), field=new T.Texture();
   const floor=ground(level.terrain,new T.MeshBasicMaterial(),level.solids);
+  lowerRim(level,floor.geometry); // as drawn: the rim comes down with the far hills' flank
+  const shaped=farShape(level);
   expect(farGround({terrain:level.terrain,backdrop:level.backdrop},field)).toEqual([]);
   const meshes=farGround(level,field);
   expect(meshes).toHaveLength(3);
@@ -56,7 +59,7 @@ function checkRidges(seed:number, diagnostic=false) {
   expect(new Set(meshes.map(m=>m.material)).size).toBe(1);
   let triangles=0;
   for(const [i,m] of meshes.entries()) {
-    const {cols,rows,heights,cellSize}=level.farTerrain![i];
+    const {cols,rows,heights,cellSize}=shaped[i];
     const {position,normal}=m.geometry.attributes;
     expect(position.count).toBe(cols*rows+(i>0 && cellSize===4 ? rows-1 : 0));
     expect(m.castShadow||m.receiveShadow).toBe(false);

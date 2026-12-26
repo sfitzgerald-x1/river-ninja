@@ -5,6 +5,7 @@ import { buildJourney } from '../../world';
 import { inValleyEdgeMask, VALLEY_EDGE_MASK } from '../../world/relief';
 import { jz, STRETCH_OF, unjz } from '../../world/stretch';
 import { crestPines, crestStand } from './crest';
+import { farShape, rimY } from './farRibs';
 
 it('roots separate groves on the high rim or draw-only ground, never the road or summit', () => {
   const level=buildJourney(1);
@@ -13,11 +14,12 @@ it('roots separate groves on the high rim or draw-only ground, never the road or
   expect(crestPines({...level,farTerrain:undefined})).toEqual([]);
   expect(crestPines(level)).toEqual(rows);
   expect(new Set(rows.map(p=>`${p.x},${p.z}`)).size).toBe(rows.length);
-  const main=new Heightfield(level.terrain), fields=level.farTerrain!.map(data=>new Heightfield(data));
+  const main=new Heightfield(level.terrain), fields=farShape(level).map(data=>new Heightfield(data)); // as drawn: the far slope has ribs
   for(const {x,y,z} of rows) {
     const grid=[main,...fields].find(f=>x>=f.data.originX && x<=f.maxX && z>=f.data.originZ && z<=f.maxZ)!;
     const {originX,originZ,cellSize}=grid.data;
-    expect(grid.vertex((x-originX)/cellSize,(z-originZ)/cellSize)).toBe(y);
+    const post=grid.vertex((x-originX)/cellSize,(z-originZ)/cellSize);
+    expect(grid===main ? rimY(x,z,post) : post).toBe(y); // (the playable rim comes down with the far hills' flank)
     if(grid===main) {
       expect(Math.abs(x)).toBe(150);
       expect(inValleyEdgeMask(x,cuts?unjz(z,cuts):z), `unverified rim root: ${x}, ${z}`).toBe(true);
