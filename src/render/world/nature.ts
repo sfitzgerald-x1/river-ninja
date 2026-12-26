@@ -41,7 +41,7 @@ export function cultivar(kind: Sapling['kind'], seed: number, height: number, ta
   if (kind === 'maple') return `Maple_${1 + ((h >>> 7) % 6)}`;
   // The gate banks are a stand of two pines, not the valley's entire kit.
   // Reuse those near/mid draws, retaining the recorded height, turn and bark.
-  if (tag === 'gates-wood') return `Pine_${2 + (h & 1)}`;
+  if (tag === 'gates-wood' || tag === 'plateau-wood') return `Pine_${2 + (h & 1)}`;
   if (height >= 11) return `GiantPine_${1 + h % 3}`;
   if (h % 13 === 0) return `TwistedTree_${1 + h % 3}`;
   if (h % 7 === 0) return `CommonTree_${1 + h % 3}`;
@@ -491,10 +491,11 @@ export class Forest {
         if(!survey && (e[12]-eye.x)**2+(e[14]-eye.z)**2>forestReach**2) continue;
         const d = (e[12]-eye.x)**2 + (e[13]-eye.y)**2 + (e[14]-eye.z)**2;
         if(kind==='pine' && d>horizon*horizon) continue;
-        const casts=d<=TREE_NEAR*TREE_NEAR;
+        // Pines and leaders use the identical, non-casting mid draw instead of near.
+        const casts=!stem.plateau && d<=TREE_NEAR*TREE_NEAR;
         // A low sun can carry the shadow of a tree behind the camera into
         // the shot. Only submit its proxy; paint follows the view frustum.
-        if(shadow && (this.sun ? inSun(stem.bounds,eye,this.sun,1) : casts)) shadow.append(matrix);
+        if(shadow && !stem.plateau && (this.sun ? inSun(stem.bounds,eye,this.sun,1) : casts)) shadow.append(matrix);
         if(!stem.visible && (shadow || !casts)) continue;
         let meshes=casts ? near : mid;
         if(far && (shadow || !casts)) {

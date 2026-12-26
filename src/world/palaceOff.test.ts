@@ -31,6 +31,7 @@ import { FOREST_HUNT_ON } from './journey/forestHunt';
 import { GRAVEYARD } from './journey/mournersOn';
 import { AUTUMN_PATCHES_ON } from './journey/autumnPatches';
 import { AUTUMN_PATH_MAPLES_ON } from './journey/autumnPathMaples';
+import { RONIN_WAY_WOODS_ON } from './journey/roninWayWoods';
 import { BOSS_EXITS_ON } from './journey/bossExits';
 import { CAMPFIRE_GROUND_ON } from './campfireGround';
 import { CAMPFIRE_ON } from './journey/campfire';
@@ -95,6 +96,7 @@ const LATER: Record<string, { on: boolean }> = {
   AUTUMN_BANK_ON,
   AUTUMN_PATCHES_ON,
   AUTUMN_PATH_MAPLES_ON,
+  RONIN_WAY_WOODS_ON,
   BANDIT_MOAT_ON,
   BOSS_EXITS_ON,
   CLEAR_CROWNS_ON,

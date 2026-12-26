@@ -1,13 +1,13 @@
-// THE WOODS ABOVE THE SWITCHBACKS AND THE TREE LINE TO THE BROKEN BRIDGE (leg 3, before the Hollow Ronin's cemetery):
-// 1. A dense wood across the high snow plateau (`LEG3_SLOT.rim.block`, `LEG3_SLOT.rim.river`, and the west rim edge) so that
-//    from the waystation, thousand gates, river path, Watch top, and the air the cliff rises into one closed crown line —
-//    predominantly fiery autumn maples across the near/middle plateau, cooling into darker pines right beside the cemetery.
-//    These rims stand 12+ m above every reachable ground (`relief.ts:1724`), so their trees are decor-only (0 solids, 0 climb paths).
-// 2. A framing tree line along the last switchback (`switchback-3`) toward the broken bridge, using the exact `gates-wood`
-//    decor + cylindrical non-climbable trunk column (`shape: 'cylinder', climbable: false, slideTop: true`, `TRUNK_COLUMN_HEIGHT`)
-//    so every drawn trunk and its solid match down to the roots with zero visible boxes. Spacing leaves golden sun stripes
-//    across the path, and no tree or low crown stands within 10 m of the broken bridge entry deck so the gorge, posts, and
-//    first wall stay open and readable from afar.
+// THE WOODS ABOVE THE SWITCHBACKS AND ALONG THE SWITCHBACK PATH TO THE BROKEN BRIDGE (leg 3, before the Hollow Ronin's cemetery):
+// 1. A dense wood across the high snow plateau (`LEG3_SLOT.rim.block`, `LEG3_SLOT.rim.river`, and the narrow SW lip above
+//    `LEG3_SLOT.lesson`) — predominantly fiery autumn maples across the near/middle plateau, cooling into darker pines right
+//    beside the cemetery. Tagged `'plateau-wood'` (decor-only, 0 solids on unreachable rims y >= 61.5) so these high trees
+//    skip shadow-casting and leave the waystation yard's golden sun patches intact (Woods 9f086f18).
+// 2. A framing tree line along the last switchback (`switchback-3`) toward the broken bridge, plus natural groups and gaps of
+//    autumn maples along the lower switchback bends (`switchback-1`, `hairpin-1`, `switchback-2`, `hairpin-2`) and the slopes
+//    between the bends so the hillside reads as one continuous autumn wood while keeping every bend's road wide open and clear.
+//    Every reachable trunk has a real cylindrical non-climbable solid (`shape: 'cylinder', climbable: false, slideTop: true`)
+//    matching its drawn `gates-wood` trunk; total map solids stay <= 6,800.
 import type { Decor, Solid } from '../../core/contract';
 import { box3, Rng } from '../../core/math';
 import { PhysicsWorld } from '../../core/physics';
@@ -24,28 +24,34 @@ type P2 = { x: number; z: number };
 
 export const RONIN_WAY_WOODS = {
   leg: 3 as const,
-  /** Negative solid & decor ID block for path tree trunks (watchV2Woods uses -4500..-4899, others to -4907). */
+  /** Negative solid & decor ID block for reachable path tree trunks (watchV2Woods uses -4500..-4899, others to -4907). */
   firstId: -5000,
   lastId: -5059,
-  /** High unreachable plateau areas (decor-only: y >= 61.5, >= 10.5 m above every walkable ground). */
+  /** High unreachable plateau areas (decor-only, tag 'plateau-wood': no shadow cast down onto the waystation). */
   plateau: {
     block: { x0: 18.2, z0: 434.2, x1: 75.8, z1: 469.5 } as Rect,
     river: { x0: 65.8, z0: 469.5, x1: 76.2, z1: 534.0 } as Rect,
-    west: { x0: -14.0, z0: 436.0, x1: 9.6, z1: 469.0 } as Rect,
     minY: 61.5,
     maxSlope: 50,
     cell: 0.9,
-    space: 2.55,
+    space: 2.95,
     /** Predominantly fiery autumn maples across z 434..456; pines transition in along z 456..470 beside the cemetery. */
     mapleZ0: 454,
     mapleZ1: 464,
-    /** Slightly lower on the south lip (z < 444) so the sun (north, +Z) still throws golden patches onto the waystation. */
-    southMapleScale: [1.05, 1.32] as const,
-    mapleScale: [1.28, 1.65] as const,
-    pineScale: [1.25, 1.65] as const,
-    most: 300,
+    southMapleScale: [1.08, 1.35] as const,
+    mapleScale: [1.32, 1.7] as const,
+    pineScale: [1.28, 1.7] as const,
+    most: 210,
   },
-  /** Walkable path tree line along switchback-3 (60,426 -> 25,427.1), staying >= 10 m clear of the bridge entry deck at (14,428..434). */
+  /** Explicit maples closing the narrow south-west lip above LEG3_SLOT.lesson (x 22..32, z 436..439). */
+  swLip: [
+    { x: 22.8, z: 437.2, scale: 1.24, yaw: 0.4, seed: 41011 },
+    { x: 25.4, z: 437.6, scale: 1.28, yaw: 1.9, seed: 41023 },
+    { x: 28.0, z: 437.8, scale: 1.26, yaw: 3.3, seed: 41037 },
+    { x: 30.6, z: 437.4, scale: 1.22, yaw: 4.8, seed: 41051 },
+    { x: 32.8, z: 436.6, scale: 1.25, yaw: 5.7, seed: 41069 },
+  ] as readonly { x: number; z: number; scale: number; yaw: number; seed: number }[],
+  /** Walkable path tree line along switchback-3 (60,426 -> 25,427.1), staying >= 10 m clear of the bridge entry deck. */
   path: {
     area: { x0: 24.5, z0: 421.5, x1: 62.5, z1: 432.5 } as Rect,
     line: [
@@ -55,7 +61,6 @@ export const RONIN_WAY_WOODS = {
     ] as readonly P2[],
     minDist: 2.55,
     maxDist: 4.5,
-    /** Wide staggered spacing (5.4 m) so golden sunlight stripes fall across the path while crowns arch overhead. */
     space: 5.4,
     oldTree: 3.2,
     solid: 1.1,
@@ -64,22 +69,65 @@ export const RONIN_WAY_WOODS = {
     maxSlope: 38,
     minY: 49.0,
     maxY: 53.5,
-    /** Hard keep-outs: lesson slot and 10 m clear zone around the broken bridge entry deck. */
     keepOuts: [
       { x0: 20.5, z0: 430.0, x1: 35.5, z1: 438.0 }, // LEG3_SLOT.lesson
       { x0: 4.0, z0: 420.0, x1: 24.5, z1: 438.0 },  // 10 m clear sightline to broken bridge entry deck
     ] as readonly Rect[],
-    most: 24,
+    most: 18,
     mapleScale: [1.18, 1.42] as const,
     pineScale: [1.15, 1.38] as const,
   },
-  /** Old dark stone lanterns framing the approach toward the broken bridge (decor-only, clear of the run lines). */
+  /** Lower switchback bends (waystation exit -> switchback-1 -> hairpin-1 -> switchback-2 -> hairpin-2) & slopes between bends. */
+  lower: {
+    area: { x0: 3.0, z0: 392.0, x1: 72.5, z1: 423.5 } as Rect,
+    /** All lower road segments (path centerline stays wide open: >= 2.55 m clearance to every trunk). */
+    lines: [
+      [{ x: 54, z: 382 }, { x: 58, z: 392 }, { x: 60, z: 400 }, { x: 36, z: 401 }, { x: 14, z: 402 }],
+      [{ x: 14, z: 402 }, { x: 7, z: 404.5 }, { x: 5, z: 408 }, { x: 8, z: 411.5 }, { x: 14, z: 413 }],
+      [{ x: 14, z: 413 }, { x: 36, z: 414 }, { x: 60, z: 415 }],
+      [{ x: 60, z: 415 }, { x: 67, z: 417.5 }, { x: 69, z: 421 }, { x: 66, z: 424.5 }, { x: 60, z: 426 }],
+      [{ x: 74.2, z: 416.5 }, { x: 71.2, z: 422.6 }, { x: 66.9, z: 425.0 }, { x: 60, z: 426 }], // gates-fork-top
+    ] as readonly (readonly P2[])[],
+    /** Organic cluster centres along the lower bends and slopes (groups & sunny gaps, not a uniform street). */
+    clusters: [
+      { x: 52, z: 397, r: 6.5 },
+      { x: 34, z: 397, r: 6.5 },
+      { x: 17, z: 398, r: 6.0 },
+      { x: 19, z: 407, r: 6.5 },
+      { x: 38, z: 407.5, r: 7.5 },
+      { x: 56, z: 408, r: 6.5 },
+      { x: 12, z: 417.5, r: 6.0 },
+      { x: 29, z: 419, r: 6.5 },
+      { x: 49, z: 419.5, r: 7.0 },
+      { x: 65, z: 412, r: 5.5 },
+    ] as readonly { x: number; z: number; r: number }[],
+    /** Keep squad K3's fight ground around (36, 414.1) completely clear of solid trunks. */
+    k3KeepOut: { x0: 27.5, z0: 406.0, x1: 44.5, z1: 422.5 } as Rect,
+    roadClear: 2.55,
+    space: 3.5,
+    oldTree: 2.8,
+    solid: 1.0,
+    post: 3.0,
+    shrine: 4.0,
+    /** Trunks on gentle ground (<= reachableSlope) get real cylindrical solids; steeper slope risers between bends are decor-only. */
+    reachableSlope: 34,
+    maxSlope: 56,
+    minY: 42.5,
+    maxY: 51.8,
+    /** Solid budget cap for lower reachable trunks (leaves total map solids <= 6,796 <= 6,800). */
+    mostSolids: 36,
+    mostSlope: 28,
+    mapleScale: [1.02, 1.32] as const,
+  },
+  /** Old dark stone lanterns framing the upper approach and two at the lower switchback bends (decor-only). */
   lanterns: [
     { x: 52.5, z: 423.8, yaw: 0.25 },
     { x: 38.0, z: 429.4, yaw: -2.85 },
     { x: 25.0, z: 424.5, yaw: 0.55 },
     { x: 18.2, z: 424.2, yaw: 0.95 },
     { x: 11.2, z: 429.6, yaw: 1.45 },
+    { x: 56.5, z: 397.2, yaw: -0.6 },
+    { x: 16.5, z: 410.4, yaw: 1.2 },
   ] as readonly { x: number; z: number; yaw: number }[],
 };
 
@@ -94,6 +142,11 @@ const lineD = (line: readonly P2[], x: number, z: number) => {
   for (let i = 1; i < line.length; i++) best = Math.min(best, segD({ x, z }, line[i - 1], line[i]));
   return best;
 };
+const linesD = (lines: readonly (readonly P2[])[], x: number, z: number) => {
+  let best = Infinity;
+  for (const l of lines) best = Math.min(best, lineD(l, x, z));
+  return best;
+};
 /** Pick a maple seed whose cultivar hash draws fiery autumn foliage while preserving trunk variant thickness. */
 function mapleSeed(seed: number): number {
   const trunk = trunkVariantIndex(seed);
@@ -102,7 +155,8 @@ function mapleSeed(seed: number): number {
   return s;
 }
 
-export const roninWayWoodsAfterStretch: PostStretchJob = (level) => {
+export const roninWayWoodsAfterStretch: PostStretchJob = (level, _parts, stretch) => {
+  if (!RONIN_WAY_WOODS_ON.on || !stretch) return;
   const W = RONIN_WAY_WOODS;
   const hf = new Heightfield(level.terrain);
   const ph = new PhysicsWorld(level);
@@ -117,14 +171,14 @@ export const roninWayWoodsAfterStretch: PostStretchJob = (level) => {
     return nextDecorId++;
   };
 
-  // --- 1. DENSE PLATEAU WOOD (unreachable high rims: decor-only, 0 solids) ---
+  // --- 1. DENSE PLATEAU WOOD (unreachable high rims: decor-only, tag 'plateau-wood' -> no shadow onto waystation) ---
   const P = W.plateau;
   const existingPlateauTrees: P2[] = level.decor
     .filter((d) => (d.kind === 'maple' || d.kind === 'pine') && d.tag !== 'shrub' && d.pos.z >= 430 && d.pos.z <= 538)
     .map((d) => ({ x: d.pos.x, z: d.pos.z }));
   const placedPlateau: P2[] = [];
 
-  const plateauAreas: readonly Rect[] = [P.block, P.river, P.west];
+  const plateauAreas: readonly Rect[] = [P.block, P.river];
   const plateauSpots: { x: number; z: number; area: number }[] = [];
   for (let ai = 0; ai < plateauAreas.length; ai++) {
     const r = plateauAreas[ai];
@@ -154,7 +208,6 @@ export const roninWayWoodsAfterStretch: PostStretchJob = (level) => {
     for (const o of placedPlateau) if (Math.hypot(o.x - x, o.z - z) < P.space) { tooClose = true; break; }
     if (tooClose) continue;
 
-    // Fiery autumn maples across most of the plateau (z <= 456), cooling into darker pines only toward the cemetery
     const t = Math.max(0, Math.min(1, (z - P.mapleZ0) / (P.mapleZ1 - P.mapleZ0)));
     const isPine = pt.area === 1 || rng.next() < t * 0.9;
     const kind = isPine ? 'pine' : 'maple';
@@ -172,10 +225,9 @@ export const roninWayWoodsAfterStretch: PostStretchJob = (level) => {
       yaw: rng.next() * Math.PI * 2,
       scale,
       seed,
-      tag: 'gates-wood',
+      tag: 'plateau-wood',
     });
 
-    // Undergrowth tucked around plateau trunks so no bare white snow shows from any angle
     if (rng.next() < 0.72) {
       const ux = x + (rng.next() - 0.5) * 2.2;
       const uz = z + (rng.next() - 0.5) * 2.2;
@@ -196,16 +248,44 @@ export const roninWayWoodsAfterStretch: PostStretchJob = (level) => {
     }
   }
 
+  // Close the narrow south-west plateau lip above LEG3_SLOT.lesson (x 22..32, z 436..439)
+  for (const m of W.swLip) {
+    const y = hf.height(m.x, m.z);
+    if (y < P.minY - 3) continue;
+    placedPlateau.push({ x: m.x, z: m.z });
+    level.decor.push({
+      id: allocDecorId(),
+      leg: W.leg,
+      kind: 'maple',
+      pos: { x: m.x, y, z: m.z },
+      yaw: m.yaw,
+      scale: m.scale,
+      seed: mapleSeed(m.seed),
+      tag: 'plateau-wood',
+    });
+  }
+
+  // --- Shared context for switchback-3 and lower switchback bends ---
+  const nonTrunkSolids = level.solids.filter((s) => s.tag !== 'trunk' && s.box.max.z >= 386 && s.box.min.z <= 445);
+  const existingTrees: P2[] = level.decor
+    .filter((d) => (d.kind === 'maple' || d.kind === 'pine') && d.tag !== 'shrub' && d.pos.z >= 386 && d.pos.z <= 440)
+    .map((d) => ({ x: d.pos.x, z: d.pos.z }));
+  const shrines = level.checkpoints.filter((c) => c.pos.z >= 380 && c.pos.z <= 490).map((c) => c.pos);
+  const posts = level.spawns.enemies.filter((e) => e.pos.z >= 380 && e.pos.z <= 490).map((e) => e.pos);
+  const allPlacedTrunks: { x: number; z: number; r: number }[] = [];
+  let nextSolidId = W.firstId;
+
+  const allocSolidId = () => {
+    while (solidIds.has(nextSolidId) || decorIds.has(nextSolidId)) nextSolidId--;
+    if (nextSolidId < W.lastId) return null;
+    const id = nextSolidId--;
+    solidIds.add(id);
+    decorIds.add(id);
+    return id;
+  };
+
   // --- 2. TREE LINE ALONG SWITCHBACK-3 (real cylindrical non-climbable trunk solids matching drawn bark) ---
   const R = W.path;
-  const existingSolids = level.solids.filter((s) => s.box.max.z >= 415 && s.box.min.z <= 445);
-  const nonTrunkSolids = existingSolids.filter((s) => s.tag !== 'trunk');
-  const existingPathTrees: P2[] = level.decor
-    .filter((d) => (d.kind === 'maple' || d.kind === 'pine') && d.tag !== 'shrub' && d.pos.z >= 416 && d.pos.z <= 440)
-    .map((d) => ({ x: d.pos.x, z: d.pos.z }));
-  const shrines = level.checkpoints.filter((c) => c.pos.z >= 410 && c.pos.z <= 490).map((c) => c.pos);
-  const posts = level.spawns.enemies.filter((e) => e.pos.z >= 410 && e.pos.z <= 490).map((e) => e.pos);
-
   const pathSpots: P2[] = [];
   for (let x = R.area.x0; x <= R.area.x1; x += 1.0) {
     for (let z = R.area.z0; z <= R.area.z1; z += 1.0) {
@@ -220,10 +300,9 @@ export const roninWayWoodsAfterStretch: PostStretchJob = (level) => {
     [pathSpots[i], pathSpots[j]] = [pathSpots[j], pathSpots[i]];
   }
 
-  const placedPath: { x: number; z: number; r: number }[] = [];
-  let nextSolidId = W.firstId;
+  let placedUpper = 0;
   for (const pt of pathSpots) {
-    if (placedPath.length >= R.most || nextSolidId < W.lastId) break;
+    if (placedUpper >= R.most) break;
     const { x, z } = pt;
     if (R.keepOuts.some((k) => inRect(k, x, z))) continue;
     const y = hf.height(x, z);
@@ -232,7 +311,6 @@ export const roninWayWoodsAfterStretch: PostStretchJob = (level) => {
     if (posts.some((p) => Math.hypot(p.x - x, p.z - z) < R.post)) continue;
     if (W.lanterns.some((l) => Math.hypot(l.x - x, l.z - z) < 1.8)) continue;
 
-    // Warm autumn maples along switchback-3, with an occasional pine only toward x < 30
     const kind = x < 30 && rng.next() < 0.3 ? 'pine' : 'maple';
     const rawSeed = Math.floor(rng.next() * 1_000_000);
     const seed = kind === 'maple' ? mapleSeed(rawSeed) : rawSeed;
@@ -241,8 +319,8 @@ export const roninWayWoodsAfterStretch: PostStretchJob = (level) => {
     const r = trunkBaseRadius(kind, scale, seed);
     if (r === null) continue;
 
-    if (existingPathTrees.some((o) => Math.hypot(o.x - x, o.z - z) < R.oldTree)) continue;
-    if (placedPath.some((o) => Math.hypot(o.x - x, o.z - z) < Math.max(R.space, o.r + r + TREE.minGap))) continue;
+    if (existingTrees.some((o) => Math.hypot(o.x - x, o.z - z) < R.oldTree)) continue;
+    if (allPlacedTrunks.some((o) => Math.hypot(o.x - x, o.z - z) < Math.max(R.space, o.r + r + TREE.minGap))) continue;
 
     const hitsSolid = nonTrunkSolids.some(({ box: b }) => {
       const dx = Math.max(b.min.x - x, 0, x - b.max.x);
@@ -254,13 +332,9 @@ export const roninWayWoodsAfterStretch: PostStretchJob = (level) => {
     const gh = ph.groundHeight(x, z, y + 0.6);
     if (gh.solid && gh.solid.tag !== 'trunk') continue;
 
-    while (solidIds.has(nextSolidId) || decorIds.has(nextSolidId)) nextSolidId--;
-    if (nextSolidId < W.lastId) break;
-    const id = nextSolidId--;
-    solidIds.add(id);
-    decorIds.add(id);
+    const id = allocSolidId();
+    if (id === null) break;
 
-    // Exact same trunk column recipe as watchV2Woods.ts & autumnPatches.ts (shape: 'cylinder', climbable: false, slideTop: true, tag: 'gates-wood' on decor)
     const trunkSolid: Solid = {
       id,
       leg: W.leg,
@@ -283,9 +357,9 @@ export const roninWayWoodsAfterStretch: PostStretchJob = (level) => {
     };
     level.solids.push(trunkSolid);
     level.decor.push(treeDecor);
-    placedPath.push({ x, z, r });
+    allPlacedTrunks.push({ x, z, r });
+    placedUpper++;
 
-    // Verge undergrowth & mossy root-rocks beside each path trunk
     const sideZ = z > 427 ? 1 : -1;
     const rx = x + (rng.next() - 0.5) * 1.1;
     const rz = z + sideZ * (r + 0.55 + rng.next() * 0.6);
@@ -326,10 +400,127 @@ export const roninWayWoodsAfterStretch: PostStretchJob = (level) => {
     }
   }
 
-  // --- 3. OLD DARK STONE LANTERNS ALONG THE APPROACH TO THE BROKEN BRIDGE ---
+  // --- 3. LOWER SWITCHBACK BENDS & SLOPES BETWEEN BENDS (groups & gaps, reachable trunks solid) ---
+  const LO = W.lower;
+  const lowerSpots: P2[] = [];
+  for (let x = LO.area.x0; x <= LO.area.x1; x += 1.0) {
+    for (let z = LO.area.z0; z <= LO.area.z1; z += 1.0) {
+      const jx = x + (rng.next() - 0.5) * 0.9;
+      const jz = z + (rng.next() - 0.5) * 0.9;
+      // Bias into organic clusters with sunny gaps between them
+      const inCluster = LO.clusters.some((c) => Math.hypot(c.x - jx, c.z - jz) <= c.r);
+      if (!inCluster && rng.next() > 0.15) continue;
+      if (linesD(LO.lines, jx, jz) >= LO.roadClear && lineD(R.line, jx, jz) >= LO.roadClear) {
+        lowerSpots.push({ x: jx, z: jz });
+      }
+    }
+  }
+  for (let i = lowerSpots.length - 1; i > 0; i--) {
+    const j = Math.floor(rng.next() * (i + 1));
+    [lowerSpots[i], lowerSpots[j]] = [lowerSpots[j], lowerSpots[i]];
+  }
+
+  let lowerSolids = 0, lowerSlope = 0;
+  for (const pt of lowerSpots) {
+    if (lowerSolids >= LO.mostSolids && lowerSlope >= LO.mostSlope) break;
+    const { x, z } = pt;
+    if (inRect(LO.k3KeepOut, x, z)) continue;
+    const y = hf.height(x, z);
+    const slope = hf.slopeDeg(x, z);
+    if (y < LO.minY || y > LO.maxY || slope > LO.maxSlope) continue;
+    if (shrines.some((s) => Math.hypot(s.x - x, s.z - z) < LO.shrine)) continue;
+    if (posts.some((p) => Math.hypot(p.x - x, p.z - z) < LO.post)) continue;
+    if (W.lanterns.some((l) => Math.hypot(l.x - x, l.z - z) < 1.8)) continue;
+
+    const rawSeed = Math.floor(rng.next() * 1_000_000);
+    const seed = mapleSeed(rawSeed);
+    const [sLo, sHi] = LO.mapleScale;
+    const scale = sLo + rng.next() * (sHi - sLo);
+    const r = trunkBaseRadius('maple', scale, seed);
+    if (r === null) continue;
+
+    if (existingTrees.some((o) => Math.hypot(o.x - x, o.z - z) < LO.oldTree)) continue;
+    if (allPlacedTrunks.some((o) => Math.hypot(o.x - x, o.z - z) < Math.max(LO.space, o.r + r + TREE.minGap))) continue;
+
+    const hitsSolid = nonTrunkSolids.some(({ box: b }) => {
+      const dx = Math.max(b.min.x - x, 0, x - b.max.x);
+      const dz = Math.max(b.min.z - z, 0, z - b.max.z);
+      return Math.hypot(dx, dz) < r + LO.solid;
+    });
+    if (hitsSolid) continue;
+
+    const gh = ph.groundHeight(x, z, y + 0.6);
+    if (gh.solid && gh.solid.tag !== 'trunk') continue;
+
+    const reachable = slope <= LO.reachableSlope;
+    if (reachable) {
+      if (lowerSolids >= LO.mostSolids) continue;
+      const id = allocSolidId();
+      if (id === null) continue;
+      level.solids.push({
+        id,
+        leg: W.leg,
+        box: box3(x - r, y - 0.6, z - r, x + r, y + TRUNK_COLUMN_HEIGHT, z + r),
+        material: 'wood',
+        tag: 'trunk',
+        shape: 'cylinder',
+        climbable: false,
+        slideTop: true,
+      });
+      level.decor.push({
+        id,
+        leg: W.leg,
+        kind: 'maple',
+        pos: { x, y, z },
+        yaw: rng.next() * Math.PI * 2,
+        scale,
+        seed,
+        tag: 'gates-wood',
+      });
+      lowerSolids++;
+    } else {
+      if (lowerSlope >= LO.mostSlope) continue;
+      level.decor.push({
+        id: allocDecorId(),
+        leg: W.leg,
+        kind: 'maple',
+        pos: { x, y, z },
+        yaw: rng.next() * Math.PI * 2,
+        scale,
+        seed,
+        tag: 'gates-wood',
+      });
+      lowerSlope++;
+    }
+    allPlacedTrunks.push({ x, z, r });
+
+    // Undergrowth & fallen-leaf shrubs tucked beside lower trunks (clear of the road)
+    for (let k = 0; k < 2; k++) {
+      const ang = rng.next() * Math.PI * 2;
+      const dist = r + 0.6 + rng.next() * 1.3;
+      const ux = x + Math.cos(ang) * dist;
+      const uz = z + Math.sin(ang) * dist;
+      if (linesD(LO.lines, ux, uz) < 2.2 || lineD(R.line, ux, uz) < 2.2) continue;
+      const uy = hf.height(ux, uz);
+      if (uy < LO.minY || uy > LO.maxY || hf.slopeDeg(ux, uz) > 52) continue;
+      const warm = rng.next() < 0.72;
+      level.decor.push({
+        id: allocDecorId(),
+        leg: W.leg,
+        kind: warm ? 'maple' : 'grass',
+        pos: { x: ux, y: uy, z: uz },
+        yaw: rng.next() * Math.PI * 2,
+        scale: warm ? 0.45 + rng.next() * 0.35 : 0.75 + rng.next() * 0.4,
+        seed: Math.floor(rng.next() * 1_000_000),
+        tag: warm ? 'shrub' : 'sasa',
+      });
+    }
+  }
+
+  // --- 4. OLD DARK STONE LANTERNS ALONG THE SWITCHBACK APPROACH ---
   for (const l of W.lanterns) {
     const y = hf.height(l.x, l.z);
-    if (y < R.minY || y > R.maxY) continue;
+    if (y < LO.minY || y > R.maxY) continue;
     level.decor.push({
       id: allocDecorId(),
       leg: W.leg,
