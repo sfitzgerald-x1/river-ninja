@@ -339,6 +339,30 @@ describe('members outside the court', () => {
     expect(asked).not.toHaveBeenCalled();
   });
 
+  it('nor is the floor inside, for one who hangs off it: `prepareWays` has searched it for the way in open and shut', () => {
+    const searches = (prepared: boolean) => {
+      const r = rig();
+      if (prepared) for (const _ of r.barred.prepareWays());
+      const asked = vi.spyOn(r.sim.physics, 'querySolids');
+      const each = [asked.mock.calls.length];
+      const count = () => void each.push(asked.mock.calls.length);
+      r.a.pos = { x: -3, y: 2.6, z: 5 };
+      r.run(0.5); // the way in open
+      count();
+      r.player.pos = { ...INSIDE };
+      r.run(SHUT_TIME_S + 0.5); // shut behind him
+      expect(r.wayIn()).toBe(true);
+      count();
+      die(r).men[0].pos = { x: -3, y: 2.6, z: 5 }; // and open again
+      r.run(0.5);
+      count();
+      return each.map((n, i) => (i ? n - each[i - 1] : n)).slice(1);
+    };
+    const [open, shut] = searches(false);
+    expect(Math.min(open, shut), 'the control: both are searched for').toBeGreaterThan(1000);
+    expect(searches(true)).toEqual([0, 0, 0]);
+  });
+
   it('one stuck in the wall outside is no trap either', () => {
     const r = rig();
     r.a.life = 0;

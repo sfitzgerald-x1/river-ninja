@@ -19,6 +19,11 @@ const SWAPS: Record<number, string> = {
   3020: "the hall's heavy moved 10.8 m to (-31, 80, 843) to face the new door from the drill yard: named in edition 7's `changed`, so he stands again for a run that continues",
   3033: "forecourt red shifted 12.7 m with the reshaped forecourt north of the four-seasons garden: named in edition 13's `changed`, so he stands again for a run that continues",
   3034: "forecourt red shifted 12.7 m with the reshaped forecourt north of the four-seasons garden: named in edition 13's `changed`, so he stands again for a run that continues",
+  3004: "a red stands in a new place in the drill yard's one battle of 36 (group 501; the whites' 502 is gone): both groups are in that edition's `changed`, so he stands again for a run that continues",
+  3005: "a red stands in a new place in the drill yard's one battle of 36 (group 501; the whites' 502 is gone): both groups are in that edition's `changed`, so he stands again for a run that continues",
+  3006: "a red stands in a new place in the drill yard's one battle of 36 (group 501; the whites' 502 is gone): both groups are in that edition's `changed`, so he stands again for a run that continues",
+  3007: "a white assassin stands in a new place in the drill yard's one battle of 36 (group 501; the whites' 502 is gone): both groups are in that edition's `changed`, so he stands again for a run that continues",
+  3008: "a white assassin stands in a new place in the drill yard's one battle of 36 (group 501; the whites' 502 is gone): both groups are in that edition's `changed`, so he stands again for a run that continues",
 };
 
 export function reusedIds(old: readonly Row[], now: readonly Row[], edition: number, moved: readonly Moved[], swaps: Record<number, string>): string[] {

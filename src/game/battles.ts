@@ -211,6 +211,11 @@ export class HeartBattles {
     this.runner?.setClearedActs(groupId, count);
   }
 
+  /** has the alarm gone off in this closed room (`Battle.room`)? From the first loud blow, fall or sighting until it is won or he starts again: the door behind him is barred that long */
+  roomAlarm(groupId: number): boolean {
+    return this.runner?.roomAlarm(groupId) ?? false;
+  }
+
   // ---------------------------------------------------------------- the well
   /** The nearest well he stands at, not drunk yet, its lid not just falling, with a clear line to it; `open`: only one he may drink from. */
   private wellAt(p: Body, open = false): (Well & { d: number }) | null {

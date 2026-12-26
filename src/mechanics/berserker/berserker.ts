@@ -38,6 +38,7 @@ import type { Box3, Vec3 } from '../../core/math';
 import { angleDiff, boxContains, boxesOverlap, clamp, dist3, distXZ, forwardFromYaw, rightFromYaw, Rng, wrapAngle } from '../../core/math';
 import { bodyBox, type Body, type WallContact } from '../../core/physics';
 import { squadFor, Steering, type Squad, type SteerResult } from '../enemies';
+import { drillOrder } from '../enemies/drillYard';
 import { keepOnSide } from '../enemies/edge';
 import { groundTopY } from '../enemies/steer';
 import { admitId, BoundsMemo, clearContact, contactAllowed, GONE_BOX, hazardFor, isProduction, noteContact, purgeStale, releaseId, SlashEchoes, standable, supportedAt } from '../bandit/common';
@@ -151,6 +152,8 @@ export class BerserkerActor implements EnemyActor {
   private readonly post: Vec3;
   private readonly postYaw: number;
   private readonly rests: boolean;
+  /** TRAINING AT HIS POST (EnemySpawn.rest 'drill'): a pose and nothing else. In everything he does and notices he is a standing sentry. */
+  private readonly drills: boolean;
   private readonly patrol: Vec3[] | null;
   private patrolIdx = 0;
   private patrolPause = 0;
@@ -261,6 +264,8 @@ export class BerserkerActor implements EnemyActor {
   private clock = 0;
   /** He may be near the player on foot (turn.mayPress), asked once a step. */
   private mayClose = true;
+  /** THE DRILL YARD (enemies/drillYard.ts) has called him from afar: he comes at full speed until he is in his band. The order itself ends at 12 m; this does not. */
+  private closingBand = false;
   /** The attack he has chosen and waits to begin: kept while it fits, so that waiting draws no dice. */
   private wanted: BerserkerAttack | null = null;
   /** Standing in deep water: his way out (none: null), where he was when he looked for it, how far it still was at the last check, and when the
@@ -305,6 +310,7 @@ export class BerserkerActor implements EnemyActor {
     this.post = { ...spawn.pos };
     this.yaw = this.wantYaw = this.postYaw = spawn.yaw;
     this.rests = this.seated = spawn.rest === 'sit';
+    this.drills = spawn.rest === 'drill';
     this.patrol = spawn.patrol && spawn.patrol.length > 1 ? spawn.patrol.map((p) => ({ ...p })) : null;
     this.rng = new Rng((Math.imul(spawn.id, 2654435761) ^ 0xbe25) >>> 0);
     this.variance = classVariance(spawn.id);
@@ -775,7 +781,7 @@ export class BerserkerActor implements EnemyActor {
   /** THE ONE PLACE WHERE HIS TURN ENDS, called as his action changes, in the very step: he no longer winds up or strikes. */
   private settleTurn(): void {
     const t = this.mine()?.turn;
-    if (t && t.current() === this.id && !this.attacking()) t.end(this.id, this.clock);
+    if (t && t.mine(this.id) && !this.attacking()) t.end(this.id, this.clock);
   }
   /** At most so many press the player on foot: may he? Asked while he is near or would come near (not from his cover). */
   private askPlace(ctx: SimContext): void {
@@ -785,10 +791,36 @@ export class BerserkerActor implements EnemyActor {
     const d = distXZ(this.pos, p.pos), near = t.limit(ctx.time)?.within;
     this.mayClose = (near === undefined || d < near + TURN.clear || !this.cover) && t.mayPress(this.id, ctx.time, d);
   }
-  /** m from the player outside which he holds off without a place; 0: he has one, or there is no such limit. */
+  /** m from the player outside which he holds off without a place; 0: he has one, there is no such limit, or he is one of a yard's last three. */
   private offAt(ctx: SimContext): number {
-    const near = this.mayClose ? undefined : this.squad?.turn?.limit(ctx.time)?.within;
+    const near = this.mayClose || drillOrder(this)?.last ? undefined : this.squad?.turn?.limit(ctx.time)?.within;
     return near === undefined ? 0 : near + TURN.clear;
+  }
+  /** THE DRILL YARD'S ORDER, once a step after he has looked round; without one nothing here differs. Neither part is a licence to attack: `start` asks for
+   *  his turn as ever. CLOSE is kept (`closingBand`) until he is in his band, the farthest `waitTurn` lets him stand. LAST: he knows where the player is,
+   *  however far, so he neither loses him nor stops where he last saw him. */
+  private heedYard(ctx: SimContext): void {
+    const yard = drillOrder(this);
+    if (!yard) {
+      this.closingBand = false;
+      return;
+    }
+    const p = ctx.player;
+    if (yard.close) this.closingBand = true;
+    else if (this.closingBand && p && distXZ(this.pos, p.pos) <= Math.max(B.pair.ringMax, this.offAt(ctx) + 1.5) + 0.15) this.closingBand = false;
+    if (!yard.last || (this.aware !== 'alert' && this.aware !== 'searching') || !this.yardPrey(ctx)) return;
+    if (this.aware === 'searching') {
+      this.becomeAlert(ctx, 'group', p!.pos);
+      this.flourish = 0; // (he was in the fight already: he does not stop to be startled)
+    } else if (!this.seen && !this.heard) {
+      this.know(p!.pos, ctx.time);
+      this.sinceSeen = 0;
+    }
+  }
+  /** Whom the yard's order leads him to: the living player, on his own side of the edge and not phased. */
+  private yardPrey(ctx: SimContext): Actor | null {
+    const p = ctx.player;
+    return p?.alive() && !isPhased(p) && !edgeBetween(ctx, this, p) ? p : null;
   }
   /** May `a` begin from here at all, his turn aside? Nothing across the edge, from outside it, as he stands by, or that would leave the ground. */
   private allowed(ctx: SimContext, a: BerserkerAttack, at: Vec3): boolean {
@@ -1153,6 +1185,7 @@ export class BerserkerActor implements EnemyActor {
     this.kdImmune = Math.max(0, this.kdImmune - dt);
     this.flinchImmune = Math.max(0, this.flinchImmune - dt);
     this.perceive(ctx);
+    this.heedYard(ctx);
     const respect = this.feelBerserk(ctx);
     if (this.shoutIn !== null && (this.shoutIn -= dt) <= 0) this.shout(ctx);
     if (this.action !== 'none') this.runAction(ctx);
@@ -1284,6 +1317,11 @@ export class BerserkerActor implements EnemyActor {
         this.go(ctx, this.cover.spot, B.chaseSpeed, 0.4);
         return;
       }
+      const called = this.closingBand ? this.yardPrey(ctx) : null;
+      if (called) {
+        this.go(ctx, called.pos, B.chaseSpeed, Math.max(0.8, this.offAt(ctx) + 1)); // (the yard has called him: to the player himself, not to where he last saw him)
+        return;
+      }
       // (news too old to chase: he is alert only to a throw from beyond his sight, and stays where he is)
       if (this.lastKnown && (!this.farThrow || this.sinceSeen < LOSE_AFTER)) this.go(ctx, this.lastKnown, B.chaseSpeed, this.mayClose ? 0.8 : Math.max(0.8, this.offAt(ctx) + 1)); // (no place near him: he looks from outside)
       return;
@@ -1306,9 +1344,11 @@ export class BerserkerActor implements EnemyActor {
     const partners = this.partners(ctx);
     const myTurn = !shrine && this.mayOpen(ctx, partners);
     const turn = this.squad?.turn;
+    // (one of a yard's last three comes on without a place; his turn he still asks for, in `start`)
+    const closeIn = this.mayClose || !!drillOrder(this)?.last;
     // (without a place near the player: only a combo, at one who has come up to him and leaves him no way back)
-    const cornered = !this.mayClose && d <= B.combo.start && !this.roomBehind(ctx, at);
-    if (myTurn && !this.holdsBack(ctx) && (this.mayClose || cornered) && this.decideIn <= 0 && this.grounded && !this.topExit && !edgeBetween(ctx, this, ctx.player) && !this.offArena(ctx, this.pos)) {
+    const cornered = !closeIn && d <= B.combo.start && !this.roomBehind(ctx, at);
+    if (myTurn && !this.holdsBack(ctx) && (closeIn || cornered) && this.decideIn <= 0 && this.grounded && !this.topExit && !edgeBetween(ctx, this, ctx.player) && !this.offArena(ctx, this.pos)) {
       if (!cornered && B.springBack > 0 && ctx.time >= this.springAt && d < 4 && Math.abs(dy) <= AI.sameLevel && this.history.length >= 2 && !this.history.includes('rush') && this.spring(ctx, at)) return;
       // the rush after a spring back starts only while he is on the player's screen, and in a battle every rush does: out of view he
       // stands and waits for it outside one; in one he goes on below, to another attack or toward the player
@@ -1326,7 +1366,7 @@ export class BerserkerActor implements EnemyActor {
         if (this.start(ctx, a, at)) return;
         if (!turn) this.decideIn = 0.1; // the squad's slot or token is taken: ask again shortly
         else if (a !== 'combo') {
-          this.waitTurn(ctx, at, d, null); // (a turn is given only to one who asked in the step before: he asks on every step, from his ring)
+          this.waitTurn(ctx, at, d, null, this.closingBand); // (a turn is given only to one who asked in the step before: he asks on every step, from his ring)
           return;
         }
       }
@@ -1335,8 +1375,8 @@ export class BerserkerActor implements EnemyActor {
       this.followWay(ctx, B.chaseSpeed); // (up there already, or nearly, and no blow fits from here)
       return;
     }
-    if (!myTurn || !this.mayClose || dy > B.leapMaxRise) {
-      this.waitTurn(ctx, at, d, partners.find((o) => o.attacking()) ?? partners[0] ?? null);
+    if (!myTurn || !closeIn || dy > B.leapMaxRise) {
+      this.waitTurn(ctx, at, d, partners.find((o) => o.attacking()) ?? partners[0] ?? null, this.closingBand);
       return;
     }
     const level = dy >= -AI.sameLevel && dy <= COMBO_HIGH; // (where the combo is of use)
@@ -1414,8 +1454,9 @@ export class BerserkerActor implements EnemyActor {
     return best;
   }
 
-  /** Waiting: pair.ringMin–ringMax out, never straight behind the player as the attacker sees him (a way out stays). */
-  private waitTurn(ctx: SimContext, at: Vec3, d: number, attacker: Actor | null): void {
+  /** Waiting: pair.ringMin–ringMax out, never straight behind the player as the attacker sees him (a way out stays).
+   *  `fast`: on his way in to that band he runs, whatever stands in it. */
+  private waitTurn(ctx: SimContext, at: Vec3, d: number, attacker: Actor | null, fast = false): void {
     this.waiting = true;
     this.mine()?.releaseMelee(this.id);
     let bearing = Math.atan2(this.pos.x - at.x, this.pos.z - at.z);
@@ -1432,11 +1473,12 @@ export class BerserkerActor implements EnemyActor {
     }
     const off = this.offAt(ctx); // (without a place near the player his ring lies outside the limit)
     const r = clamp(d, Math.max(B.pair.ringMin, off + 0.3), Math.max(B.pair.ringMax, off + 1.5));
+    const pace = fast && d > r ? B.chaseSpeed : B.ringSpeed;
     if (turn || Math.abs(d - r) > 0.15) {
       const on = (yaw: number): Vec3 => ({ x: at.x + Math.sin(yaw) * r, y: this.pos.y, z: at.z + Math.cos(yaw) * r });
       const g = on(bearing);
-      if (this.supported(ctx, this.pos, g.x, g.z, AI.maxDrop) && !this.offArena(ctx, g)) this.go(ctx, g, d > 9 ? B.chaseSpeed : B.ringSpeed, 0.2);
-      else if (d > r) this.go(ctx, at, B.ringSpeed, r);
+      if (this.supported(ctx, this.pos, g.x, g.z, AI.maxDrop) && !this.offArena(ctx, g)) this.go(ctx, g, d > 9 ? B.chaseSpeed : pace, 0.2);
+      else if (d > r) this.go(ctx, at, pace, r);
       else if (this.squad?.turn) {
         // no ground straight behind him: out to the side, never round behind the player
         const side = [0.6, -0.6, 1.2, -1.2].map((q) => on(bearing + q)).find((q) => this.supported(ctx, this.pos, q.x, q.z, AI.maxDrop) && !this.offArena(ctx, q));
@@ -2651,20 +2693,25 @@ export class BerserkerActor implements EnemyActor {
     const sp = Math.hypot(this.vel.x, this.vel.z);
     if (sp > 4.6) return 'run';
     if (sp > 0.3) return 'walk';
-    return this.aware === 'suspicious' || this.aware === 'searching' ? 'suspicious' : 'idle';
+    return this.aware === 'suspicious' || this.aware === 'searching' ? 'suspicious' : this.drilling() ? 'drill' : 'idle';
+  }
+  /** He trains only unaware, at his post and facing as the level put him: not on his way home, nor while he still turns. */
+  private drilling(): boolean {
+    return this.drills && this.aware === 'unaware' && !this.entrance && distXZ(this.pos, this.post) <= 0.4 && Math.abs(angleDiff(this.yaw, this.postYaw)) < 0.2;
   }
   private refreshAnim(): void {
     const a = this.currentAnim();
     if (a === this.anim) return;
     this.anim = a;
-    this.animTime = 0;
+    // (the drill runs on the sim's clock: whoever comes back to his post falls in with his mates)
+    this.animTime = a === 'drill' ? this.now : 0;
     this.animStep = this.now;
   }
   /** The clip's clock counts every sim step once, asleep or awake. */
   private tickAnim(time: number, dt: number): void {
     if (this.animStep === time) return;
     this.animStep = time;
-    this.animTime += dt;
+    this.animTime = this.anim === 'drill' ? time : this.animTime + dt;
   }
   /** Winding up a rush, his line not fixed yet. */
   private aiming(): boolean {

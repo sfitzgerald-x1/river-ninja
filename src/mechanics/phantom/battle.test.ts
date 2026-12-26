@@ -2,7 +2,7 @@
 // by, and where he shows himself. Real whites and reds against the stub player, who is put on his spot before every step and stays whole.
 // What anybody begins is read from the published events, where he stands from his position. The level check is not asked here (BATTLE_READY).
 import { describe, expect, it } from 'vitest';
-import { FIXED_DT, type Actor, type Battle, type EnemySpawn, type InputState, type Level } from '../../core/contract';
+import { BODY_SIZE, FIXED_DT, type Actor, type Battle, type EnemySpawn, type InputState, type Level } from '../../core/contract';
 import { emptyInput, scriptedInput } from '../../core/input';
 import { angleDiff, box3, boxCenter, clamp, distXZ, type Vec3 } from '../../core/math';
 import { NinjaActor, squadFor } from '../enemies';
@@ -72,6 +72,69 @@ function build(enemies: EnemySpawn[], he: Vec3, battles?: Battle[], runner = fal
   return f;
 }
 type Fight = ReturnType<typeof build>;
+
+it('storeroom: six whites fight for 60 s on an L, with no escape, blind cut or arrival on a crate', () => {
+  const floor = [box3(-6, 0, 0, 6, 0, 10), box3(-6, 0, 10, 1, 0, 18)];
+  const crates = [box3(-5, 0, 5, -4, 0.85, 7), box3(2, 0, 1, 4, 0.75, 2), box3(-1, 0, 14, 0, 0.9, 15)];
+  const walls = [box3(-7, 0, -1, -6, 5, 19), box3(-6, 0, -1, 6, 5, 0), box3(6, 0, 0, 7, 5, 10),
+    box3(1, 0, 10, 7, 5, 19), box3(-6, 0, 18, 1, 5, 19), box3(-7, 5, -1, 7, 6, 19)];
+  const spawns = [[-4, 2], [4, 5], [-4, 9], [3, 8], [-4, 14], [-1, 16]].map(([x, z], i) => guard(3506 + i, x, z, { groupId: 542 }));
+  const f = build(spawns, at(-2, 0, 5), [{ groupId: 542, room: true, gap: GAP, ground: floor, pressing: { max: 4, within: 6 } }], true,
+    [...walls, ...crates].map(b => solid(b)));
+  const { w } = f;
+  const eye = at(-2, 2.2, 3);
+  Object.assign(w.player, { camera: () => ({ pos: eye, yaw: f.yaw }) });
+  f.wake();
+  const warned = new Map<number, number>();
+  let cursor = 0, n = 0, blink = 0, hits = 0, least = Infinity, short = Infinity, hurt = 0;
+  for (let i = 0; i < 3600; i++) {
+    // Walk into both arms, looking through the elbow. Keep combatants alive to exercise a full minute.
+    f.he.x = -2 + 4 * Math.max(0, Math.sin(i / 160));
+    f.he.z = 5 + 9 * Math.max(0, -Math.sin(i / 160));
+    f.yaw = f.he.z > 10 ? PI : f.he.x > 0 ? -PI / 2 : 0;
+    eye.x = f.he.x - 2 * Math.sin(f.yaw);
+    eye.z = f.he.z - 2 * Math.cos(f.yaw);
+    const input = { ...scriptedInput([], [], [], f.yaw), cameraPos: eye, aspect: 16 / 9, fovY: 1.15, aimDir: at(Math.sin(f.yaw), -0.15, Math.cos(f.yaw)) };
+    f.step(input);
+    const ctx = w.sim.context(input, FIXED_DT);
+    if (!(i % 18)) {
+      const a = f.a.find(a => a.hp() > 2 && distXZ(a.pos, w.player.pos) < 2.6 && a.alive());
+      if (a && deliverHit(ctx, a, makeHit(w.player, a, { kind: 'swipe', damage: Math.min(5, a.hp() - 2), knockback: 3 })).applied) hurt++;
+    }
+    for (const a of f.a) {
+      if (!onGround(floor, a.pos.x, a.pos.z) || a.pos.y + BODY_SIZE.ninja.height > 5.001 || a.hp() <= 0) throw Error(`lost white ${a.id} step ${i}`);
+    }
+    const seen = (q: Vec3) => inPicture(ctx, { ...q, y: q.y + 0.9 });
+    for (; cursor < w.log.length; cursor++) {
+      const { type, p, time } = w.log[cursor];
+      if (type === 'teleport' && p.phase === 'appear') {
+        const q = p.to as Vec3, d = distXZ(q, w.player.pos);
+        least = Math.min(least, d);
+        n++;
+        if (p.portalId === 1) blink++;
+        expect(d).toBeGreaterThanOrEqual(2.5);
+        expect(d).toBeLessThanOrEqual(6.001);
+        expect(onGround(floor, q.x, q.z) && Math.abs(q.y) < 0.01 && seen(q)).toBe(true);
+        expect(ctx.physics.lineOfSight({ ...q, y: 0.9 }, { ...w.player.pos, y: 0.9 })).toBe(true);
+      } else if (type === 'enemyTelegraph') {
+        expect(seen(p.pos as Vec3)).toBe(true);
+        expect(p.duration).toBeGreaterThanOrEqual(0.8);
+        warned.set(Number(p.enemyId), time);
+      } else if (type === 'hit' && p.targetId === w.player.id) {
+        const id = Number(p.attackerId);
+        short = Math.min(short, time - (warned.get(id) ?? Infinity));
+        warned.delete(id);
+        hits++;
+      }
+    }
+  }
+  line('storeroom', `60s: ${n} arrivals (${blink} blinks), nearest ${least.toFixed(2)}m, ${hits} hits, shortest ${short.toFixed(3)}s, ${hurt} replies; HP ${f.a.map(a => a.hp())}`);
+  expect(n).toBeGreaterThan(blink);
+  expect(blink).toBeGreaterThan(0);
+  expect(hits).toBeGreaterThan(0);
+  expect(short).toBeGreaterThanOrEqual(0.8 - 1e-8);
+  expect(f.a.some(a => a.hp() <= a.maxHp() / 3 && a.awareness() === 'alert')).toBe(true);
+}, 60_000);
 /** Not there at all: as an unseen one waits. */
 const absent = (a: B): boolean => {
   const v = a.view();
@@ -96,6 +159,15 @@ const untilTell = (f: Fight, id: number, secs = 15) => {
 };
 
 describe('garden fodder', () => {
+  it('a marked yard white keeps class HP and the warning mark; a marked white in another battle still has 20', () => {
+    const rank = { fodder: true, snowAssassin: true, rest: 'drill' } as const;
+    const f = build([guard(3007, 0, 8, rank), guard(3008, 2, 8, { ...rank, groupId: G + 1 })], at(0, 0, 2), [
+      ...battle({ ground: [GROUND], yard: { blocks: [{ leader: 3409, ranks: [3007] }], raiseSec: 1.5, waysPerStep: 3 } }),
+      { groupId: G + 1, gap: GAP },
+    ]);
+    expect(f.a.map(a => [a.fodder, a.hp(), a.maxHp()])).toEqual([[true, PHANTOM.hp, PHANTOM.hp], [true, 20, 20]]);
+  });
+
   it('caps both kinds of white at 20 without changing unmarked or debug spawns', () => {
     const f = build([guard(1_101, 0, 8), white(1_102, 2, 8), guard(1_103, 4, 8, { fodder: true }),
       white(1_104, 6, 8, false, { fodder: true }), white(1_105, 8, 8, false, { fodder: true, debugHp: 40 })], at(0, 0, 2));

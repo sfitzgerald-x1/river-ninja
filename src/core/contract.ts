@@ -1244,6 +1244,9 @@ export interface Battle {
    *  before the far; the rest wait in a ring at 6–9 m, and the last three come by themselves. Each fallen leader gives him a heart.
    *  `waysPerStep`: how many members start their pursuit in one step after the alarm (0 = all at once). Absent = none of these rules. */
   yard?: { blocks: { leader: number; ranks: number[] }[]; raiseSec: number; waysPerStep: number };
+  /** A CLOSED ROOM (the fortress's five): its ground is its floor, nobody of it leaves that floor or flees from it, and its door counts everybody in
+   *  it, those up on beams too. Each class reads its own indoor manners off this alone. */
+  room?: boolean;
   /** ONE FIGHT ON ONE GROUND: inside any of these boxes seen from above (height ignored), edges inside.
    *  Until it is won, members and red ninjas neither see, hear, follow nor attack him across its edge, and he cannot hit them across it
    *  (what was in the air or already warned of still lands). For any other class there is no edge: they see, hear, follow and hit him across it, and he them.
@@ -1826,6 +1829,8 @@ export interface CharacterView {
   stance?: 'guard' | 'planted';
   /** Charge 0..1 while in chargeWindup. */
   charge: number;
+  /** The player, while he charges his circle with the Dragon's Breath in it: how many Fire charges it will spend. Absent otherwise. */
+  swirlFire?: 1 | 2 | 3;
   grounded: boolean;
   /** Surface normal of the wall being run on / climbed / slid on (horizontal unit vector), else null. */
   wallNormal: Vec3 | null;
@@ -2227,7 +2232,10 @@ export interface GameEvents {
     /** Which stroke (absent = an ordinary combo swipe): directional lights, the heavy, the launcher. */
     style?: 'thrust' | 'back' | 'wide' | 'heavy' | 'launcher' };
   chargeStart: { ownerId: number; pos: Vec3 };
-  chargeRelease: { ownerId: number; pos: Vec3; radius: number; charge: number };
+  chargeRelease: { ownerId: number; pos: Vec3; radius: number; charge: number;
+    /** THE DRAGON'S BREATH in the player's charged circle: how many Fire charges it spent, and the fire it lays on the ground round `pos` — out to
+     *  `fireRadius` m, burning for `fireDuration` s, on the ground at `groundY`. All absent without the power or a charge of it. */
+    fireLevel?: 1 | 2 | 3; fireRadius?: number; fireDuration?: number; groundY?: number };
   hit: { attackerId: number; targetId: number; pos: Vec3; damage: number; kind: HitKind; dir: Vec3; killed: boolean; heavy: boolean;
     /** The hit landed through armour at a reduced multiplier: 'heavy' × 0.25, 'light' × 0.6. Absent on a full hit. */
     armoured?: 'heavy' | 'light' };

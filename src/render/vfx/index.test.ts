@@ -4764,6 +4764,10 @@ describe('the hunt\'s warnings over the canes, through the bus', () => {
     bus.emit('teleport', { actorId: 5, phase: 'appear', from: v3(9, 0, 9), to: v3(2, 0, 3), duration: 0.5 });
     vfx.update(1 / 60, [phantom(5, 'leap')], 1 / 60);
     expect(vfx.huntMarks.arriving).toBe(1);
+    const fill = vi.fn(), stroke = vi.fn();
+    const spot = { save() {}, restore() {}, beginPath() {}, moveTo() {}, lineTo() {}, fill, stroke } as unknown as CanvasRenderingContext2D;
+    vfx.huntMarks.draw(spot, p => ({ x: p.x, y: p.z, visible: true }));
+    expect(fill).not.toHaveBeenCalled(); expect(stroke).toHaveBeenCalled();
     vfx.update(1 / 60, [{ ...phantom(5, 'leap'), strikeAim: { pos: v3(8, 0, 3), yaw: 0 } }], 2 / 60);
     const dash = vi.fn();
     const pts: number[] = [];

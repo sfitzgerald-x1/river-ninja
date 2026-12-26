@@ -8,7 +8,7 @@ import { hitCrossesEdge, standsBy } from '../shared/battle';
 import { isPlayerActor } from '../shared/player';
 import { chestOf } from '../shared/targeting';
 import { COMBAT } from '../shared/tuning';
-import { hiddenButAlive, untargetableNow } from './lockOn';
+import { hiddenButAlive, hiddenPhantom, untargetableNow } from './lockOn';
 
 export const AUTO = {
   /** false: the pick as it was, inside the camera's cone only (for comparing, and for the benches). */
@@ -49,6 +49,7 @@ export interface Blow {
 
 /** Still lying in wait and not found: an attack that turned to him would give him away. */
 export function lurking(a: Actor, dist: number): boolean {
+  if (hiddenPhantom(a)) return true;
   const e = a as { ambushPhase?: () => string; ambush?: unknown; awareness?: () => string };
   if (e.ambushPhase) return e.ambushPhase() === 'hidden';
   return !!e.ambush && e.awareness?.() === 'unaware' && dist > AUTO.found;

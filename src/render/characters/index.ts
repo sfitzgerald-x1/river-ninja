@@ -62,6 +62,12 @@ const attackPoses = new Set<CharacterView['anim']>([
   'leapStrike',
   'shove',
 ]);
+/** The game's camera, known from the first figure drawn with it (`cinematic`: only main.ts writes that). It is set before `sync`. */
+let eye: T.PerspectiveCamera | undefined;
+const learnEye = (_: T.WebGLRenderer, __: T.Scene, camera: T.Camera) => {
+  if ('cinematic' in camera.userData) eye = camera as T.PerspectiveCamera;
+};
+const unseenHold = 12;
 function hasAttackCue(v: CharacterView) {
   return !!(v.aim || v.telegraph || v.telegraphCommitted || v.attackPhase || v.feint || v.charge);
 }
@@ -133,12 +139,13 @@ class ActorInk {
   private resting = false;
   private distant = false;
   private unengaged = false;
+  private unseen = false;
   private lastAnim?: CharacterView['anim'];
   private lastYaw = 0;
   private coverage = 1;
   // Use horizontal player range so a camera orbit or collision pull-in
   // cannot toggle a whole squad. Nested phases stay aligned across bands.
-  cadence(v: CharacterView, player: CharacterView | undefined) {
+  cadence(v: CharacterView, player: CharacterView | undefined, outside = false) {
     const d2 = player ? (v.pos.x - player.pos.x) ** 2 + (v.pos.z - player.pos.z) ** 2 : 0;
     // A searching enemy (including the blind master) can have no target.
     // Both sides of a lock need a live pose, even before the first tell.
@@ -151,6 +158,8 @@ class ActorInk {
     this.coverage = canFade ? 1 - smoothstep(fadeStart ** 2, CHARACTER_DRAW_DISTANCE ** 2, d2) : 1;
     this.outOfSight = canFade && d2 > restDistance ** 2;
     if (this.bossStroke) this.bossLine = 1 - smoothstep(bossLineNear ** 2, bossLineFar ** 2, d2);
+    // Nobody sees him move: outside the view a pose lasts three pictures, until the picture that shows him again.
+    this.unseen = outside && this.kind === 'ninja' && d2 > unseenHold ** 2 && v.hp > 0 && player?.targetId !== v.id && !hasAttackCue(v);
     if (this.kind !== 'ninja') return d2 > 90 * 90 ? 4 : d2 > 45 * 45 ? 2 : 1;
     this.distant = d2 > 45 * 45;
     // Contract each hull onto its fill before skipping it, even on held
@@ -170,7 +179,7 @@ class ActorInk {
     this.costumeLine.visible = detail > 0;
     if (this.troopStroke) this.troopStroke.value = 1 - smoothstep(18 * 18, 25 * 25, d2);
     if (this.bodyLine) this.bodyLine.visible = (this.troopStroke?.value ?? detail) > 0;
-    return this.distant ? 4 : d2 > 35 * 35 ? 2 : 1;
+    return this.distant ? 4 : this.unseen ? 3 : d2 > 35 * 35 ? 2 : 1;
   }
   // After sync, so the glow and coverage are this frame's. The hull paints
   // the halo of a charging attack: hold it at any range, then ease it out
@@ -268,7 +277,7 @@ class ActorInk {
     this.pending += dt;
     const quiet =
       towerTime(v) === undefined &&
-      (v.anim === 'idle' || v.anim === 'walk' || v.anim === 'sit' || v.anim === 'drill') &&
+      (v.anim === 'idle' || v.anim === 'walk' || v.anim === 'sit' || v.anim === 'drill' || (this.outOfSight && v.anim === 'crouch')) &&
       v.grounded &&
       this.unengaged &&
       !v.exposed &&
@@ -297,12 +306,13 @@ class ActorInk {
     if (
       dt > 0 &&
       offBeat &&
-      quiet &&
-      this.lastAnim === v.anim &&
-      (!this.omen || !!v.armourCracked === this.rig.guard!.cracked) &&
-      straight &&
-      (!planted || this.root.position.equals(v.pos)) &&
-      this.pending + this.clothDebt + dt <= (this.distant ? 0.22 : 0.067) &&
+      (this.unseen ||
+        (quiet &&
+          this.lastAnim === v.anim &&
+          (!this.omen || !!v.armourCracked === this.rig.guard!.cracked) &&
+          straight &&
+          (!planted || this.root.position.equals(v.pos)))) &&
+      this.pending + this.clothDebt + dt <= (this.unseen || this.distant ? 0.22 : 0.067) &&
       fullyPresent &&
       this.root.position.distanceToSquared(v.pos) <= 0.36
     ) {
@@ -325,7 +335,7 @@ class ActorInk {
     this.clothDebt -= clothDt;
     // Only distant quiet ninjas may drop old cloth substeps. Otherwise a
     // slow frame leaves enough debt to defeat the next four-frame cadence.
-    if (this.distant && quiet) this.clothDebt = Math.min(this.clothDebt, FIXED_DT);
+    if (this.unseen || (this.distant && quiet)) this.clothDebt = Math.min(this.clothDebt, FIXED_DT);
     this.update(v, elapsed, time, clothDt);
     return true;
   }
@@ -354,11 +364,13 @@ class ActorInk {
       this.bossStroke = this.coats[1].uniforms.lineWeight = new StrokeWeight();
       this.bossCoverage = this.coats[1].uniforms.fade = new StrokeWeight();
     }
-    if (kind !== 'player' && !this.rig.sorcerer && !this.rig.peony) this.weapon = new WeaponTip();
+    if (!this.rig.sorcerer && !this.rig.peony) this.weapon = new WeaponTip();
     if (variant === 'berserker' || variant === 'banditKing') this.cleavers = new CleaverTips();
     if (variant === 'shogun' && armoured) this.waist = new WaistPanels(g, joints);
     this.costumeLine = new T.Mesh(g, this.coats[1]);
-    this.root.add(new T.Mesh(g, this.coats[0]), this.costumeLine);
+    const coat = new T.Mesh(g, this.coats[0]);
+    coat.onBeforeRender = learnEye;
+    this.root.add(coat, this.costumeLine);
     if (this.rig.sorcerer) {
       for (const m of this.coats) {
         m.defines.SORCERER = 1;
@@ -1122,8 +1134,20 @@ export class InkCharacterRenderer implements CharacterRenderer {
   private readonly sorcererTips = new Map<number, T.Vector3>();
   private readonly wards = new Map<number, PeonyWard>();
   private lodFrame = 0;
+  private readonly view = new T.Frustum();
+  private readonly viewMatrix = new T.Matrix4();
+  private readonly body = new T.Sphere(new T.Vector3(), 5.5); // (his scarf too)
+  private outside(v: CharacterView) {
+    if (!eye) return false;
+    this.body.center.set(v.pos.x, v.pos.y + 1, v.pos.z);
+    return !this.view.intersectsSphere(this.body);
+  }
   sync(views: readonly CharacterView[], dt: number, time: number) {
     this.lastSync = time;
+    if (eye) {
+      eye.updateMatrixWorld();
+      this.view.setFromProjectionMatrix(this.viewMatrix.multiplyMatrices(eye.projectionMatrix, eye.matrixWorldInverse), eye.coordinateSystem, eye.reversedDepth);
+    }
     if (this.scene?.userData.breathPalm === this.breathPalm) this.scene.userData.breathPalm = undefined;
     this.palms.clear();
     this.sorcererTips.clear();
@@ -1192,7 +1216,7 @@ export class InkCharacterRenderer implements CharacterRenderer {
       actor.rig.heavy?.watch(v, player);
       const breath = actor.rig.abilities?.breath;
       if (breath) breath.charge = this.scene.userData.fireCharge;
-      const every = actor.cadence(v, player);
+      const every = actor.cadence(v, player, this.outside(v));
       // Never stagger the members of a practising rank by actor ID. Share
       // the pose solve, and at distance hold at most one frame together.
       const offBeat = v.anim === 'drill' ? every > 1 && this.lodFrame % 2 !== 0 : (this.lodFrame + v.id) % every !== 0;
@@ -1263,7 +1287,7 @@ export class InkCharacterRenderer implements CharacterRenderer {
       // fixed clock falls just short of 0.5 s. Only reset on a fresh tell.
       if (v.anim !== 'attack' && v.anim !== 'recover' && !(v.anim === 'windup' && v.comboIndex === 1))
         actor.empressCut = undefined;
-      if (actor.weapon?.sample(v, actor.rig, actor.root, time, actor.empressCut))
+      if ((v.kind !== 'player' || v.anim === 'chargeWindup') && actor.weapon?.sample(v, actor.rig, actor.root, time, actor.empressCut))
         this.weaponTips.set(v.id, actor.weapon);
       else this.weaponTips.delete(v.id);
       if (actor.cleavers && actor.root.visible && !v.hidden && v.hp > 0 &&

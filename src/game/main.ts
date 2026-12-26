@@ -302,6 +302,8 @@ const keepers = new GateKeepers(barred?.facts() ?? [], () => sim.actors, sim.phy
 await bootStage('planting the forest…', BOOT.scene);
 prepareNav(sim.physics);
 await yieldFrame();
+// and the ways on foot round every barred court (≈ 0.1 s each), instead of just after the first blow in it
+if (barred) for (const _ of barred.prepareWays()) await yieldFrame();
 // burning ground (boss fire, the player's Fire ability): one registry per Sim; the game passes its views to the VFX
 const fire = fireField(sim.physics);
 // The run (user: "You defeat the following bosses in a run without dying."): timer + kills + bosses; a death ends it.
@@ -1175,7 +1177,7 @@ const hooks: LoopHooks = {
 
     const dt = paused || runEnded ? 0 : frameDt;
     const hv: HudView = components.hudView(sim, paused);
-    stage.scene.userData.fireCharge = !runEnded && !awaitingStart && spawnT <= 0 && pv && !hv.dead && hv.fireCharge?.holding ? hv.fireCharge : undefined;
+    stage.scene.userData.fireCharge = !runEnded && !awaitingStart && spawnT <= 0 && pv && pv.anim !== 'chargeWindup' && !hv.dead && hv.fireCharge?.holding ? hv.fireCharge : undefined;
     chars.sync(views, dt, t);
     const projectiles = sim.projectiles.map((p) => p.view());
     chars.syncProjectiles(projectiles, dt, t);

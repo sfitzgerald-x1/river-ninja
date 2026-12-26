@@ -9,7 +9,7 @@ import { earsFor, FLIGHT_KEEP, forgetNoises } from './ears';
 import { BODY_SIZE, FIXED_DT } from '../../core/contract';
 import { bodyBox } from '../../core/physics';
 import { isBossActor } from '../shared/enemy';
-import { SharedTurn } from '../shared/turn';
+import { SharedTurn, TURN } from '../shared/turn';
 import { battleOf } from '../shared/battle';
 import { memberAtRest } from '../shared/rest';
 import { COMBAT, NINJA } from '../shared/tuning';
@@ -947,7 +947,15 @@ export function squadFor(world: PhysicsWorld, groupId: number): Squad {
   if (!s) {
     const sq = (s = new Squad(groupId));
     const battle = battleOf(world.level, groupId);
-    if (battle) sq.turn = new SharedTurn(battle);
+    if (battle) {
+      sq.turn = new SharedTurn(battle.room && !battle.pressing ? { ...battle, pressing: TURN.pressing } : battle);
+      if (battle.room) sq.turn.thereFirst(true);
+      if (battle.yard) {
+        sq.turn.nearFirst(true);
+        sq.turn.thereFirst(true);
+        sq.turn.openBlades(2);
+      }
+    }
     const g = groups;
     groups.set(groupId, sq);
     sq.onEmpty = () => {

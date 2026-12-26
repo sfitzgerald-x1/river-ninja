@@ -4,6 +4,7 @@
 // ability clocks; PlayerCombat decides when a finisher starts, counts the kills and emits the events.
 import type { Actor, SimContext } from '../../core/contract';
 import type { AbilityState } from './abilities';
+import { battleOf } from '../shared/battle';
 import { ABILITY, REWARD } from '../shared/tuning';
 
 const EPS = 1e-9;
@@ -16,11 +17,15 @@ const FODDER = new Set(['blade', 'bandit', 'archer']);
 const DOWN = new Set(['stagger', 'knockdown', 'launched']);
 
 /** Is the killed enemy marked as garden-battle fodder? Checks `actor.fodder` directly first (same no-contract pattern
- *  as `noPogo` / `noBodyContact`), falling back to `ctx.level.spawns.enemies` (`EnemySpawn.fodder === true`). */
+ *  as `noPogo` / `noBodyContact`), falling back to `ctx.level.spawns.enemies` (`EnemySpawn.fodder === true`).
+ *  In a drill-yard battle (`Battle.yard`), marked kills count as whole kills for spill and streak. */
 export function isFodderKill(ctx: SimContext, target: Actor | null, targetId: number): boolean {
+  const spawn = ctx.level.spawns.enemies.find((e) => e.id === targetId);
+  const gid = (target as { groupId?: number } | null)?.groupId ?? spawn?.groupId;
+  if (gid !== undefined && battleOf(ctx.level, gid)?.yard) return false;
   const own = (target as { fodder?: boolean } | null)?.fodder;
   if (typeof own === 'boolean') return own;
-  return ctx.level.spawns.enemies.some((e) => e.id === targetId && e.fodder === true);
+  return spawn?.fodder === true;
 }
 
 /** How a kill was made (GameEvents.playerKill.how). */
