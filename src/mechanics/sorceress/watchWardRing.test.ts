@@ -212,7 +212,7 @@ describe('Watch ward ring BarredGate #25 (peonyWard, openFrom=95) on 01c98d1d', 
     expect(gatesPassed(lv, before)).not.toContain(25);
     // (b) Saved with tower already won / at shrine #93: ward #25 open, tower kills preserved, nothing redone
     const towerKills = [2144, 2145, 2146, 2147, 2148, 2149, 2150, 2151, 2152, 2153, 2154, 2155, 2156];
-    const sWon = mk(93, [1, 31, 8, 10, 13, 15, 93], [...towerKills, 2157]);
+    const sWon = { ...mk(93, [1, 31, 8, 10, 13, 15, 93], [...towerKills, 2157]), beaten: [{ fortId: 1, boss: 'banditKing' }, { fortId: 2, boss: 'dragonEmpress' }, { fortId: 3, boss: 'hollowRonin' }] } as RunSave;
     const won = carryOver(sWon, unseenEditions(sWon, MAP_EDITIONS), lv, route);
     expect(won.shrine).toBe(93);
     expect(won.killed).toEqual(towerKills);
