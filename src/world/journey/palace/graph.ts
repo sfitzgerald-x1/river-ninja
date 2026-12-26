@@ -207,26 +207,27 @@ export { palaceLift };
 /** The palace as a graph, on the stretched journey. Empty where the palace is not built (today's layout). */
 export function fortGraph(level: Level): FortGraph {
   const g = palaceGraph(level);
-  return g.spaces.length && courtStands(level) ? withCourt(g, hallIsFirst(level)) : g;
+  return g.spaces.length && courtStands(level) ? withCourt(g, hallIsFirst(level), palaceLift(level)) : g;
 }
 
 /** WITH THE TEMPLE's COURT BUILT (`templeCourt.ts`; read from the level itself): K5 is the court, its grille leads straight into his court, and what
  *  the court shuts off is no space any more: nobody gets in there, so nothing may look for a way in. The audience hall stays where it comes
  *  before the lane; the room before the stair, S3 and the alleys come back when their doorway from the court is opened. */
 const SHUT_BY_COURT = ['STAIRHALL', 'S3', 'TERRACE', 'K6', 'NW', 'K7', 'K9', 'W4'];
-function withCourt(g: FortGraph, hallFirst: boolean): FortGraph {
+function withCourt(g: FortGraph, hallFirst: boolean, lift: number): FortGraph {
   const C = COURT_SPACE, B = GARDEN_PLAN.berserkerGate, bar = COURT_GATE.bar[0], shut = new Set(hallFirst ? SHUT_BY_COURT : [...SHUT_BY_COURT, 'HALL', 'W5']);
+  const up = (b: Box3) => (lift ? raised(b, lift) : b);
   const court: FortSpace = {
     id: 'K5', name: "the temple's court", kind: 'court',
-    box: box3(C.x0, C.y0, C.z0, C.x1, C.y1, C.z1),
-    parts: [box3(C.x0, C.y0, C.z0, B.x, C.y1, C.z1), box3(B.x, C.y0, B.yard.z0, B.yard.x1, C.y1, B.yard.z1)],
+    box: up(box3(C.x0, C.y0, C.z0, C.x1, C.y1, C.z1)),
+    parts: [up(box3(C.x0, C.y0, C.z0, B.x, C.y1, C.z1)), up(box3(B.x, C.y0, B.yard.z0, B.yard.x1, C.y1, B.yard.z1))],
   };
   const open = (id: string) => !shut.has(id), way = (ids: string[]) => ids.filter(open);
   return {
     spaces: g.spaces.filter((s) => open(s.id)).map((s) => (s.id === 'K5' ? court : s.id === 'EW' ? { ...s, box: box3(s.box.min.x, s.box.min.y, s.box.min.z, s.box.max.x, s.box.max.y, Math.min(s.box.max.z, C.z0)) } : s)),
     links: [
       ...g.links.filter((l) => open(l.a) && open(l.b)),
-      { a: 'K5', b: 'K8', kind: 'gate', at: box3(bar.min.x, bar.min.y, bar.min.z, bar.max.x, bar.max.y, 900), enemies: true, barred: { gate: 'G-COURT', opensWith: 'K5' }, note: "the grille before the great stair: up when the court's three keepers are down" },
+      { a: 'K5', b: 'K8', kind: 'gate', at: up(box3(bar.min.x, bar.min.y, bar.min.z, bar.max.x, bar.max.y, FORECOURT.court.z0)), enemies: true, barred: { gate: 'G-COURT', opensWith: 'K5' }, note: "the grille before the great stair: up when the court's three keepers are down" },
     ],
     ways: { main: way(g.ways.main), walks: way(g.ways.walks), gorge: [], terrace: [] },
   };
