@@ -1,4 +1,4 @@
-// Tests for the fourth hidden shuriken (id 704, winter overlook beside the snowy brook) AND the end-to-end row over ALL
+// Tests for the fourth hidden shuriken (id 704, the winter cave behind D5) AND the end-to-end row over ALL
 // live finds on buildJourney(1): pause menu count (Finds.secrets()), survival across death, and save/load round-trip.
 import { describe, expect, it } from 'vitest';
 import { FIXED_DT, type InputState, type Level } from '../../core/contract';
@@ -34,12 +34,12 @@ function makeInput(cameraYaw: number, forward: number, jump = false, jumpHeld = 
   return s;
 }
 
-describe('the fourth hidden shuriken (id 704, winter overlook beside the snowy brook)', () => {
+describe('the fourth hidden shuriken (id 704, cave behind D5)', () => {
   const L: Level = buildJourney(1);
   const phys = new PhysicsWorld(L);
   const find704 = (L.finds ?? []).find((f) => f.id === W.id)!;
 
-  it('stands on its own negative IDs (-3400..-3403), clear of Forest Hunt 1, Mourners Graveyard, shrines, and enemies', () => {
+  it('keeps the old spur and its IDs (-3400..-3403), well away from the new stone', () => {
     expect(find704).toBeDefined();
     expect(find704.kind).toBe('shuriken');
     expect(findProblems(L)).toEqual([]);
@@ -53,22 +53,23 @@ describe('the fourth hidden shuriken (id 704, winter overlook beside the snowy b
         expect(pointInPoly(cx, cz, h.bounds)).toBe(false);
       }
     }
-    // Clear of Mourners' Graveyard and all enemies (>= 16 m)
+    // Clear of Mourners' Graveyard and unrelated enemies (the niche is for the blue heavy).
     expect(Math.hypot(find704.pos.x - MOURNERS.oval.x, find704.pos.z - MOURNERS.oval.z)).toBeGreaterThan(80);
     for (const e of L.spawns.enemies) {
+      if (e.id === 2438 && e.class === 'heavy') continue;
       expect(Math.hypot(e.pos.x - find704.pos.x, e.pos.z - find704.pos.z), `enemy #${e.id}`).toBeGreaterThan(16);
     }
   }, T);
 
-  it('glints visibly in clear line of sight from the snowy winter trail (forest-trail-L0-X1)', () => {
+  it('can no longer be seen from the snowy winter trail (forest-trail-L0-X1)', () => {
     const target = { x: find704.pos.x, y: find704.pos.y + 0.6, z: find704.pos.z };
     for (const [vx, vz] of [[8.4, 669.3], [2.7, 670.7]] as const) {
       const eye = { x: vx, y: phys.terrainHeight(vx, vz) + 1.6, z: vz };
-      expect(phys.lineOfSight(eye, target), `LOS from (${vx}, ${vz})`).toBe(true);
+      expect(phys.lineOfSight(eye, target), `LOS from (${vx}, ${vz})`).toBe(false);
     }
   }, T);
 
-  it('THE REAL PLAYER climbs the two ledges and wall-run face to take 704; jumping from the ground below never takes it; falling costs 0 HP', () => {
+  it('THE REAL PLAYER can still climb the ledges and run the wall, but neither that nor jumping awards 704; falling costs 0 HP', () => {
     const total = (L.finds ?? []).length;
     // 1. Control: jumping straight from ground beside the overlook top never picks up 704
     {
@@ -84,17 +85,20 @@ describe('the fourth hidden shuriken (id 704, winter overlook beside the snowy b
       expect(finds.takenIds(), 'ground jump must not take 704').toEqual([]);
     }
 
-    // 2. Real climb: ground -> ledge 1 -> ledge 2 -> wall-run +x face -> overlook top -> take 704
+    // 2. Real climb: ground -> ledge 1 -> ledge 2 -> wall-run +x face -> overlook top.
+    const perch = L.solids.find(s => s.tag === 'winter-find-top')!.box.max.y;
     {
       const sim = new Sim(L);
       const start = { x: -1.6, y: phys.terrainHeight(-1.6, 660.7), z: 660.7 };
       const p = createPlayer({ spawn: start, yaw: -Math.PI / 2 });
       sim.add(p);
       const finds = Finds.of(L, null, total);
+      let reached = false;
       const tickAll = (steps: number, fn: (i: number) => InputState) => {
         for (let i = 0; i < steps; i++) {
           sim.step(fn(i), FIXED_DT);
           finds.step(p, sim.physics, sim.events);
+          if (Math.hypot(p.pos.x + 6.2, p.pos.z - 666.9) < 1 && Math.abs(p.pos.y - perch) < 2) reached = true;
         }
       };
       // Jump up onto ledge 1 (-5.4..-3.0, z 659.5..661.9, +1.85 m)
@@ -117,15 +121,16 @@ describe('the fourth hidden shuriken (id 704, winter overlook beside the snowy b
           if (needJump) jumpedWall = true;
           return makeInput(-0.18, 1, needJump, needJump, true);
         }
-        const toFind = yawOf({ x: find704.pos.x - p.pos.x, y: 0, z: find704.pos.z - p.pos.z });
+        const toFind = yawOf({ x: -6.2 - p.pos.x, y: 0, z: 666.9 - p.pos.z });
         return makeInput(toFind, 1, false, false, true);
       });
-      expect(finds.takenIds(), 'picked up shuriken 704 on overlook top').toContain(W.id);
+      expect(reached).toBe(true);
+      expect(finds.takenIds()).not.toContain(W.id);
 
       // 3. Falling off the overlook top back to the snow costs 0 HP
       const hpBefore = p.hp();
       tickAll(90, () => makeInput(Math.PI / 2, 1, false, false, true));
-      expect(p.pos.y, 'fell back to snow').toBeLessThan(find704.pos.y - 3);
+      expect(p.pos.y, 'fell back to snow').toBeLessThan(perch - 3);
       expect(p.hp(), 'falling costs 0 HP').toBe(hpBefore);
     }
   }, T);

@@ -29,6 +29,8 @@ import { bridgeBorders } from './gateBridge';
 import { caneBarrier } from './forestLoop';
 import { huntFloor, plantFloor, snowFloor } from './forestFloor';
 import { forestCanes } from './forestCanes';
+import { screenD5 } from './caveCanes';
+import { winterCave } from './winterCave';
 import { hillsideCull, hillsideEnd, looseSlope, mountainside, woodsOn } from './mountainside';
 import { trodden } from './trodden';
 import { forestWay } from './furrow';
@@ -461,7 +463,9 @@ export class InkWorldRenderer implements WorldRenderer {
     if(summerFork) this.root.add(summerFork.mesh);
     // (what the gates' footbridge draws itself is out already; now the village's wall and bridges)
     const drawn=fork?.solids ?? solids, structures=town ? drawn.filter(s=>!town.parts.has(s)) : drawn;
-    const { walls, hanging } = vineRoutes(courtCourses(structures), level.zones);
+    const cave = structures.filter(s => s.tag?.startsWith('winter-cave-'));
+    if (cave.length) this.root.add(winterCave(cave));
+    const { walls, hanging } = vineRoutes(courtCourses(cave.length ? structures.filter(s => !cave.includes(s)) : structures), level.zones);
     const portalSolids = walls.filter(isPortalPost), lanterns=walls.filter(s=>s.tag==='toro');
     for(const fall of level.falls??[]) batch(fall.lip,f=>f.spillBanks(fall,terrain));
     if(court) {
@@ -908,7 +912,7 @@ export class InkWorldRenderer implements WorldRenderer {
     }
     for (const mesh of this.grove.meshes) this.root.add(mesh);
     const cover=this.grove.bodyCover;
-    if(snow && stand) this.canes=forestCanes(level,snow,stand.roots,scene,this.root,this.cover,cover,this.grove.fade.fringe);
+    if(snow && stand) this.canes=forestCanes(level,snow,cave.length ? screenD5(stand.roots) : stand.roots,scene,this.root,this.cover,cover,this.grove.fade.fringe);
     if(memorial?.body) {
       const trunk=level.solids.find(s=>s.box===memorial.body)!;
       cover.stems.add(new Stem(trunk),memorial.tree.pos.x,memorial.tree.pos.z);

@@ -17,6 +17,7 @@ type Thing = [Kind, number, number, number, number, number];
 /** Things that were moved on purpose, by kind and id ('gate 4'): where to, and why. */
 type Moves = Record<string, { to: [number, number, number]; why: string }>;
 const MOVES: Moves = {
+  'find 704': { to: [-55.1, 67.4, 671.2], why: 'the fourth shuriken moved from the snowy lookout to the lantern stone beyond D5; old runs keep it' },
   'gate 5': { to: [-30, 84, 832.8], why: "the hall comes before the lane: gate 5 now closes its south landing (way out to the Arrow Walk)" },
 };
 /** Gatekeepers who may stay dead for a run that continues though their gate is new to it, and why. */
