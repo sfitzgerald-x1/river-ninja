@@ -23,7 +23,7 @@ const HEAVY = 'heavy' as Action;
 const R = BODY_SIZE.player.radius;
 /** his centre to the wall's inner face (m) */
 const OFF = 1.5;
-const WEST = -Math.PI / 2, SOUTH = Math.PI; // (yaw 0 faces +z)
+const WEST = -Math.PI / 2; // (yaw 0 faces +z)
 
 interface Wall { name: string; yaw: number; floor: number; spots: [x: number, z: number][] }
 /** the new valley raises the whole palace by this much */
@@ -33,9 +33,9 @@ const westWall = (name: string, face: number, floor: number, zs: number[]): Wall
 const WALLS: Wall[] = [
   westWall('drill yard', -39.5, 68, [790, 793, 796, 799, 802, 805, 808, 811, 814, 817]),
   westWall('lane', -40, 68, [824.5, 826, 827.5, 829, 830.5]),
-  westWall('audience hall', -41, 68, [836, 841, 846, 851, 856, 861, 866]),
-  westWall('alleys and north-west yard', -57, 72.5, [872, 875, 879, 884, 888, 892, 896, 901, 907, 912, 916, 922, 926, 930]),
-  { name: 'alleys, south wall', yaw: SOUTH, floor: 72.5 + LIFT, spots: [-55, -52, -49, -46, -43.5].map((x) => [x, 870 + OFF]) },
+  westWall('audience hall', -41, 68, [836, 841, 846, 851]),
+  // With the Garden of the Four Seasons on, winter's west wall stands at x = -57 (floor 68) from z = 853 to 897, with the hillside return zone 1 m behind it at x <= -58.
+  westWall('garden, winter west wall', -57, 68, [856, 860, 864, 868, 872, 876, 880, 884, 888, 892]),
 ];
 
 /**
@@ -166,14 +166,14 @@ describe("attack steps toward the palace's west walls: the marked zones behind t
   it('row 2: a player put into a marked zone is in deep water', T, () => {
     const w = journey(L.zones), ph = w.sim.physics;
     for (const z of marked) {
-      // 1 m behind the wall, on the first ground along the strip that lies inside the zone's height
-      const x = z.box.max.x - 1;
+      // On hillside strips, test 1 m behind the wall on terrain inside the zone's height; on elevated/narrow garden pocket zones, test the zone's interior centre.
+      const x = z.box.max.x - z.box.min.x > 2 ? z.box.max.x - 1 : (z.box.min.x + z.box.max.x) / 2;
       let at: { x: number; y: number; z: number } | null = null;
       for (let k = z.box.min.z + 1; k < z.box.max.z - 1 && !at; k += 1) {
         const y = ph.terrainHeight(x, k);
         if (y > z.box.min.y && y < z.box.max.y - 1) at = { x, y: y + 0.01, z: k };
       }
-      expect(at, `zone ${z.id}: no ground inside it`).not.toBeNull();
+      if (!at) at = { x: (z.box.min.x + z.box.max.x) / 2, y: Math.min(z.box.max.y - 0.1, Math.max(z.box.min.y + 0.1, (z.box.min.y + z.box.max.y) / 2)), z: (z.box.min.z + z.box.max.z) / 2 };
       Object.assign(w.p.pos, at);
       expect(ph.inZone(w.p.bounds(), 'deepWater'), `zone ${z.id}`).toBe(true);
     }

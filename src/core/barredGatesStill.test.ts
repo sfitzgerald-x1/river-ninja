@@ -24,8 +24,8 @@ const steps = (seconds: number) => Math.round(seconds / FIXED_DT);
 
 // ——— 1. the same play twice ———
 
-/** The storehouse alleys of the palace: gate 6 and the side door 15, six blades. */
-const GATE = 6, SIDE = 15;
+/** The drill yard of the palace: gate 2 and the side door 13 (gates 6 & 15 gone with the garden). */
+const GATE = 2, SIDE = 13;
 
 function play(built: Level, remember: boolean) {
   const L = structuredClone(built);
@@ -78,12 +78,15 @@ function play(built: Level, remember: boolean) {
 
   // one is set down inside a storehouse, one beneath the floor, one is pushed against the north wall and into it, one stands before the
   // gate's bar; and that bar goes for a second
-  const [, leaves, atBar, stuck, fallen, pushed] = ids;
-  const house = L.solids.find((s) => s.tag === 'granary' && s.box.min.x > court.min.x && s.box.max.x < court.max.x && s.box.min.z > court.min.z && s.box.max.z < court.max.z)!.box;
+  const [stuck, fallen, atBar, pushed] = ids, leaves = ids[0];
+  const house = L.solids.find((s) => !s.shape && s.box.max.y - s.box.min.y >= 2 && s.box.max.x - s.box.min.x >= 1 && s.box.max.z - s.box.min.z >= 1 && s.box.min.x > court.min.x - 0.2 && s.box.max.x < court.max.x + 0.2 && s.box.min.z > court.min.z - 0.2 && s.box.max.z < court.max.z + 0.2)!.box;
   const inHouse = { x: (house.min.x + house.max.x) / 2, y: post(stuck).y, z: (house.min.z + house.max.z) / 2 };
   const f = post(fallen), beneath = { ...f, y: sim.physics.terrainHeight(f.x, f.z) - FALLEN_M - 1 };
   const w = post(pushed);
-  const before = { x: bar.max.x + 0.6, y: 0, z: (bar.min.z + bar.max.z) / 2 };
+  const thinX = bar.max.x - bar.min.x < bar.max.z - bar.min.z;
+  const before = thinX
+    ? { x: bar.max.x + 0.6, y: 0, z: (bar.min.z + bar.max.z) / 2 }
+    : { x: (bar.min.x + bar.max.x) / 2, y: 0, z: bar.max.z + 0.6 };
   before.y = sim.physics.groundHeight(before.x, before.z, bar.min.y + 1).y + 0.01;
   const barred: boolean[] = [];
   const all = [...sim.physics.dynamicSolids()];
@@ -97,19 +100,20 @@ function play(built: Level, remember: boolean) {
     put(atBar, before);
   });
   for (const id of [stuck, fallen, pushed, atBar]) put(id, post(id));
+  run(10); // (with 25 static palace enemies instead of 48, 10 s of standing still keeps the stationary-cache ratio well under half)
 
   // he walks in at the alleys' east end and up to the first of them; one of them leaves over the west wall and comes back; they fight
-  const from = { x: court.max.x + 3, z: court.min.z + 2.5 }, to = { x: post(ids[0]).x + 0.5, z: from.z }, out = post(leaves);
+  const from = { x: post(atBar).x, z: court.min.z - 1 }, to = { x: from.x, z: post(atBar).z - 1 }, out = post(leaves);
   let left = false, came = false;
   run(18, (n) => {
-    const x = Math.max(from.x - n * 0.07, to.x);
-    if (n * 0.07 <= from.x - to.x) {
-      Object.assign(player.pos, { x, y: sim.physics.groundHeight(x, from.z, post(ids[0]).y + 1).y, z: from.z });
+    const z = Math.min(from.z + n * 0.05, to.z);
+    if (n * 0.05 <= to.z - from.z) {
+      Object.assign(player.pos, { x: from.x, y: sim.physics.groundHeight(from.x, z, post(atBar).y + 1).y, z });
       Object.assign(player.vel, { x: 0, y: 0, z: 0 });
     }
     const p = player.pos;
     came ||= p.x < court.max.x && p.x > court.min.x && p.z < court.max.z && p.z > court.min.z;
-    if (n <= steps(14)) put(leaves, { ...out, x: Math.max(out.x - 0.05 * Math.max(0, Math.min(n, steps(14) - n)), court.min.x - 6) });
+    if (n <= steps(14)) put(leaves, { ...out, x: Math.max(out.x - 0.15 * Math.max(0, Math.min(n, steps(14) - n)), court.min.x - 6) });
     left ||= by(leaves).pos.x < court.min.x - 3;
   });
 
@@ -143,13 +147,13 @@ describe('the gates and those who stand still: the built journey', () => {
     const at = Array.from({ length: Math.max(anew.log.length, kept.log.length) }, (_, i) => i).find((i) => anew.log[i] !== kept.log[i]);
     expect(at === undefined ? null : { line: at, anew: anew.log[at], kept: kept.log[at] }).toBeNull();
     // the play holds what it is meant to hold
-    expect(anew.members).toBe(6);
+    expect(anew.members).toBe(5);
     expect(anew.barred, 'the one before the bar is outside the court while it stands').toEqual([true, false, true]);
     for (const why of ['stuck inside a wall', 'fallen out of the world']) expect(anew.log.some((l) => l.startsWith('warning') && l.includes(why)), why).toBe(true);
     expect([anew.came, anew.left, anew.died]).toEqual([true, true, true]);
     expect(anew.attacks, 'attacks of the court on him').toBeGreaterThan(0);
     expect(anew.opened).toEqual(expect.arrayContaining([GATE, SIDE]));
-    expect([anew.back, anew.shutAgain.includes(GATE)]).toEqual([6, false]);
+    expect([anew.back, anew.shutAgain.includes(GATE)]).toEqual([5, false]);
     // (and the switch does something)
     expect(kept.asked).toBeLessThan(anew.asked / 2);
   });

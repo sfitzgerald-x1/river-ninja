@@ -105,5 +105,19 @@
       "src/mechanics/phantom/courtcorners.test.ts",
       "src/mechanics/phantom/postreturn.test.ts"
     ]
+  },
+  "src/mechanics/player/slotLine4.test.ts": {
+    "reason": "It measured leg 4's slot gorge (its deck, faces and far lip), which the Garden of the Four Seasons closed. Whether anybody gets behind a shut gate of the palace, with Phase too, is asked by the palace's own reach test.",
+    "successors": [
+      "src/world/journey/palace/reach.test.ts",
+      "src/world/journey/palace/templeCourt.test.ts"
+    ]
+  },
+  "src/world/journey/slotLine4.finished.test.ts": {
+    "reason": "It measured leg 4's slot gorge (its deck, faces and far lip), which the Garden of the Four Seasons closed. Whether anybody gets behind a shut gate of the palace, with Phase too, is asked by the palace's own reach test.",
+    "successors": [
+      "src/world/journey/palace/reach.test.ts",
+      "src/world/journey/palace/templeCourt.test.ts"
+    ]
   }
 }

@@ -157,10 +157,11 @@ describe('multi-floor round tower climb (nav.ts + ninja.ts)', () => {
     const wide = L.solids
       .filter((s) => s.shape === 'cylinder' && !s.slideTop && s.tag !== 'trunk' && Math.min(s.box.max.x - s.box.min.x, s.box.max.z - s.box.min.z) / 2 >= 2.5)
       .map((s) => `#${s.id} ${s.tag} r=${(Math.min(s.box.max.x - s.box.min.x, s.box.max.z - s.box.min.z) / 2).toFixed(2)} at (${((s.box.min.x + s.box.max.x) / 2).toFixed(1)}, ${s.box.max.y.toFixed(1)}, ${((s.box.min.z + s.box.max.z) / 2).toFixed(1)})`);
-    // The Watch (#1010) is the first round tower on the map: its counted fights were played with this rule and came out the same. A new one has to be played first.
-    const watch = /^#-\d+ watch-(shaft|gallery|roof) /;
-    expect(wide.filter((w) => !watch.test(w)), 'round towers besides the Watch').toEqual([]);
-    expect(wide.some((w) => watch.test(w)), 'the Watch is on the map').toBe(true);
+    // The Watch (#1010) and the Garden of the Four Seasons' `summer-tower` (the exact 3-platform round tower this file models and proves above, rows 1-4: reds route round its terraced west side and climb all 3 floors cleanly without standing at the foot). Any other wide round tower must be played first.
+    const known = /^(#-\d+ watch-(shaft|gallery|roof)|#\d+ summer-tower) /;
+    expect(wide.filter((w) => !known.test(w)), 'round towers besides the Watch and summer-tower').toEqual([]);
+    expect(wide.some((w) => /watch-/.test(w)), 'the Watch is on the map').toBe(true);
+    expect(wide.filter((w) => /summer-tower/.test(w)).length, 'summer-tower has its 3 platforms').toBe(3);
   }, 60_000);
 
   it('higher climb limit is tied to wideCylinders: a 2-floor box tower caps at 2 climbing at once, while the same 2-floor round tower allows > 2 (up to 4)', () => {
