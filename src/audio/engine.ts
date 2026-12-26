@@ -5,7 +5,7 @@ import { GLIDE, LASTING, type Heard, type Places } from './lasting';
 import type { Cue } from './listen';
 import { Calls, FILES, type Season } from './seasons';
 import type { SoundSettings } from './settings';
-import { ENTRANCE_OWNER, SOUNDS, SOUND_NAMES, VERSIONS, dB, type LastingName, type SoundName, type Version } from './sounds';
+import { CIRCLE, ENTRANCE_OWNER, SOUNDS, SOUND_NAMES, VERSIONS, dB, type LastingName, type SoundName, type Version } from './sounds';
 
 const VOICES = 24;
 const SAME = 4; // of one sound
@@ -48,7 +48,7 @@ const ALONE = 2;
 const BESIDE: ReadonlySet<SoundName> = new Set<SoundName>(SOUND_NAMES.filter((n) => /^(step-|land-|jump$|hit-body)/.test(n)));
 const BACK = { to: dB(-7), glide: 0.15, home: 1.2 }; // time constants (s)
 /** These last too, but are of the fight and of him: they do not step back. */
-const STAYS: ReadonlySet<LastingName> = new Set<LastingName>(['berserk-on', 'phase-on', 'breath-charge', 'breath-charge-2', 'breath-charge-3', 'fire-zone']);
+const STAYS: ReadonlySet<LastingName> = new Set<LastingName>(['berserk-on', 'phase-on', 'breath-charge', 'breath-charge-2', 'breath-charge-3', ...CIRCLE.gathers, 'fire-zone']);
 /** The gestures that may start sound; iOS can interrupt a running context, so they stay subscribed. */
 const GESTURES = ['pointerup', 'touchend', 'click', 'keydown'] as const;
 

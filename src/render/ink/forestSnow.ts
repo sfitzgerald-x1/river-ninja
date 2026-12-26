@@ -49,9 +49,13 @@ export function forestSnow() {
   return {atlas, layers, resize, track};
 }
 
+/** the mark in a pixel's alpha for the dark inside of a cave (see the codes in `look/post.ts`: this one is no other's) */
+export const caveDark = '246./255.';
 export const driftWash = `
   if (stormWeight>0.) {
-    color=mix(color,vec3(.86,.91,.94),stormWeight*.34*(1.-exp(-.00089*z*z)));
+    // (the inside of a cave marks its pixels with caveDark: no snow drifts in there, and even a thin veil greys pure black)
+    float veil=abs(mid.a*255.-246.)<.6 ? .12 : 1.;
+    color=mix(color,vec3(.86,.91,.94),veil*stormWeight*.34*(1.-exp(-.00089*z*z)));
     vec3 fall=vec3(
       texture2D(storm,st+drift[0]+vec2(-.119,.509)*stormTime+vec2(.027*sin(1.3*stormTime),0.)).r,
       texture2D(storm,st+drift[1]+vec2(-.051,.248)*stormTime+vec2(.017*sin(.93*stormTime),0.)).g,

@@ -2,7 +2,8 @@ import * as T from 'three';
 import type { Hunt, Level } from '../../core/contract';
 import { Rng, type Box3, type Vec3 } from '../../core/math';
 import { riverSampleInto } from '../../core/physics';
-import type { Heightfield } from '../../core/terrain';
+import { beforeSources } from '../../world/riverTunnel';
+import { Heightfield } from '../../core/terrain';
 import type { WalkingPaths } from './paths';
 import { forestStep } from './forestCliff';
 
@@ -127,8 +128,22 @@ function trailDensity(level:Level,hunt:Hunt) {
  * so a ragged verge isn't rounded down on every row. The most two adjacent
  * candidates can approach each other is 1 - 2*.33 = .34 m. */
 export function plantFloor(level:Level, hunt:ForestFloor, terrain:Heightfield, paths:WalkingPaths, elder?:Vec3):{area:number;roots:Float32Array} {
+  const was=beforeSources(level);
+  if(!was) return scatterFloor(level,hunt,terrain,paths,elder);
+  // The brook's new head may only take the canes in its way, not shift every one after it.
+  const stand=scatterFloor({...level,...was},hunt,new Heightfield(was.terrain),paths,elder), kept:number[]=[];
+  const boxes=level.solids.filter(s=>s.tag==='river-tunnel').map(s=>s.box), sample={dist:0,halfWidth:0,surfaceY:0,along:0};
+  for(let i=0;i<stand.roots.length;i+=4) {
+    const x=stand.roots[i], z=stand.roots[i+2], y=terrain.height(x,z);
+    if(level.rivers.some(r=>{ const hit=riverSampleInto(r,x,z,sample); return hit && hit.dist<=hit.halfWidth+.15 && y<hit.surfaceY+.08; })) continue;
+    if(boxes.some(({min,max})=>x>=min.x-.15 && x<=max.x+.15 && z>=min.z-.15 && z<=max.z+.15)) continue;
+    kept.push(x,y,z,stand.roots[i+3]);
+  }
+  return {area:stand.area-(stand.roots.length-kept.length)/4,roots:new Float32Array(kept)};
+}
+function scatterFloor(level:Level, hunt:ForestFloor, terrain:Heightfield, paths:WalkingPaths, elder?:Vec3):{area:number;roots:Float32Array} {
   if('plots' in hunt) {
-    const stands=hunt.plots.map(h=>plantFloor(level,h,terrain,paths,elder));
+    const stands=hunt.plots.map(h=>scatterFloor(level,h,terrain,paths,elder));
     const roots=new Float32Array(stands.reduce((n,s)=>n+s.roots.length,0));
     let area=0,offset=0;
     for(const stand of stands) {
