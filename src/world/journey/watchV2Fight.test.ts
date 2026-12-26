@@ -102,7 +102,7 @@ describe('the fight for the watch (seed 1)', () => {
   it('has ids of its own, and every other enemy and battle is the one that was there', () => {
     const mine = { solids: on.solids.filter(inRange).map((s) => s.id), decor: on.decor.filter(inRange).map((d) => d.id) };
     console.log(`THE WATCH's FIGHT: solids ${mine.solids.join(', ')}; decor ${mine.decor.join(', ')}; enemies ${ALL[0]} to ${ALL[ALL.length - 1]}, group and well ${GROUP}`);
-    expect(mine).toEqual({ solids: [-4906, -4907], decor: [-4908] });
+    expect(mine).toEqual({ solids: [-4906, -4907], decor: [-4908, F.shrine.lantern.id] });
     for (const list of [on.solids, on.decor, on.spawns.enemies]) expect(new Set(list.map((q) => q.id)).size).toBe(list.length);
     const own = on.spawns.enemies.filter((e) => e.groupId === GROUP);
     expect(own.map((e) => e.id)).toEqual(ALL);
