@@ -100,13 +100,13 @@ async function loadGarden() {
   const { GARDEN_OPENING_ID, OPENING_TIMES, createGardenOpening, openingFromPlan, openingShogunWalk, overTrigger } = await import('./gardenOpening');
   const { GARDEN_SEAL_XZ, gardenOpeningSeenBySave, gardenResumePose } = await import('./gardenSeasonSave');
   const { GardenIntroShogun } = await import('../mechanics/boss/master/gardenIntro');
-  const { GARDEN_BATTLE_GROUP, GARDEN_GROUPS_ON, GARDEN_IDS, classOfGroups, placeGardenGroups } = await import('../world/journey/palace/gardenGroups');
+  const { GARDEN_BATTLE_GROUP, GARDEN_GATE_HELD, GARDEN_GROUPS_ON, GARDEN_IDS, classOfGroups, placeGardenGroups } = await import('../world/journey/palace/gardenGroups');
   const { COURT_GATE, COURT_HEAD_SHRINE } = await import('../world/journey/palace/courtKeepers');
   return {
     SceneOnlyEntrance, createGardenGroupsBattle, prepareGardenGroupDoors,
     GARDEN_OPENING_ID, OPENING_TIMES, createGardenOpening, openingFromPlan, openingShogunWalk, overTrigger,
     GARDEN_SEAL_XZ, gardenOpeningSeenBySave, gardenResumePose, GardenIntroShogun,
-    GARDEN_BATTLE_GROUP, GARDEN_GROUPS_ON, GARDEN_IDS, classOfGroups, placeGardenGroups, COURT_GATE, COURT_HEAD_SHRINE,
+    GARDEN_BATTLE_GROUP, GARDEN_GATE_HELD, GARDEN_GROUPS_ON, GARDEN_IDS, classOfGroups, placeGardenGroups, COURT_GATE, COURT_HEAD_SHRINE,
   };
 }
 /** Null on a level without the court: then nothing of the garden below runs. */
@@ -187,7 +187,11 @@ const loaded: RunSave | null = NEW_RUN ? null : store.load();
 const savedRun = loaded && provenWins(loaded, level);
 // barred gates (Level.barredGates): bars solid from here, so neither the shrine of a run carried onto today's map nor a resume
 // pose is ever validated inside one; the saved run's lifted gates start open. Null on a level without any: nothing below runs.
-const barred = level.barredGates?.length ? new BarredGates(sim, { opened: savedRun ? (savedRun.opened ?? []) : undefined, putBack: (id, woken) => putKeeperBack(id, woken) }) : null;
+const NOBODY_HOLDS: readonly number[] = [];
+const barred = level.barredGates?.length ? new BarredGates(sim, { opened: savedRun ? (savedRun.opened ?? []) : undefined, putBack: (id, woken) => putKeeperBack(id, woken),
+  // the temple's gate waits until the garden is won, not only for its four by name; a run that has it open already keeps it
+  held: (id) => (court && id === courtGate?.id && court.GARDEN_GROUPS_ON.on && !gardenWon() ? court.GARDEN_GATE_HELD : NOBODY_HOLDS), staysOpen: courtGate && court?.GARDEN_GROUPS_ON.on ? [courtGate.id] : [],
+}) : null;
 // the map has had a big update since this run was saved (mapEdition.ts): the level is built for "Continue" (the run carried
 // onto today's map) while a card asks; play waits for the answer, and nothing is saved before it (runLive). "Continue" is saved
 // before the card closes, as the run he accepted: else a reload before he appears, seconds later, would ask him again. He may press it
