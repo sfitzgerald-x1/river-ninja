@@ -343,6 +343,10 @@ export class Fire {
   inAir(): boolean {
     return this.balls.inAir() || this.ring !== null || (this.cage !== null && this.cage.fans > 0);
   }
+  /** True while any ball can still hit P, or a ring/cage fan is active (Lead 82d987bf #1). */
+  canStillHit(P: Vec3 | null): boolean {
+    return this.balls.canStillHit(P) || this.ring !== null || (this.cage !== null && this.cage.fans > 0);
+  }
   /** Anything of his that can still act on the world (he does not sleep while it can). */
   live(): boolean {
     return this.inAir() || this.cage !== null || this.patches.size > 0;
@@ -410,8 +414,9 @@ export class Fire {
     const R = SORCERER.ring;
     const from = { x: centre.x, y: centre.y + 1, z: centre.z };
     const reach: number[] = [];
+    const onFloor = this.deckY !== null || Math.abs(centre.y - ctx.physics.terrainHeight(centre.x, centre.z)) > 0.2;
     const surf = (sx: number, sz: number) =>
-      this.deckY !== null ? ctx.physics.groundHeight(sx, sz, this.deckY + 2.5).y : ctx.physics.terrainHeight(sx, sz);
+      onFloor ? ctx.physics.groundHeight(sx, sz, (this.deckY ?? centre.y) + 2.5).y : ctx.physics.terrainHeight(sx, sz);
     for (let i = 0; i < RING_RAYS; i++) {
       const a = (2 * Math.PI * i) / RING_RAYS;
       const x = centre.x + Math.cos(a) * R.outer;

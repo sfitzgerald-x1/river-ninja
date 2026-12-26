@@ -83,6 +83,8 @@ export class Ground {
   edge: ((x: number, z: number) => boolean) | null = null;
   /** That ground takes the place of his leash (shared/battle.ts `heldGround`). (set by its owner) */
   held = false;
+  /** Optional predicate (battles with `acts` only): returns true for spots on the open act's ground where water inside the ground does not part it (Lead d4735fa5). */
+  crossesWater: ((ctx: SimContext, x: number, z: number) => boolean) | null = null;
   /** Per square metre: is it dry ground on the far side of water from his post? (asked once each) */
   private readonly far = new Map<number, boolean>();
   /** only while `round` runs: the world stands still in it */
@@ -237,7 +239,7 @@ export class Ground {
       if (gh.solid === null || Math.abs(gh.y - this.deckY) > FLIGHT.cliff) return null;
     } else if (this.sheer(ctx, x, z) || (!leaving && !this.homeward && this.bank(ctx, x, z))) return null;
     if (SORCERER.overWater) {
-      if (this.zone(ctx, { min: { x: x - s, y: t - 0.5, z: z - s }, max: { x: x + s, y: t + 1.6, z: z + s } }, 'killVolume') || this.farBank(ctx, x, z)) return null;
+      if (this.zone(ctx, { min: { x: x - s, y: t - 0.5, z: z - s }, max: { x: x + s, y: t + 1.6, z: z + s } }, 'killVolume') || (!this.crossesWater?.(ctx, x, z) && this.farBank(ctx, x, z))) return null;
     } else {
       const w = ph.waterAt(x, z);
       if ((w && w.depth > FIRE.waterDepth) || hazardAt(ph, { x, y: t, z })) return null;

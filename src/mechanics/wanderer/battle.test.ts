@@ -109,7 +109,7 @@ const watch = (f: Fight, secs: number, max = 9) => {
 describe('the ronin and the shared turn', () => {
   it('without a battle no function of the turn is ever called; in one they are', () => {
     // (fails if any new line asks before it has looked whether there is a turn at all)
-    const names = Object.getOwnPropertyNames(SharedTurn.prototype).filter((n) => n !== 'constructor');
+    const names = Object.getOwnPropertyNames(SharedTurn.prototype).filter((n) => n !== 'constructor' && typeof Object.getOwnPropertyDescriptor(SharedTurn.prototype, n)?.value === 'function');
     const proto = SharedTurn.prototype as unknown as Record<string, (...a: unknown[]) => unknown>, own = names.map((n) => proto[n]);
     let calls = 0;
     names.forEach((n, k) => {

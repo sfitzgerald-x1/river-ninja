@@ -87,7 +87,7 @@ const twice = (blows: readonly { t: number; by: number }[], sep: number): string
 describe('the shared turn', { timeout: 180_000 }, () => {
   it('outside a battle no function of the turn is ever called; in one they are', () => {
     const proto = SharedTurn.prototype as unknown as Record<string, () => void>;
-    const spies = Object.getOwnPropertyNames(proto).filter((n) => n !== 'constructor').map((n) => vi.spyOn(proto, n));
+    const spies = Object.getOwnPropertyNames(proto).filter((n) => n !== 'constructor' && typeof Object.getOwnPropertyDescriptor(proto, n)?.value === 'function').map((n) => vi.spyOn(proto, n));
     const calls = () => spies.reduce((n, s) => n + s.mock.calls.length, 0);
     try {
       const d = duel(at(0, 0, 0), at(0, 0, 9));

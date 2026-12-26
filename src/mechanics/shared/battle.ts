@@ -66,8 +66,9 @@ export function groundParts(b: Battle): readonly GroundWhileAlive[] | undefined 
   return parts?.length && b.ground && !b.companies?.length ? parts : undefined;
 }
 /** THE GARDEN BY QUARTERS (until the fields are in the contract; each absent = as it was). `ground`: this act's own, in the place of Battle.ground while it is the open one. `second`: who stands
- *  by while the keeper fights, and changes places with him. `ends`: 'all' = the act is over when everybody of it is down, not its keeper alone. `press`: Battle.pressing.max while it is open. */
-export type GardenActV2 = NonNullable<Battle['acts']>[number] & { ground?: Box3[]; second?: number; ends?: 'all'; press?: number };
+ *  by while the keeper fights, and changes places with him. `ends`: 'all' = the act is over when everybody of it is down, not its keeper alone. `press`: Battle.pressing.max while it is open.
+ *  `laneSep`: s between any two hits of DIFFERENT enemies while it is the open act (the runner sets it with SharedTurn.setLaneSep each step; absent: the battle's own `lanes.sep`, as every act had it). */
+export type GardenActV2 = NonNullable<Battle['acts']>[number] & { ground?: Box3[]; second?: number; ends?: 'all'; press?: number; laneSep?: number };
 /** `starts`: it begins as he steps in here, and until then the rest of its ground is ordinary ground. `strip`: m beyond the open act's ground in which he is still in the fight, and is warned. */
 export type GardenBattleV2 = Omit<Battle, 'acts'> & { starts?: Box3; strip?: number; acts?: GardenActV2[] };
 const actGrounds = (b: Battle): Box3[] => (b as GardenBattleV2).acts?.flatMap((a) => a.ground ?? []) ?? [];

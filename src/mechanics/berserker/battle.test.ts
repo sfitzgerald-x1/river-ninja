@@ -110,7 +110,7 @@ const clean = (f: Fight, why = '') => expect(f.turn().stats, why).toMatchObject(
 describe('the berserker and the shared turn', () => {
   it('without a battle, and beside one of another group, no function of the turn is called, and the two fights are the same', () => {
     // (fails if a new line asks before it has looked whether there is a turn, or changes anything for who is in no battle)
-    const names = Object.getOwnPropertyNames(SharedTurn.prototype).filter((n) => n !== 'constructor');
+    const names = Object.getOwnPropertyNames(SharedTurn.prototype).filter((n) => n !== 'constructor' && typeof Object.getOwnPropertyDescriptor(SharedTurn.prototype, n)?.value === 'function');
     const proto = SharedTurn.prototype as unknown as Record<string, (...a: unknown[]) => unknown>, own = names.map((n) => proto[n]);
     let calls = 0;
     names.forEach((n, k) => {
