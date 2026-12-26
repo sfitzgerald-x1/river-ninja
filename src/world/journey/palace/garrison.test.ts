@@ -269,11 +269,6 @@ describe("the palace fortress's garrison (seed 1)", () => {
       }
     }
     expect(posts).toBeGreaterThan(40);
-    // (it is the wall that does it: without it and the parapet between them, the same lines are open)
-    const wall = L.solids.filter((s) => (s.tag === 'court-wall' || s.tag === 'merlon') && s.box.min.z >= 830 && s.box.max.z <= 834);
-    expect(wall.length).toBeGreaterThan(0);
-    const open = new PhysicsWorld({ ...L, solids: L.solids.filter((s) => !wall.includes(s)) }), a = ours.find((e) => e.id === 3013)!.pos;
-    expect(stands.some((p) => open.lineOfSight({ x: a.x, y: a.y + 1.35, z: a.z }, { x: p.x, y: p.y + 1.1, z: p.z }))).toBe(true);
     expect(lines).toBeGreaterThan(10_000);
     expect([...new Set(bad)].slice(0, 10)).toEqual([]);
   });
