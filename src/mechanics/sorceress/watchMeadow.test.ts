@@ -373,6 +373,81 @@ describe('Watch-foot Sorceress #2158 — no-ward Arm (iii) single battle 245 (Le
     expect(awake).toEqual([]);
   });
 
+
+  it('7b. shrine #95 small quiet box (Captain 5f87ed2f / Lead 14bcd239): 0 bow LOS into box (standing/jumping), (107,526) live again, 0/28 flight-1 steps quiet, resting with all 6 bows alert -> 0 shots', () => {
+    const lv = LV;
+    const sh = lv.checkpoints.find((c) => c.id === 95)!;
+    expect(sh.quiet?.length).toBe(1);
+    const qb = sh.quiet![0];
+    const keep = new Set(ALL14);
+    const sub = { ...lv, spawns: { ...lv.spawns, enemies: lv.spawns.enemies.filter((e) => keep.has(e.id)) }, battles: lv.battles!.filter((b) => b.groupId === 245) };
+
+    // (a) 1 m grid across quiet box, standing (dy=1.5) & jumping (dy=3.8): 0 spots with LOS to any of the 6 archers!
+    const s0 = new Sim(sub);
+    const archers = ARCHERS.map((id) => lv.spawns.enemies.find((e) => e.id === id)!);
+    let losStand = 0, losJump = 0, minDist = Infinity;
+    for (let x = qb.min.x; x <= qb.max.x; x += 1) for (let z = qb.min.z; z <= qb.max.z; z += 1) {
+      const y = s0.physics.terrainHeight(x, z);
+      if (y < qb.min.y || y > qb.max.y || s0.physics.terrain.slopeDeg(x, z) > 45) continue;
+      for (const a of archers) {
+        const d = Math.hypot(a.pos.x - x, a.pos.y - y, a.pos.z - z);
+        if (d < minDist) minDist = d;
+        const aEye = { x: a.pos.x, y: a.pos.y + 1.3, z: a.pos.z };
+        if (s0.physics.lineOfSight({ x, y: y + 1.5, z }, aEye)) losStand++;
+        if (s0.physics.lineOfSight({ x, y: y + 3.8, z }, aEye)) losJump++;
+      }
+    }
+
+    // (b) Count how many of flight 1's steps lie inside sh.quiet (expect 0!)
+    const f1Steps = lv.solids.filter((s) => s.tag === 'watch-stair' && s.box.max.y <= 55.2);
+    const quietF1 = f1Steps.filter((s) => {
+      const cx = (s.box.min.x + s.box.max.x) / 2, cy = s.box.max.y, cz = (s.box.min.z + s.box.max.z) / 2;
+      return cx >= qb.min.x && cx <= qb.max.x && cy >= qb.min.y && cy <= qb.max.y && cz >= qb.min.z && cz <= qb.max.z;
+    }).length;
+
+    // (c) Resting at shrine #95 with all 6 bows alert -> 0 shots & 0 hits!
+    const sim = new Sim(sub);
+    const kit = createCombatKit();
+    const player = createPlayer({ spawn: { ...sh.pos }, yaw: sh.yaw ?? 0, combat: kit.combat, maxHp: 6 });
+    sim.add(player);
+    const actors = spawnEnemies(sub, { ninja: byClass({ blade: createNinja, archer: createArcher, sorceress: createSorceress, wanderer: createWanderer }) }, { shuriken: kit.shuriken }, (a) => sim.add(a));
+    const battles = new Battles(sub);
+    const ctx0 = sim.context(scriptedInput(), FIXED_DT);
+    battles.step(ctx0);
+    for (const id of ARCHERS) actors.find((a) => a.id === id)!.notice(ctx0, player.pos, 'group');
+    let shotsAtShrine = 0, hitsAtShrine = 0;
+    sim.events.on('enemyTelegraph', (e) => { if (ARCHERS.includes(e.enemyId)) shotsAtShrine++; });
+    sim.events.on('hit', (e) => { if (e.targetId === player.id) hitsAtShrine++; });
+    for (let k = 0; k < Math.round(15 / FIXED_DT); k++) {
+      sim.step(scriptedInput([], [], [], sh.yaw ?? 0), FIXED_DT);
+      battles.step(sim.context(scriptedInput(), FIXED_DT));
+    }
+
+    // (d) Former blind-spot (107, 526) is LIVE again: with bows alert, #2144 draws on a player standing there!
+    const sim2 = new Sim(sub);
+    const kit2 = createCombatKit();
+    const p2 = createPlayer({ spawn: { x: 107, y: sim2.physics.terrainHeight(107, 526), z: 526 }, yaw: 0, combat: kit2.combat, maxHp: 5000 });
+    sim2.add(p2);
+    const act2 = spawnEnemies(sub, { ninja: byClass({ blade: createNinja, archer: createArcher, sorceress: createSorceress, wanderer: createWanderer }) }, { shuriken: kit2.shuriken }, (a) => sim2.add(a));
+    const bat2 = new Battles(sub);
+    bat2.step(sim2.context(scriptedInput(), FIXED_DT));
+    for (const id of ARCHERS) act2.find((a) => a.id === id)!.notice(sim2.context(scriptedInput(), FIXED_DT), p2.pos, 'group');
+    let drawsAt107 = 0;
+    sim2.events.on('enemyTelegraph', (e) => { if (ARCHERS.includes(e.enemyId)) drawsAt107++; });
+    for (let k = 0; k < Math.round(8 / FIXED_DT); k++) {
+      sim2.step(scriptedInput(), FIXED_DT);
+      bat2.step(sim2.context(scriptedInput(), FIXED_DT));
+    }
+
+    console.log(`[watchNoWard] 7b. quiet box: losStand=${losStand}, losJump=${losJump}, nearestArcher=${minDist.toFixed(1)}m, quietF1Steps=${quietF1}/${f1Steps.length}, shrineAlertShots=${shotsAtShrine}, hits=${hitsAtShrine}, drawsAt(107,526)=${drawsAt107}`);
+    expect(losStand).toBe(0);
+    expect(losJump).toBe(0);
+    expect(quietF1).toBe(0);
+    expect(shotsAtShrine).toBe(0);
+    expect(hitsAtShrine).toBe(0);
+    expect(drawsAt107).toBeGreaterThanOrEqual(1);
+  });
+
   it('8. tower-foot 360° walk (r=12 m): none of the 13 tower members leaves his landing or gallery', () => {
     const lv = LV;
     const towerIds = new Set([...ARCHERS, ...REDS, RONIN]);
