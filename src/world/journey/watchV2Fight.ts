@@ -33,6 +33,8 @@ export const WATCH_V2_FIGHT = {
   leg: 3,
   /** the battle's, and with it the well's number in the save */
   group: 245,
+  /** separate battle for the sorceress and the four camp reds on the meadow before the tower */
+  meadowGroup: 246,
   /** solids and decor share these numbers, no number twice */
   firstId: -4900,
   lastId: -4999,
@@ -62,11 +64,14 @@ export const WATCH_V2_FIGHT = {
    *  he on the landing, on the side the stair comes up and clear of the rubble on the fourth. `room`: their boxes end at the cover's inner face. `flight`: how far m up and down the stair he follows.
    *  `wakes`: m of the stair below his landing on which the player's feet make him join */
   bays: { archers: [2144, 2145, 2146, 2147, 2148, 2149], reds: [2150, 2151, 2152, 2153, 2154, 2155], archer: { out: 1.35, v: 0 }, red: { out: -1.2, v: -0.6 }, room: { out: 1.9, v: 2.0 }, flight: 6, wakes: 6 },
-  /** on the gallery, m from the tower's middle. He stands beside the well, clear of the roof's posts; the sorcerer outside the eaves, so that
-   *  nothing is over him as he takes off */
+  /** ordinary sorceress guarding the open meadow in front of the tower (no sorceressSeason; 26 m south of tower face, 33 m north of campfire) */
+  meadow: {
+    sorceress: { id: 2158, at: [106, 476] as P2, faces: [104, 443] as P2 },
+    zSplit: 498, // meadow ground z 424..498 (ends 4 m south of tower face & 16 m south of landing 1; disjoint from #2149 at z=498.45); tower ground z 498..530
+  },
+  /** on the gallery, m from the tower's middle: ronin alone beside the well (sorcerer #2157 removed from the Watch) */
   top: {
     ronin: { id: 2156, at: [3.5, 2] as P2 },
-    sorcerer: { id: 2157, at: [-6.25, 6.25] as P2 },
     well: { bodyId: -4906, roofId: -4907, markId: -4908 },
   },
   /** at most three blades near him, one warning among the blades and one among the bows and the sorcerer, no two hits within `sep` s */
@@ -151,36 +156,41 @@ export function watchV2GalleryBox(): Box3 {
 
 /** Who stands by, and what makes him join (top of the file): the six reds from the lowest up, then the ronin and the sorcerer */
 export function watchV2StandBy(): NonNullable<Battle['standBy']> {
-  const { bays: B, top: { ronin, sorcerer } } = F, posts = watchV2BayPosts(), top = [posts[posts.length - 1].landingBox, watchV2GalleryBox()];
+  const { bays: B, top: { ronin } } = F, posts = watchV2BayPosts(), top = [posts[posts.length - 1].landingBox, watchV2GalleryBox()];
   return [
     ...posts.map((q, i) => ({ id: B.reds[i], on: [q.landingBox, q.stairBox], handsOn: [q.hangBox], also: [B.archers[i]] })),
-    { id: ronin.id, on: top, also: [sorcerer.id] },
-    { id: sorcerer.id, on: top, also: [ronin.id] },
+    ...posts.slice(1).map((q, i) => ({ id: B.archers[i + 1], on: [q.landingBox, q.stairBox], handsOn: [q.hangBox], also: [B.reds[i + 1]] })),
+    { id: ronin.id, on: top },
   ];
 }
 
-/** The battle's ground on this level (`F.ground`): rows that share their whole edge with the next, so nothing lies between two */
-export function watchV2Ground(level: Pick<Level, 'terrain' | 'rivers' | 'zones'>): Box3[] {
+function watchV2GroundRange(level: Pick<Level, 'terrain' | 'rivers' | 'zones'>, zMin: number, zMax: number, rows: number, yTop: number): Box3[] {
   const G = F.ground, hf = new Heightfield(level.terrain), deepAt = (x: number, z: number): boolean =>
     level.rivers.some((r) => {
       const s = riverSample(r, x, z);
       return !!s && s.dist <= s.halfWidth && s.surfaceY - hf.height(x, z) > G.deep;
     });
-  const edge = (k: number): number => r3(G.z0 + ((G.z1 - G.z0) * k) / G.rows);
-  return Array.from({ length: G.rows }, (_, k): Box3 => {
+  const edge = (k: number): number => r3(zMin + ((zMax - zMin) * k) / rows);
+  return Array.from({ length: rows }, (_, k): Box3 => {
     const [z0, z1] = [edge(k), edge(k + 1)];
     const x1 = z1 > G.wide.z ? G.wide.x1 : G.x1;
     let x0: number = G.x0;
     const [from, to] = [z0 - G.off, z1 + G.off];
     for (let z = from; z <= to + 1e-9; z += G.scan)
-      // (from the bank toward the river: the first deep place is the nearest. Whatever is further west than this matters to nobody)
       for (let x: number = G.bank; x > x0 - G.off - G.more; x -= G.scan) if (deepAt(x, z)) { x0 = r3(x + G.off + G.more); break; }
     for (const { kind, box: q, returnOnly } of level.zones)
       if (kind === 'deepWater' && !returnOnly && q.min.z <= to && q.max.z >= from && q.min.x < G.bank && q.max.x > x0 - G.off) x0 = r3(q.max.x + G.off + G.more);
-    return box3(x0, W.ground - G.under, z0, x1, W.gallery.y + G.over, z1);
+    return box3(x0, W.ground - G.under, z0, x1, yTop, z1);
   });
 }
-
+/** Meadow battle ground (z 424..498, river excluded, ends 6 m south of tower face & 18 m south of landing 1). */
+export function watchV2MeadowGround(level: Pick<Level, 'terrain' | 'rivers' | 'zones'>): Box3[] {
+  return watchV2GroundRange(level, F.ground.z0, F.meadow.zSplit, 10, W.ground + 18);
+}
+/** Tower battle ground (z 498..530, river excluded). */
+export function watchV2Ground(level: Pick<Level, 'terrain' | 'rivers' | 'zones'>): Box3[] {
+  return watchV2GroundRange(level, F.meadow.zSplit, F.ground.z1, 5, W.gallery.y + F.ground.over);
+}
 /** Low plants, drawn only: they may go without a trunk being left behind */
 const lowPlant = (d: Decor): boolean => d.kind === 'grass' || d.kind === 'reeds' || d.tag === 'shrub' || d.tag === 'moss';
 
@@ -239,23 +249,31 @@ export const watchV2FightAfterStretch: PostStretchJob = (level, _parts, stretch)
   pieces.solids.forEach((s, i) => solids.push({ ...s, id: [O.well.bodyId, O.well.roofId][i], leg }));
   decor.push({ ...pieces.mark, id: O.well.markId, leg });
 
-  // 3. THE EIGHTEEN
-  const add = (id: number, cls: NinjaClass, pos: Vec3, to: { x: number; z: number }, more: Partial<EnemySpawn> = {}): void =>
-    void enemies.push({ id, leg, kind: 'ninja', class: cls, pos, yaw: toward(pos, to), groupId: F.group, ...more });
-  for (const { id, at: [x, z], faces, sits } of C.reds) add(id, 'blade', feet(h, x, z), { x: faces[0], z: faces[1] }, sits ? { rest: 'sit' } : {});
+  // 3. THE EIGHTEEN (5 in meadow battle 246: ordinary sorceress #2158 + 4 camp reds; 13 in tower battle 245: 6 archers, 6 reds, ronin)
+  const add = (id: number, cls: NinjaClass, pos: Vec3, to: { x: number; z: number }, more: Partial<EnemySpawn> = {}, groupId: number = F.group): void =>
+    void enemies.push({ id, leg, kind: 'ninja', class: cls, pos, yaw: toward(pos, to), groupId, ...more });
+  for (const { id, at: [x, z], faces, sits } of C.reds) add(id, 'blade', feet(h, x, z), { x: faces[0], z: faces[1] }, sits ? { rest: 'sit' } : {}, F.meadowGroup);
+  add(F.meadow.sorceress.id, 'sorceress', feet(h, F.meadow.sorceress.at[0], F.meadow.sorceress.at[1]), { x: F.meadow.sorceress.faces[0], z: F.meadow.sorceress.faces[1] }, {}, F.meadowGroup);
   const posts = watchV2BayPosts();
   posts.forEach((q, i) => add(B.archers[i], 'archer', q.archer, q.faces, { watch: q.watch, guardBox: q.archerBox, tightFriendArc: true }));
   posts.forEach((q, i) => add(B.reds[i], 'blade', q.red, q.faces, { guardBox: q.redBox }));
   /** where he comes onto the gallery: from the last landing, in the south */
   const entry = { x: W.x, z: W.z - W.gallery.r };
-  for (const [q, cls] of [[O.ronin, 'wanderer'], [O.sorcerer, 'sorcerer']] as const) add(q.id, cls, { x: W.x + q.at[0], y: W.gallery.y, z: W.z + q.at[1] }, entry);
+  add(O.ronin.id, 'wanderer', { x: W.x + O.ronin.at[0], y: W.gallery.y, z: W.z + O.ronin.at[1] }, entry);
 
-  // 4. THE BATTLE
+  // 4. TWO DISJOINT BATTLES (meadow 246: sorceress + 4 camp reds; tower 245: 6 bay archers, 6 bay reds, top ronin)
+  const meadowBattle: Battle = {
+    groupId: F.meadowGroup,
+    gap: F.rules.gap,
+    pressing: { ...F.rules.pressing },
+    lanes: { far: [F.meadow.sorceress.id], sep: F.rules.sep },
+    ground: watchV2MeadowGround(level),
+  };
   const battle: Battle = {
     groupId: F.group,
     gap: F.rules.gap,
     pressing: { ...F.rules.pressing },
-    lanes: { far: [...B.archers, O.sorcerer.id], sep: F.rules.sep },
+    lanes: { far: [...B.archers], sep: F.rules.sep },
     ground: watchV2Ground(level),
     standBy: watchV2StandBy(),
     wandererLeaps: { id: O.ronin.id, marks: [{ low: { x: 106.2, y: 68.5, z: 523.4 }, high: { x: 97.8, y: 73.0, z: 515.5 } }] },
@@ -268,13 +286,13 @@ export const watchV2FightAfterStretch: PostStretchJob = (level, _parts, stretch)
   const [solidIds, decorIds, enemyIds] = [idsOf(level.solids), idsOf(level.decor), idsOf(level.spawns.enemies)];
   for (const { id } of [...solids, ...decor]) if (id > F.firstId || id < F.lastId || solidIds.has(id) || decorIds.has(id)) taken('id', id);
   for (const { id } of enemies) if (enemyIds.has(id)) taken('enemy', id);
-  if (level.spawns.enemies.some((e) => e.groupId === F.group) || level.battles?.some((b) => b.groupId === F.group)) taken('group', F.group);
+  for (const g of [F.group, F.meadowGroup]) if (level.spawns.enemies.some((e) => e.groupId === g) || level.battles?.some((b) => b.groupId === g)) taken('group', g);
   replaced.push(...[...gone].map((d) => ({ kind: 'decor' as const, id: d.id, by: F.by, removed: true })));
   level.decor = [...level.decor.filter((d) => !gone.has(d)), ...decor];
   // (before the level's last solid, which stays the last)
   level.solids.splice(Math.max(0, level.solids.length - 1), 0, ...solids);
   level.spawns.enemies.push(...enemies);
-  level.battles = [...(level.battles ?? []), battle];
+  level.battles = [...(level.battles ?? []), meadowBattle, battle];
   const record = (kind: 'solid' | 'decor' | 'enemy', list: readonly { id: number }[]): void => void replaced.push(...list.map(({ id }) => ({ kind, id, by: F.by, added: true })));
   record('solid', solids);
   record('decor', decor);

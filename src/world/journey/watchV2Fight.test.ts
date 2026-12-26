@@ -26,9 +26,9 @@ const LONG = 600_000;
 type XZ = { x: number; z: number };
 
 // (by hand once more: saves use these numbers)
-const GROUP = 245;
-const CAMP = [2140, 2141, 2142, 2143], ARCHERS = [2144, 2145, 2146, 2147, 2148, 2149], REDS = [2150, 2151, 2152, 2153, 2154, 2155], RONIN = 2156, SORCERER = 2157;
-const ALL = [...CAMP, ...ARCHERS, ...REDS, RONIN, SORCERER];
+const GROUP = 245, MEADOW_GROUP = 246;
+const CAMP = [2140, 2141, 2142, 2143], SORCERESS = 2158, MEADOW = [...CAMP, SORCERESS], ARCHERS = [2144, 2145, 2146, 2147, 2148, 2149], REDS = [2150, 2151, 2152, 2153, 2154, 2155], RONIN = 2156, TOWER = [...ARCHERS, ...REDS, RONIN];
+const ALL = [...MEADOW, ...TOWER];
 const FIRE = { x: 104, z: 443 };
 const DECK = 77.6;
 
@@ -105,11 +105,11 @@ describe('the fight for the watch (seed 1)', () => {
     console.log(`THE WATCH's FIGHT: solids ${mine.solids.join(', ')}; decor ${mine.decor.join(', ')}; enemies ${ALL[0]} to ${ALL[ALL.length - 1]}, group and well ${GROUP}`);
     expect(mine).toEqual({ solids: [-4903, -4904, -4905, -4906, -4907], decor: [-4900, -4901, -4902, -4908] });
     for (const list of [on.solids, on.decor, on.spawns.enemies]) expect(new Set(list.map((q) => q.id)).size).toBe(list.length);
-    const own = on.spawns.enemies.filter((e) => e.groupId === GROUP);
+    const own = on.spawns.enemies.filter((e) => e.groupId === GROUP || e.groupId === MEADOW_GROUP);
     expect(own.map((e) => e.id)).toEqual(ALL);
-    expect(own.map((e) => e.class)).toEqual([...CAMP.map(() => 'blade'), ...ARCHERS.map(() => 'archer'), ...REDS.map(() => 'blade'), 'wanderer', 'sorcerer']);
-    expect(on.spawns.enemies.filter((e) => e.groupId !== GROUP)).toEqual(off.spawns.enemies);
-    expect(on.battles!.filter((b) => b.groupId !== GROUP)).toEqual(off.battles ?? []);
+    expect(own.map((e) => e.class)).toEqual([...CAMP.map(() => 'blade'), 'sorceress', ...ARCHERS.map(() => 'archer'), ...REDS.map(() => 'blade'), 'wanderer']);
+    expect(on.spawns.enemies.filter((e) => e.groupId !== GROUP && e.groupId !== MEADOW_GROUP)).toEqual(off.spawns.enemies);
+    expect(on.battles!.filter((b) => b.groupId !== GROUP && b.groupId !== MEADOW_GROUP)).toEqual(off.battles ?? []);
     expect(on.solids[on.solids.length - 1].id).toBe(off.solids[off.solids.length - 1].id);
     const added = (STRETCH_OF.get(on)?.replaced ?? []).filter((q) => q.by === F.by && q.added);
     expect(added.map((q) => q.id)).toEqual([...mine.solids, ...mine.decor, ...ALL]);
@@ -120,8 +120,8 @@ describe('the fight for the watch (seed 1)', () => {
     for (const id of ALL) {
       const { pos: p } = spawn(id), floor = ph.groundHeight(p.x, p.z, p.y + 0.05);
       if (Math.abs(floor.y - p.y) > 0.05) bad.push(`${id} ${at(p)}: the floor under him is at ${floor.y.toFixed(2)}`);
-      if (CAMP.includes(id) ? floor.solid !== null : ![T.landing, T.bay, T.gallery].includes(floor.solid?.tag as never)) bad.push(`${id}: stands on ${floor.solid ? name(floor.solid) : 'the ground'}`);
-      if (CAMP.includes(id) && ph.terrain.slopeDeg(p.x, p.z) > 20) bad.push(`${id}: on ${ph.terrain.slopeDeg(p.x, p.z).toFixed(0)} degrees`);
+      if (MEADOW.includes(id) ? floor.solid !== null : ![T.landing, T.bay, T.gallery].includes(floor.solid?.tag as never)) bad.push(`${id}: stands on ${floor.solid ? name(floor.solid) : 'the ground'}`);
+      if (MEADOW.includes(id) && ph.terrain.slopeDeg(p.x, p.z) > 20) bad.push(`${id}: on ${ph.terrain.slopeDeg(p.x, p.z).toFixed(0)} degrees`);
       const water = ph.waterAt(p.x, p.z);
       if (water && water.surfaceY > p.y) bad.push(`${id}: in the water`);
       for (const s of ph.querySolids(box3(p.x - r, p.y + 0.05, p.z - r, p.x + r, p.y + height, p.z + r))) bad.push(`${id} ${at(p)}: in ${name(s)}`);
@@ -135,25 +135,25 @@ describe('the fight for the watch (seed 1)', () => {
   it('one battle holds them all, and the level check has nothing against it', () => {
     const { ground, well, ...rules } = battle();
     expect(rules).toEqual({
-      groupId: GROUP, gap: 0.4, pressing: { max: 3, within: 6 }, lanes: { far: [...ARCHERS, SORCERER], sep: 1 },
+      groupId: GROUP, gap: 0.4, pressing: { max: 3, within: 6 }, lanes: { far: [...ARCHERS], sep: 1 },
       standBy: watchV2StandBy(),
       wandererLeaps: { id: RONIN, marks: [{ low: { x: 106.2, y: 68.5, z: 523.4 }, high: { x: 97.8, y: 73.0, z: 515.5 } }] },
     });
     expect(well).toEqual({ x: 108, y: DECK, z: 514 });
-    // (whoever steals up to the camp from the south is on the ground before he is there: no "Return to the fight")
-    expect(Math.min(...ground!.map((b) => b.min.z))).toBe(424);
-    expect(onGround(ground!, 99, 432), 'the way up to the camp, (99, 432)').toBe(true);
+    const mb = on.battles!.find((b) => b.groupId === MEADOW_GROUP)!;
+    expect(Math.min(...mb.ground!.map((b) => b.min.z))).toBe(424);
+    expect(onGround(mb.ground!, 99, 432), 'the way up to the camp, (99, 432)').toBe(true);
     console.log(`THE WATCH's GROUND, west edges from z ${ground![0].min.z} up: ${ground!.map((b) => b.min.x.toFixed(2)).join(', ')}. Warnings: ${battleWarnings(on).join(' ') || 'none'}`);
     expect(battleProblems(on)).toEqual([]);
   }, LONG);
 
   it('each red keeps his lookout and the two the gallery until he comes there or strikes there; and the table for the Mechanics Lead', () => {
     const { standBy, lanes, ground } = battle(), wakes = standBy!, posts = watchV2BayPosts(), top = posts[5].landingBox, floor = watchV2GalleryBox();
-    expect(lanes!.far).toEqual([2144, 2145, 2146, 2147, 2148, 2149, 2157]);
+    expect(lanes!.far).toEqual([2144, 2145, 2146, 2147, 2148, 2149]);
     expect(wakes).toEqual([
       ...posts.map((q, i) => ({ id: 2150 + i, on: [q.landingBox, q.stairBox], handsOn: [q.hangBox], also: [2144 + i] })),
-      { id: 2156, on: [top, floor], also: [2157] },
-      { id: 2157, on: [top, floor], also: [2156] },
+      ...posts.slice(1).map((q, i) => ({ id: 2145 + i, on: [q.landingBox, q.stairBox], handsOn: [q.hangBox], also: [2151 + i] })),
+      { id: 2156, on: [top, floor] },
     ]);
     for (const { id, on: places } of wakes) for (const q of places!)
       expect(ground!.some((g) => q.min.x < g.max.x && g.min.x < q.max.x && q.min.z < g.max.z && g.min.z < q.max.z), `${id}: ${at(q.min)} to ${at(q.max)} is on the ground`).toBe(true);
@@ -163,7 +163,7 @@ describe('the fight for the watch (seed 1)', () => {
     const stands = (p: Vec3, q: Box3) => onGround([q], p.x, p.z) && p.y >= q.min.y - 0.3 && p.y <= q.max.y + 0.5;
     const woken = (p: Vec3) => wakes.filter((s) => s.on!.some((q) => stands(p, q))).map((s) => s.id);
     posts.forEach((q, i) => {
-      const up = i === 5 ? [REDS[i], RONIN, SORCERER] : [REDS[i]], fallen = i === W.broken.flight;
+      const up = i === 5 ? [REDS[i], ARCHERS[i], RONIN] : i === 0 ? [REDS[i]] : [REDS[i], ARCHERS[i]], fallen = i === W.broken.flight;
       for (const p of [q.archer, q.red]) expect(woken(p), `lookout ${i + 1}, ${at(p)}`).toEqual(up);
       const way = fallen ? watchV2Walk().steps : watchV2Flights()[i].line;
       // (every place on the way up to it: he is known from 6 m before its end on, and not at the foot of the stair)
@@ -180,7 +180,7 @@ describe('the fight for the watch (seed 1)', () => {
     console.log([
       'THE TABLE FOR THE MECHANICS LEAD, (x, y, z):',
       `top deck: middle (${W.x}, ${deck.y}, ${W.z}), floor ${deck.r.toFixed(2)} m in radius, clear to ${deck.clear.toFixed(2)} m (the rim); on it, m from the middle: ${[...deck.least].map(([tag, m]) => `${tag} ${m.toFixed(2)}`).join(', ')}`,
-      `ronin ${at(spawn(RONIN).pos)}, sorcerer ${at(spawn(SORCERER).pos)}; both wake on ${size(top)} and on the gallery's floor ${size(floor)}`,
+      `ronin ${at(spawn(RONIN).pos)} alone on top; wakes on ${size(top)} and on the gallery's floor ${size(floor)}; sorceress ${SORCERESS} on meadow ${at(spawn(SORCERESS).pos)}`,
       ...posts.map((q, i) => `bay ${i + 1}: archer ${ARCHERS[i]} ${at(spawn(ARCHERS[i]).pos)}, red ${REDS[i]} ${at(spawn(REDS[i]).pos)}; landing ${size(q.landingBox)}, stair ${size(q.stairBox)}`),
       `camp alarm ${at(fire)}; its four ${CAMP.map((id) => at(spawn(id).pos)).join(' ')}`,
       'from the tower to the rims:',
@@ -238,9 +238,7 @@ describe('the fight for the watch (seed 1)', () => {
     console.log(`THE GALLERY: floor ${r.toFixed(2)} m in radius at y ${DECK}; m from its middle to what stands on it: ${[...least].map(([tag, m]) => `${tag} ${m.toFixed(2)}`).join(', ')}`);
     expect(rim.map(([tag]) => tag).sort()).toEqual([T.band, T.parapet].sort());
     expect(clear).toBeGreaterThanOrEqual(9.25);
-    for (const id of [RONIN, SORCERER]) expect(standing.filter((s) => toSolid(s, spawn(id).pos) < BODY_SIZE.ninja.radius).map(name), `${id}`).toEqual([]);
-    // (no eave over the sorcerer as he takes off)
-    expect(ph.querySolids(box3(spawn(SORCERER).pos.x - 0.3, DECK + 0.05, spawn(SORCERER).pos.z - 0.3, spawn(SORCERER).pos.x + 0.3, DECK + 6, spawn(SORCERER).pos.z + 0.3)).map(name)).toEqual([]);
+    expect(standing.filter((s) => toSolid(s, spawn(RONIN).pos) < BODY_SIZE.ninja.radius).map(name), `${RONIN}`).toEqual([]);
   });
 
   // For the movement audit: the nearest natural ground, in plan, as high as the place he leaves from or at most 10 or 20 m lower. No flight is flown here
@@ -253,7 +251,7 @@ describe('the fight for the watch (seed 1)', () => {
   describe('the well on the gallery', () => {
     /** the game's battle code (game/battles.ts) over eighteen who only live or die, and a player by the well */
     const page = (from: RunSave | null) => {
-      const level: Level = { ...on, battles: [structuredClone(battle())], spawns: { ...on.spawns, enemies: structuredClone(ALL.map(spawn)) } };
+      const level: Level = { ...on, battles: [structuredClone(battle())], spawns: { ...on.spawns, enemies: structuredClone(TOWER.map(spawn)) } };
       const sim = new Sim(level);
       const battles = new HeartBattles(level, from, { sim, spawn: () => undefined });
       const hearts = HeartTracker.of(PLAYER.hearts, from, () => 0, { wells: () => battles.hearts });
@@ -296,7 +294,7 @@ describe('the fight for the watch (seed 1)', () => {
     const FULL = LID_S + DRINK_S + 0.5;
 
     it('over the cornice: hanging at the gallery’s rim wakes neither of the top’s two, his feet on its floor wake both', () => {
-      const p = page(null), two = () => [p.waits(RONIN), p.waits(SORCERER)];
+      const p = page(null), two = () => [p.waits(RONIN)];
       const [, beam, rim, floor] = watchV2Routes().find((r) => r.name === 'cornice')!.holds;
       const asleep: [string, Vec3, boolean][] = [
         ['on the beam under the rim', { ...beam.on, y: beam.top }, true],
@@ -306,17 +304,17 @@ describe('the fight for the watch (seed 1)', () => {
       p.put(asleep[0][1], true);
       p.wait(0.1, false);
       // (one of the camp falls: the battle begins for all of them, and the two on the gallery stand by)
-      p.hp.set(CAMP[0], 0);
+      p.hp.set(ARCHERS[0], 0);
       for (const [what, pos, grounded] of asleep) {
         p.put(pos, grounded);
         p.wait(0.5, false);
-        expect([p.state().state, ...two()], what).toEqual(['fighting', true, true]);
+        expect([p.state().state, ...two()], what).toEqual(['fighting', true]);
       }
       // (this place is not on the last landing: the floor alone wakes them)
       expect(onGround([watchV2BayPosts()[5].landingBox], floor.on.x, floor.on.z)).toBe(false);
       p.put({ ...floor.on, y: DECK }, true);
       p.wait(0.1, false);
-      expect(two(), 'his feet on the floor').toEqual([false, false]);
+      expect(two(), 'his feet on the floor').toEqual([false]);
     }, LONG);
 
     it('one closed body, its roof and its mark, over the battle’s well', () => {
@@ -327,11 +325,11 @@ describe('the fight for the watch (seed 1)', () => {
     });
 
     it('each of the eighteen keeps it locked by himself; with the last of them it opens', () => {
-      for (const last of ALL) {
+      for (const last of TOWER) {
         const p = page(null);
         p.wait(0.1);
         expect(p.state().state, 'asleep in its place until somebody is struck or knows of him').toBe('waiting');
-        for (const id of ALL) if (id !== last) p.hp.set(id, 0);
+        for (const id of TOWER) if (id !== last) p.hp.set(id, 0);
         expect(p.wait(FULL), `with ${last} alive`).toBe(0);
         expect([p.won(), p.state().state, p.hearts.maxHp, p.line()]).toEqual([0, 'fighting', PLAYER.hearts.start, { kind: 'well', left: 1 }]);
         p.hp.set(last, 0);
@@ -343,12 +341,12 @@ describe('the fight for the watch (seed 1)', () => {
     it('it gives one heart, once, and the save keeps both the victory and the drink', () => {
       const p = page(null);
       p.wait(0.1);
-      for (const id of ALL) p.hp.set(id, 0);
+      for (const id of TOWER) p.hp.set(id, 0);
       p.wait(LID_S + 0.1, false);
       // (won and saved, not drunk yet: after a load it is open, and nobody of the eighteen is back)
       const before = page(p.save());
       expect([p.save().battles, p.save().wells]).toEqual([[GROUP], undefined]);
-      expect([...before.removed].sort((a, b) => a - b)).toEqual(ALL);
+      expect([...before.removed].sort((a, b) => a - b)).toEqual([...TOWER].sort((a, b) => a - b));
       expect([before.state().state, before.wait(FULL), before.hearts.maxHp]).toEqual(['won', 1, PLAYER.hearts.start + 1]);
 
       expect([p.wait(DRINK_S + 0.5), p.hearts.maxHp]).toEqual([1, PLAYER.hearts.start + 1]);
@@ -358,22 +356,18 @@ describe('the fight for the watch (seed 1)', () => {
       const s = p.save();
       expect([s.battles, s.wells]).toEqual([[GROUP], [GROUP]]);
       const again = page(s);
-      expect([...again.removed].sort((a, b) => a - b)).toEqual(ALL);
+      expect([...again.removed].sort((a, b) => a - b)).toEqual([...TOWER].sort((a, b) => a - b));
       expect([again.state(), again.hearts.maxHp]).toMatchObject([{ state: 'won', drunk: true }, PLAYER.hearts.start + 1]);
       expect([again.wait(FULL), again.hearts.maxHp, again.seen]).toEqual([0, PLAYER.hearts.start + 1, []]);
     }, LONG);
   });
 
-  it('sorcerer 2157 stands on the real gallery at his post and hovers ~3 m above it when alert', () => {
-    const sp = spawn(SORCERER);
-    const w = arena([sp], { x: sp.pos.x + Math.sin(sp.yaw) * 4, y: DECK, z: sp.pos.z + Math.cos(sp.yaw) * 4 }, { level: on, maxHp: 5000 });
-    const s = w.sorcerers[0];
-    w.step();
-    expect(s.pos.y, 'at his post on the gallery, never snapped to ground below').toBeGreaterThanOrEqual(DECK - 0.1);
-    expect(s.pos.y).toBeLessThanOrEqual(DECK + 0.5);
-    for (let i = 0; i < Math.round(3 / FIXED_DT); i++) w.step();
-    expect(s.awareness()).toBe('alert');
-    expect(s.pos.y, 'hovers ~3 m above the gallery when alert').toBeGreaterThanOrEqual(DECK + 1.5);
-    expect(s.pos.y).toBeLessThanOrEqual(DECK + 5.0);
-  }, LONG);
+  it('sorceress 2158 stands on the meadow in ordinary colours (no sorceressSeason) and sorcerer 2157 is gone', () => {
+    expect(on.spawns.enemies.find((e) => e.id === 2157)).toBeUndefined();
+    const sp = spawn(SORCERESS);
+    expect(sp.class).toBe('sorceress');
+    expect(sp.groupId).toBe(MEADOW_GROUP);
+    expect(sp.sorceressSeason).toBeUndefined();
+    expect(sp.pos.z).toBeCloseTo(476, 1);
+  });
 });
