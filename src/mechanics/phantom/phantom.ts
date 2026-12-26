@@ -33,6 +33,7 @@ import { TURN } from '../shared/turn';
 import { keepOnSide } from '../enemies/edge';
 import { FODDER_HP } from '../enemies/ninja';
 import { hazardAt, NinjaActor, safeFooting, Squad, squadFor, Steering, type SteerResult } from '../enemies';
+import { fanRun } from '../enemies/tideFan';
 import { deliverHit, Health, launchOf, makeHit, NO_HIT, type HitResultEx } from '../shared/damage';
 import { classVariance, fortOf, isBossActor, isEnemyActor, type AlertReason, type EnemyActor, type EnemyDeps } from '../shared/enemy';
 import { denseDepth } from '../shared/growth';
@@ -2755,6 +2756,8 @@ export class PhantomActor implements EnemyActor, Hunter {
       // pose; not an attack tell: its first strike keeps its own delay and its full portal tell) ends at once there
       this.flourish = 0;
       this.moveTo(ctx, this.settleWalk, NINJA.chaseSpeed * this.variance.speed, 0.2);
+    } else if (this.stepFanRun(ctx)) {
+      // Fan out on foot first, without an alert pause or a leap behind his back.
     } else if (this.flourish > 0) {
       if (this.lastKnown) this.wantYaw = yawToward(this.pos, this.lastKnown);
     } else {
@@ -3128,6 +3131,21 @@ export class PhantomActor implements EnemyActor, Hunter {
   }
 
   // ---------------------------------------------------------------- alert: ring + the teleport sequence
+  /** Run on foot to the assigned fan bearing; no warning or leap while running. */
+  private stepFanRun(ctx: SimContext): boolean {
+    if (this.seq !== 'none') return false;
+    const fan = fanRun(ctx, this);
+    if (!fan) return false;
+    this.flourish = 0;
+    this.role = 'ring';
+    const goal = !this.arenaOk(ctx.physics, this.pos) ? (this.arenaHome(ctx.physics, this.pos) ?? this.leashed(this.pos)) : this.leashed(fan);
+    if (this.moveTo(ctx, goal, NINJA.chaseSpeed * this.variance.speed, 0.4) !== 'moving') {
+      const p = ctx.player && ctx.player.alive() ? ctx.player : null;
+      if (p) this.wantYaw = yawToward(this.pos, p.pos);
+    }
+    return true;
+  }
+
   private combat(ctx: SimContext): void {
     // (Lead e6d60dc9) If an arrived white is ever found outside the open act's arena while on foot, walk back inside and open no warning out there
     if (this.seq === 'none' && !this.arenaOk(ctx.physics, this.pos)) {

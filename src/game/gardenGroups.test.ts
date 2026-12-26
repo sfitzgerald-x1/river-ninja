@@ -1,6 +1,6 @@
 // The garden's battle in four seasons in the game's own hands (gardenGroups.ts), on the finished level (seed 1): the real level, player, enemies, runner and gates, wired and stepped in main.ts's
 // order. Spring from its opening over the Butcher's leap to the save; a load after it, at the seal before summer; a death in summer, which leaves spring won, and one in spring, which takes it all back.
-import { beforeAll, describe, expect, it } from 'vitest';
+import { beforeAll, describe, expect, it, vi } from 'vitest';
 import { BarredGates, LIFT_CLEAR_S } from '../core/barredGates';
 import { GateKeepers } from './gateKeepers';
 import type { Actor, EnemySpawn, InputState, Level, ProjectileView, SimContext } from '../core/contract';
@@ -9,19 +9,27 @@ import { GateController } from '../core/gates';
 import { emptyInput } from '../core/input';
 import { boxCenter, forwardFromYaw, yawOf, type Box3, type Vec3 } from '../core/math';
 import { Sim } from '../core/sim';
-import { forgetSquads, prepareNav } from '../mechanics/enemies';
+import { forgetSquads, prepareNav, squadFor, isNinja, NinjaActor } from '../mechanics/enemies';
+import { isArcher } from '../mechanics/archer';
+import { ARCHER, COMBAT } from '../mechanics/shared/tuning';
+import { createShuriken } from '../mechanics/combat/shuriken';
+import { isUnawareForAssassination } from '../mechanics/shared/perception';
 import { navFor, supportAt } from '../mechanics/enemies/nav';
 import { GARDEN } from '../mechanics/enemies/battle';
+import { tideFan } from '../mechanics/enemies/tideFan';
+import { edgeBetween, feetOfThrow, arrivedInAct, onBridgeTogether, THROW_CHEST_Y, hitCrossesEdge } from '../mechanics/shared/battle';
 import { forgetWhites } from '../mechanics/phantom';
 import { isWisp } from '../mechanics/wisp';
 import type { Player } from '../mechanics/player';
+import { wholeOnScreen } from '../mechanics/sorcerer/spells';
+import { standsBy } from '../mechanics/shared/battle';
 import { deliverHit, makeHit } from '../mechanics/shared/damage';
 import { buildJourney } from '../world/ascent/journey';
 import { COURT_GATE } from '../world/journey/palace/courtKeepers';
 import { doorPlaces } from '../world/journey/palace/gardenDoors';
 import { GARDEN_COMPANY as C, GARDEN_GATE_HELD, GARDEN_GROUP as G, GARDEN_GROUPS_ON, placeGardenGroups, seasonOfGroups } from '../world/journey/palace/gardenGroups';
 import { GARDEN_PLAN as P } from '../world/journey/palace/gardenPlan';
-import { SPRING_REDS } from '../world/journey/palace/gardenWaves';
+import { AUTUMN_IDS, SPRING_IDS, SPRING_TIDES } from '../world/journey/palace/gardenWaves';
 import { palaceLift } from '../world/journey/palace/graph';
 import { HALL_FIRST_ON } from '../world/journey/palace/hallIsFirst';
 import { TEMPLE_COURT_ON } from '../world/journey/palace/templeCourt';
@@ -44,14 +52,16 @@ const SPRING: readonly number[] = [...C[1].keepers, ...C[1].door, ...C[1].posted
 const ARMS: readonly number[] = [3120, 3121];
 const LEAP = 'garden-berserker';
 /** three of the bandits stand on the walk from the start; three bandits + three reds storm out of the gate; three archers nearest the gate come later over the wall */
-const WALK: readonly number[] = [3120, 3121, 3122], STORM: readonly number[] = [3094, 3095, 3096], STORM_REDS: readonly number[] = [...SPRING_REDS.storm];
-const LATE_BOWS: readonly number[] = [3129, 3131, 3127], OPEN_BOWS: readonly number[] = C[1].posted.filter((id) => !LATE_BOWS.includes(id));
+const WALK: readonly number[] = [3120, 3121, 3122], STORM: readonly number[] = [3094, 3095, 3096], STORM_REDS: readonly number[] = [...SPRING_IDS.storm];
+const LATE_BOWS: readonly number[] = [3129], OPEN_BOWS: readonly number[] = C[1].posted.filter((id) => !LATE_BOWS.includes(id));
 /** so many of the eighteen, and he is called */
 const TWELVE: readonly number[] = [...OPEN_BOWS, ...WALK, ...STORM_REDS];
-const GATE_REDS: number[] = [...SPRING_REDS.gate], WALL_REDS: number[] = [...SPRING_REDS.wall], HALF_REDS: number[] = [...SPRING_REDS.half], FALL_REDS: number[] = SPRING_REDS.fall.flat(), LAST_REDS: number[] = SPRING_REDS.last.flat();
-const LATER: readonly number[] = [LIEUTENANT, ...GATE_REDS, ...WALL_REDS, ...HALF_REDS, ...FALL_REDS, ...LAST_REDS];
+const TIDES: readonly (readonly number[])[] = SPRING_TIDES.map((t) => [...t.reds, t.fourth]), STORM_WHITE = SPRING_TIDES[0].fourth;
+/** of the first crowd, who only follows as there is room: three bandits, then the three archers over the wall */
+const FOLLOW: readonly number[] = [3097, 3123, 3124, ...LATE_BOWS];
+const LATER: readonly number[] = [LIEUTENANT, STORM_WHITE, ...TIDES.slice(1).flat()];
 /** ... and who comes back for the first crowd: 3132 to 3149 */
-const EVERYBODY: readonly number[] = [...SPRING, ...STORM_REDS, ...LATER, ...Array.from({ length: 18 }, (_, i) => 3132 + i)];
+const EVERYBODY: readonly number[] = [...SPRING, ...STORM_REDS, ...LATER, ...Array.from({ length: 18 }, (_, i) => 3132 + i).filter((id) => ![3135, 3136, 3138, 3139].includes(id))]; // (nobody comes back for the four who are left out, OFF_THE_WALK)
 const hits = (a: Box3, b: Box3): boolean => a.min.x < b.max.x && a.max.x > b.min.x && a.min.y < b.max.y && a.max.y > b.min.y && a.min.z < b.max.z && a.max.z > b.min.z;
 const off = (a: Vec3, b: Vec3): number => Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z);
 const emptySave = (more: Partial<RunSave> = {}): RunSave => ({
@@ -80,7 +90,7 @@ describe("the garden's four seasons in the game (seed 1)", () => {
   }, T);
 
   /** One page of the game, from `save` or fresh. (The registry has one combat kit: use a page only until the next is made.) */
-  function page(save: RunSave | null = null) {
+  function page(save: RunSave | null = null, seen?: string[]) {
     const level: Level = { ...built, spawns: { ...built.spawns, enemies: structuredClone(built.spawns.enemies) } };
     placeGardenGroups(level);
     // (the garden alone: its people, its battle, its gate)
@@ -115,7 +125,7 @@ describe("the garden's four seasons in the game (seed 1)", () => {
     /** his health in the moment the save is told */
     const hpAtSave: number[] = [];
     const garden = (made.garden = createGardenGroupsBattle({
-      sim, setup, battles, spawn, wonSeasons: save?.gardenSeasons ?? 0,
+      sim, setup, battles, spawn, seen, wonSeasons: save?.gardenSeasons ?? 0,
       onDoorChange: (g, state) => void told.push([g, state]),
       onSeasonWon: (n) => { seasons.push(n); hpAtSave.push(player.hp()); },
     }));
@@ -139,12 +149,18 @@ describe("the garden's four seasons in the game (seed 1)", () => {
     /** looked at after every step, also while an entrance plays */
     const watch: (() => void)[] = [];
     /** One fixed step, as main.ts has it. While he lives nothing hurts him: his own skill is not the matter here. */
-    const step = (): void => {
-      oneStep();
+    const step = (eye?: Vec3, jump = false, forward = false): void => {
+      oneStep(eye, jump, forward);
       for (const look of watch) look();
     };
-    const oneStep = (): void => {
+    const oneStep = (eye?: Vec3, jump = false, forward = false): void => {
       const raw = looking();
+      if (forward) {
+        raw.move.y = 1;
+        if (!player.motor.grounded) raw.down.jump = true;
+      }
+      if (jump) raw.pressed.jump = raw.down.jump = true;
+      if (eye) raw.cameraPos = eye;
       if (garden.stepEntrance(raw, FIXED_DT).still) return;
       if (player.alive()) player.health.invuln = 1;
       const si = garden.entrance.filterInput(raw);
@@ -205,10 +221,639 @@ describe("the garden's four seasons in the game (seed 1)", () => {
       resumePlayer(player, at, ctx());
       expect(player.alive()).toBe(true);
     };
-    return { level, sim, stage, setup, barred, battles, garden, player, came, told, seasons, hpAtSave, heals, warned, foot, outside, watch, step, until, enemy, living, strike, fell, go, callButcher, leaves, inDoor, enemyInDoor, leavesAsSeen, state, die };
+    return { picture: (): SimContext => sim.context(looking(), FIXED_DT), level, sim, stage, setup, barred, battles, garden, player, came, told, seasons, hpAtSave, heals, warned, foot, outside, watch, step, until, enemy, living, strike, fell, go, callButcher, leaves, inDoor, enemyInDoor, leavesAsSeen, state, die };
   }
 
-  it('spring from its opening to the save: the gate bursts, the Butcher watches, leaps in amid the fight, the reds and the lieutenant come, and nobody of it is left after a load', () => {
+  it('tide entrance: the filmed sixteen, fan on hand-back, white before the six followers', () => {
+    const p = page(), a = p.level.battles![0].acts![0], reds = [3283, 3284, 3285];
+    p.go(p.foot);
+    p.until(() => p.garden.entrance.active, 1, 'spring opens');
+    const all = [3081, ...a.company!, ...reds, 3352];
+    expect(p.living(all)).toEqual([3081, ...a.company!.slice(0, 12), ...reds]);
+    for (const id of reds) expect(tideFan(p.enemy(id)!)).toBeUndefined();
+    p.until(() => !p.garden.entrance.active, 8, 'spring returns control');
+    p.step();
+    for (const id of reds) expect(tideFan(p.enemy(id)!)?.until).toBeCloseTo(p.sim.time + 1.5, 1);
+    p.fell([reds[0]]);
+    p.until(() => !!p.enemy(3352), 1, 'opening fourth');
+    expect(p.living(a.company!.slice(12))).toEqual([]);
+    expect(p.living(all)).toHaveLength(16);
+    const white = p.enemy(3352)!;
+    expect(tideFan(white)).toBeUndefined();
+    p.until(() => !!tideFan(white), 5, 'white starts fanning');
+    expect(p.inDoor(1, white, 0)).toBe(false);
+    expect(tideFan(white)!.until).toBeCloseTo(p.sim.time + 1.5, 1);
+  }, T);
+
+  it.each(['won', 'reset', 'rewind'])('wall tide: %s while crouching releases all four', how => {
+    const p = page(), ids = [3160, 3161, 3162, 3356], handed: number[] = [], landed: number[] = [];
+    const ctx = () => p.sim.context(emptyInput(), FIXED_DT), out = { reset: [], won: [] };
+    p.sim.events.on('land', e => { if (ids.includes(e.id)) landed.push(e.id); });
+    p.garden.onStep({ ...out, arrivals: [{ groupId: G, act: 1, ids, hideId: 'spring-wall-2', tide: { opening: false, handBack: id => handed.push(id) } }] }, ctx());
+    for (let i = 0; i < 60; i++) p.garden.onStep(out, ctx());
+    expect(p.living(ids)).toEqual(ids);
+    if (how === 'won') {
+      p.garden.onStep({ ...out, actWon: [{ groupId: G, act: 1 }], breakOff: [{ groupId: G, ids }] }, ctx());
+      for (let i = 0; i < 900; i++) p.garden.onStep(out, ctx());
+      expect(landed.sort()).toEqual(ids);
+    } else if (how === 'reset') p.garden.onReset(G);
+    else p.garden.rewind();
+    expect(handed.sort()).toEqual(ids);
+    expect(p.living(ids)).toEqual([]);
+    expect(p.warned.filter(id => ids.includes(id))).toEqual([]);
+  }, T);
+
+  const atWallSign = (atFoot = false) => {
+    const p = page(), group = [3160, 3161, 3162, 3356], lands: number[] = [];
+    let sign = '', start = -1;
+    p.sim.events.on('land', e => { if (group.includes(e.id)) lands.push(e.id); });
+    p.sim.events.on('hidingSign', e => { if (e.sign === 'wall') { sign = e.hideId; start = p.sim.time; } });
+    p.go(p.foot);
+    p.until(() => p.garden.entrance.active, 1, 'spring opens');
+    p.until(() => !p.garden.entrance.active, 8, 'spring returns control');
+    p.fell([3283, 3284, 3285]);
+    p.until(() => !!p.enemy(3352), 1, 'the white follows');
+    if (atFoot) p.go(p.stage.hides.find(h => h.id === 'spring-wall-2')!.by![0]);
+    p.fell([3094, 3095, 3096, 3122]);
+    p.until(() => !!sign, 2, 'the wall signs');
+    const h = p.stage.hides.find(h => h.id === sign)!;
+    expect(p.living(group)).toEqual(group);
+    return { p, group, lands, h, start };
+  };
+
+  it('wall tide: the other coping when he stands at the foot of wall two', () => {
+    expect(atWallSign(true).h.id).toBe('spring-wall-1');
+  }, T);
+
+  it.each(['real', 'clear'])('wall tide: alert bow 3356 cannot draw on the coping or in the drop (%s line)', line => {
+    const { p, lands } = atWallSign(), { sim, player } = p;
+    const bow = p.enemy(3356)!;
+    if (!isArcher(bow)) throw new Error('missing wall archer');
+    const x = 86, z = 871;
+    p.go({ x, y: sim.physics.groundHeight(x, z, p.foot.y + 2).y, z });
+    // During the rise the lip itself can hide him. Also grant her an unobstructed line
+    // for the entire sign, without changing the ground, combat, or anybody else's eyes.
+    const sight = sim.physics.lineOfSight.bind(sim.physics);
+    if (line === 'clear') vi.spyOn(sim.physics, 'lineOfSight').mockImplementation((a, b, skip) =>
+      Math.hypot(a.x - bow.pos.x, a.z - bow.pos.z) < 1 && Math.abs(a.y - bow.pos.y) < 2
+        ? true : sight(a, b, skip));
+    bow.notice(sim.context(emptyInput(), FIXED_DT), player.pos, 'group');
+    const shots: number[] = [];
+    sim.events.on('throw', e => { if (e.ownerId === bow.id) shots.push(e.ownerId); });
+    let steps = 0, alert = 0, clear = 0, draws = 0, far = 0;
+    while (!tideFan(bow) && steps < 420) {
+      const from = { ...bow.pos, y: bow.pos.y + 1.5 }, to = { ...player.pos, y: player.pos.y + 1 };
+      far = Math.max(far, Math.hypot(from.x - to.x, from.y - to.y, from.z - to.z));
+      if (steps < 180 && sim.physics.lineOfSight(from, to)) clear++;
+      if (bow.awareness() === 'alert') alert++;
+      if (bow.drawStartedAt() !== null || bow.debug().shot !== 'none') draws++;
+      p.step();
+      steps++;
+    }
+    console.log('coping 3356', line, { steps, alert, clear, draws, far, shots });
+    if (line === 'clear') expect(clear).toBe(180);
+    else expect(clear).toBeGreaterThanOrEqual(146); // at least the whole crouch after her rise
+    expect(steps).toBeGreaterThan(180);
+    expect(tideFan(bow)).toBeDefined();
+    expect(lands).toContain(bow.id);
+    expect(far).toBeLessThan(ARCHER.maxRange);
+    expect(alert).toBe(steps);
+    expect(draws).toBe(0);
+    expect(p.warned).not.toContain(bow.id);
+    expect(shots).toEqual([]);
+  }, T);
+
+  it('wall tide: bodies during the sign, star on the coping, simultaneous drop, one land each and no warning', ({ onTestFinished }) => {
+    const follow = vi.spyOn(NinjaActor.prototype, 'followCall');
+    onTestFinished(() => { follow.mockRestore(); });
+    const { p, group, lands, h, start } = atWallSign();
+    p.until(() => p.sim.time - start > 1, 2, 'climbed over');
+    for (const id of group) expect(p.enemy(id)!.pos.y).toBeCloseTo(h.at.y, 2);
+    p.until(() => p.sim.time - start >= 2.98, 3, 'three second sign');
+    expect(follow).not.toHaveBeenCalled();
+    expect(group.map(id => p.enemy(id)!.awareness())).toEqual(['unaware', 'unaware', 'unaware', 'alert']);
+    const victim = p.enemy(group[0])!;
+    deliverHit(p.sim.context(emptyInput(), FIXED_DT), victim, makeHit(p.player, victim, { kind: 'shuriken', damage: 999, knockback: 0, heavy: true }));
+    expect(victim.alive()).toBe(false);
+    for (const id of group.slice(1)) expect(p.enemy(id)!.pos.y).toBeCloseTo(h.at.y, 2);
+    p.until(() => p.sim.time - start > 4, 2, 'simultaneous drop');
+    for (const id of group.slice(1)) expect(p.enemy(id)!.pos.y).toBeLessThan(h.at.y - 1);
+    p.until(() => lands.length >= 3, 2, 'feet touch');
+    expect(p.warned.filter(id => group.includes(id))).toEqual([]);
+    p.until(() => group.slice(1).every(id => tideFan(p.enemy(id)!)), 2, 'all handed back');
+    expect(lands.sort()).toEqual(group.slice(1));
+    const red = p.enemy(group[1])!;
+    expect((red as Actor & { ledDrop: boolean }).ledDrop).toBe(false);
+    red.pos.y += 2;
+    red.vel.y = -2;
+    p.until(() => lands.filter(id => id === red.id).length === 2, 2, 'ordinary land restored');
+    p.fell(p.level.battles![0].acts![0].company!);
+    p.fell(group.slice(1));
+    p.until(() => !!p.enemy(3163), 5, 'the one killed above also counted');
+  }, T);
+
+  it.each(['door', 'bridge'])('autumn tide: the same four alert cues via %s; no offence or turn on the way', way => {
+    const p = page(emptySave({ gardenSeasons: 2 })), { sim, garden } = p;
+    const [gate, shore, ids] = p.level.battles![0].acts![2].tides!.of;
+    p.go(p.foot);
+    p.until(() => garden.entrance.active, 3, 'opens');
+    p.until(() => !garden.entrance.active, 10, 'cut');
+    p.go({ x: 18, y: p.foot.y, z: 848 });
+    p.step({ x: 18, y: p.foot.y + 2.5, z: 842 });
+    const cues: string[] = [], offence: number[] = [];
+    sim.events.on('awareness', e => { if (ids.includes(e.enemyId)) cues.push(`${e.enemyId}:${e.level}:${e.reason}`); });
+    sim.events.on('swipe', e => offence.push(e.ownerId));
+    sim.events.on('hit', e => offence.push(e.attackerId));
+    sim.events.on('throw', e => offence.push(e.ownerId));
+    const follow = vi.spyOn(NinjaActor.prototype, 'followCall');
+    const turn = squadFor(sim.physics, G).turn!;
+    const ask = vi.spyOn(turn, 'ask'), begin = vi.spyOn(turn, 'begin');
+    p.fell([...gate, ...shore]);
+    if (way === 'door') {
+      // Stand by the pines at the sign, then return to the same lawn position.
+      p.go(p.stage.hides.find(h => h.id === 'autumn-bridge')!.at);
+      p.step();
+      p.go({ x: 18, y: p.foot.y, z: 848 });
+    }
+    p.until(() => !!p.enemy(ids[0]), 5, 'third tide');
+    expect(p.enemy(ids[0])!.pos.z > 885).toBe(way === 'bridge');
+    expect(follow.mock.calls.length).toBe(way === 'bridge' ? 3 : 0);
+    if (way === 'bridge') {
+      const reds = ids.map(id => p.enemy(id)!).filter(isNinja);
+      const observed = new Map<number, number>(), closed = new Set<number>();
+      const start = new Map<number, number>();
+      const track = () => {
+        for (const a of reds) {
+          const fan = tideFan(a);
+          if (!fan || sim.time > fan.until) continue;
+          const d = Math.hypot(a.pos.x - p.player.pos.x, a.pos.z - p.player.pos.z);
+          const debug = a.debug();
+          if (!observed.has(a.id) && debug.seen) observed.set(a.id, 1.5 + sim.time - fan.until);
+          if (debug.role === 'chase' && d < start.get(a.id)! - 1) closed.add(a.id);
+        }
+      };
+      p.watch.push(track);
+      const counts = ids.map(id => ({ id, steps: 0, alert: 0, unawareForKill: 0, canAssassinate: 0 }));
+      for (let n = 0; n < 420 && ids.some(id => !tideFan(p.enemy(id)!)); n++) {
+        for (const row of counts) {
+          const a = p.enemy(row.id)!;
+          if (tideFan(a)) continue;
+          start.set(a.id, Math.hypot(a.pos.x - p.player.pos.x, a.pos.z - p.player.pos.z));
+          row.steps++;
+          if (a.awareness() === 'alert') row.alert++;
+          if (isUnawareForAssassination(a.awareness())) row.unawareForKill++;
+          if (a.canBeAssassinatedBy?.(p.player)) row.canAssassinate++;
+        }
+        p.step();
+      }
+      console.log('bridge approach', JSON.stringify(counts), 'cues', cues.join(','));
+      for (const row of counts) {
+        expect(tideFan(p.enemy(row.id)!)).toBeDefined();
+        expect(row.steps).toBeGreaterThan(200);
+        expect(row.alert).toBe(row.steps);
+        expect(row.unawareForKill + row.canAssassinate).toBe(0);
+      }
+      expect([...offence, ...p.warned, ...ask.mock.calls.map(([id]) => id), ...begin.mock.calls.map(([id]) => id)].filter(id => ids.includes(id))).toEqual([]);
+      for (let i = 0; i < 90; i++) p.step();
+      console.log('after crossing: seen within fan', [...observed], 'closed by 1m', [...closed]);
+      expect(observed.size).toBe(3);
+      expect(closed.size).toBe(3);
+    } else {
+      p.until(() => ids.every(id => p.enemy(id)!.awareness() === 'alert'), 5, 'ordinary four alert');
+      expect(follow).not.toHaveBeenCalled();
+      console.log('ordinary approach cues', cues.join(','));
+    }
+    ask.mockRestore();
+    begin.mockRestore();
+    follow.mockRestore();
+    expect(cues.sort()).toEqual(ids.map(id => `${id}:alert:group`).sort());
+  }, T);
+
+  it.each(['wait', 'foot', 'meet', 'die', 'bank', 'bank-low', 'ice', 'jump', 'idle', 'again', 'hops', 'exit', 'blocked', 'side', 'white', 'star', 'run', 'answer', 'crowded', 'occupied', 'strip', 'off', 'far', 'faded'] as const)('autumn tide: camera spots at cut, silent bridge crossing, %s', which => {
+    const p = page(emptySave({ gardenSeasons: 2 }), which === 'foot' ? ['garden-sorceress'] : []), { sim, garden } = p;
+    const [gate, shore, bridge] = p.level.battles![0].acts![2].tides!.of;
+    const camera = { x: 22, y: p.foot.y + 2, z: 845 };
+    p.go(p.foot);
+    p.until(() => garden.entrance.active, 3, 'autumn opens');
+    const lens = { position: camera, target: { ...p.player.pos, y: p.foot.y + 1.5 }, yaw: 0 };
+    garden.entrance.applyCamera(lens, sim.physics, p.level.bounds);
+    for (let i = 0; i < 170; i++) p.step();
+    expect(p.living(shore)).toEqual([]);
+    if (which === 'foot') expect(garden.entrance.requestSkip()).toBe(true);
+    else p.until(() => !garden.entrance.active, 6, 'cut');
+    const cut = garden.entrance.returnEye!;
+    garden.entrance.applyCamera(lens, sim.physics, p.level.bounds);
+    expect(lens.position).toEqual(cut);
+    expect(p.living([...gate, ...shore])).toHaveLength(8);
+    const trunk = p.stage.hides.find(h => h.id === 'autumn-shore')!.cover!.trunks[0];
+    // Keep the caster silent; the autonomous wisps still press in the crowded case.
+    if (which === 'answer' || which === 'crowded' || which === 'exit') squadFor(sim.physics, G).turn!.hold(3084, Infinity);
+    const dx = trunk.x - cut.x, dz = trunk.z - cut.z;
+    expect(p.enemy(shore[0])!.pos.x).toBeCloseTo(trunk.x + 0.8 * dx / Math.hypot(dx, dz), 5);
+    p.step(lens.position);
+    console.log('cut and first step', which, cut, p.player.camera()?.pos);
+    expect(p.player.camera()?.pos).toEqual(cut);
+    const exit = p.stage.hides.find(h => h.id === 'autumn-bridge')!.exit;
+    // (by the gate: the third tide is the gate's own, and takes the bridge only while he is near it)
+    p.go({ x: 18, y: p.foot.y, z: 848 });
+    p.step({ x: 18, y: p.foot.y + 2.5, z: 842 });
+    expect(tideFan(p.enemy(shore[0])!)).toBeDefined();
+    p.fell([...gate, ...shore]);
+    p.until(() => !!p.enemy(bridge[0]), 5, 'bridge appears');
+    const leader = p.enemy(bridge[0])!;
+    expect(leader.pos.z).toBeGreaterThan(885);
+    if (which === 'exit' || which === 'blocked') p.go(exit);
+    const released = new Set<number>();
+    p.watch.push(() => {
+      for (const id of bridge) {
+        const member = p.enemy(id);
+        if (!member || member.hp() <= 0 || released.has(id) || !(arrivedInAct(sim.physics, member) || tideFan(member))) continue;
+        released.add(id);
+        const { x, z } = member.pos;
+        const margin = tideFan(member) ? 0 : p.level.battles![0].strip!;
+        expect(p.stage.grounds[3].some(b => x >= b.min.x - margin && x <= b.max.x + margin && z >= b.min.z - margin && z <= b.max.z + margin),
+          `handed back ${id} at ${x}, ${z}`).toBe(true);
+      }
+    });
+    const start = sim.time;
+    let gap = 0, samples = 0;
+    const feet = (): void => {
+      for (const id of bridge) {
+        const a = p.enemy(id);
+        if (!a?.alive() || a.pos.z > 884.5 || a.pos.z < 862) continue;
+        const { x, y, z } = a.pos;
+        gap = Math.max(gap, Math.abs(y - sim.physics.groundHeight(x, z, p.foot.y + 2).y));
+        samples++;
+      }
+    };
+    p.until(() => { feet(); return leader.pos.z < 878; }, 6, 'on the bridge');
+    expect(tideFan(leader)).toBeUndefined();
+    expect(p.warned.filter(id => bridge.includes(id))).toEqual([]);
+    const deck = { x: 5, z: 875, y: sim.physics.groundHeight(5, 875, p.foot.y + 4).y };
+    // The new abutment fills the old wedge at z 868. The ice remains open under the arch at z 869.5..877.
+    const ice = { x: 6, z: 872, y: sim.physics.groundHeight(6, 872, p.foot.y - 0.1).y };
+    const marked = () => bridge.some(id => onBridgeTogether(sim.physics, { id, pos: deck }, deck));
+    if (which === 'star') {
+      // Launch along the deck from the lawn at the approaching red. No auto-aim.
+      p.go({ x: leader.pos.x, z: 859, y: p.foot.y });
+      const ctx = sim.context(emptyInput(), FIXED_DT), hp = leader.hp();
+      const pos = { ...p.player.pos, y: p.player.pos.y + THROW_CHEST_Y };
+      const vy = 3.2;
+      const turned = hitCrossesEdge(ctx, leader, p.player.id, pos);
+      const launched = sim.time;
+      sim.events.on('hit', h => {
+        if (h.attackerId !== p.player.id || h.kind !== 'shuriken') return;
+        const hitCtx = sim.context(emptyInput(), FIXED_DT);
+        console.log('FLIGHT', JSON.stringify({ launched, time: sim.time, pos, feet: feetOfThrow(pos), red: leader.pos, hit: h,
+          edge: edgeBetween(hitCtx, leader, { id: p.player.id, pos: feetOfThrow(pos) }),
+          turned: hitCrossesEdge(hitCtx, leader, p.player.id, pos), marked: marked(), player: p.player.pos }));
+      });
+      const spec = {
+        ownerId: p.player.id, faction: 'player', pos, hitKind: 'shuriken',
+        vel: { x: 0, y: vy, z: Math.sqrt(COMBAT.shurikenSpeed ** 2 - vy ** 2) },
+        damage: COMBAT.shurikenDamage, poiseDamage: COMBAT.shurikenPoise, life: COMBAT.throwLife, drops: true,
+      } as const;
+      ctx.spawnProjectile(createShuriken(ctx, spec));
+      for (let i = 0; i < 40 && hp === leader.hp(); i++) p.step();
+      console.log('live star from lawn', pos, 'to', leader.id, leader.pos, 'turned', turned, 'damage', hp - leader.hp());
+      expect(leader.pos.z).toBeGreaterThan(867);
+      expect(turned).toBe(false);
+      expect(leader.hp()).toBeLessThan(hp);
+      return;
+    }
+    if (which === 'white') {
+      const white = p.enemy(bridge[3])!;
+      p.go(deck);
+      p.until(marked, 1, 'met with the white');
+      let faded = 0;
+      for (let i = 0; i < 120; i++) {
+        p.step();
+        expect(white.hp()).toBeGreaterThan(0);
+        if (!white.alive()) faded++;
+        expect(arrivedInAct(sim.physics, white)).toBe(false);
+        expect(onBridgeTogether(sim.physics, { id: white.id, pos: deck }, deck)).toBe(true);
+      }
+      expect(faded).toBeGreaterThan(0);
+      p.go({ x: 18, y: p.foot.y, z: 848 });
+      p.until(() => released.size === 4, 7, 'white and reds all finish on the lawn');
+      console.log('live white faded ticks', faded, 'four handed back on lawn', [...released]);
+      return;
+    }
+    if (which === 'faded') {
+      const white = p.enemy(bridge[3])!;
+      p.go(deck);
+      p.until(marked, 1, 'meet on bridge');
+      p.until(() => !white.alive() && white.hp() > 0, 2, 'white vanished');
+      // The last metres coincide with the real vanish. No body to hand back yet.
+      const spot = { x: 6, z: 866, y: sim.physics.groundHeight(6, 866, deck.y + 1).y };
+      // Feed the shell this frame of the vanish, before the portal can move him.
+      Object.assign(white.pos, spot);
+      p.go({ ...spot, x: 4 });
+      const update = vi.spyOn(white, 'update').mockImplementationOnce(() => {});
+      p.step();
+      update.mockRestore();
+      expect(white.alive()).toBe(false);
+      expect(arrivedInAct(sim.physics, white)).toBe(false);
+      expect(tideFan(white)).toBeUndefined();
+      p.go({ x: 18, y: p.foot.y, z: 848 });
+      p.until(() => released.has(white.id), 7, 'the white finishes after returning');
+      expect(white.alive()).toBe(true);
+      return;
+    }
+    if (which === 'far') {
+      p.go({ x: exit.x + 12, y: exit.y, z: exit.z - 16 }); // 20 m away on the lawn
+      const lawn = new Map<number, number>();
+      p.watch.push(() => {
+        for (const id of bridge) if (p.enemy(id)!.pos.z <= 863 && !released.has(id))
+          lawn.set(id, (lawn.get(id) ?? 0) + 1);
+      });
+      p.until(() => released.size === 4, 6, 'all four fan as before');
+      console.log('20 m away: ticks led on lawn', [...lawn]);
+      for (const id of bridge) {
+        expect(tideFan(p.enemy(id)!)).toBeDefined();
+        expect(lawn.get(id)).toBeGreaterThanOrEqual(16);
+        expect(lawn.get(id)).toBeLessThanOrEqual(18);
+      }
+      return;
+    }
+    if (which === 'off') {
+      p.go({ ...deck, x: 6.2 }, Math.PI / 2);
+      p.until(marked, 1, 'met before jumping sideways');
+      p.step(undefined, true, true);
+      expect(p.player.motor.grounded).toBe(false);
+      const start = sim.time;
+      for (let n = 0; n < 80 && p.player.pos.y >= deck.y - 0.1; n++) p.step(undefined, false, true);
+      expect(p.player.pos.x).toBeGreaterThan(7);
+      expect(p.player.pos.y).toBeLessThan(deck.y);
+      expect(marked()).toBe(false);
+      expect(sim.time - start).toBeLessThan(1.5);
+      p.until(() => p.player.motor.grounded, 1, 'land on ice');
+      expect(p.player.pos.y).toBeLessThan(p.foot.y);
+      expect(marked()).toBe(false);
+      return;
+    }
+    if (which === 'run') {
+      p.go({ ...exit, z: 862 });
+      let rises = 0, met = false;
+      for (let i = 0; i < 100 && p.player.pos.z < 871; i++) {
+        p.step(undefined, false, true);
+        if (met) expect(marked(), `still met at ${p.player.pos.z}`).toBe(true);
+        met ||= marked();
+        const { x, y, z } = p.player.pos;
+        if (met && p.player.view().grounded && y - sim.physics.groundHeight(x, z, y + 0.1).y > 0.1) rises++;
+      }
+      expect(rises).toBeGreaterThan(0);
+      return;
+    }
+    if (which === 'answer' || which === 'strip' || which === 'crowded' || which === 'occupied') {
+      // Free lane: the ghosts sit out; the white fell to a star. Three reds for three places.
+      if (which === 'answer') {
+        for (const a of sim.actors) if (a.view().summonedBy === 3084) squadFor(sim.physics, G).turn!.hold(a.id, Infinity);
+        const white = p.enemy(bridge[3])!;
+        const star = makeHit(p.player, white, { kind: 'shuriken', damage: 999, knockback: 0, heavy: true });
+        star.thrownFrom = { ...p.player.pos, y: p.player.pos.y + THROW_CHEST_Y };
+        deliverHit(sim.context(emptyInput(), FIXED_DT), white, star);
+        expect(white.hp()).toBeLessThanOrEqual(0);
+      }
+      const edge = 866.8;
+      p.until(() => Math.min(...bridge.slice(0, 3).map(id => p.enemy(id)!.pos.z)) <= edge, 5, 'a red reaches the strip');
+      const red = bridge.slice(0, 3).map(id => p.enemy(id)!).sort((a, b) => a.pos.z - b.pos.z)[0];
+      expect(arrivedInAct(sim.physics, red)).toBe(false);
+      const { x, z } = red.pos;
+      const at = z - 1.8;
+      p.go({ x, z: at, y: sim.physics.groundHeight(x, at, p.foot.y + 2).y });
+      const hitAt = sim.time, hp = red.hp();
+      const warnings: { id: number; at: number; duration: number }[] = [];
+      sim.events.on('enemyTelegraph', e => {
+        if (e.duration > 0 && bridge.includes(e.enemyId)) warnings.push({ id: e.enemyId, at: sim.time, duration: e.duration });
+      });
+      const receive = vi.spyOn(p.player, 'receiveHit');
+      if (which !== 'strip') {
+        p.strike(red.id, 1);
+        expect(red.hp()).toBeLessThan(hp);
+      }
+      p.step();
+      expect(arrivedInAct(sim.physics, red)).toBe(true);
+      expect(tideFan(red)).toBeUndefined();
+      const tr = squadFor(sim.physics, G).turn!;
+      expect(tr.heldBack(red.id, sim.time)).toBe(false);
+      if (which === 'occupied' || which === 'crowded') {
+        const firstSlot = new Map<number, number>();
+        for (let n = 1; n < (which === 'occupied' ? 720 : 120); n++) {
+          for (const id of bridge) if (tr.ring(id) === null && !firstSlot.has(id)) firstSlot.set(id, n);
+          if (warnings.some(w => which === 'crowded' || w.id === red.id)) break;
+          p.step();
+        }
+        console.log('pressure', which, red.id, [...firstSlot], warnings.map(w => [w.id, w.at - hitAt]));
+        if (which === 'crowded') {
+          expect(warnings.length).toBeGreaterThan(0);
+          expect(tr.ring(warnings[0].id)).toBeNull();
+          expect(warnings[0].at - hitAt).toBeLessThanOrEqual(2);
+        }
+        return;
+      }
+      if (which === 'answer') {
+        const end = vi.spyOn(tr, 'end');
+        for (let n = 0; n < 119 && !warnings.some(w => w.id === red.id); n++) p.step();
+        console.log('press at two', red.id, tr.current(), tr.heldBack(red.id, sim.time), tr.ring(red.id), warnings, sim.actors.filter(a => a.id >= 10000).map(a => [a.id, a.view().summonedBy]));
+        expect(warnings.some(w => w.id === red.id), 'the struck red warns himself').toBe(true);
+        const answer = warnings.find(w => w.id === red.id)!;
+        p.until(() => warnings.some(w => w.id !== red.id) && receive.mock.calls.some(([hit]) => hit.attackerId === red.id), 8, 'slash reaches him and a second fighter warns');
+        const contact = receive.mock.calls.find(([hit]) => hit.attackerId === red.id)![1].time;
+        console.log('strip answer', red.id, answer.at - hitAt, 'contact', contact - answer.at, warnings);
+        expect(contact - answer.at + 1e-9).toBeGreaterThanOrEqual(answer.duration);
+        const over = end.mock.calls.find(([id, t]) => id === red.id && t >= contact)![1];
+        const second = warnings.find(w => w.id !== red.id && w.at > answer.at)!;
+        console.log('pause after', second.at - over, 'required', p.level.battles![0].gap);
+        expect(second.at - over + 1e-9).toBeGreaterThanOrEqual(p.level.battles![0].gap);
+        for (const [i, w] of warnings.entries()) if (i && w.id !== warnings[i-1].id)
+          expect(w.at - warnings[i-1].at + 1e-9).toBeGreaterThanOrEqual(p.level.battles![0].gap);
+      }
+      return;
+    }
+    if (which === 'bank' || which === 'bank-low') {
+      const x = 7.4, z = which === 'bank' ? 866 : 866.5, y = sim.physics.groundHeight(x, z).y;
+      p.go({ x, y, z });
+      p.step();
+      expect(p.player.view().grounded).toBe(true);
+      expect(p.player.pos.y).toBeLessThan(which === 'bank' ? exit.y : exit.y - 0.1);
+      const seen = new Set<number>();
+      p.until(() => {
+        for (const id of bridge) {
+          const a = p.enemy(id)!;
+          if (seen.has(id) || a.pos.z > 867) continue;
+          const gap = Math.hypot(a.pos.x - p.player.pos.x, a.pos.z - p.player.pos.z);
+          if (gap > 6) continue;
+          expect(arrivedInAct(sim.physics, a), `${id} still led on strip at ${gap}`).toBe(true);
+          expect(tideFan(a)).toBeUndefined();
+          seen.add(id);
+        }
+        return seen.size === 4;
+      }, 6, 'each answers on his first close strip step');
+      return;
+    }
+    if (which === 'exit' || which === 'side' || which === 'blocked') {
+      if (which === 'side') p.go({ ...exit, x: 11.5 });
+      const free = sim.physics.isFree.bind(sim.physics);
+      if (which === 'blocked') vi.spyOn(sim.physics, 'isFree').mockImplementation(box =>
+        box.max.x > 7.5 && box.min.x < 10 && box.max.z > 858 && box.min.z < 861 ? false : free(box));
+      const gaps = new Map<number, number>();
+      p.until(() => {
+        for (const id of bridge) {
+          const a = p.enemy(id)!;
+          if (gaps.has(id)) continue;
+          const gap = Math.hypot(a.pos.x - p.player.pos.x, a.pos.z - p.player.pos.z);
+          if (gap <= 6 && a.pos.z <= 867) expect(arrivedInAct(sim.physics, a), `${id} led at ${gap}`).toBe(true);
+          if (arrivedInAct(sim.physics, a)) {
+            gaps.set(id, gap);
+            if (which === 'blocked') expect(a.pos.z).toBeGreaterThan(863); // before either sideways leg
+          }
+        }
+        return gaps.size === 4;
+      }, 7, 'four handed back individually');
+      console.log('bridge exit, distance at release', [...gaps]);
+      expect(Math.min(...gaps.values())).toBeGreaterThanOrEqual(4);
+      const fanned = bridge.filter(id => tideFan(p.enemy(id)!));
+      expect(fanned.length).toBe(which === 'side' ? 3 : 0);
+      if (which === 'exit') {
+        const turn = squadFor(sim.physics, G).turn!;
+        const called = new Set<number>();
+        sim.events.on('enemyTelegraph', e => {
+          if (!bridge.includes(e.enemyId) || e.duration <= 0) return;
+          called.add(e.enemyId);
+          if (e.kind === 'slash') expect(turn.ring(e.enemyId)).toBeNull();
+        });
+        // Give them room to fight after the last release.
+        p.go({ x: 5, z: 852, y: exit.y });
+        for (let i = 0; i < 1500 && called.size < 4; i++) p.step();
+        console.log('close four warnings', [...called], 'positions',bridge.map(id=>[id,p.enemy(id)!.pos]));
+        expect(called.size).toBe(4);
+      }
+      return;
+    }
+    if (which === 'hops') {
+      p.go(deck);
+      p.until(marked, 1, 'met before jumping');
+      p.watch.push(() => expect(marked()).toBe(true));
+      for (let n = 0; n < 3; n++) {
+        p.step(undefined, true);
+        expect(p.player.motor.grounded).toBe(false);
+        const target = p.enemy(bridge[n])!, hp = target.hp();
+        p.strike(target.id, 1);
+        expect(target.hp()).toBeLessThan(hp);
+        p.until(() => p.player.motor.grounded, 2, 'lands on the deck');
+      }
+      return;
+    }
+    if (which === 'ice' || which === 'jump' || which === 'idle' || which === 'again') {
+      if (which !== 'ice') {
+        // Let the quiet expire at midspan: inside the strip he would already be free.
+        p.go(deck);
+        p.until(marked, 2, 'met on deck');
+        expect(p.player.view().grounded).toBe(true);
+        expect(onBridgeTogether(sim.physics, leader, ice)).toBe(false);
+        if (which === 'idle' || which === 'again') {
+          // Even with no way to warn or land a hit, the shell cannot keep them here.
+          const turn = squadFor(sim.physics, G).turn!;
+          for (const id of bridge) turn.hold(id, sim.time + 3);
+          for (let i = 0; i < 179; i++) p.step();
+          expect(marked()).toBe(true);
+          p.step();
+          expect(marked()).toBe(false);
+          if (which === 'again') {
+            p.step();
+            expect(marked()).toBe(false);
+            const passing = p.enemy(bridge[1])!;
+            // He can reach over the boundary from inside the strip while the red
+            // is still beyond it. A blow farther up the bridge would be turned.
+            p.until(() => passing.pos.z <= 868.6, 3, 'passing the boundary');
+            const { x, z } = passing.pos;
+            expect(z).toBeGreaterThan(867);
+            p.go({ x, z: 866.8, y: sim.physics.groundHeight(x, 866.8, p.foot.y + 2).y });
+            p.step();
+            expect(marked()).toBe(false);
+            expect(Math.hypot(passing.pos.x - p.player.pos.x, passing.pos.z - p.player.pos.z)).toBeLessThan(2);
+            const hp = passing.hp();
+            p.strike(passing.id, 1);
+            expect(passing.hp()).toBeLessThan(hp);
+            p.until(marked, 0.2, 'meeting reopened after damage');
+            const reopened = sim.time;
+            p.until(() => p.warned.some(id => bridge.includes(id)), 3, 'they answer the blow');
+            console.log('answer after reopening', p.warned.find(id => bridge.includes(id)), sim.time - reopened);
+            expect(marked()).toBe(true);
+            return;
+          }
+        }
+      }
+      if (which !== 'idle') p.go(ice);
+      let near = false;
+      p.step();
+      p.until(() => {
+        expect(marked()).toBe(false);
+        if (which === 'ice') {
+          expect(p.player.pos.y).toBeLessThan(p.foot.y);
+          if (p.player.view().grounded && leader.pos.z <= 867 && Math.hypot(leader.pos.x - p.player.pos.x, leader.pos.z - p.player.pos.z) <= 6) {
+            near = true;
+            expect(arrivedInAct(sim.physics, leader)).toBe(false); // on the strip, but he is underneath it
+          }
+        }
+        return bridge.every(id => !!tideFan(p.enemy(id)!));
+      }, 6, 'all four fan after crossing');
+      if (which === 'ice') expect(near).toBe(true);
+      expect(p.warned.filter(id => bridge.includes(id))).toEqual([]);
+      return;
+    }
+    const last = p.enemy(bridge[3])!;
+    const star = makeHit(p.player, last, { kind: 'shuriken', damage: 999, knockback: 0, heavy: true });
+    star.thrownFrom = { ...p.player.pos, y: p.player.pos.y + THROW_CHEST_Y };
+    const shot = sim.context(emptyInput(), FIXED_DT);
+    const turned = hitCrossesEdge(shot, last, p.player.id, star.thrownFrom);
+    const result = deliverHit(shot, last, star);
+    if (which === 'wait') console.log('lawn star at midspan', p.player.pos, last.pos, 'turned by edge', turned, 'damage', result.damage);
+    expect(last.alive()).toBe(false);
+    if (which === 'meet' || which === 'die') {
+      p.go({ x: 5, z: 875, y: sim.physics.groundHeight(5, 875, p.foot.y + 4).y });
+      p.until(() => p.warned.some(id => bridge.includes(id)), 3, 'engage on bridge');
+      expect(leader.pos.z).toBeGreaterThan(863);
+      expect(tideFan(leader)).toBeUndefined();
+      expect(arrivedInAct(sim.physics, leader)).toBe(false);
+      const here = { ...p.player.pos };
+      expect(onBridgeTogether(sim.physics, leader, here)).toBe(true);
+      if (which === 'die') {
+        p.die(p.outside);
+        expect(p.living(bridge)).toEqual([]);
+        for (const id of bridge) expect(onBridgeTogether(sim.physics, { id, pos: here }, here)).toBe(false);
+        return;
+      }
+      for (let i = 0; i < 120; i++) { p.step(); expect(leader.pos.z).toBeLessThanOrEqual(884.5); }
+      p.go({ x: 18, y: p.foot.y, z: 848 });
+      p.until(() => bridge.slice(0, 3).every(id => p.enemy(id)!.pos.z <= 863), 7, 'survivors finish crossing');
+      expect(onBridgeTogether(sim.physics, { id: leader.id, pos: here }, here)).toBe(false);
+    } else {
+      if (which === 'foot') {
+        p.go({ x: 5, z: 862, y: sim.physics.groundHeight(5, 862, p.foot.y + 4).y });
+        p.until(() => leader.pos.z < 866, 4, 'close but still on the lawn');
+        expect(tideFan(leader)).toBeUndefined();
+        expect(arrivedInAct(sim.physics, leader)).toBe(true);
+        expect(marked()).toBe(false);
+        return;
+      }
+      p.until(() => { feet(); return !!tideFan(leader); }, 6, 'fan on the lawn');
+      if (which === 'wait') {
+        console.log('deck samples, maximum feet gap (m), crossing to fan (s)', samples, gap, sim.time - start);
+        expect(samples).toBeGreaterThan(400);
+        expect(gap).toBeLessThan(0.001);
+        expect(sim.time - start).toBeLessThan(5.5);
+      }
+      expect(leader.pos.z).toBeLessThanOrEqual(863);
+      expect(tideFan(leader)!.until).toBeCloseTo(sim.time + 1.5, 1);
+      expect(p.warned.filter(id => bridge.includes(id))).toEqual([]);
+      p.fell(bridge.slice(0, 3));
+      p.until(() => !!p.enemy(p.level.battles![0].acts![2].tides!.of[3][0]), 5, 'death on the way counted');
+    }
+  }, T);
+
+  it('spring from its opening to the save: the gate bursts, the Butcher watches and leaps in amid the fight, seven tides come one after the other, the lieutenant and the crowd at his fall, and nobody of it is left after a load', () => {
     const p = page(), { sim, garden, player, stage } = p, butcher = stage.entrances[1][0];
     // ON EVERY STEP: its leaves are solid exactly while they are drawn shut, and it never stands open for more than 3 s with nobody in it and nobody on the way through
     const drawn = new Set<DoorState>();
@@ -225,7 +870,7 @@ describe("the garden's four seasons in the game (seed 1)", () => {
     expect([p.state(), p.told, garden.wonSeasons], 'outside nothing begins').toEqual(['waiting', [], 0]);
     for (const g of [1, 2, 3, 4] as const) expect(p.leaves(g), `door ${g} is shut`).toBe(p.setup.doorSolids[g].length);
     expect(off(p.enemy(BERSERKER)!.pos, butcher.from), 'the Butcher stands in his niche from the load on').toBeLessThan(0.1);
-    for (const id of LATER) expect([garden.latecomers.has(id), stage.classOf(id)], `${id} comes later`).toEqual([true, id === LIEUTENANT ? 'lieutenant' : 'blade']);
+    for (const id of LATER) expect([garden.latecomers.has(id), stage.classOf(id)], `${id} comes later`).toEqual([true, id === LIEUTENANT ? 'lieutenant' : SPRING_IDS.whites.includes(id) ? 'phantom' : SPRING_IDS.bows.includes(id) ? 'archer' : 'blade']);
 
     // THE FOOT OF THE STEPS: spring opens at once in one unbroken 6.10 s sequence (gate bursts, cherry walk + crouch, Butcher leaps & lands with title card; Captain 7b5b3975)
     p.go(p.foot);
@@ -236,7 +881,7 @@ describe("the garden's four seasons in the game (seed 1)", () => {
     expect(garden.entrance.current!.duration).toBeCloseTo(6.95, 3);
     expect(garden.entrance.current!.shots!.map((s) => Math.round(s.until * 100) / 100)).toEqual([2.35, 3.9, 6.95]);
     expect(garden.entrance.skippable, 'the first time it is watched').toBe(false);
-    expect(p.living(OPEN_BOWS), 'six archers at start (three nearest gate come later over the wall)').toEqual([...OPEN_BOWS]);
+    expect(p.living(OPEN_BOWS), 'the archers who are there at the start (the one nearest the gate comes later, over the wall)').toEqual([...OPEN_BOWS]);
     for (const c of stage.arrivals[1].filter((a) => OPEN_BOWS.includes(a.id) || WALK.includes(a.id))) expect(off(p.enemy(c.id)!.pos, c.to), `${c.id} at the post`).toBeLessThan(0.05);
     expect(p.living([...STORM, ...STORM_REDS]), 'three bandits + three reds behind the gate').toEqual([...STORM, ...STORM_REDS]);
     expect(p.living(LATER), 'nobody of the later ones').toEqual([]);
@@ -261,37 +906,41 @@ describe("the garden's four seasons in the game (seed 1)", () => {
     expect(p.warned, 'nobody warns in the grace').toEqual([]);
     expect(garden.entrance.seenIds(), 'unified spring entrance is seen').toEqual([LEAP]);
 
-    // HALF HIS HEALTH (#1008 maxAlive = 16 cap): cap hits 16 before all 4 HALF_REDS fit; felling bandits frees slots so all 4 arrive
-    const OTHER_KEEPERS = new Set([3110, 3084, 3080]);
+    // SIXTEEN ARE UP as the film shows them: the Butcher, the storm's three, the first ten of the crowd, and, since every second archer of the walk is left out (OFF_THE_WALK) and leaves room for two, the first two who follow. The next free place is the storm's white's, and only then the crowd's last two
+    const OTHER_KEEPERS = new Set([3110, 3084, 3080]), born = new Map<number, number>();
     const springUp = (): number => sim.actors.filter((a) => a.faction === 'enemy' && a.hp() > 0 && !OTHER_KEEPERS.has(a.id)).length;
-    p.fell(TWELVE);
-    p.until(() => {
-      const him = p.enemy(BERSERKER)!;
-      if (him.hp() > him.maxHp() * 0.5) p.strike(BERSERKER, him.maxHp() * 0.1);
-      return him.hp() <= him.maxHp() * 0.5 && springUp() === 16;
-    }, 60, 'Butcher at half health and cap at 16 up');
-    const heldAtCap = HALF_REDS.filter((id) => p.came.some((s) => s.id === id)).length;
-    expect(heldAtCap, 'at least one HALF_REDS waits under maxAlive 16').toBeLessThan(4);
-    for (let n = 0; n < 30; n++) p.step();
-    expect([springUp(), HALF_REDS.filter((id) => p.came.some((s) => s.id === id)).length], 'waiting HALF_REDS stay held at 16').toEqual([16, heldAtCap]);
-    p.until(() => {
-      for (const id of p.living([3094, 3095, 3096, 3097, 3123, 3124])) p.strike(id);
-      return HALF_REDS.every((id) => p.came.some((s) => s.id === id));
-    }, 20, 'remaining HALF_REDS arrive once bandits fall');
-    expect(p.living([LIEUTENANT]), 'the lieutenant waits for his fall').toEqual([]);
-    p.fell([...GATE_REDS, ...WALL_REDS, ...HALF_REDS]);
+    let most = 0;
+    p.watch.push(() => { for (const c of p.came) if (!born.has(c.id)) born.set(c.id, sim.time); most = Math.max(most, springUp()); });
+    p.step();
+    expect([springUp(), p.living([STORM_WHITE, ...FOLLOW])], 'sixteen, the first two who follow among them').toEqual([16, FOLLOW.slice(0, 2)]);
+    p.fell([STORM[0]]);
+    p.until(() => born.has(STORM_WHITE), 10, "the storm's white comes as there is room");
+    expect(FOLLOW.slice(2).filter((id) => born.has(id) && born.get(id)! < born.get(STORM_WHITE)!), 'nobody else of the crowd before him').toEqual([]);
+    // THE CHAIN: each tide once no more than one is left of the one before, all four in one step; the Butcher alive, only the first four
+    const crowd = [...SPRING, ...STORM_REDS, STORM_WHITE].filter((id) => id !== BERSERKER && id !== LIEUTENANT);
+    for (const k of [1, 2, 3]) {
+      expect(TIDES[k].filter((id) => born.has(id)), `nobody of tide ${k + 1} yet`).toEqual([]);
+      p.until(() => { for (const id of p.living([...crowd, ...TIDES[k - 1]])) p.strike(id); return TIDES[k].every((id) => born.has(id)); }, 30, `tide ${k + 1} comes`);
+      expect(new Set(TIDES[k].map((id) => born.get(id))).size, `tide ${k + 1} whole, in one step`).toBe(1);
+    }
+    p.fell(TIDES[3]);
+    for (let n = 0; n < 6 / FIXED_DT; n++) p.step();
+    expect([LIEUTENANT, ...TIDES.slice(4).flat()].filter((id) => born.has(id)), 'the second half waits for his fall').toEqual([]);
 
-    // THE BUTCHER FALLS: two hearts, 3 s gate sign -> the lieutenant + seven fall reds, then eight last reds, and the crowd's fallen once more
+    // THE BUTCHER FALLS: two hearts; the lieutenant after the gate's 3 s sign, before any tide; then the last three tides, and the crowd's fallen once more
     player.health.hp = 1;
     p.heals.length = 0;
     p.fell([BERSERKER]);
+    const fellAt = sim.time;
     p.step();
     expect([p.heals, player.hp()]).toEqual([[KEEPER_HEAL_PIPS], 1 + KEEPER_HEAL_PIPS]);
-    p.until(() => p.living([LIEUTENANT]).length === 1, 15, 'the lieutenant comes after the 3 s gate sign');
-    p.until(() => {
-      for (const id of p.living(EVERYBODY)) if (id !== LIEUTENANT) p.strike(id);
-      return FALL_REDS.every((id) => p.came.some((s) => s.id === id)) && LAST_REDS.every((id) => p.came.some((s) => s.id === id));
-    }, 60, 'seven fall reds and eight last reds come');
+    p.until(() => born.has(LIEUTENANT), 15, 'the lieutenant comes after the 3 s gate sign');
+    expect([born.get(LIEUTENANT)! - fellAt < 4.5, TIDES[4].some((id) => (born.get(id) ?? Infinity) < born.get(LIEUTENANT)!)], 'within the breath, and no tide before him').toEqual([true, false]);
+    for (const k of [4, 5, 6]) {
+      p.until(() => { for (const id of p.living(EVERYBODY)) if (id !== LIEUTENANT && !TIDES[k].includes(id)) p.strike(id); return TIDES[k].every((id) => born.has(id)); }, 40, `tide ${k + 1} comes`);
+      expect(new Set(TIDES[k].map((id) => born.get(id))).size, `tide ${k + 1} whole, in one step`).toBe(1);
+    }
+    expect(most, 'never more than sixteen').toBeLessThanOrEqual(16);
     const back = stage.returns[1]!.map((c) => c.id);
     p.until(() => back.some((id) => p.came.some((s) => s.id === id)), 30, 'and some of the crowd');
     for (const id of [...LATER, ...back]) expect(p.came.filter((s) => s.id === id).length, `${id} never twice`).toBeLessThanOrEqual(1);
@@ -693,10 +1342,11 @@ describe("the garden's four seasons in the game (seed 1)", () => {
       const told = (): Map<string, number> => count(garden.upcoming().map((q) => `${q.variant} ${q.armoured} ${q.guardian}`));
       p.go(p.outside);
       for (let k = 0; k < 10; k++) p.step();
-      let seen = p.came.length, before = told();
+      let seen = p.came.length, before = told(), mostBlades = 0;
       p.watch.push(() => {
         // (as render/characters tells them apart)
         const now = count(p.came.slice(seen).map(({ id }) => { const v = p.enemy(id)!.view(), c = v.ninjaClass ?? 'blade'; return `${c} ${c === 'heavy' && v.guard !== undefined} ${c === 'wisp' && v.maxHp === 3}`; }));
+        mostBlades = Math.max(mostBlades, now.get('blade false false') ?? 0);
         for (const [k, n] of now) if (n > (before.get(k) ?? 0)) short.push(`${n} of ${k}, told of ${before.get(k) ?? 0}, after ${seen}`);
         seen = p.came.length; before = told();
       });
@@ -714,7 +1364,10 @@ describe("the garden's four seasons in the game (seed 1)", () => {
         if (up.length === 1 || k % 90 === 89) for (const id of up.slice(0, 3)) if (p.stage.classOf(id) !== 'sorcerer') p.strike(id); else deliverHit(p.sim.context(emptyInput(), FIXED_DT), p.enemy(id)!, makeHit(p.player, p.enemy(id)!, { kind: 'shuriken', damage: 999, knockback: 0 }));
       }
       expect([short, garden.wonSeasons, seen > 4], `season ${won + 1}, ${p.state()}, left ${p.living(p.came.map((q) => q.id)).map((id) => `${id} ${p.enemy(id)!.hp()} (${p.enemy(id)!.pos.x.toFixed(0)}, ${p.enemy(id)!.pos.z.toFixed(0)})`).join('; ')}; he (${p.player.pos.x.toFixed(0)}, ${p.player.pos.z.toFixed(0)}); keeper ${p.stage.entrances[(won + 1) as Season].map((e) => `${e.id} ${p.enemy(e.id)?.hp()}`)}; came ${p.came.length}`).toEqual([[], won + 1, true]);
-      if (won === 3) expect(garden.upcoming(), 'all four won').toEqual([]);
+      if (won === 3) {
+        expect(mostBlades, 'winter: the gate opens as the lake wall sign starts').toBe(6);
+        expect(garden.upcoming(), 'all four won').toEqual([]);
+      }
     }
     const far = page();
     far.go({ ...far.outside, z: far.outside.z + 200 });
@@ -753,12 +1406,23 @@ describe("the garden's four seasons in the game (seed 1)", () => {
   it('autumn starts over: her ghosts are gone and rise anew, and the pagoda’s lamps, out with its archers, are lit again', () => {
     const p = page(emptySave({ gardenSeasons: 2 })), { sim, garden } = p, ghosts = (): number => sim.actors.filter((a) => isWisp(a) && a.hp() > 0).length;
     const lawn: Vec3 = { x: 15.5, y: sim.physics.groundHeight(15.5, 851, P.floor + palaceLift(p.level) + 1).y, z: 851 };
+    const reds = AUTUMN_IDS.reds, waits = (): boolean => standsBy(sim.physics, { id: C[3].keepers[0] });
     for (const round of ['the first time', 'and again']) {
       p.go(p.foot);
       p.until(() => garden.entrance.active, 3, `${round}: autumn opens`);
       p.until(() => !garden.entrance.active, 20, `${round}: its opening is over`);
       p.go(lawn);
       expect(garden.pagodaLit, `${round}: lit`).toBe(true);
+      // (her ghosts rise only once she is free, at the ninth red's fall; after the restart she stands by anew)
+      expect([waits(), ghosts()], `${round}: she stands by, and no ghost is up`).toEqual([true, 0]);
+      for (let n = 0; waits() && n < AUTUMN_IDS.ladyAt; n++) {
+        // (a tide's fourth falls with its last red, so that the next one comes)
+        if (!p.living(reds).length) p.fell(p.living([...AUTUMN_IDS.whites, ...AUTUMN_IDS.bows]));
+        p.until(() => p.living(reds).length > 0, 20, `${round}: a red comes`);
+        p.fell(p.living(reds).slice(0, 1));
+        p.step();
+      }
+      expect(waits(), `${round}: she is free after the ninth`).toBe(false);
       p.until(() => ghosts() > 0, 30, `${round}: ghosts rise`);
       p.until(() => p.living(C[3].posted).length === C[3].posted.length, 20, `${round}: her archers are at their posts`);
       p.fell(C[3].posted);
@@ -871,6 +1535,81 @@ describe("the garden's four seasons in the game (seed 1)", () => {
     const archerWarns = p.warned.slice(warnedAtWin).filter((w) => ARCHERS.includes(w));
     expect(archerWarns, 'no archer warns after Spring is won').toEqual([]);
     expect(p.living(ARCHERS), 'no archer left 15 s after victory').toEqual([]);
+  }, T);
+
+  it('AUTUMN: the Lady stands by until nine reds are down, parries whatever reaches her and raises no wisp; free in that step she can be struck; all seven tides come, each after the one before, never more than sixteen', () => {
+    // GUARDS enemies/battle.ts Garden.holdLeader, wisp/battleWisp.ts `keeperWaits`, palace/gardenWaves.ts AUTUMN_IDS on the finished level, in the game's own order of steps
+    const p = page(emptySave({ gardenSeasons: 2 })), { sim, garden, player } = p, LADY = C[3].keepers[0], I = AUTUMN_IDS;
+    const reds: readonly number[] = I.reds, fourths: readonly number[] = [...I.whites, ...I.bows], tides = p.level.battles!.find((b) => b.groupId === G)!.acts![2].tides!.of, others = new Set<number>([1, 2, 4].flatMap((g) => [...C[g as Season].keepers]));
+    const shown: boolean[][] = [], shownAt: number[] = [], extraAt: number[] = [];
+    sim.events.on('teleport', (e) => void (e.actorId === C[3].keepers[0] && e.phase === 'appear' && down() >= I.ladyAt && shownAt.push(sim.time) && shown.push([wholeOnScreen(p.picture(), e.to), p.warned.includes(LADY)])));
+    const rises: number[] = [], firstSeen = new Map<number, number>(), down = (): number => reds.filter((id) => firstSeen.has(id) && !((p.enemy(id)?.hp() ?? 0) > 0)).length;
+    sim.events.on('groundTell', (e) => void (e.kind === 'wispRise' && rises.push(sim.time)));
+    let most = 0;
+    p.watch.push(() => {
+      const up = sim.actors.filter((a) => a.faction === 'enemy' && a.hp() > 0 && !others.has(a.id));
+      most = Math.max(most, up.length);
+      for (const a of up) if (!firstSeen.has(a.id)) { firstSeen.set(a.id, down()); if (a.id === I.extra.id) extraAt.push(sim.time); }
+    });
+    p.go(p.foot);
+    p.until(() => garden.entrance.active, 0.5, 'autumn opens');
+    p.until(() => !garden.entrance.active, 12, 'its entrance ends');
+    p.go({ x: 22, y: P.floor + palaceLift(p.level) + 0.05, z: 847 }, -Math.PI / 2); // (on the lawn, looking along it to the pagoda; nothing behind him for the camera to stand in)
+    const waits = (): boolean => standsBy(sim.physics, { id: LADY }), lady = () => p.enemy(LADY)!, whole = lady().hp(), blow = () => deliverHit(sim.context(emptyInput(), FIXED_DT), lady(), makeHit(player, lady(), { kind: 'swipe', damage: 10, knockback: 0, heavy: true }));
+    /** the next red falls, and with the last of a tide its fourth, so that the chain goes on; then a second and a half of the fight */
+    const next = (secs = 1.5): void => {
+      p.until(() => p.living(reds).length > 0, 20, `a red comes after ${down()}`);
+      p.fell(p.living(reds).slice(0, 1));
+      if (!p.living(reds).length) p.fell(p.living(fourths));
+      for (let n = 0; n < secs / FIXED_DT; n++) p.step();
+    };
+    for (let k = 0; k < I.ladyAt - 1; k++) {
+      next();
+      expect([waits(), blow().deflected, lady().hp()], `${k + 1} down: she parries`).toEqual([true, true, whole]);
+    }
+    expect([p.warned.filter((id) => id === LADY), rises], 'no spell and no wisp yet').toEqual([[], []]);
+    // (the fourth tide is out before the ninth red falls: were it due in that step, its sign alone would keep the extra white back, and nothing here would show that he waits for the Lady)
+    p.fell(p.living(fourths));
+    p.until(() => tides[3].every((id) => firstSeen.has(id)), 30, 'the fourth tide is out, one red of the third still up');
+    p.fell(p.living(reds).filter((id) => tides[2].includes(id)));
+    p.step();
+    expect([down(), waits()], 'the ninth: free in that step').toEqual([I.ladyAt, false]);
+    // (and he learns of it: she shows herself by the warp whose sound he knows, before her first spell)
+    p.until(() => shown.length > 0, 2, 'she shows herself within two seconds');
+    expect(shown[0], 'whole in his picture, and no warning of hers before it').toEqual([true, false]);
+    p.until(() => (blow(), lady().hp() < whole), 5, 'and she can be hurt');
+    p.until(() => rises.length >= 3, 10, 'her wisps rise');
+    p.until(() => p.warned.includes(LADY), 20, 'she casts');
+    while (down() < reds.length) next();
+    expect(tides.flat().filter((id) => !firstSeen.has(id)), 'all seven tides have come').toEqual([]);
+    // (the white of no tide: his sign at the gate, three seconds, begins only once she has shown herself)
+    expect(extraAt, 'he comes once').toHaveLength(1);
+    expect(extraAt[0] - 3, 'the Lady first, then his sign').toBeGreaterThan(shownAt[0]);
+    // (nobody before his time: from the third on, a tide comes out once at most one of the one before is left)
+    tides.forEach((ids, k) => k > 1 && ids.forEach((id) => expect(firstSeen.get(id), `tide ${k + 1}: ${id}`).toBeGreaterThanOrEqual(3 * k - 1)));
+    expect(most).toBeLessThanOrEqual(16);
+  }, T);
+
+  it('AUTUMN: the pagoda’s archers keep their places while the entrance runs, are each in her own piece of the balcony before her first warning, and never leave it', () => {
+    // GUARDS palace/gardenGroups.ts `pieces`, the shell's comeIn passing `guardBox` on, archer/archer.ts comeIn
+    const p = page(emptySave({ gardenSeasons: 2 })), { garden } = p, bows: readonly number[] = C[3].posted, four = p.stage.arrivals[3].filter((c) => bows.includes(c.id));
+    const at = (id: number) => p.enemy(id)!.pos, inside = (c: (typeof four)[number]): boolean => { const b = c.guardBox!, q = at(c.id); return q.x > b.min.x - 0.02 && q.x < b.max.x + 0.02 && q.z > b.min.z - 0.02 && q.z < b.max.z + 0.02; };
+    p.go(p.foot);
+    p.until(() => garden.entrance.active, 0.5, 'autumn opens');
+    let seen = 0;
+    p.until(() => {
+      if (garden.entrance.active) for (const c of four) if (p.enemy(c.id)) { seen++; expect(Math.hypot(at(c.id).x - c.to.x, at(c.id).z - c.to.z), `${c.id} in the picture`).toBeLessThan(0.01); }
+      return !garden.entrance.active;
+    }, 12, 'its entrance ends');
+    expect(seen, 'and they were looked at').toBeGreaterThan(100);
+    p.go({ x: 16, y: P.floor + palaceLift(p.level) + 0.05, z: 846 }, -Math.PI / 2);
+    p.until(() => four.every(inside), 2, 'each in her piece');
+    expect(p.warned.filter((id) => bows.includes(id)), 'no warning before that').toEqual([]);
+    for (let n = 0; n < 20 / FIXED_DT; n++) {
+      p.step();
+      for (const c of four) if ((p.enemy(c.id)?.hp() ?? 0) > 0 && !inside(c)) throw new Error(`${c.id} left her piece after ${(n * FIXED_DT).toFixed(2)} s`);
+    }
+    expect(new Set(p.warned.filter((id) => bows.includes(id))).size, 'and they shoot from there').toBeGreaterThan(1);
   }, T);
 
   it('autumn pagoda: shut in spring/summer/winter, opens in autumn, solids match picture every step, and after autumn win waits while player is inside then closes in 1.2 s (Garrison 45caba5c)', () => {

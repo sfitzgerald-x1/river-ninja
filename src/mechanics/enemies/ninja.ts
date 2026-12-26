@@ -23,6 +23,7 @@ import { clearStarGuard, makeStarGuard, starEvadeView, type StarEvasion, type St
 import { COMBAT, KNOCKDOWN, LAUNCH, MOVE, NINJA, REWARD, STAR, STEALTH } from '../shared/tuning';
 import { earsFor } from './ears';
 import { cutOffFor } from './cutOff';
+import { fanRun } from './tideFan';
 import { INDOORS, indoorPlanner, indoorsOn, IndoorWay, underRoof } from './indoorWay';
 export { INDOORS, indoorPlanner };
 import { climbBody, CLIMB, validateClimb, type BodyTest, type ClimbPlan } from './climb';
@@ -318,6 +319,8 @@ export class NinjaActor implements EnemyActor {
   readonly faction = 'enemy' as const;
   /** Set by WallWave while held on a slideTop wall top as its sign; skips offTrunkTop (Perf bd4499b5, Garrison 85b9119c). */
   pinnedOnWall = false;
+  /** A scripted tide drop owns the footfall; free wall waves still land through physics. */
+  ledDrop = false;
   readonly groupId: number;
   readonly health = new Health(NINJA.hp);
   pos: Vec3;
@@ -949,6 +952,13 @@ export class NinjaActor implements EnemyActor {
     if (this.aware !== 'alert') this.becomeAlert(ctx, 'group', at, null, KNOW.relayed);
   }
 
+  /** He knows where his tide is going, not the player's movements behind cover.
+   * Keep the call alive during a crossing longer than the normal loss-of-sight delay. */
+  followCall(ctx: SimContext, exit: Vec3): void {
+    if (this.aware !== 'alert') this.rouse(ctx, exit);
+    this.sinceSeen = 0;
+  }
+
   // ---------------------------------------------------------------- hits
   receiveHit(hit: HitInfo, ctx: SimContext): HitResultEx {
     if (!this.admit(ctx)) return NO_HIT; // a retired instance or an inert duplicate takes nothing and emits nothing
@@ -1555,6 +1565,7 @@ export class NinjaActor implements EnemyActor {
       this.squad?.turn?.keep(this.id, ctx.time); // (in the star's flinch he cannot ask)
       this.payStar(ctx, this.starOwed);
     }
+    const fan = this.fodder && this.arena ? fanRun(ctx, this) : undefined;
     if (this.action !== 'none') this.runAction(ctx);
     // After the push, before either a melee or a throw bid. Never undo an open warning.
     else if (this.arena && arrivedInAct(ctx.physics, this) && !onActiveGround(ctx.physics, this.arena, this.pos.x, this.pos.z, this.pos.y)) {
@@ -1573,7 +1584,10 @@ export class NinjaActor implements EnemyActor {
         this.moveTo(ctx, back, NINJA.chaseSpeed, 0.05);
       }
     } else if (this.guardOff() && this.grounded && !this.dead) this.comeBack(ctx);
-    else if (this.flourish > 0) {
+    else if (fan && !standsBy(ctx.physics, this)) {
+      this.role = 'chase';
+      this.moveTo(ctx, fan, NINJA.chaseSpeed, 0.4, true);
+    } else if (this.flourish > 0) {
       this.role = 'none';
       if (this.lastKnown) this.wantYaw = yawToward(this.pos, this.lastKnown);
     } else if (this.scanT > 0 && (this.aware === 'unaware' || this.aware === 'suspicious') && !this.seated) {
@@ -5167,7 +5181,7 @@ export class NinjaActor implements EnemyActor {
     } else this.steer.observeWalls(c.walls);
     if (this.dead) return;
     this.surface = c.groundSolid ? c.groundSolid.material : ctx.physics.inZone(this.bounds(), 'grass') ? 'grass' : ctx.physics.waterAt(this.pos.x, this.pos.z) ? 'water' : 'terrain';
-    if (this.grounded && !was && c.impact.y < -2) ctx.events.emit('land', { id: this.id, pos: { ...this.pos }, impact: -c.impact.y });
+    if (!this.ledDrop && this.grounded && !was && c.impact.y < -2) ctx.events.emit('land', { id: this.id, pos: { ...this.pos }, impact: -c.impact.y });
     const speed = Math.hypot(this.vel.x, this.vel.z);
     if (this.grounded && speed > 0.5) {
       this.footT += dt;
