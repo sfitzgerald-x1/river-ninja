@@ -317,10 +317,11 @@ export const roninWayWoodsAfterStretch: PostStretchJob = (level, _parts, stretch
     if (posts.some((p) => Math.hypot(p.x - x, p.z - z) < R.post)) continue;
     if (W.lanterns.some((l) => Math.hypot(l.x - x, l.z - z) < 1.8)) continue;
 
-    const kind = x < 30 && rng.next() < 0.3 ? 'pine' : 'maple';
+    // All path-side trees in autumn (leg 3) are maples on every seed (autumnPathMaples.test.ts: no pine within 15 m of a path)
+    const kind = 'maple' as const;
     const rawSeed = Math.floor(rng.next() * 1_000_000);
-    const seed = kind === 'maple' ? mapleSeed(rawSeed) : rawSeed;
-    const [sLo, sHi] = kind === 'maple' ? R.mapleScale : R.pineScale;
+    const seed = mapleSeed(rawSeed);
+    const [sLo, sHi] = R.mapleScale;
     const scale = sLo + rng.next() * (sHi - sLo);
     const r = trunkBaseRadius(kind, scale, seed);
     if (r === null) continue;
