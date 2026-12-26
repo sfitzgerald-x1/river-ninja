@@ -23,11 +23,9 @@ const BUILT = ownGates(buildJourney(1));
 type Foe = Actor & { groupId?: number; inAmbush?(): boolean };
 const show = (p: Vec3) => `(${p.x.toFixed(1)}, ${p.y.toFixed(1)}, ${p.z.toFixed(1)})`;
 
-/** Each court with a shrine to come back to, its squads in the order they fight. */
+/** Each palace barred court with a shrine to come back to (the garden's gate 4 is run by gardenGroups.ts and tested in game/gardenGroups.test.ts; old alleys gate 6 is gone). */
 const COURTS: { gate: number; name: string; shrine: string; first: number[]; whites: number[]; on?: [number, number][] }[] = [
   { gate: 2, name: 'the drill yard', shrine: 'SANMON', first: [501], whites: [502] },
-  { gate: 4, name: 'the garden', shrine: 'GARDEN GATE', first: [506], whites: [507] },
-  { gate: 6, name: 'the alleys', shrine: 'TERRACE', first: [510, 511], whites: [] },
   // (its whites rise within 14 m of (0, 928): he has to walk on toward the doors, which is his way)
   { gate: 8, name: 'the forecourt', shrine: 'FORECOURT', first: [513], whites: [514], on: [[0, 913], [0, 919]] },
 ];
@@ -36,7 +34,7 @@ function start(c: (typeof COURTS)[number]) {
   const L = structuredClone(BUILT);
   const g = L.barredGates!.find((q) => q.id === c.gate)!;
   const s = PALACE_SHRINES.find((q) => q.key === c.shrine)!;
-  const cp = shrinesOf(L).find((q) => Math.hypot(q.pos.x - s.x, q.pos.z - s.z) <= 3)!;
+  const cp = shrinesOf(L).find((q) => q.id === s.id)!;
   const spawn = { pos: { ...L.spawns.player }, yaw: L.spawns.playerYaw };
   L.spawns.player = { ...cp.pos };
   const sim = new Sim(L, { activation: true });
