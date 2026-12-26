@@ -339,7 +339,7 @@ describe('on the real journey, nothing staged but where he stands', () => {
   // (four places on level ground where the search has a solid beside it, on three of them main's ends across it, found by the Movement Audit; whoever calls it: a water, a pit, a mantle
   //  that breaks off. Somebody stands on the very spot, so the search round it has to choose. The solid counts where it is higher than a step)
   const PLACES: readonly [string, Vec3, Box3][] = [
-    ["at the palace, a shut gate's bar beside him", { x: -29, y: 68, z: 856 }, box3(-28.5, 68, 854, -28, 73, 858)],
+    ["at the palace, a shut gate's bar beside him", { x: 0, y: 78, z: 933.5 }, box3(-5.05, 78, 934, 5.05, 84.05, 935)],
     ["at the Bandit King's fort, its shut seal", { x: -39.5, y: 10.6, z: -102 }, box3(-41.2, 10.7, -101.3, -34.8, 18, -100.7)],
     ['at that fort, its wall 1.2 m thick', { x: 17, y: 5.9, z: -137.5 }, box3(15, 5.1, -138, 16.2, 9.5, -136)],
     ['outside the gate behind the start', { x: 59.5, y: 9.4, z: -435.5 }, box3(57.2, 5.5, -434.6, 66.8, 16.5, -433.4)],

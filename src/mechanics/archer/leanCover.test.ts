@@ -191,13 +191,14 @@ describe('outside a battle nothing of it runs', () => {
         expect(drawsOf(w).length).toBe(0);
       });
 
-  it('none of the non-battle journey archers is in a battle (13 without garden, 10 once garden replaces 3012–3014)', T, () => {
+  it('none of the non-battle journey archers is in a battle (13 without garden, 17 on bare buildJourney with garden on)', T, () => {
     const was = WATCH_V2_ON.on;
     WATCH_V2_ON.on = false;
     try {
       const L = buildJourney(1);
       const archers = L.spawns.enemies.filter((e) => e.class === 'archer');
-      expect(archers.length).toBe(GARDEN_GROUPS_ON.on ? 10 : 13);
+      // With GARDEN_GROUPS_ON: 10 non-palace + 2 Arrow Walk (3012, 3013) + 5 garden posts (3085–3089, pre-placeGardenGroups) = 17.
+      expect(archers.length).toBe(GARDEN_GROUPS_ON.on ? 17 : 13);
       expect(archers.filter((e) => battleOf(L, e.groupId)).map((e) => e.id)).toEqual([]);
     } finally {
       WATCH_V2_ON.on = was;
