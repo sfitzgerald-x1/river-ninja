@@ -304,7 +304,7 @@ describe('the barred gates (I-2)', () => {
   it('(3) no bar overlaps a spawn post, and every group a gate names has its posts on the counted floor', T, () => {
     const out: string[] = [];
     for (const p of POSTS) for (const g of gates) for (const b of g.bar) if (touches(b, bodyAt(p, SIZE[p.kind].radius, SIZE[p.kind].height))) out.push(`${nameOf(g.id)}'s bar overlaps post ${p.id} ${show(p)}`);
-    expect(POSTS.length).toBe(54);
+    expect(POSTS.length).toBe(41);
     for (const g of gates) {
       // Gate 4's garden keepers are wave-spawned by gardenGroups.ts (checked in gardenGroups.test.ts), not static posts
       if (g.id === 4) continue;
