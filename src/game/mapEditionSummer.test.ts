@@ -9,7 +9,7 @@ import { Sim } from '../core/sim';
 import { buildJourney } from '../world';
 import { MAP_EDITIONS, carryOver, currentEdition, unseenEditions } from './mapEdition';
 import { components } from './registry';
-import { resolveResumePose, resumePoint, routeFacts } from './resume';
+import { gatesPassed, resolveResumePose, resumePoint, routeFacts } from './resume';
 import { applySaveToLevel, type RunSave } from './runSave';
 
 const T = { timeout: 300_000 };
@@ -79,5 +79,28 @@ describe('continuing an edition 6 save onto the summer edition', () => {
     components.spawnEnemies(sim, L);
     barred.restore();
     expect(barred.openedIds()).not.toContain(23);
+  });
+
+  it('gate 24, the village\u2019s way out: open for a run that had reached the Spur shrine before it was built, all nine alive, also after a death; shut for one that stands in the village', T, () => {
+    const nine = BUILT.barredGates!.find((g) => g.id === 24)!.only!;
+    for (const [shrine, reached, open] of [[10, [1, 31, 94, 10], true], [94, [1, 31, 94], false]] as const) {
+      const L = structuredClone(BUILT);
+      const s0 = { ...makeSave(shrine, [...reached]), edition: currentEdition(MAP_EDITIONS), killed: [] } as RunSave;
+      const passed = gatesPassed(L, s0);
+      expect(passed).toEqual(open ? [24] : []);
+      const sim = new Sim(L, { activation: true });
+      const barred = new BarredGates(sim, { opened: [...(s0.opened ?? []), ...passed], staysOpen: passed, warn: () => {}, error: () => {} });
+      applySaveToLevel(L, s0);
+      components.createPlayer(sim, L);
+      components.spawnEnemies(sim, L);
+      barred.restore();
+      expect(nine.every((id) => sim.actors.some((a) => a.id === id && a.hp() > 0))).toBe(true);
+      expect(barred.isOpen(24)).toBe(open);
+      // (a death: the world goes back to the save point, whose open gates were taken from the controller)
+      const point = barred.openedIds();
+      barred.reset(point);
+      barred.restore();
+      expect(barred.isOpen(24)).toBe(open);
+    }
   });
 });
