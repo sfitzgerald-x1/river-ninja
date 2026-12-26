@@ -301,7 +301,7 @@ export class Motion {
     // neck child, cancelling there to leave scarf socket and gaze intact.
     this.save(this.chest);
     this.save(this.collar);
-    this.rot.setFromAxisAngle(this.axis.copy(this.collar.bone.position).normalize(), -0.09 * turn * this.blend);
+    this.rot.setFromAxisAngle(this.axis.copy(this.collar.bone.position).normalize(), -0.055 * turn * this.blend);
     this.chest.bone.quaternion.multiply(this.rot);
     this.collar.bone.quaternion.premultiply(this.rot.invert());
     this.weight = weight;
@@ -311,14 +311,14 @@ export class Motion {
       const breath = 1 + 0.035 * Math.sin(time * 3.7 + i * 2.1);
       const drive = sign * Math.cos(beat + sign * 0.035) * breath;
       const follow = sign * Math.cos(beat - 0.24 + sign * 0.035) * breath;
-      this.angle = -0.15 * turn;
+      this.angle = -0.095 * turn;
       this.rotate(shoulder, T.Object3D.DEFAULT_UP);
-      const upper = -0.63 + 0.57 * drive;
-      const lower = 0.82 + 1.01 * follow;
+      const upper = -0.85 + 0.39 * drive;
+      const lower = 0.45 + 0.75 * follow;
       this.dir.set(sign * (0.37 - 0.08 * drive), -Math.cos(upper), Math.sin(upper));
       this.aim(arm.upper, arm.lower.bone);
       // Keep the returning glove outside the saya, then fold inward.
-      this.dir.set(sign * (0.16 - 0.44 * follow), -Math.cos(lower), Math.sin(lower));
+      this.dir.set(sign * (0.23 - 0.29 * follow), -Math.cos(lower), Math.sin(lower));
       this.aim(arm.lower, arm.hand);
       this.save(palm);
       this.rot.copy(arm.lower.bone.getWorldQuaternion(this.inv)).invert();

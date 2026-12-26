@@ -3687,8 +3687,11 @@ describe('3D character renderer', () => {
         const span = box.getSize(new T.Vector3());
         if (anim === 'run') {
           expect(ahead[side] && behind[side]).toBe(true);
+          // The compact run leads by 12–13 cm and trails by 28 cm.
+          expect(box.max.z).toBeGreaterThan(0.1);
+          expect(box.max.z).toBeLessThan(0.14);
           expect(span.z).toBeGreaterThan(0.38);
-          expect(span.z).toBeLessThan(0.55);
+          expect(span.z).toBeLessThan(0.42);
         } else if (anim === 'sprint') {
           expect(span.length()).toBeLessThan(0.01);
           expect(Math.atan2(-box.min.z, -box.min.y)).toBeCloseTo(1.38, 1);
