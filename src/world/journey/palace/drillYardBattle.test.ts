@@ -28,8 +28,8 @@ const YARD = men(L), post = (id: number): EnemySpawn => YARD.find((e) => e.id ==
 const flat = (a: { x: number; z: number }, b: { x: number; z: number }): number => Math.hypot(a.x - b.x, a.z - b.z);
 const inside = (p: { x: number; z: number }, bs: readonly Box3[]): boolean => bs.some((b) => p.x >= b.min.x && p.x <= b.max.x && p.z >= b.min.z && p.z <= b.max.z);
 const gate2 = L.barredGates!.find((g) => g.id === 2)!, OLD_FIVE = [3004, 3005, 3006, 3007, 3008];
-/** m over the ground a body of theirs may stand on another height than its post's middle (the post is set by its highest corner) */
-const SLOPE = 0.15;
+/** m over the ground a body of theirs may stand higher or lower than its post (the ground falls a little beside the stable; the dais's edge is 1 m) */
+const SLOPE = 0.3;
 
 describe('the drill yard, one battle of 36', () => {
   it('four blocks of nine: a leader in front of eight men of his own class; the five of before kept their numbers, 31 new ones at the end', T, () => {

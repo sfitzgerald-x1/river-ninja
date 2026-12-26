@@ -119,6 +119,12 @@ export const MAP_EDITIONS: readonly MapEdition[] = [
     // (no `rebuilt` area: a stored pose only counts right by its shrine, and none stands near that door)
     changed: { groups: [520] },
   },
+  {
+    edition: 15,
+    news: "The drill yard behind the palace's first gate is full: four leaders with eight men each, and all of them come at the first alarm.",
+    // the yard's five of before (3004-3008) stand in new places among 31 new ones (3400-3430); the whites' group 502 is gone, all are 501
+    changed: { groups: [501, 502] },
+  },
 ];
 
 /** The editions of the level a page loads: only the journey has any beyond the first. */
