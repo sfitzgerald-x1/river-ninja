@@ -32,6 +32,13 @@ function bridge(S: Site): void {
     b.solid(box3(B.x0, top, z0, r3(B.x0 + K.rail.wide), rail, z1), 'wood', 'garden-bridge-rail', { slideTop: true });
     b.solid(box3(r3(B.x1 - K.rail.wide), top, z0, B.x1, rail, z1), 'wood', 'garden-bridge-rail', { slideTop: true });
   }
+  // Natural stone abutment piers under the two low wedges: one rounded stone at each end across the bridge's width (x 3..7), tucked
+  // strictly under the deck (top = floor + 0.28, below plank i=3/27's underside at 68.29). Their curved noses close the low headroom
+  // wedge before z 867.81 / 878.69 and deflect a runner smoothly out to either side while leaving 7.5 m of open ice (z 869.5..877.0).
+  const d = B.x1 - B.x0;
+  for (const [z0, z1] of [[r3(869.5 - d), 869.5], [877.0, r3(877.0 + d)]] as const) {
+    b.solid(box3(B.x0, r3(b.low(B.x0, z0, B.x1, z1) - 0.6), z0, B.x1, r3(floor + 0.28), z1), 'rock', 'outcrop', { shape: 'cylinder' });
+  }
 }
 
 // ---------------------------------------------------------------------------------------------- the rocks and the stones
