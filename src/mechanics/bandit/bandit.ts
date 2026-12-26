@@ -1580,8 +1580,20 @@ export class BanditActor implements EnemyActor, HoldMember {
    */
   canSleep(ctx?: SimContext): boolean | 'hold' {
     const sleeps = this.sleepNow(ctx);
-    if (ctx) this.lastLook.asked(ctx.time, sleeps !== false, ctx.player?.alive() && !this.lurking && !(this.riseFrames > 0) && !this.ignorePlayer?.(ctx.player.pos) ? ctx.player.pos : null);
+    if (ctx) this.noteLook(ctx, sleeps !== false);
     return sleeps;
+  }
+  private noteLook(ctx: SimContext, sleeps: boolean): void {
+    this.lastLook.asked(ctx.time, sleeps, ctx.player?.alive() && !this.lurking && !(this.riseFrames > 0) && !this.ignorePlayer?.(ctx.player.pos) ? ctx.player.pos : null);
+  }
+  /** Not asked (Actor.sleepsOn): his clip's clock and the player's place, as his question would have them. */
+  sleepsOn(ctx: SimContext): boolean {
+    if (!this.left && !this.retired) {
+      this.stepAnimClock(ctx);
+      if (this.squad?.heldUp || !this.atRestOwn(null)) return false;
+    }
+    this.noteLook(ctx, true);
+    return true;
   }
   private sleepNow(ctx?: SimContext): boolean | 'hold' {
     if (this.left || this.retired) return true; // inert / gone: nothing of it runs

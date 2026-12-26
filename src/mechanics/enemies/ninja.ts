@@ -1851,6 +1851,16 @@ export class NinjaActor implements EnemyActor {
     }
     return true;
   }
+  /** Not asked (Actor.sleepsOn): his question keeps nothing but the squad's picture of the step. One whom a gate can call watches the
+   *  player's feet on every step, and is asked. */
+  sleepsOn(ctx: SimContext): boolean {
+    if (this.admission === 'inert' || this.retired) return true;
+    if (this.alarm !== null || !this.squad) return false;
+    if (this.dead) return this.grounded && this.corpseExpired();
+    if (this.squad.heldUp) return false;
+    this.squad.observe(ctx);
+    return this.restsItself();
+  }
   /** SQUAD HOLD (HoldMember): at rest with an empty detection meter and no other body close enough to touch it. */
   holdReady(): boolean {
     if (this.admission === 'inert' || this.retired || this.dead) return true;
@@ -1967,6 +1977,11 @@ export class NinjaActor implements EnemyActor {
    */
   atRest(): boolean {
     if (this.admission === 'inert' || this.retired || this.dead) return true;
+    // E-SLEEP.5: a fresh body of its group it has not yet seen lies within its discovery range: it is about to act
+    return this.restsItself() && !this.unseenBodyNear(this.squad?.lastContext ?? null);
+  }
+  /** The part of it that is his alone: nobody has alerted, hit, called or moved him. */
+  private restsItself(): boolean {
     if (!this.placed || this.neverSleeps || this.standDownPending || this.rearm) return false;
     // PATROLS NEVER SLEEP (E-SLEEP.1): a thinned or frozen patrol is somewhere else when the player arrives — only the
     // motionless sleep (idle guards, seated resters, blades standing at their post)
@@ -1979,8 +1994,6 @@ export class NinjaActor implements EnemyActor {
     if (this.firesNear.size > 0) return false;
     if (this.earsRef !== null && this.earsRef.lastSeq > this.heardSeq) return false;
     if (this.lurking && this.found) return false;
-    // E-SLEEP.5: a fresh body of its group it has not yet seen lies within its discovery range: it is about to act
-    if (this.unseenBodyNear(this.squad?.lastContext ?? null)) return false;
     return true;
   }
   private neverSleeps = false;

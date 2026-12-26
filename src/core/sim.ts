@@ -4,6 +4,7 @@ import { ACTIVATION, type Actor, type GameEvents, type InputState, type Level, t
 import { EventBus } from './events';
 import { emptyInput } from './input';
 import { PhysicsWorld } from './physics';
+import { Sleepers } from './sleepers';
 
 export interface SimOptions {
   /** Thin and pause far, unaware actors (Actor.canSleep, ACTIVATION). Off by default: `new Sim(level)` updates every
@@ -27,6 +28,9 @@ export class Sim {
   private dormant = new WeakSet<Actor>();
   /** Reused per-actor context (only its dt differs from the step's). */
   private thinCtx: SimContext | null = null;
+  private readonly sleepers: Sleepers | null;
+  /** How often somebody has joined or left. */
+  private changes = 0;
 
   constructor(
     public readonly level: Level,
@@ -34,12 +38,14 @@ export class Sim {
   ) {
     this.physics = new PhysicsWorld(level);
     this.activation = opts.activation ?? false;
+    this.sleepers = this.activation ? new Sleepers(level, this.physics, this.events) : null;
   }
 
   nextId = (): number => this.idSeq++;
 
   add(actor: Actor): void {
     this.actors.push(actor);
+    this.changes++;
     if (actor.faction === 'player' && !this.player) this.player = actor;
   }
 
@@ -76,12 +82,18 @@ export class Sim {
   /** The actor loop with activation: full rate near the player or whenever canSleep() is false; every
    *  ACTIVATION.thinEvery-th step (staggered by id, dt = time since last update) between full and dormant; no update
    *  beyond dormant (waking with one fixed step's dt, no catch-up). Eligibility is evaluated every step, before the
-   *  update, so an actor that stops being able to sleep runs at full rate from that same step. */
+   *  update, so an actor that stops being able to sleep runs at full rate from that same step. A dormant one whose class
+   *  takes part (Actor.sleepsOn) is not asked while nothing can have changed his answer (sleepers.ts). */
   private updateActivated(ctx: SimContext): void {
     const pl = this.player;
     const end = this.time + ctx.dt; // every update this step simulates up to here
+    const sleepers = this.sleepers!;
+    sleepers.begin(pl, this.actors, this.changes);
     for (const a of this.actors) {
-      const can = pl !== null && a !== pl && a.faction !== 'player' ? a.canSleep?.(ctx) : undefined;
+      const asks = pl !== null && a !== pl && a.faction !== 'player';
+      if (asks && this.dormant.has(a) && sleepers.leaves(a, ctx)) continue;
+      const can = asks ? a.canSleep?.(ctx) : undefined;
+      if (asks) sleepers.said(a, can, pl);
       if (can === 'hold') {
         // held cell: skip at any distance; forget the last update so the first step after the hold runs with that
         // step's dt (no catch-up), whatever tier it lands in. The dormant flag is left as it was.
@@ -133,7 +145,10 @@ export class Sim {
     let w = 0;
     for (let r = 0; r < this.actors.length; r++) {
       const a = this.actors[r];
-      if (a !== this.player && a.gone?.()) continue;
+      if (a !== this.player && a.gone?.()) {
+        this.changes++;
+        continue;
+      }
       this.actors[w++] = a;
     }
     this.actors.length = w;
