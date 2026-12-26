@@ -229,5 +229,10 @@ describe('the drill yard (I-1 (i))', () => {
       }
       expect(L.solids.filter((s) => s.tag === 'stable-post').length).toBe(5);
       expect(slideTopProblems(L)).toEqual([]);
+      // (J) W2's east stair at x 52: 4.2 m long (z 814.3..818.5), 9 steps, >= 2.1 m clear of drill post at (52, 812)
+      const st52 = L.solids.filter((s) => s.tag === 'walk-stair' && s.box.min.x >= 50.7 && s.box.max.x <= 53.3 && s.box.max.z <= 818.6 && s.box.min.z >= 814);
+      expect(st52.length).toBe(9);
+      expect(Math.min(...st52.map((s) => s.box.min.z))).toBeCloseTo(814.3, 2);
+      expect(Math.min(...st52.map((s) => s.box.min.z)) - (D.posts.z + D.posts.half)).toBeGreaterThanOrEqual(2.1);
     });
 });
