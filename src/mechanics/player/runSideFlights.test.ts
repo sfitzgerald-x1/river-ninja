@@ -178,20 +178,7 @@ function judge(group: string, rows: Row[], barriers: Barrier[]): void {
 }
 
 /** A clone of the level with nobody in it and `runSide` on the target solids, which it returns. */
-const X: XZ = { x: 1, z: 0 }, _X: XZ = { x: -1, z: 0 }, Z: XZ = { x: 0, z: 1 }, _Z: XZ = { x: 0, z: -1 };
-
-let palaceBuilt: Level | null = null;
-/** the journey as it ships, built once for both palace groups (each clones it) */
-const palace = (): Level => (palaceBuilt ??= buildJourney(1));
-/** The palace's inner wall round the last stairwell: every piece of it that ends at 100.9 (its copings lie on top of that). */
-function innerWall(level: Level, target: XZ): Barrier {
-  const TOP = 100.9;
-  const boxes = level.solids
-    .filter((s) => (s.tag === 'court-wall' || s.tag === 'gatehouse') && Math.abs(s.box.max.y - TOP) < 0.02 && s.box.min.x > -33.5 && s.box.min.z > 902 && s.box.max.z < 936)
-    .map((s) => s.box);
-  expect(boxes.length, 'pieces of the inner wall').toBe(5);
-  return { name: 'the inner wall', top: Math.min(...boxes.map((b) => b.max.y)), boxes, target };
-}
+const X: XZ = { x: 1, z: 0 }, Z: XZ = { x: 0, z: 1 };
 
 describe('runSide on the last three groups, seed 1: the real player stays 3.6 m under the barrier', () => {
   it('the summer village: the bridge’s west pier, at the river grate (no Phase there)', T, () => {
