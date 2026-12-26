@@ -2741,6 +2741,16 @@ export interface Actor {
    */
   canSleep?(ctx?: SimContext): boolean | 'hold';
   /**
+   * ASLEEP AND NOT ASKED (optional; only with activation on). An actor that has it is not asked canSleep on every step while he is dormant, far
+   * from the player with everything that is his group's, and nothing has happened that could change his answer (src/core/sleepers.ts: at any such
+   * thing all are asked in that same step). On each step he is not asked the Sim calls this instead. It does what his canSleep does besides
+   * answering (a clip's clock, noting where the player is), so that his state is the same as if he had been asked, and says whether by HIS OWN
+   * fields he still sleeps: nobody has alerted, hit, called or moved him, and nothing of his is due by the clock. false: canSleep is asked in the
+   * same step, so doing both in one step must be the same as doing one. It looks at nobody else and allocates nothing.
+   * A class whose canSleep does more than that, and every boss, leaves it out and is asked on every step.
+   */
+  sleepsOn?(ctx: SimContext): boolean;
+  /**
    * Called by the game just before it REMOVES a living actor from the sim (e.g. an unbeaten boss's group re-spawned on
    * a run resume). The actor must leave nothing behind: release every claim it holds (attack tokens, slots,
    * reservations), cut its own projectiles and quench its own fire at once, and if it is an engaged boss emit

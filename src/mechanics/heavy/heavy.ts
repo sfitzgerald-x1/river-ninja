@@ -4685,6 +4685,12 @@ export class HeavyActor implements EnemyActor {
     if (ctx) this.lastLook.asked(ctx.time, sleeps !== false, ctx.player?.alive() ? ctx.player.pos : null);
     return sleeps;
   }
+  /** Not asked (Actor.sleepsOn): he notes where the player is, as his question would. */
+  sleepsOn(ctx: SimContext): boolean {
+    if (!this.inert && !this.retired && !(this.dead ? this.grounded && this.corpseExpired() : this.atRest())) return false;
+    this.lastLook.asked(ctx.time, true, ctx.player?.alive() ? ctx.player.pos : null);
+    return true;
+  }
   private sleepNow(ctx?: SimContext): boolean {
     if (this.inert || this.retired) return true;
     if (this.dead) return this.grounded && this.corpseExpired();

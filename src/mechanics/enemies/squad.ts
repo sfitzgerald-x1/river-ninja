@@ -118,6 +118,7 @@ export class Squad {
   wake(): void {
     this.wakeBox = null;
     this.wakeNext = true;
+    this.heldUp = true;
     this.heldVal = false; // members asked later in THIS step are not held either
   }
   /** Steps on which this cell was held (tests, the caps meter). */
@@ -129,10 +130,15 @@ export class Squad {
   private boxMembers = -1;
   /** The cell's wake box while held (world AABB), null when awake. */
   wakeBox: { min: Vec3; max: Vec3 } | null = null;
+  /** The cell is not held for something that PASSES (a body that touched it, him or a star of his or a noise in its box), and may be in any step, also when nothing
+   *  happens: its members are asked on every step until then (Actor.sleepsOn). Not held for a member who is not ready by himself, it stays so while they sleep. */
+  heldUp = false;
   private computeHeld(ctx: SimContext): boolean {
+    this.heldUp = false;
     if (!HOLD_SWITCH.on) return false;
     if (this.wakeNext) {
       this.wakeNext = false;
+      this.heldUp = true;
       return false;
     }
     if (!this.atRest(ctx.time)) return false;
@@ -153,6 +159,7 @@ export class Squad {
     if (!box) return false; // no living member: nothing to hold (the Sim's own tiers apply)
     this.wakeBox = box;
     this.boxMembers = this.members.size;
+    this.heldUp = true;
     const p = ctx.player;
     if (p && p.alive() && inBox(p.pos, box, 0)) return false;
     const ears = earsFor(ctx);
@@ -161,6 +168,7 @@ export class Squad {
     if (p)
       for (const f of ears.flights)
         if (f.ownerId === p.id && ctx.time - f.time <= FLIGHT_KEEP && segmentHitsBox(f.pos, f.vel, FLIGHT_KEEP, box, f.kind === 'fireBolt' ? 0 : HOLD.flightFall)) return false;
+    this.heldUp = false;
     return true;
   }
 

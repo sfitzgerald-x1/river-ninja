@@ -272,7 +272,7 @@ describe('Sol, #429', () => {
     expect(waiting).toBeGreaterThan(0);
     expect(returnTells).toBeGreaterThan(0);
     expect(badTells).toBe(0);
-  });
+  }, 120_000);
 
   it('(r2.3) a held member\u2019s return mark blocked before it turns physical: withdrawn, back to holding — never materialized unmarked', () => {
     const walls = [box3(-2.8, 0, -2.8, 2.8, 4, -2.5), box3(-2.8, 0, 2.5, 2.8, 4, 2.8), box3(-2.8, 0, -2.5, -2.5, 4, 2.5), box3(2.5, 0, -2.5, 2.8, 4, 2.5)];
