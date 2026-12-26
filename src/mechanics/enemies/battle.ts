@@ -110,7 +110,7 @@ export const GARDEN = {
  *  in). `caster`: the one of `company` who warps in, and to whom every second turn of the far lane belongs (turn.ts farShare). (The two are not in the contract yet: ACTS_C.md.) */
 export type GardenAct = GardenActV3 & { company?: readonly number[]; caster?: number };
 /** THE GARDEN'S BIG WAVES (until the fields are in contract.ts: GARDEN_WAVES_V3.md; each absent = as it was). What a hiding place shows before anybody comes out of it. */
-export type HideSign = 'bamboo' | 'wood' | 'sand' | 'ice' | 'bridge' | 'door';
+export type HideSign = 'bamboo' | 'wood' | 'sand' | 'ice' | 'bridge' | 'wall' | 'door';
 /** `at`: where the sign is seen. `exit`: feet, where they step out. `maxAtOnce`: so many come out of it at a time. */
 export interface HidePlace { readonly id: string; readonly at: Vec3; readonly exit: Vec3; readonly maxAtOnce: number; readonly sign: HideSign }
 /** The fodder's cap by the health of `of`: caps[0] above at[0] of it, caps[1] above at[1], caps[2] from there down (and when he has fallen).
