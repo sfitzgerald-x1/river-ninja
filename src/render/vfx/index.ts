@@ -178,7 +178,7 @@ const ghostPose = [
 ];
 /** Kicked-up earth, and the shade of kicked-up snow. */
 const maple = [new T.Color('#9f4522'), new T.Color('#d57a23')], blossom = [new T.Color('#ef9fa5'), new T.Color('#ffe1da')];
-const earth = new T.Color('#6d5133'), snowShade = new T.Color('#9db0c4');
+const earth = new T.Color('#6d5133'), snowShade = new T.Color('#9db0c4'), snowLight = new T.Color('#f5fbff');
 class Fleck {
   pos = new T.Vector3(); vel = new T.Vector3();
   life = 0; age = 0; size = 0; stretch = 0; gravity = 0; rotation = 0; tilt = 0;
@@ -719,6 +719,8 @@ export class InkVfx implements VfxSystem {
       // Spills start at hit height; rings already have an authoritative event origin.
       if (s.type === 'spill') s.pos.y = support.y;
     }
+    // Sample the contact once, before the decal is lifted off the deck.
+    if (s.type === 'skid' && this.snowOnSurface?.(s.pos.x, support?.y ?? nearY, s.pos.z)) s.color = snowShade;
     s.pos.addScaledVector(s.normal, lift);
   }
   private hit(e: GameEvents['hit']) {
@@ -1024,13 +1026,13 @@ export class InkVfx implements VfxSystem {
   }
 
   // A low fan receding from the heel. The character rig owns the tiny toe-local accents.
-  private kick(pos: Vec3, dir: Vec3, power: number, air = false) {
+  private kick(pos: Vec3, dir: Vec3, power: number, air = false, dust = ink) {
     const r = this.rand;
     for (let i = 0; i < 23 * power; i++) {
       const fog = i % 4 === 0;
       const size = fog ? r.range(0.98, 1.42) : r.range(0.025, 0.084);
       const f = this.particle(pos, fog ? Stamp.Mist : i % 3 ? Stamp.Bead : Stamp.Brush,
-        i % 5 === 0 ? paper : ink, size * power, r.range(0.2, 0.37));
+        dust === snowShade ? (i % 3 ? snowLight : snowShade) : i % 5 === 0 ? paper : ink, size * power, r.range(0.2, 0.37));
       const side = (i % 2 ? -1 : 1) * r.range(0.4, 2.9) * power;
       f.pos.addScaledVector(dir, -r.range(0.11, 0.47)); f.pos.y += air ? 0.57 : 0.08;
       f.vel.copy(dir).multiplyScalar(-r.range(1.4, 5.4) * power);
@@ -1072,7 +1074,7 @@ export class InkVfx implements VfxSystem {
       const s = this.stroke('skid', pos, 0.54);
       this.ground(s, 0.04); s.dir.copy(this.travel).projectOnPlane(s.normal).normalize();
       s.radius = this.lastSpeed * 0.19;
-      this.kick(pos, this.travel, 1.17);
+      this.kick(pos, this.travel, 1.17, false, s.color);
       this.skidCooldown = 0.24;
     }
     this.travel.set(vel.x, 0, vel.z).normalize();
@@ -1826,9 +1828,10 @@ export class InkVfx implements VfxSystem {
       }),
       bus.on('dodge', e => {
         this.cancel('window', e.id);
-        this.kick(e.pos, e.dir, 1.32, e.air);
+        const dust = !e.air && this.snowOnSurface?.(e.pos.x, e.pos.y, e.pos.z) ? snowShade : ink;
+        this.kick(e.pos, e.dir, 1.32, e.air, dust);
         if (!e.air && this.player?.id === e.id) this.stir(e.pos, 4);
-        const s = this.stroke('dodge', e.pos, 0.22, e.id); s.dir.copy(e.dir); s.power = e.air ? 1 : 0;
+        const s = this.stroke('dodge', e.pos, 0.22, e.id); s.dir.copy(e.dir); s.power = e.air ? 1 : 0; s.color = dust;
       }),
       bus.on('perfectDodge', e => {
         this.perfect = 1; const s = this.stroke('flash', e.pos, 0.28); s.pos.y += 0.85; s.color = pink;
@@ -2469,7 +2472,7 @@ export class InkVfx implements VfxSystem {
               skid.dir.copy(s.dir).projectOnPlane(skid.normal).normalize();
               // Both brushes start on the same slope. Only their origins diverge.
               s.normal.copy(skid.normal); s.dir.copy(skid.dir);
-              this.kick(owner.pos, skid.dir, 1.03);
+              this.kick(owner.pos, skid.dir, 1.03, false, skid.color);
             }
           }
           if (owner.anim === (low ? 'slideAttack' : 'sprintAttack')) {
@@ -2715,6 +2718,8 @@ export class InkVfx implements VfxSystem {
       }
       case 'wake':
       case 'skid': {
+        // On snow the existing kick carries the powder; don't overprint the trough with ink.
+        if (s.color === snowShade) break;
         const wet = s.type === 'wake';
         this.tangent.crossVectors(s.normal, s.dir);
         const length = s.radius * (wet ? 0.62 + t * 1.05 : 0.54 + 0.46 * unit(t * 4));
@@ -2741,7 +2746,7 @@ export class InkVfx implements VfxSystem {
         if (dt && s.count < s.age * 25) {
           s.count++;
           this.ghost(s);
-          this.scatter(s.pos, s.dir, 4, 1.2, 0.067, ink, Stamp.Brush);
+          this.scatter(s.pos, s.dir, 4, 1.2, 0.067, s.color, Stamp.Brush);
         }
         if (actor) s.pos.copy(actor.pos); else s.pos.addScaledVector(s.dir, dt * 10);
         break;
@@ -3060,7 +3065,7 @@ export class InkVfx implements VfxSystem {
           skid.pos.x += this.v.z * 0.32 * this.scuffSide; skid.pos.z -= this.v.x * 0.32 * this.scuffSide;
           this.ground(skid, 0.04); skid.radius = 1.5;
           skid.dir.copy(this.v).projectOnPlane(skid.normal).normalize();
-          this.tagOwner = a.id; this.kick(skid.pos, this.v, 0.75); this.tagOwner = -1;
+          this.tagOwner = a.id; this.kick(skid.pos, this.v, 0.75, false, skid.color); this.tagOwner = -1;
         }
         this.scuff = (this.scuff + step - marks * scuffStride) % scuffStride;
       }
