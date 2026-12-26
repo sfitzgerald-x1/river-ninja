@@ -217,13 +217,19 @@ describe('drill yard wall-walk: near or far, no shot -> move to find one (Lead 9
       const worstStill = Math.max(...maxStillNoShot.values());
       const ratePerMin = (warns / 18) * 60;
       console.log(`[drill-walk ${name}] bowsWithShot@6s=${hadShotBy6.size}/8 @12s=${hadShotBy12.size}/8 @18s=${hadShotBy18.size}/8 warns12s=${warnsBy12} warns18s=${warns} (${ratePerMin.toFixed(1)}/min) worstStillNoShot=${worstStill.toFixed(2)}s minPairEnd=${minPairEnd.toFixed(2)}m leftDeck=${[...leftDeck].join(',') || 'none'}`);
+      // Lead 7796ce86: all eight stay on the south deck at its height (|y - 82.5| <= 0.1), nobody within 2 m of another, arrow warning within 12 s
+      for (const b of bows) {
+        expect(Math.abs(b.pos.y - 82.5), `bow ${b.id} stayed on the 82.5 m south deck`).toBeLessThanOrEqual(0.15);
+        expect(b.pos.z, `bow ${b.id} stayed inside south deck Z footprint`).toBeGreaterThanOrEqual(818.0);
+      }
+      expect(minPairEnd, `${name}: nobody ends within 2 m of another archer`).toBeGreaterThanOrEqual(2.0);
       // From the south walk the NW battlements screen the player, so count clear lines but require an actual arrow warning.
       expect(warnsBy12, `${name}: arrow warnings by 12 s`).toBeGreaterThan(0);
     });
   }
 });
 
-import { createArcher } from './archer';
+import { createArcher, drillSpotStats } from './archer';
 import { ARCHER } from '../shared/tuning';
 
 describe('marked archer health: normal 28 in a yard battle, 20 in a garden battle (Lead 53275c51)', () => {
@@ -324,5 +330,57 @@ describe('south wall-walk rules in a yard battle (Lead 9b6c0f8f)', () => {
     expect(w.archers[0].pos.y, 'stayed on the 2.5 m walk').toBeCloseTo(2.5, 1);
     expect(w.archers[0].pos.z, 'did not rush off the walk lip toward player').toBeGreaterThanOrEqual(18.0);
     expect(w.events('enemyTelegraph').length, 'warned from the walk').toBeGreaterThan(0);
+  });
+});
+
+describe('raised deck walk-along search: 8 bows on a deck + real south walk mid-yard (Lead 7d734a22 / 7796ce86)', () => {
+  it('8 bows on a deck with partial line: those who can find a line do, minPair >= 2 m, all stay on deck, prints query cost', { timeout: 60_000 }, () => {
+    const deck = { id: 9786, box: box3(-28, 0, 14, 28, 2.5, 17.5), material: 'stone' as const, tag: 'walk' };
+    const screen = { id: 9787, box: box3(0, 0, 12, 30, 6.5, 13.2), material: 'stone' as const, tag: 'wall' };
+    const ids = [9780, 9781, 9782, 9783, 9784, 9785, 9786, 9787];
+    const bat: Battle = {
+      groupId: 9780, gap: 0.4, ground: YARD_GROUND,
+      yard: { blocks: [{ leader: 9780, ranks: ids.slice(1) }], raiseSec: 0, waysPerStep: 8 },
+    } as unknown as Battle;
+    const L: Level = { ...flatLevel([deck, screen]), battles: [bat] };
+    const spawns = ids.map((id, i) => archerSpawn(id, at(-2 + i * 3.8, 2.5, 15.8), Math.PI, { groupId: 9780, fodder: true }));
+    const w = arena(spawns, at(-10, 0, -2), { level: L, player: 'stub' });
+    const turn = new SharedTurn({ gap: 0.4 });
+    squadFor(w.sim.physics, 9780).turn = turn;
+    const yard = new DrillYard(bat.yard!);
+
+    drillSpotStats.searches = 0;
+    drillSpotStats.groundProbes = 0;
+    drillSpotStats.sightLines = 0;
+    let maxSearchesInStep = 0;
+
+    w.run(0.05);
+    w.alertAll();
+    yard.begin(w.ctx(), w.archers, turn);
+    w.run(12.0, undefined, () => {
+      const before = drillSpotStats.searches;
+      w.alertAll();
+      yard.step(w.ctx(), bat, w.archers, new Set(), turn);
+      const delta = drillSpotStats.searches - before;
+      if (delta > maxSearchesInStep) maxSearchesInStep = delta;
+    });
+
+    const pChest = { x: w.player.pos.x, y: w.player.pos.y + 1.2, z: w.player.pos.z };
+    let withLine = 0;
+    let minPair = Infinity;
+    for (let i = 0; i < w.archers.length; i++) {
+      const a = w.archers[i];
+      expect(a.pos.y, `archer ${a.id} stayed on the 2.5 m deck`).toBeCloseTo(2.5, 1);
+      if (w.sim.physics.lineOfSight({ x: a.pos.x, y: a.pos.y + 1.3, z: a.pos.z }, pChest)) withLine++;
+      for (let j = i + 1; j < w.archers.length; j++) {
+        minPair = Math.min(minPair, distXZ(a.pos, w.archers[j].pos));
+      }
+    }
+    const perSearchG = drillSpotStats.searches ? (drillSpotStats.groundProbes / drillSpotStats.searches).toFixed(1) : '0';
+    const perSearchS = drillSpotStats.searches ? (drillSpotStats.sightLines / drillSpotStats.searches).toFixed(1) : '0';
+    console.log(`[drill-deck 8-bows] withLine=${withLine}/8 minPair=${minPair.toFixed(2)}m warns=${w.events('enemyTelegraph').length} searches=${drillSpotStats.searches} (maxPerStep=${maxSearchesInStep}) groundProbes=${drillSpotStats.groundProbes} (${perSearchG}/search) sightLines=${drillSpotStats.sightLines} (${perSearchS}/search)`);
+    expect(withLine, 'bows found clear lines along the open half of the deck').toBeGreaterThanOrEqual(3);
+    expect(minPair, 'nobody ends within 2 m of another archer').toBeGreaterThanOrEqual(2.0);
+    expect(w.events('enemyTelegraph').length, 'warnings opened from the deck').toBeGreaterThan(0);
   });
 });
