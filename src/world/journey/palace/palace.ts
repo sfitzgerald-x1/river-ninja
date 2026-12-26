@@ -19,6 +19,7 @@ import { buildWestWing, partitionStair } from './westWing';
 import { breakTorii, buildForecourt, splinterTorii } from './forecourt';
 import { placeGates } from './gates';
 import { placeGarrison } from './garrison';
+import { buildInnerMaze, repostInnerMaze, routeInnerMaze } from './innerMaze';
 import { placeShrines } from './shrines';
 import { fortressCap } from '../../fortressCap';
 import { capGate1, closeHallRoof, copeBarbicanWalls, copeLowWall, copeWalls, returnFromPocket } from './copings';
@@ -164,11 +165,16 @@ export function underpinPagoda(level: Level): number | null {
   return new PalaceBuilder(level).block(T.min.x, T.min.z, T.min.x + 2, T.max.z, T.min.y, 'stone', 'pagoda-foot').id;
 }
 
-/** What is put on the finished walls: the main way, and (I-2 and I-3) the barred gates, the garrison and the shrines. */
+/** What is put on the finished walls: the indoor maze, the main way, and (I-2 and I-3) the barred gates, the garrison and the shrines. */
 function placeOnWalls(level: Level, legs: LegStructures[]): void {
+  buildInnerMaze(level); // (the indoor maze in the old outer court: after every wall, before what stands on them)
+  routeInnerMaze(level, legs);
   rerouteMainWay(level, legs);
   if (PALACE_STAGES.gates) placeGates(level);
-  if (PALACE_STAGES.garrison) placeGarrison(level);
+  if (PALACE_STAGES.garrison) {
+    placeGarrison(level);
+    repostInnerMaze(level);
+  }
   if (PALACE_STAGES.shrines) placeShrines(level);
 }
 
