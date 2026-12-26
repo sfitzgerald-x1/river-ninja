@@ -77,7 +77,7 @@ export class HidingSigns {
       else if (s.sign === 'ice') this.ice(s, age, power, decals);
       else {
         if (s.sign === 'bridge') this.bridge(s, age, power);
-        else if (s.sign === 'wall') this.wall(s, age, power, left);
+        else if (s.sign === 'wall') this.wall(s, age, power);
         continue; // Open approaches have no emergence swish. Unknown signs get only the edge cue.
       }
       // A single low swish through the last metre ties the hidden fighters to the exit.
@@ -290,8 +290,9 @@ export class HidingSigns {
     }
     this.plume(s, t, k, snow);
   }
-  private wall(s: Sign, age: number, power: number, left: number) {
-    const { at, exit } = s;
+  // The sign ends at takeoff. Each fighter's land event supplies the impact dust.
+  private wall(s: Sign, age: number, power: number) {
+    const { at } = s;
     const { x, z } = this.alongWall(s);
     for (let i = 0; i < s.count; i++) {
       const offset = (i - (s.count - 1) / 2) * 1.5;
@@ -307,13 +308,6 @@ export class HidingSigns {
         this.stroke(px, py, pz, 0.31, 0.45, a + u * 7, j % 2 ? ink : earth, k);
         if (j % 2 === 0) this.stroke(px, py + u, pz, 1.1 + u, 1.3 + u, a, dust, k * 0.8, Stamp.Mist);
       }
-    }
-    // The event ends at the landing; keep the puff local to the foot of the drop.
-    if (left > 0) return;
-    const u = Math.sqrt(-left / tail);
-    for (let i = 0; i < 9; i++) {
-      const a = i * 2.4;
-      this.stroke(exit.x + 1.3 * u * sin(a), exit.y + 0.15 + 0.48 * u, exit.z + u * cos(a), 1 + u, 0.9 + u, a, dust, power, Stamp.Mist);
     }
   }
 
