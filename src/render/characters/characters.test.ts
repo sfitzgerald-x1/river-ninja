@@ -3676,8 +3676,17 @@ describe('3D character renderer', () => {
               }
             }
           } else if (anim === 'sprint') {
-            expect(bend).toBeCloseTo(0.22, 2);
-            expect(Math.abs(wrist.x - point(rig.parts.hips).x)).toBeGreaterThan(0.175);
+            const hip = point(rig.parts.hips);
+            expect(bend).toBeLessThan(0.08);
+            expect(Math.abs(wrist.x - hip.x)).toBeGreaterThan(0.175);
+            expect(wrist.y - hip.y).toBeGreaterThan(0.22);
+            expect(wrist.z).toBeLessThan(hip.z - 0.02);
+            if (side === 'L') {
+              const other = point(rig.parts.handR);
+              const rightArm = other.clone().sub(point(rig.parts.upperR));
+              expect(rightArm.angleTo(wrist.clone().sub(shoulder))).toBeLessThan(0.33);
+              expect(Math.abs(wrist.y - other.y)).toBeLessThan(0.05);
+            }
           }
           bounds[side].expandByPoint(wrist.sub(shoulder));
         }
@@ -3693,8 +3702,10 @@ describe('3D character renderer', () => {
           expect(span.z).toBeGreaterThan(0.38);
           expect(span.z).toBeLessThan(0.42);
         } else if (anim === 'sprint') {
-          expect(span.length()).toBeLessThan(0.01);
-          expect(Math.atan2(-box.min.z, -box.min.y)).toBeCloseTo(1.38, 1);
+          // Allow a small step tremor, not the normal run's swing.
+          expect(span.z).toBeLessThan(0.02);
+          expect(span.y).toBeLessThan(0.065);
+          expect(-box.max.z).toBeGreaterThan(0.46);
         } else {
           expect(span.y).toBeGreaterThan(0.22);
           expect(span.y).toBeLessThan(0.29);
