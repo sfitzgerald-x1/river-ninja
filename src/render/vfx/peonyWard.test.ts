@@ -65,6 +65,20 @@ describe('the sorceress’s peony curtain', () => {
     vfx.dispose();
     expect(root.parent).toBeNull();
   });
+  it.each([68.5, 72])('carries strands and contact flashes to the authored ceiling at %s', (top) => {
+    const bar = gate.bar.map(({ min, max }) => ({ min, max: { ...max, y: top } }));
+    const ward = PeonyWard.fromGate(new T.Scene(), { ...gate, bar }, false);
+    const { uniforms } = (ward.root.children[0] as T.Mesh<T.BufferGeometry, T.ShaderMaterial>).material;
+    const p = { x: 108, y: top, z: bar[0].min.z };
+    expect(uniforms.top.value).toBeCloseTo(top - centre.y);
+    ward.contact(p, 0);
+    expect(uniforms.impact.value.y).toBeCloseTo(top - centre.y);
+    ward.projectile({ ...p, x: 110 }, 1);
+    expect(uniforms.impact.value.x).toBe(2);
+    ward.projectile({ ...p, y: top + 0.1 }, 2);
+    expect(uniforms.impact.value.x).toBe(2);
+    ward.dispose();
+  });
   it('lights the nearest face once per approach and only flares for nearby throws', () => {
     const w = PeonyWard.fromGate(new T.Scene(), gate, false);
     const flare = vi.spyOn(w, 'strike');

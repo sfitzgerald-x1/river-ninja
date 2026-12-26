@@ -18,7 +18,7 @@ void main(){
 
 // Metres of paper along and up the curtain. The two ends meet after 96 units.
 const fragmentShader = `
-uniform float clock, release, visibility;
+uniform float clock, release, visibility, top;
 uniform vec4 impact;
 uniform mat4 modelMatrix;
 varying vec2 sheet;
@@ -48,7 +48,7 @@ void main(){
   float foot=1.-smoothstep(.15,3.8,y-grain*1.5);
   float edge=1.-smoothstep(4.9,8.9,y-grain*5.-drift*.63);
   vec2 eye=cameraPosition.xz-modelMatrix[3].xz-point.xz;
-  edge*=smoothstep(-.07,.30,dot(normalize(point.xz),normalize(eye))+.22*(.5-grain));
+  float facing=smoothstep(-.07,.30,dot(normalize(point.xz),normalize(eye))+.22*(.5-grain));
   float cut=smoothstep(.0,.15,grain*.63+.3+.14*drift+.15*sin(x*.72+y*.7)-release*1.21);
   float ridge=abs(y-.54-.39*drift-wash*.45);
   float silk=1.-smoothstep(.018,.13,ridge+(.5-hairs)*.08);
@@ -59,13 +59,20 @@ void main(){
   float d=length(point-impact.xyz);
   float flare=(1.-smoothstep(0.,.66,impact.w))*(1.-smoothstep(.1,2.8,d))*(.48+.52*(1.-smoothstep(.03,.29,abs(d-impact.w*4.+.19*(grain-.5)))));
   c=mix(c,vec3(1.,.68,.84),flare);
-  gl_FragColor=vec4(c,min(.93,a+flare)*edge*visibility*max(cut*(1.-release),release*foot*.47));
+  // A few fine threads above the wash, tapering into the actual collision ceiling.
+  // Impacts are independent of the dry brush mask, including in gaps between threads.
+  float thread=1.-smoothstep(.008,.065,abs(fract(u*.72+.25*wash)-.5));
+  float trace=thread*(.07+.24*brush)*smoothstep(0.,1.6,top-y);
+  float pigment=mix(trace,a,edge);
+  c=mix(vec3(1.,.31,.72),c,max(edge,min(1.,flare*2.)));
+  gl_FragColor=vec4(c,min(.93,pigment+flare)*facing*visibility*max(cut*(1.-release),release*foot*.47));
   #include <colorspace_fragment>
 }`;
 
 export class PeonyWard {
   readonly root = new T.Group();
   private readonly uniforms = {
+    top: { value: 0 },
     clock: { value: 0 },
     release: { value: 0 },
     visibility: { value: 1 },
@@ -84,6 +91,7 @@ export class PeonyWard {
     private readonly height: number,
   ) {
     this.root.position.copy(centre);
+    this.uniforms.top.value = height;
     this.root.name = 'Peony ward';
     this.root.visible = false;
     const n = small ? 64 : 128,
@@ -205,7 +213,7 @@ export class PeonyWard {
   contact(feet: Vec3, time: number) {
     const h = feet.y - this.centre.y;
     const now = h >= -1.5 && h <= this.height && this.nearBar(feet, this.touching ? 0.86 : 0.52);
-    if (now && !this.touching) this.strike({ x: feet.x, y: feet.y + 1, z: feet.z }, time);
+    if (now && !this.touching) this.strike({ x: feet.x, y: Math.min(feet.y + 1, this.centre.y + this.height), z: feet.z }, time);
     this.touching = now;
   }
   projectile(p: Vec3, time: number) {
