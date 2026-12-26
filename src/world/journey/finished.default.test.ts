@@ -18,6 +18,8 @@ import { createPlayer, type Player } from '../../mechanics/player';
 import { slotChain } from '../../mechanics/player/jumpkit';
 import { KIT_PHASE, LEG4_JOURNEY } from '../relief';
 import { composeLeg2, composeLeg3, composeLeg4 } from './compose';
+import { besidesTheOldLeg } from './gardenLeg.testkit';
+import { courtStands } from './palace/courtData';
 import { LEG3_GORGE } from './leg3';
 import { setFinishedMode } from './mode';
 import { journeyProblems } from './validate';
@@ -42,7 +44,7 @@ describe('the finished level (seed 1, by default): journeyProblems, the margins,
     for (const C of [composeLeg2(1), composeLeg3(1), composeLeg4(1)]) {
       const leg = C.structures.leg;
       const ours = C.level.spawns.enemies.filter((e) => e.leg === leg).length;
-      const p = journeyProblems(C.level, C.structures, C.ctx, { held: true }).filter((q) => !PENDING.test(q));
+      const p = besidesTheOldLeg(C.level, journeyProblems(C.level, C.structures, C.ctx, { held: true }).filter((q) => !PENDING.test(q)));
       console.log(`FINISHED leg ${leg} seed 1: ${ours} enemies of the leg on the level; ${p.length} problems${p.length ? '\n  ' + p.join('\n  ') : ''}`);
       expect(p).toEqual([]);
     }
@@ -76,6 +78,8 @@ describe('the finished level (seed 1, by default): journeyProblems, the margins,
     console.log(`FINISHED margins seed 1: the watchtower archer ${worst.toFixed(2)} m (> 0.8); the pit → the far deck ${pit.toFixed(2)} m (≥ 1.0); the entry deck → the annex ${reach[0].toFixed(1)} m, the court ${reach[1].toFixed(1)} m (> ${KIT_PHASE.airMax.toFixed(2)})`);
     if (tower) expect(worst < Infinity, 'the tower stands, so its margin was measured').toBe(true);
     expect(worst).toBeGreaterThan(0.8);
+    // (the Garden of the Four Seasons closed the gorge: no pit, no far deck, no annex. Who gets behind a shut gate there: palace/reach.test.ts)
+    if (courtStands(C.level)) return;
     expect(pit).toBeGreaterThanOrEqual(1.0);
     for (const d of reach) expect(d).toBeGreaterThan(KIT_PHASE.airMax);
   });
@@ -89,8 +93,10 @@ describe('the finished level (seed 1, by default): journeyProblems, the margins,
     const a = rig(C3.level, { x: E.min.x - 3.5, z: lip3 - 6.5 });
     const r3 = slotChain(a.sim, a.p, { wall: { from: { x: E.min.x, z: lip3 - 2 }, to: { x: E.min.x, z: E.max.z } }, exchanges: 2, jitter: { ticks: 3, yaw: 0.1, seed: 1 } });
     const on3 = !!r3.firstGround && r3.firstGround.z >= G3.farDeck.z0 - 0.1 && r3.firstGround.y >= G3.farDeck.y - 0.3;
-    // leg 4
+    expect(on3, 'leg 3').toBe(true);
+    // leg 4 (its gorge is closed where the Garden of the Four Seasons stands)
     const C4 = composeLeg4(1);
+    if (courtStands(C4.level)) return;
     const G4 = ozDeep(LEG4_JOURNEY.gorge, C4.level); // (the layout is in OLD coordinates: read on the stretched level)
     const runX = G4.faces.west.x1;
     const b = rig(C4.level, { x: runX + 3.5, z: G4.entry.z0 - 5.5 });
@@ -98,7 +104,6 @@ describe('the finished level (seed 1, by default): journeyProblems, the margins,
     const on4 = !!r4.firstGround && r4.firstGround.z >= G4.far.z0 - 0.1 && r4.firstGround.y >= G4.far.y - 0.3;
     const fmt = (r: typeof r3) => `${r.runs.length} runs (${r.runs.map((q) => q.length.toFixed(1)).join(' / ')} m), first ground ${r.firstGround ? `(${r.firstGround.x.toFixed(1)}, ${r.firstGround.y.toFixed(2)}, ${r.firstGround.z.toFixed(1)})` : 'none'}`;
     console.log(`FINISHED chain seed 1: leg 3 ${fmt(r3)} ${on3 ? 'ACROSS' : 'SHORT'}; leg 4 ${fmt(r4)} ${on4 ? 'ACROSS' : 'SHORT'}`);
-    expect(on3).toBe(true);
     expect(on4).toBe(true);
   });
 });
