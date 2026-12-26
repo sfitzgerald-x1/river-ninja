@@ -38,6 +38,7 @@ import { Pollen, Snow, gardenContact, type GardenField } from './snow';
 import { GateDust, GatePuff } from './barredGate';
 import { GateHeal, HealPuff } from './gateHeal';
 import { Wards } from './ward';
+import { PeonyWard } from './peonyWard';
 import { snowAt } from '../../core/snow';
 import { PhysicsWorld } from '../../core/physics';
 import { BurstMask, CoverReach } from './cover';
@@ -334,7 +335,13 @@ export class InkVfx implements VfxSystem {
   setWeatherTime(time: number) { this.weatherTime = time; }
   private pollenOverride?: number;
   private scene?: T.Scene;
-  private level?: Pick<Level, 'backdrop'> & Partial<Pick<Level, 'rivers' | 'solids' | 'forts' | 'spawns'>>;
+  private level?: Pick<Level, 'backdrop'> & Partial<Pick<Level, 'rivers' | 'solids' | 'forts' | 'spawns' | 'barredGates'>>;
+  private peonyWard?: PeonyWard;
+  private setPeonyWard() {
+    this.peonyWard?.dispose();
+    const gate = this.level?.barredGates?.find(g => g.look === 'peonyWard' && g.bar.length);
+    this.peonyWard = this.scene && gate ? PeonyWard.fromGate(this.scene, gate, typeof matchMedia !== 'undefined' && matchMedia('(pointer: coarse)').matches) : undefined;
+  }
   private snowOverride?: number;
   private previousTime?: number;
   private lines = new SpeedLines();
@@ -491,7 +498,7 @@ export class InkVfx implements VfxSystem {
     this.breath?.clear();
     if (this.scene) this.scene.userData.fireCharge = undefined;
     this.level = level; this.ownPhysics = undefined; this.wells.setLevel(level, y => snowAt(level, y));
-    this.gateDust.clear(); this.gateDust.setGates(level.barredGates);
+    this.gateDust.clear(); this.gateDust.setGates(level.barredGates); this.setPeonyWard();
     this.gateHeal.clear(); this.gateHeal.setSolids(level.solids);
     this.squads.clear(); this.roninSquads.clear(); this.called.setTrees(level.decor);
     for (const e of level.spawns?.enemies ?? []) {
@@ -548,7 +555,7 @@ export class InkVfx implements VfxSystem {
     this.enemySwipes?.dispose(); this.enemySwipes = new EnemySwipes(scene, camera, this.strokes.length);
     this.pollen?.dispose(); this.pollen = new Pollen(scene);
     this.setGardenSeasons(this.garden);
-    this.wards?.dispose(); this.wards = new Wards(scene); this.wells.init(scene);
+    this.wards?.dispose(); this.wards = new Wards(scene); this.wells.init(scene); this.setPeonyWard();
     this.masterSwipe?.dispose(); this.masterSwipe = undefined;
     if (this.level) this.wards.setLevel(this.level.forts ?? [], this.level.spawns?.enemies ?? [], (this.level.solids ?? []).map(o => o.box), this.wardGround);
     this.lines.init();
@@ -567,6 +574,7 @@ export class InkVfx implements VfxSystem {
   }
   dispose() {
     for (const unsub of this.off) unsub();
+    this.peonyWard?.dispose(); this.peonyWard = undefined;
     this.off.length = 0; this.clear(); this.lines.dispose(); this.wells.dispose(); this.flashWindows.dispose();
     this.wind?.detach?.(); this.wind?.warm?.dispose(); this.wind = undefined; this.events = undefined;
     this.breath?.dispose(); this.breath = undefined;
@@ -1480,7 +1488,7 @@ export class InkVfx implements VfxSystem {
         for (const at of e.posts) this.stroke('anew', at, 0.6);
       }),
       ...this.called.attach(bus),
-      bus.on('runStart', () => { this.clear(); this.huntMarks.reset(); this.ended = false; }),
+      bus.on('runStart', () => { this.clear(); this.peonyWard?.reset(); this.huntMarks.reset(); this.ended = false; }),
       bus.on('runEnd', () => { this.clear(); this.ended = true; }),
       // The boss ward rises over the gate's swing and is released when the gate opens again.
       bus.on('gate', e => this.wards?.gate(e.fortId, e.closed, e.closeIn, e.seal, this.eventTime?.() ?? this.previousTime ?? 0)),
@@ -1618,7 +1626,11 @@ export class InkVfx implements VfxSystem {
       bus.on('hidingSign', e => this.hiding.push(e, this.eventTime?.() ?? this.previousTime ?? 0)),
       bus.on('gateNudge', e => this.gateNudge.push(e, this.eventTime?.() ?? this.previousTime ?? 0)),
       // A barred gate lifting (live only): the ink dust it shakes loose along its bar, over its liftIn. A restored one: none.
-      bus.on('barredGate', e => this.gateDust.begin(e, this.eventTime?.() ?? this.previousTime ?? 0)),
+      bus.on('worldReset', e => this.peonyWard?.rewind(e.shut)),
+      bus.on('barredGate', e => {
+        if (this.peonyWard?.gate.id === e.gateId) this.peonyWard.lift();
+        else this.gateDust.begin(e, this.eventTime?.() ?? this.previousTime ?? 0);
+      }),
       bus.on('gateHeal', e => this.gateHeal.begin(e, this.eventTime?.() ?? this.previousTime ?? 0)),
       bus.on('abilityUnlocked', e => {
         const dye = e.id === 'phase' ? spectral : e.id === 'berserk' ? gold : ember;
@@ -1763,6 +1775,7 @@ export class InkVfx implements VfxSystem {
         this.dust(s.pos, 1.52, false, false); this.shake(0.39 + s.power * 0.27);
       }),
       bus.on('hit', e => {
+        if (e.killed && e.targetId === this.peonyWard?.gate.only?.[0]) this.peonyWard?.breakAt(this.eventTime?.() ?? this.previousTime ?? 0);
         this.resolveTells(e.attackerId); this.huntMarks.struck(e.attackerId);
         const at = this.eventTime?.() ?? this.previousTime ?? 0;
         remember(this.struckAt, e.targetId, at, at, 1); // (read within 0.04 s of the hit)
@@ -1866,6 +1879,7 @@ export class InkVfx implements VfxSystem {
         s.dir.copy(e.vel); s.power = Number(arrow);
       }),
       bus.on('projectileImpact', e => {
+        if (!e.onEntity) this.peonyWard?.projectile(e.pos, this.eventTime?.() ?? this.previousTime ?? 0);
         // Only a rain bolt splashes; ordinary sinking bolts become the patch without a fizz.
         this.rain?.hit(e.projectileId, e.pos, !e.onEntity && !e.harmless && e.normal.y > .25);
         if (!e.onEntity && this.fireBolts.get(e.projectileId) === 'sorcerer') {
@@ -3204,6 +3218,7 @@ export class InkVfx implements VfxSystem {
     this.pollen?.update(pollen, weatherTime, this.camera, this.scene?.fog);
     const he = this.player; if (he) { this.heart.x = he.pos.x; this.heart.y = he.pos.y + 0.72 * he.height; this.heart.z = he.pos.z; } this.wells.update(time, he ? this.heart : undefined);
     this.wards?.update(time, this.player?.pos ?? null, views);
+    if (this.camera) this.peonyWard?.step(time, this.camera.position, he?.pos, views);
     if (!he || this.ended) this.wave.clear();
     let caster: CharacterView | undefined;
     if (he && !this.ended) for (const v of views) if (v.petalWave) { caster = v; break; }
