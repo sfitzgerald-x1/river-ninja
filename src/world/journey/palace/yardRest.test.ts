@@ -63,17 +63,17 @@ describe('the sanmon’s shrine before the drill yard’s 36', () => {
     return { bad, south };
   };
 
-  it('a rest: nobody of the 36 notices him, standing 10 s and wandering 3 m round it, 20 of 20; on the doorstep and a metre past it', T, () => {
-    const step = rest(true), full = rest(false);
-    console.log(`YARD REST on the doorstep: ${RUNS - step.bad.length} of ${RUNS} unnoticed, south to z ${step.south.toFixed(1)}; the whole 3 m round the shrine: ${RUNS - full.bad.length} of ${RUNS}, to z ${full.south.toFixed(1)}${full.bad.length ? ` | ${full.bad.slice(0, 4).join(' | ')}` : ''}`);
-    expect(step.bad, 'on the doorstep').toEqual([]);
-    expect(full.bad, 'the whole 3 m').toEqual([]);
-    expect(full.south, 'he does get onto the yard’s edge').toBeGreaterThan(YARD_DOORSTEP.z1);
-  });
+  for (const [where, inside] of [['on the doorstep', true], ['anywhere within 3 m, a metre past the doorstep too', false]] as [string, boolean][])
+    it(`a rest: nobody of the 36 notices him, standing 10 s and wandering 10 s ${where}, 20 of 20`, T, () => {
+      const r = rest(inside);
+      console.log(`YARD REST ${where}: ${RUNS - r.bad.length} of ${RUNS} unnoticed, south to z ${r.south.toFixed(1)}${r.bad.length ? ` | ${r.bad.slice(0, 4).join(' | ')}` : ''}`);
+      expect(r.bad).toEqual([]);
+      if (!inside) expect(r.south, 'he does get onto the yard’s edge').toBeGreaterThan(YARD_DOORSTEP.z1);
+    });
 
-  it('he comes in at a run, through the sanmon to the shrine, and stops: nobody of the 36 notices him, 20 of 20 (a sprint is printed, not judged)', T, () => {
-    const told: Record<string, string[]> = { run: [], sprint: [] }, low = new Sim(structuredClone(BUILT)).physics.groundHeight(28, 781, cp.pos.y + 1).y;
-    for (const how of ['run', 'sprint']) for (let n = 0; n < RUNS; n++) {
+  for (const how of ['run', 'sprint'] as const) it(`he comes in at a ${how}, through the sanmon to the shrine, and stops: nobody of the 36 notices him, 20 of 20`, T, () => {
+    const told: string[] = [], low = new Sim(structuredClone(BUILT)).physics.groundHeight(28, 781, cp.pos.y + 1).y;
+    for (let n = 0; n < RUNS; n++) {
       const w = world({ x: 28, y: low + 0.02, z: 781 }, 0), seen = () => w.foes().filter((a) => a.awareness() !== 'unaware');
       w.wait(0.5 + n * 0.45);
       const before = seen().length, step = w.sim.step.bind(w.sim);
@@ -81,13 +81,13 @@ describe('the sanmon’s shrine before the drill yard’s 36', () => {
       w.sim.step = (given, dt) => { const i = given ?? emptyInput(), c = step(how === 'sprint' ? { ...i, down: { ...i.down, sprint: true }, held: { ...i.held, sprint: 1 } } : i, dt); top = Math.max(top, Math.hypot(w.player.vel.x, w.player.vel.z)); return c; };
       const r = driveRoute(w.sim, w.player, [{ x: 28, z: 781 }, { x: 28, z: 789 }, { x: 29 + (n % 4) * 0.5, z: 796.5 }], { legTimeout: 8, arrive: 0.5, onStep: () => (seen().length ? 'seen' : null) });
       if (!seen().length) w.wait(3, () => seen().length > 0);
-      if (before) told[how].push(`run ${n}: ${before} awake before he sets off`);
-      if (seen().length) told[how].push(`run ${n}: he at ${show(w.player.pos)}, by ${seen().map((a) => `${a.id} ${Math.hypot(a.pos.x - w.player.pos.x, a.pos.z - w.player.pos.z).toFixed(1)} m off`).slice(0, 3).join(', ')}`);
-      else if (r.failure) told[how].push(`run ${n}: he does not get there: ${r.failure}`);
+      if (before) told.push(`run ${n}: ${before} awake before he sets off`);
+      if (seen().length) told.push(`run ${n}: he at ${show(w.player.pos)}, by ${seen().map((a) => `${a.id} ${Math.hypot(a.pos.x - w.player.pos.x, a.pos.z - w.player.pos.z).toFixed(1)} m off`).slice(0, 3).join(', ')}`);
+      else if (r.failure) told.push(`run ${n}: he does not get there: ${r.failure}`);
       if (n === 0) console.log(`YARD RUN-IN ${how}: up to ${top.toFixed(1)} m/s`);
     }
-    for (const how of ['run', 'sprint']) console.log(`YARD RUN-IN ${how}: ${RUNS - told[how].length} of ${RUNS} unnoticed${told[how].length ? ` | ${told[how].slice(0, 4).join(' | ')}` : ''}`);
-    expect(told.run).toEqual([]);
+    console.log(`YARD RUN-IN ${how}: ${RUNS - told.length} of ${RUNS} unnoticed${told.length ? ` | ${told.slice(0, 4).join(' | ')}` : ''}`);
+    expect(told).toEqual([]);
   });
 
   it('after the alarm, on the doorstep: nobody begins anything at him, and once his 10 s outside are up the yard goes back to its posts', T, () => {

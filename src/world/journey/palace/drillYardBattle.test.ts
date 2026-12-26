@@ -10,6 +10,7 @@ import { MAP_EDITIONS, carryOver, currentEdition, unseenEditions } from '../../.
 import { components } from '../../../game/registry';
 import { resolveResumePose, resumePoint, routeFacts } from '../../../game/resume';
 import { applySaveToLevel, type RunSave } from '../../../game/runSave';
+import { GRID, gentlePlanner } from '../../../mechanics/bandit/groundPath';
 import { battleProblems } from '../../../mechanics/shared/battle';
 import { inShrineQuiet } from '../../../mechanics/shared/shrineQuiet';
 import { TEMPLE_COURT_GROUND_ON } from '../../palaceGround';
@@ -99,6 +100,32 @@ describe('the drill yard, one battle of 36', () => {
     const roof = ph.groundHeight(-37, 806, y + 6).y;
     expect(roof).toBeGreaterThan(y + 2);
     expect(reached({ x: -37, y: roof, z: 806 })).toBe(false);
+  });
+
+  // (a stair can be walked and still be unknown to them: the planner looks at a place every 1.5 m and takes a rise of so much between two; the stair
+  // at x 52 missed it by 6 cm, and who stood below it ran 167 m round over the western ramp)
+  it('every way up onto the walks is known to their planner, down and up, for every body from 0.35 to 0.5 m: no route longer than twice the straight way', T, () => {
+    const { w1, w2 } = DRILL_YARD, mid = ([a, b]: readonly [number, number]): number => (a + b) / 2, deck = (w1.z0 + w1.z1) / 2, deck2 = (w2.z0 + w2.z1) / 2;
+    const ways: [string, number, number, number][] = [
+      ['the west ramp of the gate gallery', mid(w1.ramp), deck, w1.z1 + 7], ...w1.stairs.map((x): [string, number, number, number] => [`the gate gallery's stair at x ${x}`, x, deck, w1.z1 + 6]),
+      ['the ramp of the south walk', w2.ramp, deck2, w2.z0 - 7.5], [`the south walk's stair at x ${w2.stair}`, w2.stair, deck2, w2.z0 - 5.9],
+    ];
+    const bad: string[] = [], floor = post(3400).pos.y;
+    for (const radius of [0.35, 0.4, 0.45, 0.5]) for (const height of [1.7, 1.9]) {
+      const plan = gentlePlanner(ph, radius, height, GRID.maxRise, false, 1, true), said: string[] = [];
+      for (const [name, x, zUp, zDown] of ways) {
+        const up = { x, y: ph.groundHeight(x, zUp, floor + 4).y, z: zUp }, down = { x, y: ph.groundHeight(x, zDown, floor + 1).y, z: zDown };
+        expect(up.y - down.y, `${name}: from the walk to the floor`).toBeGreaterThan(2);
+        for (const [dir, a, b] of [['down', up, down], ['up', down, up]] as const) {
+          const way = plan.path(a, b, 1), pts = Array.isArray(way) ? [a, ...way] : [];
+          const len = pts.slice(1).reduce((n, q, k) => n + flat(q, pts[k]), 0), most = 2 * flat(a, b);
+          said.push(Array.isArray(way) ? len.toFixed(1) : String(way));
+          if (!Array.isArray(way) || len > most) bad.push(`${name}, ${dir}, radius ${radius}, height ${height}: ${Array.isArray(way) ? `${len.toFixed(1)} m` : 'no route'}, at most ${most.toFixed(1)} m`);
+        }
+      }
+      console.log(`YARD WAYS radius ${radius} height ${height}, down/up each: ${said.join(' ')}`);
+    }
+    expect(bad).toEqual([]);
   });
 
   it('one battle, begun by the alarm: every post on its ground, both walks too, the doorstep with the shrine outside; the game’s rules find no fault', T, () => {
