@@ -2,7 +2,8 @@ import { Vector3 } from 'three';
 import type { Level, River } from '../../core/contract';
 import { Rng } from '../../core/math';
 import { riverSample } from '../../core/physics';
-import type { Heightfield } from '../../core/terrain';
+import { Heightfield } from '../../core/terrain';
+import { beforeSources } from '../../world/riverTunnel';
 import { insideHunt } from './forestFloor';
 import { forestStep } from './forestCliff';
 import type { WalkingPaths } from './paths';
@@ -11,6 +12,16 @@ import { Strokes } from './trees';
 /** Broken fans of frost rushes mark the shallows, not a hedge enclosing
  * the stream. Use the finished bed, including any terrain lift or grading. */
 export function forestReeds(level:Level, field:Heightfield, paths:WalkingPaths) {
+  const was=beforeSources(level);
+  if(!was) return rushes(level,field,paths);
+  // The brook's new head moves no bed of rushes; those round its old end, now out in the current, go.
+  return rushes({...level,...was},new Heightfield(was.terrain),paths).filter(({x,z})=>!level.rivers.some((r,i)=>{
+    if(r.points.length===was.rivers[i].points.length) return false;
+    const hit=riverSample(r,x,z);
+    return !!hit && hit.dist<.62*hit.halfWidth && Math.hypot(x-was.rivers[i].points[0].x,z-was.rivers[i].points[0].y)<3;
+  }));
+}
+function rushes(level:Level, field:Heightfield, paths:WalkingPaths) {
   const step=forestStep(level);
   if(!step) return [];
   const hunts=level.hunts!;
