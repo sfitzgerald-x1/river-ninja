@@ -13,9 +13,10 @@ export function fortressSnow(level: Level, hallZ: number, terrain: T.ShaderMater
   const ground = new Heightfield(level.terrain);
   const roofs = level.solids.filter(({ box, tag, material }) => inside(box.min.z) && (
     material === 'roof' || tag === 'lintel' || tag === 'g0-gatehouse-lintel' ||
-    // Only the hanging gatehouse at S4 is a ceiling. Buried jambs beside a
+    // Only what hangs is a ceiling: the gatehouse at S4, the rooms behind the
+    // garden's gates and the wall over their mouths. Buried jambs beside a
     // real lintel would drag its filtered height down towards the floor.
-    (tag === 'gatehouse' && box.min.y > ground.height((box.min.x+box.max.x)/2, (box.min.z+box.max.z)/2)) ||
+    ((tag === 'gatehouse' || tag === 'garden-door-house' || tag === 'garden-door-niche' || tag === 'court-wall') && box.min.y > ground.height((box.min.x+box.max.x)/2, (box.min.z+box.max.z)/2)) ||
     // The court cuts the first half metre of the stair tower into a separate ice face.
     tag === 'stair-tower' || tag === 'court-ice' || tag === 'temple-gatehouse' ||
     tag === 'pagoda-floor' || tag === 'pagoda-edge'
