@@ -102,11 +102,12 @@ async function loadGarden() {
   const { GardenIntroShogun } = await import('../mechanics/boss/master/gardenIntro');
   const { GARDEN_BATTLE_GROUP, GARDEN_GATE_HELD, GARDEN_GROUPS_ON, GARDEN_IDS, classOfGroups, placeGardenGroups } = await import('../world/journey/palace/gardenGroups');
   const { COURT_GATE, COURT_HEAD_SHRINE } = await import('../world/journey/palace/courtKeepers');
+  const { gardenWeight, insideGarden } = await import('../render/world/gardenSeasons');
   return {
     SceneOnlyEntrance, createGardenGroupsBattle, prepareGardenGroupDoors,
     GARDEN_OPENING_ID, OPENING_TIMES, createGardenOpening, openingFromPlan, openingShogunWalk, overTrigger,
     GARDEN_SEAL_XZ, gardenOpeningSeenBySave, gardenResumePose, GardenIntroShogun,
-    GARDEN_BATTLE_GROUP, GARDEN_GATE_HELD, GARDEN_GROUPS_ON, GARDEN_IDS, classOfGroups, placeGardenGroups, COURT_GATE, COURT_HEAD_SHRINE,
+    GARDEN_BATTLE_GROUP, GARDEN_GATE_HELD, GARDEN_GROUPS_ON, GARDEN_IDS, classOfGroups, placeGardenGroups, COURT_GATE, COURT_HEAD_SHRINE, gardenWeight, insideGarden,
   };
 }
 /** Null on a level without the court: then nothing of the garden below runs. */
@@ -338,6 +339,7 @@ sim.events.on('hit', (e) => {
 // At the run's end: free the mouse (share link clickable), stop pointer-lock capture clicks, retire the touch layer, and
 // let a fresh tap / click anywhere on the view restart (the DOM share link sits outside the canvas, so it never restarts).
 let runEnded = false;
+let fullClear = false;
 // A restart needs a FRESH press made after a short guard (the killing blow's own click / a press latched before the
 // guard ends must not restart): listeners are attached only once the guard has passed, so only new events count.
 const RESTART_GUARD_MS = 400;
@@ -348,6 +350,7 @@ const endClock = new EndClock();
 sim.events.on('runEnd', ({ result }) => {
   if (result.completed) store.finish(); // a completed run is over (only if this tab still owns it): the next visit starts fresh
   runEnded = true;
+  fullClear = result.completed && result.bosses === 4 && !!hud?.drawsRun;
   world.endRun?.(result.completed);
   input.dispose(); // stop capturing keys (Tab focuses the share link again); restart has its own listeners below
   input.pointerLock = false;
@@ -359,7 +362,7 @@ sim.events.on('runEnd', ({ result }) => {
     window.addEventListener('keydown', (e) => {
       if (RESTART_KEYS.has(e.code) && !e.repeat) playAgain();
     });
-  }, RESTART_GUARD_MS);
+  }, fullClear ? 0 : RESTART_GUARD_MS); // victory takes the first press in capture until the finished frame
 });
 cam.snap(player.pos, level.spawns.playerYaw);
 
@@ -418,9 +421,13 @@ const gardenOpening = court && sceneEntrance && openingPlaces
       shots: openingPlaces.shots,
       shogunId: introShogun?.id,
       alreadyPast: openingPast, // (its id goes into the seen ones, and so into the save)
+      onLookUp: () => sim.events.emit('bossEntranceCue', { id: court.GARDEN_OPENING_ID, cue: 'grunt', pos: { ...openingPlaces.seal } }),
       onGateShut: () => tellCourtGate({ state: 'shutting', shutIn: 0.6 }),
       // (with a battle its first season opens in the step after this; without one nothing follows)
-      onStartSpring: () => introShogun?.skip(sim.events), // (gone, also when it was cut short)
+      onStartSpring: (skipped) => {
+        if (skipped) sim.events.emit('bossEntranceCue', { id: court.GARDEN_OPENING_ID, cue: 'skipped', pos: { ...openingPlaces.seal } });
+        introShogun?.skip(sim.events); // (gone, also when it was cut short)
+      },
     })
   : null;
 /** He sits on the seal, and the scene may begin. */
@@ -505,7 +512,18 @@ hud?.attach(sim.events, () => sim.time + stepDt, () => sim.time); // events stam
 let drawn: readonly CharacterView[] = []; // everybody as in the picture now drawn: a knight's blow from above and his steps are heard from it
 // only listens; opens the device once this stretch of the boot is done (≈ 0.3 s of main thread, better spent while the driver links
 // the shaders started below); fetches nothing before load() (after the first picture, at the end of the boot)
-const sound = createAudio({ seen: (id) => { for (const v of drawn) if (v.id === id) return v; return undefined; }, events: sim.events, level, physics: sim.physics, playerId: () => player.id, hides: (p) => concealment(sim.physics, bodyBox({ pos: p, radius: BODY_SIZE.player.radius, height: CROUCH_HEIGHT }), true, denseDepth(sim, p)) !== null, overWater: () => (player.view().motorAnim ?? player.view().anim) === 'waterSkim', snowOn: (x, y, z) => world.snowOnSurface?.(x, y, z) ?? false, openLater: true });
+/** THE GARDEN'S SEASONS, HEARD: spring, summer, autumn, winter at equal power, by the map its ground is coloured with (its channels: summer, autumn, spring, winter); null outside its walls. */
+const gardenShares = [0, 0, 0, 0];
+const gardenSeason = (x: number, z: number): readonly number[] | null => {
+  const field = court && world.gardenSeasons?.();
+  if (!court || !field || !court.insideGarden(x, z)) return null;
+  gardenShares[0] = Math.sqrt(court.gardenWeight(field, x, z, 2));
+  gardenShares[1] = Math.sqrt(court.gardenWeight(field, x, z, 0));
+  gardenShares[2] = Math.sqrt(court.gardenWeight(field, x, z, 1));
+  gardenShares[3] = Math.sqrt(court.gardenWeight(field, x, z, 3));
+  return gardenShares;
+};
+const sound = createAudio({ season: gardenSeason, seen: (id) => { for (const v of drawn) if (v.id === id) return v; return undefined; }, garden: () => !!seasons && player.pos.z >= 521, events: sim.events, level, physics: sim.physics, playerId: () => player.id, hides: (p) => concealment(sim.physics, bodyBox({ pos: p, radius: BODY_SIZE.player.radius, height: CROUCH_HEIGHT }), true, denseDepth(sim, p)) !== null, overWater: () => (player.view().motorAnim ?? player.view().anim) === 'waterSkim', snowOn: (x, y, z) => world.snowOnSurface?.(x, y, z) ?? false, winter: (x, z) => (court ? court.gardenWeight(world.gardenSeasons?.(), x, z, 3) : 1), openLater: true });
 const post = components.createPost();
 stage.onResize((w, h, dpr) => post?.setSize(w, h, dpr));
 // PARALLEL SHADER COMPILE (perf, load time: the first frames behind the boot veil compiled every program synchronously,
@@ -1202,7 +1220,7 @@ const hooks: LoopHooks = {
     const showMenuCue = !paused && !runEnded && !awaitingStart && !touch.active && !run.falling && bossBarHold <= 0 && !openingCinematic;
     menu.frame({ cue: showMenuCue, paused, runEnded, canStartNew: store.active, touch: touch.active, width: stage.width, height: stage.height, secrets: hv.secrets });
     // a practice start (any ?at= / ?skip=) is not a real run: no share link
-    links.frame({ runEnded, shareVisible: endClock.shareVisible, shareUrl: PRACTICE ? undefined : hv.run.shareUrl });
+    links.frame({ runEnded, shareVisible: fullClear || endClock.shareVisible, shareUrl: PRACTICE ? undefined : hv.run.shareUrl });
 
     // (behind the boot veil, no scene draw until the parallel compile above has finished: see SCENE_COMPILE_CAP_MS)
     if (sceneCompiled || !awaitingStart) {

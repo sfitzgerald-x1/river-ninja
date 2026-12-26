@@ -2,7 +2,7 @@
 import type { BossId, CharacterView, GameEvents, HitKind, Level, NinjaClass, ProjectileView, Solid, SurfaceKind } from '../core/contract';
 import type { Box3, Vec3 } from '../core/math';
 import type { PhysicsWorld, WaterHit } from '../core/physics';
-import { createFooting, type Footing, type SnowOn } from './ground';
+import { createFooting, type Footing, type SnowOn, type Winter } from './ground';
 import { Rustle } from './rustle';
 import { SOUNDS, dB, type SoundName } from './sounds';
 
@@ -17,6 +17,8 @@ export interface Cue {
   his?: boolean;
   /** At the player's own body: no distance loss, hardly any pan. */
   own: boolean;
+  /** It moves to there while it sounds (no nearer and no farther to the ear, but from one side to the other). */
+  to?: { x: number; z: number };
   /** Factor, not dB. */
   gain: number;
   speed: number;
@@ -30,10 +32,43 @@ export interface Cue {
 
 export const LISTENED = [
   'footstep', 'dodge', 'jump', 'land', 'swipe', 'chargeRelease', 'hit', 'deflect', 'throw', 'projectileImpact',
-  'enemyTelegraph', 'awareness', 'battleReset', 'playerRespawn', 'barredGate', 'barredGateShut', 'gate', 'abilityUsed', 'teleport', 'teleportCancelled',
+  'enemyTelegraph', 'bossEntranceCue', 'awareness', 'battleReset', 'playerRespawn', 'barredGate', 'barredGateShut', 'gate', 'gardenDoor', 'hidingSign', 'abilityUsed', 'teleport', 'teleportCancelled',
   'groundTell', 'groundTellMove', 'groundTellLit', 'checkpoint', 'heal', 'bossPhase',
 ] as const satisfies readonly (keyof GameEvents)[];
 export type Listened = (typeof LISTENED)[number];
+
+/** Who comes in with an entrance that is heard, by its id, and what each of its moments sounds of. `owner`: of its sounds, below every actor's and every star's (-1 - his id). */
+const ENTRANCES: Readonly<Record<string, { owner: number; /** his number in the garden's battle */ him?: number; cues: Partial<Record<GameEvents['bossEntranceCue']['cue'], SoundName>> }>> = {
+  'garden-berserker': { owner: -2_000_001, him: 3081, cues: { leap: 'butcher-leap', land: 'butcher-land', roar: 'butcher-roar' } }, // (and nothing at 'scrape': right after his shout it was heard as an animal's)
+  'garden-samurai': { owner: -2_000_002, him: 3110, cues: { run: 'tower-run', draw: 'tower-unsheathe', roar: 'tower-roar' } }, // (nor at 'swipe', in the same moment as his)
+  'garden-ronin': { owner: -2_000_003, cues: { slide: 'winter-slide', swipe: 'winter-cut' } }, // (two of them, one after the other)
+  'garden-sorceress': { owner: -2_000_004, cues: { wave: 'petal-wave' } },
+  'garden-shogun-opening': { owner: -2_000_005, cues: { grunt: 'shogun-hmm' } }, // (he raises his head on the seal)
+};
+
+/** Who has shouted as he came in does not do it once more as he goes for the player. */
+const HAS_SHOUTED: ReadonlySet<number | undefined> = new Set(Object.values(ENTRANCES).filter((e) => e.cues.roar).map((e) => e.him));
+
+/** The temple's gate eases into the ground as it is drawn: at this share of its fall it stands there for the eye. */
+const LANDS = 0.9;
+/** … and as it lifts, it is up for the eye. */
+const RISEN = 0.95;
+
+/** The temple garden's gates, by their group. */
+const GARDEN: Record<GameEvents['gardenDoor']['group'], { open: SoundName; shut: SoundName; rattle?: SoundName }> = {
+  1: { open: 'garden-spring-open', shut: 'garden-spring-shut', rattle: 'garden-spring-rattle' },
+  2: { open: 'garden-summer-open', shut: 'garden-summer-shut' },
+  3: { open: 'garden-autumn-open', shut: 'garden-autumn-shut' },
+  4: { open: 'garden-winter-open', shut: 'garden-winter-shut' },
+};
+/** Less its group: the owner of a garden gate's sounds. No actor has a negative id, and no thrower's star (-1 - his id) comes so low. */
+const GARDEN_OWNER = -1_000_000;
+/** Where ninjas gather in the garden, and what is heard there. From trees and bamboo birds fly up, `BIRDS` s after the sign begins (as they are drawn). */
+const HIDING: Readonly<Record<string, SoundName | undefined>> = { wood: 'hide-wood', bamboo: 'hide-bamboo', sand: 'hide-sand', ice: 'hide-ice', bridge: 'hide-bridge', wall: 'hide-wall' };
+const BIRDS = 0.23;
+const UNDER_WALL = 8; // m round the place where they come out
+/** Less its number: the owner of a hiding place's sounds. */
+const HIDING_OWNER = GARDEN_OWNER - 100;
 
 const STEP: Record<Footing, SoundName> = { earth: 'step-earth', wood: 'step-wood', stone: 'step-stone', snow: 'step-snow', water: 'step-water' };
 /** How he sets his foot down while he sneaks: made softer already */
@@ -107,6 +142,7 @@ export const OWN_WARP = 6;
  *  garden, 1.2 m onto a higher platform and some 4.7 m onto a lower one. From the first to the second it gets `HARDER` dB louder, and is under every warning even then. */
 const FELL = 0.5, LOW = 1.2, HIGH = 4.7, HARDER = 5;
 const STRUCK = 0.08; // s from the frame in which a knight's blade is seen to come down to its thud: it cuts for 0.12 s
+const CASTING = 8; // sorcerers who have begun a spell and may sink down after it
 const RAISED = 8; // knights with the blade over the head at a time
 /** What an enemy's swing sounds of: the weapon in his hand. A new class must be sorted here. */
 const SWING: Record<Who, SoundName> = {
@@ -162,7 +198,7 @@ export interface FootDown {
 /** As much of the player's view as his steps need. */
 export type Walker = Pick<CharacterView, 'pos' | 'anim' | 'motorAnim'>;
 /** An actor as he is drawn in this frame. */
-export type Seen = (id: number) => Pick<CharacterView, 'pos' | 'anim'> | undefined;
+export type Seen = (id: number) => (Pick<CharacterView, 'pos' | 'anim'> & Partial<Pick<CharacterView, 'castPhase' | 'castT' | 'kind' | 'ninjaClass' | 'boss'>>) | undefined;
 
 export interface Listener {
   hear<K extends Listened>(type: K, e: GameEvents[K]): Cue | null;
@@ -186,8 +222,8 @@ export interface Listener {
   pass(p: ProjectileView, me: Pick<Walker, 'pos'>): Cue | null;
 }
 
-export function createListener(o: { level: Level; physics: Pick<PhysicsWorld, 'raycast'> & Partial<Pick<PhysicsWorld, 'waterAt' | 'groundHeight'>>; playerId: () => number; hides?: (pos: Vec3) => boolean; overWater?: () => boolean; snowOn?: SnowOn; seen?: Seen; quiet?: () => boolean; all?: boolean }): Listener {
-  const footing = createFooting(o.level, o.snowOn);
+export function createListener(o: { level: Level; physics: Pick<PhysicsWorld, 'raycast'> & Partial<Pick<PhysicsWorld, 'waterAt' | 'groundHeight'>>; playerId: () => number; hides?: (pos: Vec3) => boolean; overWater?: () => boolean; snowOn?: SnowOn; winter?: Winter; seen?: Seen; quiet?: () => boolean; all?: boolean }): Listener {
+  const footing = createFooting(o.level, o.snowOn, o.winter);
   const rustle = new Rustle(o.level, o.hides);
   const struck = createFooting(o.level); // a star goes through the snow and rings on what is under it
   const out: Cue = { name: 'step-earth', x: 0, y: 0, z: 0, owner: 0, his: false, own: false, gain: 1, speed: 1, after: 0, ends: undefined, falls: undefined };
@@ -200,7 +236,9 @@ export function createListener(o: { level: Level; physics: Pick<PhysicsWorld, 'r
   let ended: number | null = null;
   let fell = false;
   const roared = new Set<number>(); // who has roared in this fight
+  let rushes: number | undefined; // who rushes in, in his entrance: his steps are in its sound
   const raised = new Float64Array(RAISED).fill(NaN); // knights who have announced the blow from above and are not yet seen to strike
+  const casting = new Float64Array(CASTING).fill(NaN);
   let nextRaised = 0;
   const boot: GameEvents['footstep'] = { id: 0, pos: { x: 0, y: 0, z: 0 }, run: false, surface: 'terrain' };
   // fires announced and not yet lit
@@ -250,10 +288,15 @@ export function createListener(o: { level: Level; physics: Pick<PhysicsWorld, 'r
     more.owner = owner;
     more.his = isHis(owner);
     more.own = own;
+    more.falls = undefined;
     more.after = after;
   };
   const who = (id: number): Who => {
     for (const s of o.level.spawns.enemies) if (s.id === id) return s.kind === 'ninja' ? (s.class ?? 'blade') : (s.boss ?? 'oldShogun');
+    // (who joins in the course of a battle is not in the level's list: he is what he is drawn as)
+    const him = o.seen?.(id);
+    if (him?.kind === 'ninja') return him.ninjaClass ?? 'blade';
+    if (him?.kind === 'shogun') return him.boss ?? 'oldShogun';
     return 'stranger';
   };
   /** No blow from above is awaited of him any more. */
@@ -292,6 +335,11 @@ export function createListener(o: { level: Level; physics: Pick<PhysicsWorld, 'r
     king.z = pos.z;
   };
   const closing = new Set<number>(); // forts whose gate swings shut or is shut
+  /** The temple's gate, at the garden's head: the only grille that keepers hold. */
+  const temple = (id: number): boolean => (o.level.barredGates ?? []).some((g) => g.id === id && g.look === 'portcullis' && !!g.keepers);
+  const places: string[] = []; // the garden's hiding places, in the order in which they were first told of
+  /** Below which walls they are about to come down, by their number above: until the first of them has landed. */
+  const walls = new Map<number, Vec3>();
   const barred = new Set<number>(); // gates that have shut behind him
   const middle: Vec3 = { x: 0, y: 0, z: 0 };
   const centre = (b: Box3): Vec3 => {
@@ -317,6 +365,12 @@ export function createListener(o: { level: Level; physics: Pick<PhysicsWorld, 'r
     dodge: (e) => (e.air ? null : cue('roll', e.pos, e.id, e.id === o.playerId())),
     jump: (e) => cue('jump', e.pos, e.id, e.id === o.playerId(), 0, e.kind === 'double' || e.kind === 'wall' ? 1.12 : 1),
     land(e) {
+      // (from the wall they come down together: one sound for all of them, as the first one lands)
+      if (e.id !== o.playerId()) for (const [n, foot] of walls) {
+        if (Math.hypot(e.pos.x - foot.x, e.pos.z - foot.z) > UNDER_WALL || Math.abs(e.pos.y - foot.y) > 3) continue;
+        walls.delete(n);
+        return cue('hide-wall-land', e.pos, HIDING_OWNER - n, false);
+      }
       if (!(e.impact >= SOFT)) return null;
       const own = e.id === o.playerId();
       if (e.impact > HARD) return cue('land-hard', e.pos, e.id, own);
@@ -406,12 +460,16 @@ export function createListener(o: { level: Level; physics: Pick<PhysicsWorld, 'r
         raised[nextRaised] = e.enemyId;
         nextRaised = (nextRaised + 1) % RAISED;
       }
+      if (e.kind === 'fire' && by === 'sorcerer' && !casting.includes(e.enemyId)) {
+        const free = casting.findIndex((id) => Number.isNaN(id));
+        if (free >= 0) casting[free] = e.enemyId;
+      }
       if (e.kind === 'fire') return until(by === 'sorceress' ? 'cast-light' : 'cast-charge', e);
       return cue(big ? 'warn-heavy' : 'warn-light', e.pos, e.enemyId, false);
     },
     // the moment he first goes for the player: once in a fight, and again only when it begins anew
     awareness(e) {
-      if (e.level !== 'alert' || roared.has(e.enemyId) || o.quiet?.()) return null;
+      if (e.level !== 'alert' || roared.has(e.enemyId) || HAS_SHOUTED.has(e.enemyId) || o.quiet?.()) return null;
       const roar = ROAR[who(e.enemyId)];
       if (!roar) return null;
       roared.add(e.enemyId);
@@ -419,10 +477,14 @@ export function createListener(o: { level: Level; physics: Pick<PhysicsWorld, 'r
     },
     battleReset(e) {
       for (const s of o.level.spawns.enemies) if (s.groupId === e.groupId) roared.delete(s.id);
+      for (const id of roared) if (!o.level.spawns.enemies.some((s) => s.id === id)) roared.delete(id); // (who had joined comes anew)
       return null;
     },
     playerRespawn() {
+      walls.clear();
       roared.clear();
+      casting.fill(NaN);
+      rushes = undefined;
       return null;
     },
     groundTell(e) {
@@ -454,12 +516,64 @@ export function createListener(o: { level: Level; physics: Pick<PhysicsWorld, 'r
       t.owner = NaN; // once
       return cue(t.name, t.at, e.ownerId, false);
     },
+    bossEntranceCue(e) {
+      const his = ENTRANCES[e.id];
+      if (!his) return null;
+      rushes = e.cue === 'run' ? his.him : undefined;
+      if (e.cue === 'skipped') ended = his.owner; // (whatever of it still sounds fades with the picture)
+      const name = his.cues[e.cue];
+      if (!name) return null;
+      const c = cue(name, e.pos, his.owner, false);
+      c.ends = e.seconds;
+      return c;
+    },
+    // ('waiting': somebody comes out in so many seconds, and until then it rattles; at 'shut' the thud of 'closing' is falling)
+    gardenDoor(e) {
+      const owner = GARDEN_OWNER - e.group;
+      if (e.state === 'open') {
+        ended = owner; // (if it was shutting: it does not shut after all; and it rattles no more)
+        return cue(GARDEN[e.group].open, e.pos, owner, false);
+      }
+      const rattle = GARDEN[e.group].rattle;
+      if (e.state === 'waiting' && rattle && e.seconds) {
+        const c = cue(rattle, e.pos, owner, false);
+        c.falls = e.seconds;
+        return c;
+      }
+      if (e.state !== 'closing') return null;
+      const c = cue(GARDEN[e.group].shut, e.pos, owner, false);
+      c.falls = e.seconds;
+      return c;
+    },
+    hidingSign(e) {
+      const name = HIDING[e.sign];
+      if (!name || !(e.seconds > 0)) return null;
+      let n = places.indexOf(e.hideId);
+      if (n < 0) n = places.push(e.hideId) - 1;
+      // (on the bridge they run from the one point to the other)
+      const at = name === 'hide-bridge' ? { x: (e.at.x + e.exit.x) / 2, y: (e.at.y + e.exit.y) / 2, z: (e.at.z + e.exit.z) / 2 } : e.at;
+      const c = cue(name, at, HIDING_OWNER - n, false);
+      c.falls = e.seconds;
+      if (name === 'hide-wall') walls.set(n, { ...e.exit });
+      if (e.sign === 'wood' || e.sign === 'bamboo') also('hide-wings', at, HIDING_OWNER - n, false, BIRDS);
+      return c;
+    },
     barredGate(e) {
       barred.delete(e.gateId);
-      return e.restored ? null : cue('bar-lift', e.pos, e.gateId, false);
+      if (e.restored) return null;
+      if (!temple(e.gateId)) return cue('bar-lift', e.pos, e.gateId, false);
+      const c = cue('garden-temple-lift', e.pos, e.gateId, false); // (the garden is won: heard from the seal and from the lake)
+      c.falls = e.liftIn * RISEN;
+      return c;
     },
     barredGateShut(e) {
-      if (e.state === 'shutting') return null; // it may still ease back
+      if (e.state === 'shutting') {
+        // One that shuts behind him may still ease back, and is heard once it is shut. The temple's, in the garden's opening, falls.
+        if (!e.shutIn || e.restored || !temple(e.gateId)) return null;
+        const c = cue('garden-temple-shut', e.pos, e.gateId, false);
+        c.falls = e.shutIn * LANDS;
+        return c;
+      }
       if (e.state === 'shut') {
         barred.add(e.gateId);
         return e.restored ? null : cue('bar-shut', e.pos, e.gateId, false);
@@ -550,6 +664,14 @@ export function createListener(o: { level: Level; physics: Pick<PhysicsWorld, 'r
       if (feet) told = true;
     },
     strike() {
+      for (let i = 0; i < CASTING; i++) {
+        if (Number.isNaN(casting[i])) continue;
+        const him = o.seen?.(casting[i]);
+        if (him && !(him.castPhase === 'land' && (him.castT ?? 0) > 0)) continue; // (on his way down it does not run yet)
+        const id = casting[i];
+        casting[i] = NaN; // once after each cast
+        if (him) return cue('cast-sink', him.pos, id, false);
+      }
       for (let i = 0; i < RAISED; i++) {
         const id = raised[i];
         if (Number.isNaN(id)) continue;
@@ -565,7 +687,7 @@ export function createListener(o: { level: Level; physics: Pick<PhysicsWorld, 'r
     },
     stamp(id, foot) {
       // (the renderer reports a landing of everybody who is put into the world, too: he has not fallen)
-      if ((foot.landing && !((foot.drop ?? 0) >= FELL)) || id === o.playerId() || who(id) !== 'heavy') return null;
+      if ((foot.landing && !((foot.drop ?? 0) >= FELL)) || id === rushes || id === o.playerId() || who(id) !== 'heavy') return null;
       const him = o.seen?.(id);
       if (!him) return null;
       const { pos } = boot;

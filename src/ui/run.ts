@@ -3,6 +3,9 @@ import { PALETTE as P } from '../core/palette';
 import { clamp } from '../core/math';
 import { streak } from './still';
 import { dye, seal, summit } from './crest';
+import { clock, deathsLabel } from './runFormat';
+import { victory } from './victory';
+export { clock, deathsLabel, clearTime, shortDate } from './runFormat';
 
 type Ctx = CanvasRenderingContext2D;
 const type = '"Iowan Old Style", Georgia, serif';
@@ -19,13 +22,6 @@ const lockedCue = ABILITY_ORDER.map(id => `Locked · ${earnedFrom[id]}`);
 /** Seconds the locked cue shows, and the least gap between two for the same power. */
 export const LOCKED_CUE = 1.5, LOCKED_GAP = 1.2;
 const instructions = ['Invincible for 5 seconds · 30 s cooldown', 'Blast foes back · hold for charge attack', 'Move: phase jump · Stand still: vanish (uses the charge)'];
-const pad = (v: number) => String(v).padStart(2, '0');
-export function clock(seconds: number, precise = false) {
-  const ticks = Math.round(seconds * 1000);
-  return `${pad(Math.floor(ticks / 60000))}:${pad(Math.floor(ticks / 1000) % 60)}` +
-    (precise ? `.${String(ticks % 1000).padStart(3, '0')}` : '');
-}
-
 function pull(c: Ctx, x: number, y: number, w: number, h: number, color: string) {
   c.save(); c.translate(x, y); streak(c, w, h, color, 730); c.restore();
 }
@@ -82,9 +78,6 @@ const bestLabel = (best: number) => {
   if (best !== bestFor) { bestFor = best; bestText = best >= 3 ? `   ·   best streak ${best}` : ''; }
   return bestText;
 };
-/** "N deaths", the same words on the running HUD and the end screens. */
-export const deathsLabel = (n: number) => `${n} ${n === 1 ? 'death' : 'deaths'}`;
-
 /** How long a refused press's "no" lasts on its dial, s. */
 export const DENIED = 0.32;
 /** The "no" over a dial, k = 0..1 through it: its ink washed pale at once, a red brush strike through it drawn in the
@@ -326,65 +319,46 @@ function fallen(c: Ctx, w: number, h: number, room: number, score: Pick<RunResul
   return span(age, 0.6, 1);
 }
 
-/** Single run above the game's DOM share link. Its bottom is at 84% of the
- * viewport; leave room for the label to wrap on narrow portrait displays.
- * `age`: seconds since runEnd. Death fades in over FALLEN_IN; victory is immediate. */
 export function results(c: Ctx, w: number, h: number, run: RunView, age = Infinity, best = 0, touch = false) {
   const score: RunResult | RunView = run.result ?? run, won = run.state === 'won';
   // The run's deaths: the finished result's, else the live view's. A victory with no count is a deathless one: until
   // run resume, a death ends the run.
   const deaths = score.deaths ?? run.deaths ?? (won ? 0 : undefined);
-  // Above the share link (16 % up) and the game's Play again pill above it (on every end screen).
+  if (won && !(run.result?.completed && score.bosses < BOSS_ORDER.length)) {
+    victory(c, w, h, run, best, touch, age);
+    return;
+  }
+  // Fallen and chapter finishes retain the stacked pair of links.
   const room = Math.max(1, h * 0.84 - (w < 460 ? 150 : 112));
   if (!won) return hint(c, w, h, fallen(c, w, h, room, { time: score.time, kills: score.kills, bosses: score.bosses, deaths }, age, best), touch);
   // A chapter: a journey run that finished at the first closed arena, every boss before it beaten (fewer than all).
-  const chapter = !!run.result?.completed && score.bosses < BOSS_ORDER.length;
-  // The local leaderboard: beside the card on a wide screen (a landscape phone too), under it on a narrow one.
-  const board = run.leaderboard, side = !!board && w / h >= 1.3, below = !!board && !side;
-  let tall = chapter ? 486 : 446;
-  const fit = (t: number) => {
-    const width = side ? w * 0.6 : w;
-    let s = Math.min(1.55, width / 385, room / t);
-    // The next-boss line: one line at its natural width when the screen has room for it, else two (a phone).
-    if (chapter && awaitsWidth(c, score.bosses) > (width * 0.9) / s) { tall = 512; s = Math.min(1.55, width / 385, room / 512); }
-    return s;
-  };
-  let scale = fit(tall), lay = board ? boardLayout(w, room, tall, scale, side, board.length, run) : null;
-  if (lay && below) scale = lay.cardScale;
+  let scale = Math.min(1.55, w / 385, room / 486);
+  const wrap = awaitsWidth(c, score.bosses) > (w * 0.9) / scale;
+  if (wrap) scale = Math.min(1.55, w / 385, room / 512);
   c.save(); c.globalAlpha = 0.925; c.fillStyle = P.paper; c.fillRect(0, 0, w, h); c.globalAlpha = 1;
-  const cx = side ? w * 0.31 : w / 2;
-  const cy = lay && below ? (room - (scale * (tall + 12) + lay.s * lay.h)) / 2 + (scale * tall) / 2 : room / 2;
-  if (board && lay) {
-    if (side) leaderboard(c, w * 0.7, room / 2 - (lay.s * lay.h) / 2, lay.s, board, lay.rows, run);
-    else leaderboard(c, w / 2, cy + scale * (tall / 2 + 12), lay.s, board, lay.rows, run);
-  }
-  c.textAlign = 'center'; c.save(); c.translate(cx, cy); c.scale(scale, scale);
-  summit(c, 0, won ? -115 : -100, 1.05, won);
-  if (!won) c.translate(0, 15);
-  c.fillStyle = P.ink; c.font = chapter ? CHAPTER_FONT : TITLE_FONT;
-  c.fillText(chapter ? 'To be continued' : won ? 'Victory' : 'Defeated', 0, 34, 360);
+  c.textAlign = 'center'; c.save(); c.translate(w / 2, room / 2); c.scale(scale, scale);
+  summit(c, 0, -115, 1.05, true);
+  c.fillStyle = P.ink; c.font = CHAPTER_FONT;
+  c.fillText('To be continued', 0, 34, 360);
   pull(c, -146, 45, 306, 4, P.scarfRed);
   c.font = `bold 45px ${type}`; c.fillText(clock(score.time, true), 0, 102, 335);
   c.font = `bold 22px ${type}`;
   c.fillText(`${score.kills} ${score.kills === 1 ? 'kill' : 'kills'}   ·   ${score.bosses}/4 bosses defeated` + bestLabel(best), 0, 142, 350);
-  if (chapter) {
-    // Who waits behind the shut door, and that the climb goes on.
-    c.font = AWAITS_FONT; c.fillStyle = P.ink;
-    if (tall === 512) { // the next-boss line on two lines (fit() chose it)
-      c.fillText(awaitsName(score.bosses), 0, 178, 360);
-      c.fillText(COMING, 0, 204, 360);
-      c.translate(0, 60);
-    } else {
-      c.fillText(awaits(score.bosses), 0, 178); // natural width: it fits
-      c.translate(0, 34);
-    }
+  c.font = AWAITS_FONT; c.fillStyle = P.ink;
+  if (wrap) {
+    c.fillText(awaitsName(score.bosses), 0, 178, 360);
+    c.fillText(COMING, 0, 204, 360);
+    c.translate(0, 60);
+  } else {
+    c.fillText(awaits(score.bosses), 0, 178);
+    c.translate(0, 34);
   }
-  if (won && deaths === 0) {
+  if (deaths === 0) {
     // The flourish is earned: only a run that really never fell.
     c.font = `italic bold 24px ${script}`; c.fillStyle = P.enemyRedDark;
     c.fillText('No deaths', 0, 185);
     pull(c, -93, 177, 34, 2.7, P.scarfRed); pull(c, 62, 177, 34, 2.7, P.scarfRed);
-  } else if (won && deaths !== undefined) {
+  } else if (deaths !== undefined) {
     c.font = `bold 22px ${type}`; c.fillStyle = P.enemyRedDark;
     c.fillText(deathsLabel(deaths), 0, 182, 350);
   }
@@ -392,104 +366,8 @@ export function results(c: Ctx, w: number, h: number, run: RunView, age = Infini
   hint(c, w, h, 1, touch);
 }
 
-/** Rows the board shows (the game keeps ten), its design width and row pitch (px before its scale). */
-export const BOARD_ROWS = 10, BOARD_W = 350, ROW_H = 21;
-const BOARD_TITLE = 'Your clears', NEW_BEST = 'New best', THIS_RUN = 'this run';
-const BOARD_HEAD = ['#', 'Time', 'Kills', 'Deaths', 'Date'] as const;
-/** The columns' centres (design px from the board's centre). */
-const COL = [-148, -72, 8, 78, 148] as const;
-const THIS_RUN_FONT = `italic bold 17px ${script}`;
-const ROW_FONT = `bold 17px ${type}`, HEAD_FONT = `italic 14px ${type}`, BOARD_TITLE_FONT = `italic bold 24px ${script}`;
-const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
-/** The board's height (design px) for `rows` entries, with this run's own line beneath when `extra`. */
-export function boardHeight(rows: number, extra: boolean) { return 58 + rows * ROW_H + (extra ? 34 : 0); }
-/** Its rows' text is never drawn smaller than this (CSS px); the compact board shows at most this many rows. */
-export const MIN_ROW_PX = 10, COMPACT_ROWS = 5;
-const ROW_PX = 17, MIN_CARD = 0.42;
-/** Whether this run needs its own line beneath `rows` shown entries (unranked, or placed below them). */
-const extraLine = (run: RunView, rows: number) => !!run.result && (run.rank == null || run.rank > rows);
-/** How the board fits: its rows (all, or the compact top five when all would print too small), its scale and height,
- *  and the card's scale when they stack. Row text stays at least MIN_ROW_PX. */
-export function boardLayout(w: number, room: number, tall: number, cardScale: number, side: boolean, entries: number, run: RunView) {
-  const minS = MIN_ROW_PX / ROW_PX + 1e-3;
-  const tryRows = (rows: number) => {
-    const h = boardHeight(rows, extraLine(run, rows));
-    if (side) {
-      // Its column: 36 % of the width, or up to half when that's what keeps the rows readable (the card, centred at 31 %
-      // and at most 60 % wide, still clears it).
-      const tall = (room - 20) / h, s = Math.min(1.55, (w * 0.36) / BOARD_W, tall);
-      return { rows, h, s: s >= minS ? s : Math.min(1.55, (w * 0.5) / BOARD_W, tall), cardScale,
-        ok: Math.min(1.55, (w * 0.5) / BOARD_W, tall) >= minS };
-    }
-    // Stacked: one scale for both when the rows read at it; else the board keeps readable rows and the card gives way.
-    const shared = Math.min(cardScale, room / (tall + 12 + h));
-    if (shared >= minS) return { rows, h, s: shared, cardScale: shared, ok: true };
-    const s = Math.min(minS, (w - 16) / BOARD_W), card = Math.min(cardScale, (room - s * h) / (tall + 12));
-    return { rows, h, s, cardScale: card, ok: card >= MIN_CARD && s >= minS };
-  };
-  // All the rows when they read; else the compact board, five rows and fewer until they do — down to this run's own
-  // line alone (with its rank, or "this run").
-  const all = Math.min(entries, BOARD_ROWS);
-  let best = tryRows(all);
-  for (let rows = Math.min(all - 1, COMPACT_ROWS); rows >= 0 && !best.ok; rows--) best = tryRows(rows);
-  return best;
-}
-/** A clear time as m:ss.s. */
-export function clearTime(seconds: number) {
-  const tenths = Math.round(seconds * 10), m = Math.floor(tenths / 600), sec = (tenths % 600) / 10;
-  return `${m}:${sec < 10 ? '0' : ''}${sec.toFixed(1)}`;
-}
-/** A short date ("Dec 20"). */
-export function shortDate(at: number) { const d = new Date(at); return `${MONTHS[d.getMonth()]} ${d.getDate()}`; }
-const count = (n: number) => (Number.isInteger(n) ? String(n) : n.toFixed(1));
-/** The cells of each row, made once per board (not per frame): the game builds a new board when it changes. */
-let cellsFor: readonly RunResult[] | null = null, cellsRun: RunResult | undefined, cells: string[][] = [], runCells: string[] = [];
-function rowCells(r: RunResult, rank: string) { return [rank, clearTime(r.time), count(r.kills), String(r.deaths ?? 0), shortDate(r.at)]; }
-
-/** The local leaderboard, centred at (x, top) at `s`: its title (with "New best" for a first place), a header, the rows
- *  (this run's highlighted), and this run's own line beneath when it didn't place. */
-function leaderboard(c: Ctx, x: number, top: number, s: number, board: readonly RunResult[], rows: number, run: RunView) {
-  if (cellsFor !== board || cellsRun !== run.result) {
-    cellsFor = board; cellsRun = run.result;
-    cells = board.slice(0, BOARD_ROWS).map((r, i) => rowCells(r, String(i + 1)));
-    runCells = run.result ? rowCells(run.result, run.rank == null ? '—' : String(run.rank)) : [];
-  }
-  const mine = run.rank ?? 0;
-  c.save(); c.translate(x, top); c.scale(s, s); c.textAlign = 'center';
-  c.fillStyle = P.ink; c.font = BOARD_TITLE_FONT; c.fillText(BOARD_TITLE, mine === 1 ? -44 : 0, 22);
-  if (mine === 1) {
-    // A quiet seal of red ink beside the title: the best clear on this browser.
-    c.font = `italic bold 19px ${script}`; c.fillStyle = P.enemyRedDark; c.fillText(NEW_BEST, 82, 22);
-    pull(c, 46, 29, 74, 2.2, P.scarfRed);
-  }
-  c.globalAlpha = 0.62; c.fillStyle = P.ink; c.font = HEAD_FONT;
-  for (let k = 0; k < 5; k++) c.fillText(BOARD_HEAD[k], COL[k], 48);
-  c.globalAlpha = 1; pull(c, -BOARD_W / 2, 54, BOARD_W, 2, P.ink);
-  c.font = ROW_FONT;
-  for (let i = 0; i < rows; i++) {
-    const y = 58 + (i + 1) * ROW_H - 5;
-    if (i + 1 === mine) {
-      c.save(); c.globalAlpha = 0.28; pull(c, -BOARD_W / 2 - 6, y - 7, BOARD_W + 12, 17, P.scarfRed); c.restore();
-      c.fillStyle = P.enemyRedDark;
-    } else { c.fillStyle = P.ink; c.globalAlpha = 0.86; }
-    for (let k = 0; k < 5; k++) c.fillText(cells[i][k], COL[k], y);
-    c.globalAlpha = 1;
-  }
-  if (runCells.length && extraLine(run, rows)) {
-    // This run beneath the shown rows: unranked ("this run"), or placed below a compact board (its own rank).
-    const y = 58 + rows * ROW_H + 28;
-    c.globalAlpha = 0.45; pull(c, -BOARD_W / 2 + 40, y - 21, BOARD_W - 80, 1.4, P.ink); c.globalAlpha = 1;
-    c.fillStyle = P.enemyRedDark;
-    for (let k = 1; k < 5; k++) c.fillText(runCells[k], COL[k], y);
-    // The label at the rows' own base size (ROW_PX), so the layout's 10 px floor holds for it too.
-    if (run.rank == null) { c.font = THIS_RUN_FONT; c.fillText(THIS_RUN, COL[0] - 4, y); }
-    else c.fillText(runCells[0], COL[0], y);
-  }
-  c.restore();
-}
-
 const COMING = 'the rest of the mountain is coming';
-const TITLE_FONT = `italic bold 65px ${script}`, CHAPTER_FONT = `italic bold 52px ${script}`;
+const CHAPTER_FONT = `italic bold 52px ${script}`;
 const AWAITS_FONT = `italic bold 21px ${script}`;
 const awaitsLabel: string[] = [], awaitsNameLabel: string[] = [], awaitsWide: number[] = [];
 /** The one-line next-boss label's natural width in AWAITS_FONT, measured once per boss. */

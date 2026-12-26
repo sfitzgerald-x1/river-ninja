@@ -26,8 +26,14 @@ export class Motion {
   private readonly changed: Offset[];
   private count = 0;
   private readonly offsets: Offset[];
+  private readonly arms: Offset[] = [];
+  private readonly chest?: Offset;
+  private readonly collar?: Offset;
+  private armFade = 1;
+  private carryDraw = false;
   private drawPace = -1;
   private slideCarry = 0;
+  private sprintCycle = 0;
   private blend = 1;
   private lastState: CharacterView['anim'] | undefined;
   private speed = 0;
@@ -85,6 +91,8 @@ export class Motion {
     ];
     this.offsets = [this.pelvis, this.spine, this.head];
     if (player) {
+      this.chest = new Offset(n.spine_03);
+      this.collar = new Offset(n.neck_01);
       this.sleeves = [
         { shoulder: new Offset(n.clavicle_l), palm: new Offset(n.hand_l) },
         { shoulder: new Offset(n.clavicle_r), palm: new Offset(n.hand_r) },
@@ -92,9 +100,14 @@ export class Motion {
     }
     for (const [i, arm] of this.limbs.entries()) {
       this.offsets.push(arm.thigh, arm.calf, arm.upper, arm.lower);
-      if (this.sleeves) this.offsets.push(this.sleeves[i].palm, this.sleeves[i].shoulder);
+      if (this.sleeves) {
+        const { palm, shoulder } = this.sleeves[i];
+        this.offsets.push(palm, shoulder);
+        this.arms.push(shoulder, arm.upper, arm.lower, palm);
+      }
     }
-    this.changed = new Array<Offset>(this.offsets.length);
+    // Chest and collar turn together, outside the independent offset fades.
+    this.changed = new Array<Offset>(this.offsets.length + (player ? 2 : 0));
   }
 
   // Cache the displayed delta, not the whole pose: the UAL mixer already
@@ -106,17 +119,33 @@ export class Motion {
       // A cut can brake to zero in one tick. Start its draw at the last
       // displayed arm angle, not the unmodified gait underneath it.
       this.drawPace =
-        this.sleeves && anim === 'swipe' && dt > 0 && dt < 0.15 && (this.lastState === 'sprint' || this.lastState === 'run')
+        this.sleeves && anim === 'swipe' && dt > 0 && dt < 0.15 && this.lastState === 'sprint'
           ? smoothstep(8.5, 12.5, this.speed)
           : -1;
       this.blend =
         dt > 0 && dt < 0.15 && this.lastState && transitions.has(this.lastState) && transitions.has(anim) ? 0 : 1;
       if (this.blend === 0) for (let i = 0; i < this.offsets.length; i++) this.offsets[i].previous.identity();
+      // The jog can end at either extreme. Carry the actual sleeve pose,
+      // not a generic sprint angle or a delta on top of a different clip.
+      this.carryDraw = this.lastState === 'run' && (anim === 'swipe' || anim === 'chargeWindup');
+      const leaving = this.carryDraw || (this.lastState === 'run' && (anim === 'sprint' || anim === 'dodge'));
+      const returning = anim === 'run' && this.lastState === 'sprint';
+      this.armFade = this.sleeves && dt > 0 && dt < 0.15 && (leaving || returning) ? 0 : 1;
       this.lastState = anim;
+    }
+    if (this.armFade < 1) {
+      if (changed) {
+        for (const arm of this.arms) arm.previous.copy(arm.bone.quaternion);
+        // A draw twists the torso immediately. Retain the shoulder in
+        // actor space so that twist doesn't jerk the outstretched hand.
+        if (this.carryDraw) for (const { shoulder } of this.sleeves!) shoulder.bone.getWorldQuaternion(shoulder.previous);
+      }
+      const duration = anim === 'run' || anim === 'sprint' ? 0.2 : 0.09;
+      this.armFade = Math.min(1, this.armFade + dt / duration);
     }
     for (let i = 0; i < this.count; i++) {
       const item = this.changed[i];
-      if (changed && this.blend === 0) {
+      if (changed && this.blend === 0 && !(this.armFade < 1 && this.arms.includes(item))) {
         item.previous.copy(item.rest).invert().multiply(item.bone.quaternion);
       }
       item.bone.quaternion.copy(item.rest);
@@ -224,7 +253,7 @@ export class Motion {
         ? smoothstep(red ? 4.5 : 7.6, red ? 7.5 : 12.5, speed) * strength
         : 0;
   }
-  apply(v: CharacterView, phase: number, right: boolean, fade: number) {
+  apply(v: CharacterView, phase: number, right: boolean, fade: number, jog: boolean) {
     if (this.rolling || this.continuing) return;
     // The slide takes the low pose immediately. Carry only the last arm
     // directions, not the lean or leg extension, into its first frames.
@@ -232,37 +261,100 @@ export class Motion {
       this.sprintArms(smoothstep(0, 0.14, this.slideCarry));
       return;
     }
-    if (v.height < 1.35) return;
+    // The motor shrinks a dodge to crouch height on its first tick.
+    if (v.height < 1.35 && !(v.anim === 'dodge' && this.armFade < 1)) return;
     if (this.drawPace >= 0 && v.animProgress < 0.16 && v.attackPhase !== 'active') {
       this.sprintArms(1 - smoothstep(0, 0.16, v.animProgress), this.drawPace);
       return;
     }
-    this.style(v, phase, right, fade);
+    this.style(v, phase, right, fade, jog);
     if (this.blend < 1) {
       const weight = 1 - smoothstep(0, 1, this.blend);
       for (let i = 0; i < this.offsets.length; i++) {
         const item = this.offsets[i];
+        if (this.armFade < 1 && this.arms.includes(item)) continue;
         this.save(item);
         this.rot.copy(item.rest).multiply(item.previous);
         item.bone.quaternion.slerp(this.rot, weight);
       }
     }
+    if (this.armFade < 1) {
+      if (v.attackPhase === 'active') this.armFade = 1;
+      if (v.anim === 'swipe') this.armFade = Math.max(this.armFade, Math.min(1, v.animProgress / 0.16));
+      const weight = 1 - smoothstep(0, 1, this.armFade);
+      for (const arm of this.arms) {
+        this.save(arm);
+        if (this.carryDraw && (arm === this.sleeves![0].shoulder || arm === this.sleeves![1].shoulder)) {
+          const local = arm.bone.parent!.getWorldQuaternion(this.inv).invert().multiply(arm.previous);
+          arm.bone.quaternion.slerp(local, weight);
+        } else arm.bone.quaternion.slerp(arm.previous, weight);
+      }
+    }
   }
-  // Rake from vertical. The run keeps the sprint's slight elbow bend,
-  // but trails lower. Move the shoulders under the fixed scarf socket.
-  private sprintArms(weight: number, pace = smoothstep(8.5, 12.5, this.speed)) {
-    if (!this.sleeves) return;
-    const rake = 1.38 * (0.75 + 0.25 * pace);
-    const upper = rake + 0.075, lower = rake - 0.075;
+  // Jog_Fwd_Loop reaches forward with the left leg near .91. Lead with
+  // the opposite shoulder, then the elbow, then the hand. All phases come
+  // from the displayed stride, including when speed changes mid-step.
+  private runArms(cycle: number, time: number, weight: number) {
+    if (!this.sleeves || !this.chest || !this.collar) return;
+    const beat = cycle - 0.41 * 2 * Math.PI;
+    const turn = Math.cos(beat + 0.22) * weight;
+    // The clavicles branch off spine_03. Twist about the line to its
+    // neck child, cancelling there to leave scarf socket and gaze intact.
+    this.save(this.chest);
+    this.save(this.collar);
+    this.rot.setFromAxisAngle(this.axis.copy(this.collar.bone.position).normalize(), -0.055 * turn * this.blend);
+    this.chest.bone.quaternion.multiply(this.rot);
+    this.collar.bone.quaternion.premultiply(this.rot.invert());
     this.weight = weight;
     for (let i = 0; i < 2; i++) {
       const arm = this.limbs[i], sign = i ? -1 : 1;
       const { shoulder, palm } = this.sleeves[i];
-      this.angle = sign * weight * -0.23 * (0.6 + 0.4 * pace);
+      const breath = 1 + 0.035 * Math.sin(time * 3.7 + i * 2.1);
+      const drive = sign * Math.cos(beat + sign * 0.035) * breath;
+      const follow = sign * Math.cos(beat - 0.24 + sign * 0.035) * breath;
+      this.angle = -0.095 * turn;
       this.rotate(shoulder, T.Object3D.DEFAULT_UP);
-      this.dir.set(sign * 0.33, -Math.cos(upper), -Math.sin(upper));
+      const upper = -0.85 + 0.39 * drive;
+      const lower = 0.45 + 0.75 * follow;
+      this.dir.set(sign * (0.37 - 0.08 * drive), -Math.cos(upper), Math.sin(upper));
       this.aim(arm.upper, arm.lower.bone);
-      this.dir.set(sign * 0.16, -Math.cos(lower), -Math.sin(lower));
+      // Keep the returning glove outside the saya, then fold inward.
+      this.dir.set(sign * (0.23 - 0.29 * follow), -Math.cos(lower), Math.sin(lower));
+      this.aim(arm.lower, arm.hand);
+      this.save(palm);
+      this.rot.copy(arm.lower.bone.getWorldQuaternion(this.inv)).invert();
+      this.rot.multiply(this.inv.setFromAxisAngle(zAxis, Math.PI));
+      this.rot.multiply(this.inv.setFromAxisAngle(xAxis, lower - 0.1 * sign * Math.sin(beat)));
+      arm.hand.quaternion.slerp(this.rot, weight);
+    }
+  }
+  // Pull back at the clavicles, not the spine: the sprint already has
+  // its lean, and the scarf socket and planted leg must keep their paths.
+  private sprintArms(weight: number, pace = smoothstep(8.5, 12.5, this.speed)) {
+    if (!this.sleeves) return;
+    const rake = 1.46 - 0.12 * (1 - pace);
+    // Counter the clip's shoulder seesaw so the wrists trail together.
+    const roll = Math.cos(this.sprintCycle + 0.55);
+    // Cancel the sideways bob, leaving a lane on his right for the red
+    // tail. Both arms lag the same way as he banks into a turn.
+    const lag = this.bank * 0.09 - 0.045 * (1 + roll);
+    this.weight = weight;
+    for (let i = 0; i < 2; i++) {
+      const arm = this.limbs[i], sign = i ? -1 : 1;
+      const { shoulder, palm } = this.sleeves[i];
+      this.angle = sign * weight * -0.22;
+      this.rotate(shoulder, T.Object3D.DEFAULT_UP);
+      // Unwind the torso bank at the clavicles so a tight turn doesn't
+      // lift one hand clear of the other. Keep the lateral lag below.
+      this.angle = (0.31 * this.bank - 0.46 * roll) * weight;
+      this.rotate(shoulder, zAxis);
+      // One small rebound per footfall, one hand a fraction of a step late.
+      const spring = 0.032 * Math.sin(2 * this.sprintCycle - 1.8 - sign * 0.4);
+      const trail = rake - 0.054 * roll * sign + spring;
+      const upper = trail + 0.027, lower = trail - 0.027;
+      this.dir.set(sign * 0.17 + lag, -Math.cos(upper), -Math.sin(upper));
+      this.aim(arm.upper, arm.lower.bone);
+      this.dir.set(sign * 0.13 + lag, -Math.cos(lower), -Math.sin(lower));
       this.aim(arm.lower, arm.hand);
       // UAL points the fingers along local +Y, thumb along +Z.
       this.save(palm);
@@ -285,7 +377,7 @@ export class Motion {
       this.aim(arm.lower, arm.hand);
     }
   }
-  private style(v: CharacterView, phase: number, right: boolean, fade: number) {
+  private style(v: CharacterView, phase: number, right: boolean, fade: number, jog: boolean) {
     const a = this.lastState,
       speed = this.speed;
     const fast = this.intensity;
@@ -358,7 +450,14 @@ export class Motion {
     } else if (this.sleeves && (a === 'run' || a === 'sprint' || (a === 'throw' && v.grounded && speed > 4))) {
       const p = v.animProgress;
       const carry = a === 'throw' ? 1 - smoothstep(0, 0.16, p) + smoothstep(0.73, 1, p) : 1;
-      if (carry) this.sprintArms(smoothstep(2.5, 6, speed) * carry);
+      if (!carry) return;
+      const weight = smoothstep(2.5, 6, speed) * carry;
+      if (jog && (v.anim === 'run' || a === 'throw')) this.runArms(cycle, v.animTime, weight);
+      else {
+        // Preserve the last displayed phase through a slide or draw.
+        this.sprintCycle = cycle;
+        this.sprintArms(weight);
+      }
     } else if (fast || air) {
       const p = v.animProgress;
       const sweep = a === 'throw' || a === 'cast' ? 1 - smoothstep(0, 0.16, p) + smoothstep(0.73, 1, p) : 1;

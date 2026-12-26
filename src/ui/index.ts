@@ -17,6 +17,7 @@ import { flashDenied } from './touch';
 import { Danger } from './danger';
 import { ABILITY_ORDER, BOSS_ORDER } from '../core/contract';
 import { RunInk, results } from './run';
+import { victoryActions } from './victoryActions';
 import { Rewards } from './rewards';
 import { Hearts, pipLayout } from './hearts';
 import { GateCue } from './gates';
@@ -230,6 +231,7 @@ export class InkHud implements Hud {
   private view: (HudView & { battleReturn?: { pos: Vec3 } | null }) | null = null;
   /** Seconds the end screen has been up (0 while running). */
   private ended = 0;
+  private victory?: ReturnType<typeof victoryActions>;
   private flash = 0;
   private pair = 0;
   private focus = 0;
@@ -322,6 +324,7 @@ export class InkHud implements Hud {
   dispose() { this.detach(); this.card.dispose(); }
   /** Unsubscribe from the bus; the card keeps its portrait (and the factory that builds it). */
   private detach() {
+    this.victory?.dispose(); this.victory = undefined;
     for (const unsubscribe of this.off) unsubscribe();
     this.off = [];
     this.portals.clear(); this.clearLine(); this.lockTarget = null;
@@ -382,10 +385,16 @@ export class InkHud implements Hud {
       bus.on('abilityLocked', e => this.run.locked(e.id)),
       bus.on('abilityDenied', e => { if (e.ability === 'fire' && e.reason === 'state') this.lockMark.denied(); this.run.denied(e.ability); flashDenied(ABILITY_ORDER.indexOf(e.ability)); }),
       bus.on('runStart', () => {
+        this.victory?.dispose(); this.victory = undefined; this.ended = 0;
         this.endAllFights(); this.deathBeat = false; this.beatTime = 0; this.portals.clear(); this.clearLine(); this.lockTarget = null;
         this.run.clear(); this.rewards.clear(); this.danger.clear(); this.flash = this.pair = this.focus = this.conceal = 0;
       }),
-      bus.on('runEnd', () => { this.endAllFights(); this.portals.clear(); this.clearLine(); this.lockTarget = null; }),
+      bus.on('runEnd', ({ result }) => {
+        this.endAllFights(); this.portals.clear(); this.clearLine(); this.lockTarget = null;
+        if (result?.completed && result.bosses === BOSS_ORDER.length && typeof document !== 'undefined') {
+          this.victory = victoryActions();
+        }
+      }),
       // The garden build emits this before the first shot, including the opening without a title view. Nothing else does:
       // from here on the line follows the garden's rules (KeeperMarks.garden); without it, the HUD is as it was.
       bus.on('bossEntrance', () => { this.keepers.garden = true; this.clearLine(); }),
@@ -467,7 +476,12 @@ export class InkHud implements Hud {
   draw(c: Ctx, width: number, height: number, time: number, project: ScreenProjector) {
     const v = this.view;
     if (!v) return;
-    if (v.run && v.run.state !== 'running') return results(c, width, height, v.run, this.ended, v.streak?.best, this.run.touch);
+    if (v.run && v.run.state !== 'running') {
+      const age = this.victory?.age() ?? this.ended;
+      results(c, width, height, v.run, age, v.streak?.best, this.run.touch);
+      this.victory?.painted(width, height, v.run, this.run.touch, age);
+      return;
+    }
     // In a run, death plays out in the world (the game's death beat) before runEnd; the
     // respawn sheet is only for builds without a run.
     if (v.dead && !v.run) return defeated(c, width, height, this.run.touch);

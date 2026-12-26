@@ -1,10 +1,10 @@
 // The sounds that last: how loud each should be now, and from which side. Pure: it reads the level, asks the physics only for
 // sight lines and changes nothing. Asking allocates nothing.
 import type { CharacterView, FireZoneView, HudView, Level } from '../core/contract';
-import type { Vec3 } from '../core/math';
+import type { Rng, Vec3 } from '../core/math';
 import type { PhysicsWorld } from '../core/physics';
 import { snowAt } from '../core/snow';
-import { BACKGROUND, CLOSE, NO_SEASON, SEASONS, Seasons, farLeft, windLeft } from './seasons';
+import { BEDS, CLOSE, NO_SEASON, Seasons, farLeft, windLeft } from './seasons';
 import { SOUNDS, type LastingName } from './sounds';
 
 export const LASTING: readonly LastingName[] = [
@@ -12,7 +12,7 @@ export const LASTING: readonly LastingName[] = [
   'stream', 'river', 'waterfall-near', 'waterfall-far',
   'wind-bamboo', 'wind-leaves', 'wind-snow',
   'campfire', 'rain', 'storm',
-  'season-spring',
+  'season-spring', 'season-summer',
 ];
 
 /** The player as drawn. The held charge is the HUD's own field: a CharacterView has none, so the game hands it on; the weather likewise. */
@@ -42,6 +42,7 @@ export const GLIDE: Readonly<Record<LastingName, readonly [number, number]>> = {
   rain: [1.5, 1.5],
   storm: [1.5, 1.5],
   'season-spring': [1.5, 1.5],
+  'season-summer': [1.5, 1.5],
 };
 
 const CELL = 32; // m
@@ -65,6 +66,9 @@ const SEASON_UNDER_ROOF = 0.4;
 const FAST = 1.5; // m/s: a river at its loudest (the journey's flow at 1.4)
 const SHEET = 100; // m²: a fall at its loudest
 
+const CROWN = 10; // m: a tree so near him can be heard to stir
+const BARK = 1.2; // m from its middle
+const EYES = 1.6; // m
 const WIND_EVERY = 0.25; // s: one sight line each time
 const RING = 30; // m: "the ground around him"
 const RISE = 20; // m above it: as high as counts
@@ -101,16 +105,17 @@ interface Cell {
   /** How many canes, and how many trees with leaves or needles, stand in this square and the eight around it. */
   bamboo: number;
   leaves: number;
+  /** Three numbers a crown: the foot of each tree there. */
+  crowns: number[];
 }
 const each = (): Record<LastingName, number> => ({
   'berserk-on': 0, 'phase-on': 0, 'breath-charge': 0, 'breath-charge-2': 0, 'breath-charge-3': 0, 'fire-zone': 0,
   stream: 0, river: 0, 'waterfall-near': 0, 'waterfall-far': 0,
   'wind-bamboo': 0, 'wind-leaves': 0, 'wind-snow': 0,
   campfire: 0, rain: 0, storm: 0,
-  'season-spring': 0,
+  'season-spring': 0, 'season-summer': 0,
 });
 
-const BEDS = SEASONS.flatMap((s, season) => { const { bed } = BACKGROUND[s]; return bed ? [{ name: bed, season }] : []; });
 
 const BREATHS = ['breath-charge', 'breath-charge-2', 'breath-charge-3'] as const;
 const HANDS_OVER = 0.3; // s from one charge of the held breath to the next
@@ -120,7 +125,7 @@ export class Places {
   readonly loud = each();
   /** -1 left … 1 right. */
   readonly side = each();
-  /** The four seasons' shares where he was at the last question. */
+  /** The seasons' shares where he was at the last question. */
   shares: readonly number[] = NO_SEASON;
   private cells: Map<number, Cell> | null = null;
   /** Ten numbers a segment: start x, z; way x, z; 1 / length²; half width and its change; surface and its change; strength. */
@@ -136,6 +141,9 @@ export class Places {
   private readonly from: Vec3 = { x: 0, y: 0, z: 0 };
   private readonly to: Vec3 = { x: 0, y: 0, z: 0 };
   private readonly down = WAYS_X.map(() => 0);
+  private readonly tree: Vec3 = { x: 0, y: 0, z: 0 };
+  private readonly eye: Vec3 = { x: 0, y: 0, z: 0 };
+  private readonly bark: Vec3 = { x: 0, y: 0, z: 0 };
   // the ear (the camera) and its right
   private x = 0;
   private y = 0;
@@ -195,7 +203,33 @@ export class Places {
       this.blow(me, cell);
     }
     this.pour(me); // (after the wind's sight line: it may just have found the roof)
-    for (const { name, season } of BEDS) this.loud[name] = this.shares[season] * (this.roof ? SEASON_UNDER_ROOF : 1);
+    for (const { name, gain } of BEDS) {
+      let power = 0;
+      for (let i = 0; i < gain.length; i++) power += (this.shares[i] * gain[i]) ** 2;
+      this.loud[name] = Math.sqrt(power) * (this.roof ? SEASON_UNDER_ROOF : 1);
+    }
+  }
+
+  /** One of the trees with leaves or needles that stand within `CROWN` of his feet, by chance; null: there is none, or a wall hides this one from him. The same object each time. */
+  crown(x: number, y: number, z: number, rng: Rng): Vec3 | null {
+    const list = this.cells?.get(key(Math.floor(x / CELL), Math.floor(z / CELL)))?.crowns;
+    let n = 0;
+    for (let i = 0; list && i < list.length; i += 3) {
+      if ((list[i] - x) ** 2 + (list[i + 2] - z) ** 2 > CROWN * CROWN || !rng.chance(1 / ++n)) continue;
+      this.tree.x = list[i];
+      this.tree.y = list[i + 1];
+      this.tree.z = list[i + 2];
+    }
+    if (n === 0) return null;
+    // (as far as its bark, which would hide the rest)
+    const { eye, bark, tree } = this, part = Math.max(0, 1 - BARK / Math.max(BARK, Math.hypot(tree.x - x, tree.z - z)));
+    eye.x = x;
+    eye.y = y + EYES;
+    eye.z = z;
+    bark.x = x + (tree.x - x) * part;
+    bark.y = eye.y + (tree.y + EYES - eye.y) * part;
+    bark.z = z + (tree.z - z) * part;
+    return this.physics.lineOfSight(eye, bark) ? tree : null;
   }
 
   private sideOf(x: number, y: number, z: number, d: number): number {
@@ -340,7 +374,7 @@ export class Places {
     }
     let ridge = 0;
     for (let i = 0; i < 4; i++) ridge = Math.max(ridge, Math.min(this.down[i], this.down[i + 4]));
-    const snow = snowAt(this.level, y);
+    const snow = snowAt(this.level, y) * this.seasons.snowy(x, z);
     const open = 0.12 + 0.4 * unit(mean / RISE) + 0.25 * unit(ridge / RIDGE) + 0.23 * snow;
 
     const s = this.shut;
@@ -369,7 +403,7 @@ export class Places {
     const cells = (this.cells = new Map<number, Cell>());
     const cellAt = (cx: number, cz: number): Cell => {
       let cell = cells.get(key(cx, cz));
-      if (!cell) cells.set(key(cx, cz), (cell = { rivers: [], falls: [], camps: [], bamboo: 0, leaves: 0 }));
+      if (!cell) cells.set(key(cx, cz), (cell = { rivers: [], falls: [], camps: [], bamboo: 0, leaves: 0, crowns: [] }));
       return cell;
     };
     const put = (kind: 'rivers' | 'falls' | 'camps', i: number, ax: number, az: number, bx: number, bz: number, pad: number): void => {
@@ -401,7 +435,7 @@ export class Places {
       put('falls', falls.length, lip.x, lip.z, foot.x, foot.z, SOUNDS['waterfall-far'].reach);
       falls.push(lip.x, lip.y, lip.z, ex, ey, ez, l2 > 0 ? 1 / l2 : 0, 0.3 + 0.7 * unit(Math.sqrt((drop * 2 * halfWidth) / SHEET)));
     }
-    for (const { kind, pos } of this.level.decor) {
+    for (const { kind, tag, pos } of this.level.decor) {
       const bamboo = kind === 'bamboo';
       if (bamboo || kind === 'blossom' || kind === 'maple' || kind === 'pine') {
         const cx = Math.floor(pos.x / CELL);
@@ -410,7 +444,10 @@ export class Places {
           for (let dz = -1; dz <= 1; dz++) {
             const cell = cellAt(cx + dx, cz + dz);
             if (bamboo) cell.bamboo++;
-            else cell.leaves++;
+            else {
+              cell.leaves++;
+              if (!tag?.includes('shrub')) cell.crowns.push(pos.x, pos.y, pos.z);
+            }
           }
       }
       if (kind !== 'campfire') continue;
