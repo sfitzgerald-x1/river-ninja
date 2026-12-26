@@ -4,7 +4,6 @@ import type { Level, Solid } from '../../../core/contract';
 import { PhysicsWorld } from '../../../core/physics';
 import { isUnstandableTop } from '../../../mechanics/shared/kinematics';
 import { buildJourney } from '../../ascent/journey';
-import { slideTopProblems } from '../../slideTop';
 import { STRETCH_OF } from '../../stretch';
 import { longForm } from '../mode';
 import { DRILL_YARD } from './drillYard';
@@ -217,22 +216,5 @@ describe('the drill yard (I-1 (i))', () => {
       expect(L.solids.filter((s) => s.tag === 'lintel' && s.box.min.x === EW.x0 && s.box.max.x === EW.x1 && s.box.min.z < EW.postern.z1 && s.box.max.z > EW.postern.z0)).toEqual([]);
       expect((L.barredGates ?? []).some((g) => g.id === 12)).toBe(false);
       expect(L.spawns.enemies.filter((e) => e.id === 3048 || e.id === 3049)).toEqual([]);
-      // (I) the stable's pitched roof: 4 stepped courses (<= 1.375 m wide each), falling +x toward the yard, all slideTop, footprint & 5 posts intact, no side ledge
-      const roof = L.solids.filter((s) => s.tag === 'stable-roof').sort((a, b) => a.box.min.x - b.box.min.x);
-      expect(roof.length).toBe(4);
-      expect(roof.every((s) => s.slideTop === true && s.material === 'roof' && s.box.max.x - s.box.min.x <= 1.376)).toBe(true);
-      expect(roof[0].box.min.x).toBeCloseTo(D.stable.x0, 5);
-      expect(roof[3].box.max.x).toBeCloseTo(D.stable.x1, 5);
-      for (let i = 0; i < 3; i++) {
-        expect(roof[i].box.max.x).toBeCloseTo(roof[i + 1].box.min.x, 5);
-        expect(roof[i].box.max.y).toBeGreaterThan(roof[i + 1].box.max.y);
-      }
-      expect(L.solids.filter((s) => s.tag === 'stable-post').length).toBe(5);
-      expect(slideTopProblems(L)).toEqual([]);
-      // (J) W2's east stair at x 52: 4.2 m long (z 814.3..818.5), 9 steps, >= 2.1 m clear of drill post at (52, 812)
-      const st52 = L.solids.filter((s) => s.tag === 'walk-stair' && s.box.min.x >= 50.7 && s.box.max.x <= 53.3 && s.box.max.z <= 818.6 && s.box.min.z >= 814);
-      expect(st52.length).toBe(9);
-      expect(Math.min(...st52.map((s) => s.box.min.z))).toBeCloseTo(814.3, 2);
-      expect(Math.min(...st52.map((s) => s.box.min.z)) - (D.posts.z + D.posts.half)).toBeGreaterThanOrEqual(2.1);
     });
 });

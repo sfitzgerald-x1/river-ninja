@@ -464,7 +464,7 @@ describe('the four groups of the garden', () => {
     for (const q of [{ ...H.passage, z0: P.bounds.z0 }, H.quiet]) for (const x of [q.x0 + 0.2, q.x1 - 0.2]) for (const z of [q.z0 + 0.2, q.z1 - 0.2]) for (const y of [top, top + 4.5]) expect(quiet(x, y, z), `(${x.toFixed(1)}, ${y.toFixed(1)}, ${z.toFixed(1)})`).toBe(true);
     for (const x of [D.x0 + 0.2, (D.x0 + D.x1) / 2, D.x1 - 0.2]) for (const z of [D.z0 + 0.3, D.z1 - 0.2]) for (const y of [foot, top]) expect(quiet(x, y, z), `on the steps (${x.toFixed(1)}, ${y.toFixed(1)}, ${z.toFixed(1)})`).toBe(false);
     for (const [x, z] of [[(D.x0 + D.x1) / 2, D.z1 + 0.3], [H.quiet.x1 + 0.3, H.floor.z1 - 1], [H.floor.x0 - 0.3, H.floor.z1 - 1], [(H.up.x0 + H.up.x1) / 2, P.bounds.z0 - 0.3], [(P.open.x0 + P.open.x1) / 2, (P.open.z0 + P.open.z1) / 2]]) expect(quiet(x, foot, z), `outside at (${x.toFixed(1)}, ${z.toFixed(1)})`).toBe(false);
-    expect(L.checkpoints.filter((q) => q.quiet).map((q) => q.id).sort()).toEqual([22, 23]); // (22: the sanmon's, drillYardBattle.test.ts)
+    expect(L.checkpoints.filter((q) => q.quiet).map((q) => q.id)).toEqual([23]);
     const F = H.floor;
     const intrudes = (q: Level) => battleProblems(q).filter((m) => m.includes('quiet of shrine 23')).length;
     expect(intrudes({ ...L, battles: [{ ...B, ground: [...B.ground!, box3(F.x0, foot, F.z0, F.x1, top + 3, F.z1)] }] })).toBeGreaterThan(0);

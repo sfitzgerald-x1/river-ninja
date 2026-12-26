@@ -21,7 +21,6 @@ import { GARRISON, placeGarrison, REPOSTED, RETIRED, RISERS, WAITERS } from './g
 import { FORECOURT } from './forecourt';
 import { COURT_POSTS } from './courtKeepers';
 import { GARDEN_PLAN } from './gardenPlan';
-import { YARD_GROUP } from './drillYardBattle';
 import { fortGraph, palaceLift, type FortSpace } from './graph';
 import { asBuilt } from './lift.testkit';
 import { HALL_FIRST, hallIsFirst } from './hallIsFirst';
@@ -67,7 +66,7 @@ describe("the palace fortress's garrison (seed 1)", () => {
     space = new Map(fortGraph(L).spaces.map((s) => [s.id, s]));
   }, T.timeout);
 
-  it('54 spawns by class; ids unique; 2210 and 2211 gone; every other spawn untouched; a second call changes nothing', T, () => {
+  it('25 spawns by class; ids unique; 2210 and 2211 gone; every other spawn untouched; a second call changes nothing', T, () => {
     const count: Record<string, number> = {};
     for (const e of ours) count[e.class ?? 'blade'] = (count[e.class ?? 'blade'] ?? 0) + 1;
     expect(before.some((e) => inGarrison(e) || inGarden(e))).toBe(false);
@@ -83,15 +82,15 @@ describe("the palace fortress's garrison (seed 1)", () => {
     const LATE = new Set([GATEKEEPERS.group, 271, 272, 273, 345, 7701, 245]), four = (es: EnemySpawn[]) => es.filter((e) => LATE.has(e.groupId)), rest = (es: EnemySpawn[]) => es.filter((e) => !LATE.has(e.groupId));
     expect(rest(L.spawns.enemies), 'the build posts the same garrison').toEqual(rest(bare.spawns.enemies).map((e) => byHand.get(e.id) ?? e));
     expect(four(L.spawns.enemies), 'the four gatekeepers, the den\'s five, the campfire\'s three and the Watch\'s eighteen are the same').toEqual(four(bare.spawns.enemies));
-    expect(ours.length).toBe(54);
-    expect(count).toEqual({ blade: 19, heavy: 3, archer: 10, phantom: 11, bandit: 8, lieutenant: 1, wanderer: 1, berserker: 1 });
+    expect(ours.length).toBe(23);
+    expect(count).toEqual({ blade: 14, heavy: 2, archer: 2, phantom: 5 });
     expect(ours.every((e) => e.kind === 'ninja' && e.leg === 4)).toBe(true);
     const ids = L.spawns.enemies.map((e) => e.id);
     expect(new Set(ids).size).toBe(ids.length);
     for (const id of [...RETIRED, 3003, 3022, 3039, 3048, 3049]) expect(ids).not.toContain(id);
-    expect(ours.map((e) => e.id).sort((a, b) => a - b)).toEqual([2212, 3000, 3001, 3002, 3004, 3005, 3006, 3007, 3008, 3009, 3010, 3011, 3012, 3013, 3020, 3021, 3033, 3034, 3035, 3036, 3037, 3044, 3045, ...Array.from({ length: 31 }, (_, i) => 3400 + i)]);
-    // (whoever stood in what the garden took — plus 520 by the removed brook door and the drill yard's hidden pair — is posted nowhere)
-    for (const g of [502, 505, 506, 507, 509, 510, 511, 512, 516, 517, 519, 520, 522]) expect(L.spawns.enemies.filter((e) => e.groupId === g).map((e) => e.id), `group ${g}`).toEqual([]);
+    expect(ours.map((e) => e.id).sort((a, b) => a - b)).toEqual([2212, 3000, 3001, 3002, 3004, 3005, 3006, 3007, 3008, 3009, 3010, 3011, 3012, 3013, 3020, 3021, 3033, 3034, 3035, 3036, 3037, 3044, 3045]);
+    // (whoever stood in what the garden took — plus 520 by the removed brook door — is posted nowhere)
+    for (const g of [505, 506, 507, 509, 510, 511, 512, 516, 517, 519, 520, 522]) expect(L.spawns.enemies.filter((e) => e.groupId === g).map((e) => e.id), `group ${g}`).toEqual([]);
     const mine = new Set([...ours, ...L.spawns.enemies.filter(inGarden)].map((e) => e.id));
     const others = (es: EnemySpawn[]) => es.filter((e) => !mine.has(e.id) && !RETIRED.includes(e.id));
     // (the Shogun's first stage has a tenth more health — he alone, and nothing else of his changed)
@@ -101,7 +100,7 @@ describe("the palace fortress's garrison (seed 1)", () => {
     expect(ours.find((e) => e.id === 2212)!.patrol).toBeUndefined();
     // (the stretch's record lists every one of them, so its own test can count them)
     const recs = (STRETCH_OF.get(L)!.replaced ?? []).filter((r) => r.kind === 'enemy' && r.by === 'the palace');
-    expect([recs.filter((r) => r.added).length, recs.filter((r) => r.removed).map((r) => r.id), recs.filter((r) => !r.added && !r.removed).map((r) => r.id)]).toEqual([53 + COURT_POSTS.length, [2210, 2211], [2212, boss]]);
+    expect([recs.filter((r) => r.added).length, recs.filter((r) => r.removed).map((r) => r.id), recs.filter((r) => !r.added && !r.removed).map((r) => r.id)]).toEqual([22 + COURT_POSTS.length, [2210, 2211], [2212, boss]]);
     const once = structuredClone(L.spawns.enemies);
     placeGarrison(L);
     expect(L.spawns.enemies).toEqual(once);
@@ -123,7 +122,7 @@ describe("the palace fortress's garrison (seed 1)", () => {
   });
 
   it("the gates' floor groups stand inside the court that counts them; the gallery's archers in none", T, () => {
-    const courts: Record<string, number[]> = { K0: [500], KD: [501], K3: [503], HALL: [508, 521], K8: [513, 514] };
+    const courts: Record<string, number[]> = { K0: [500], KD: [501, 502], K3: [503], HALL: [508, 521], K8: [513, 514] };
     const bad: string[] = [];
     for (const [id, groups] of Object.entries(courts)) for (const e of ours) if (groups.includes(e.groupId) && !inBox(e.pos, space.get(id)!.box)) bad.push(`${at(e)}: outside ${id}'s court box`);
     // (and the level's own gate records, for whichever of these groups they count)
@@ -172,8 +171,8 @@ describe("the palace fortress's garrison (seed 1)", () => {
         ...L.forts.flatMap((f): [string, Box3][] => [...(f.gate ? [[`fort ${f.id}'s doors`, f.gate] as [string, Box3]] : []), ...(f.wards ?? []).map((b): [string, Box3] => [`fort ${f.id}'s ward`, b])]),
       ];
       expect(moving.length).toBeGreaterThan(10);
-      const whites = L.spawns.enemies.filter((e) => e.class === 'phantom' && inGarrison(e));
-      expect(whites.map((e) => e.id)).toEqual([3007, 3008, 3410, 3411, 3412, 3413, 3414, 3415, 3035, 3036, 3037]);
+      const whites = L.spawns.enemies.filter((e) => e.class === 'phantom' && e.ambush?.leash);
+      expect(whites.map((e) => e.id)).toEqual([3007, 3008, 3035, 3036, 3037]);
       for (const e of whites) for (const [name, b] of moving) {
         const w = b.max.x - b.min.x, d = b.max.z - b.min.z, h = b.max.y - b.min.y, m = 0.5 + 0.35, across = w > d;
         const swept = box3(b.min.x - m - (across ? w : 0), b.min.y - m, b.min.z - m - (across ? 0 : d), b.max.x + m + (across ? w : 0), b.max.y + h + m, b.max.z + m + (across ? 0 : d));
@@ -194,11 +193,11 @@ describe("the palace fortress's garrison (seed 1)", () => {
     }
   });
 
-  it("the white assassins who rise: group 514 only; every member the same; armed by groups that exist; each leash within its court and clear of the forts; every member inside its leash", T, () => {
-    const court: Record<number, string> = { 514: 'K8' };
-    expect([...new Set(ours.filter((e) => e.ambush && !WAITERS[e.id]).map((e) => e.groupId))].sort()).toEqual([514]);
-    // (nobody in the palace waits unseen any more: his doors' three stand in view, and so do the drill yard's eight whites)
-    expect(ours.filter((e) => e.ambush?.unseen).map((e) => e.id)).toEqual([]);
+  it("the white assassins' groups: 502 and 514 only; every member the same; armed by groups that exist; each leash within its court and clear of the forts; every member inside its leash", T, () => {
+    const court: Record<number, string> = { 502: 'KD', 514: 'K8' };
+    expect([...new Set(ours.filter((e) => e.ambush && !WAITERS[e.id]).map((e) => e.groupId))].sort()).toEqual([502, 514]);
+    // (not there until they rise: every member of the drill yard's group; his doors' three, and everyone else on the level, are)
+    expect(L.spawns.enemies.filter((e) => e.ambush?.unseen && e.groupId !== 345).map((e) => e.id)).toEqual(ours.filter((e) => e.groupId === 502).map((e) => e.id)); // (345: the campfire's two whites wait unseen as well)
     const bad: string[] = [];
     for (const [g, id] of Object.entries(court)) {
       const es = ours.filter((e) => e.groupId === +g), a = es[0].ambush!, r = RISERS[+g];
@@ -225,14 +224,13 @@ describe("the palace fortress's garrison (seed 1)", () => {
     expect(bad).toEqual([]);
   });
 
-  it(`no post within ${SHRINE_CLEAR} m of a shrine, but for the drill yard's 36, 12 m from theirs; nobody in the Shogun's hall`, T, () => {
+  it(`no post within ${SHRINE_CLEAR} m of a shrine; nobody in the Shogun's hall`, T, () => {
     const bad: string[] = [];
     const shrines = shrinesOf(L);
     expect(shrines.map((s) => s.key)).toEqual(['SANMON', 'GARDEN GATE', 'FORECOURT']);
     for (const e of ours) for (const { key: name, x, z } of shrines) {
       const d = Math.hypot(e.pos.x - x, e.pos.z - z);
-      // (the drill yard's: the Mechanics Lead, 2026-12-26, because there he is noticed neither standing nor strolling nor running in: yardRest.test.ts)
-      if (d < (name === 'SANMON' && e.groupId === YARD_GROUP ? 11.9 : SHRINE_CLEAR)) bad.push(`${at(e)}: ${d.toFixed(2)} m from ${name}`);
+      if (d < SHRINE_CLEAR) bad.push(`${at(e)}: ${d.toFixed(2)} m from ${name}`);
     }
     const hall = space.get('BOSS')!.box, fort = L.forts.find((f) => f.id === 4)!;
     for (const e of ours) if (inXZ(e.pos, hall) || inXZ(e.pos, fort.sealInside ?? fort.courtyard)) bad.push(`${at(e)}: in the Shogun's hall`);

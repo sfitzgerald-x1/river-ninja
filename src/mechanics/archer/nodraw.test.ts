@@ -339,9 +339,8 @@ describe('NO-DRAW ZONES on the real levels: which archers change at all', () => 
     const byId = (p: number, q: number) => p - q;
     return { changed: changed.sort(byId), near: near.sort(byId) };
   };
-  it('the journey (seed 1): only 113, 114, 115, 2008, 2101, the maze\'s 2509 and the palace\'s 3013, 3014 and the drill yard\'s eight (3401 to 3408) have a zone within their range (+ 2209 once he stands by the forest hunt)', () => {
-    // (3401 to 3408, the drill yard's archers: the doorstep, the quiet the sanmon's shrine names for itself; its old circle, at the edge of 3012's range, is gone)
-    // (3013, over the Arrow Walk: the GARDEN GATE shrine's rest circle at the edge of her range; 3014, on the pagoda: the
+  it('the journey (seed 1): only 113, 114, 115, 2008, 2101, the maze\'s 2509 and the palace\'s 3012, 3013 and 3014 have a zone within their range (+ 2209 once he stands by the forest hunt)', () => {
+    // (3012 and 3013, over the Arrow Walk: the GARDEN GATE shrine's rest circle at the edge of their range; 3014, on the pagoda: the
     // garden's hidden whites, group 507, whose box he is posted in)
     const L = buildJourney(1);
     // the hunters' forest: its hunt bounds come within the village archer 2209's range
@@ -349,10 +348,9 @@ describe('NO-DRAW ZONES on the real levels: which archers change at all', () => 
     // (the sakura maze: 114 has the Fort shrine's disc some 38 m off since the shrine stands at the maze's gate; 2509, on the watchtower, has the circle of the white by the
     // hidden shuriken in her camp; Watch v2 bay archers 2144, 2146, 2147, 2148: their 40 m XZ circle reaches north across the 95.5 m waterfall cliff into Leg 4's FOREST_HUNT
     // bounds (z > 540, behind the Hollow Ronin's seal — unreachable from the Watch basin; 0 points on the Watch climb, stairs, bays, or meadow))
-    const oldPalace = [3013, 3014].filter((id) => L.spawns.enemies.some((e) => e.id === id));
+    const oldPalace = [3012, 3013, 3014].filter((id) => L.spawns.enemies.some((e) => e.id === id));
     const gardenBalcony = [3085, 3086, 3087].filter((id) => L.spawns.enemies.some((e) => e.id === id));
-    const drillYard = [3401, 3402, 3403, 3404, 3405, 3406, 3407, 3408];
-    expect(table('journey', L).changed).toEqual([113, 114, 115, 124, 125, 2008, 2023, 2051, 2101, ...village, 2144, 2146, 2147, 2148, 2509, ...oldPalace, ...gardenBalcony, ...drillYard]);
+    expect(table('journey', L).changed).toEqual([113, 114, 115, 124, 125, 2008, 2023, 2051, 2101, ...village, 2144, 2146, 2147, 2148, 2509, ...oldPalace, ...gardenBalcony]);
   }, 300_000);
   it("today's layout (seed 1): within 30 m only 113, 115, 125 and 143 (125 and 143: a shrine's disc edge just inside it); the 40 m bow adds at most 124 and 131", () => {
     const { changed, near } = table('today', buildAscent(1));
