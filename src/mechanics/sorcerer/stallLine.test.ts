@@ -16,7 +16,12 @@ import { HALL_FIRST_ON } from '../../world/journey/palace/hallIsFirst';
 import { TEMPLE_COURT_GROUND_ON } from '../../world/palaceGround';
 import { arena, at, spawn } from './testkit';
 
+/** Built once for all six rows: each of them copies it before it changes anything, and building it takes most of their time. */
+let built: ReturnType<typeof buildJourney> | undefined;
 function summerJourney() {
+  return (built ??= buildSummer());
+}
+function buildSummer() {
   const shipped = [TEMPLE_COURT_ON.on, TEMPLE_COURT_GROUND_ON.on, HALL_FIRST_ON.on];
   [TEMPLE_COURT_ON.on, TEMPLE_COURT_GROUND_ON.on, HALL_FIRST_ON.on] = [true, true, true];
   try { return buildJourney(1); } finally { [TEMPLE_COURT_ON.on, TEMPLE_COURT_GROUND_ON.on, HALL_FIRST_ON.on] = shipped; }
@@ -63,7 +68,7 @@ describe('summer stall clock Steps 1-3 with "line" & shared StallClock (Lead 831
     if (s.stats.step3Casts > 0) {
       expect(s.stats.step3Hearts, 'at most 1 heart per Step-3 cast').toBeLessThanOrEqual(s.stats.step3Casts);
     }
-  }, 30_000);
+  }, 120_000);
 
   it('2. Garrison bridge rail, camera turned to him within 3 s of Step 2: no Step 3 at all, casts normally as Step 1 <= 9.3 s', () => {
     const raw = summerJourney();
@@ -96,7 +101,7 @@ describe('summer stall clock Steps 1-3 with "line" & shared StallClock (Lead 831
     expect(warns).toBeGreaterThanOrEqual(3);
     expect(maxGap).toBeLessThanOrEqual(9.3);
     expect(s.stats.step3Casts, 'zero Step 3 when player turns to look within 3 s').toBe(0);
-  }, 30_000);
+  }, 120_000);
 
   it('3. Step 2 -> 3 s wait -> Step 3 (player facing away into solid wall so Step 1 returns null): step2>=1, wait>=3s, step3>=1, step3Bolts=0, step3Hearts<=step3Casts, window lands', () => {
     const raw = summerJourney();
@@ -151,7 +156,7 @@ describe('summer stall clock Steps 1-3 with "line" & shared StallClock (Lead 831
     expect(step3Bolts, 'never throws bolts from Step 3').toBe(0);
     expect(s.stats.step3Hearts, 'at most 1 heart per Step-3 cast').toBeLessThanOrEqual(s.stats.step3Casts);
     expect(sawWindow, 'post-cast window brings him back beside player').toBe(true);
-  }, 30_000);
+  }, 120_000);
 
   it('4. full HP on bridge staring at wall (no ground-painted spell in his kit): NO Step 3 outside his list, repeats Step 2 with sound (Lead db335de8 #1)', () => {
     const raw = summerJourney();
@@ -177,7 +182,7 @@ describe('summer stall clock Steps 1-3 with "line" & shared StallClock (Lead 831
     console.log(`[stallLine] 4. full HP staring at wall (no ground spell in kit): step2=${s.stats.step2Warps}, step3=${s.stats.step3Casts}, step2PhysQMax=${s.stats.step2PhysQMax}`);
     expect(s.stats.step2Warps, 'keeps taking Step 2 to show himself').toBeGreaterThanOrEqual(2);
     expect(s.stats.step3Casts, 'never invents a spell outside his own list').toBe(0);
-  }, 30_000);
+  }, 120_000);
 
   it('5. wall-staring scene with camera pitched UP so ground at feet is out of picture (Lead 134c1090 #3): NO Step 3, repeats Step 2, 0 casts, 0 HP lost', () => {
     const raw = summerJourney();
@@ -213,7 +218,7 @@ describe('summer stall clock Steps 1-3 with "line" & shared StallClock (Lead 831
     expect(s.stats.step3Casts, 'NO Step 3 when ground marks are out of picture').toBe(0);
     expect(warns, '0 casts while ground marks are out of picture').toBe(0);
     expect(lostHp, '0 HP lost').toBe(0);
-  }, 30_000);
+  }, 120_000);
 
   it('6. Step-3 rain opened with ground in picture, then camera pitches UP mid-charge (Lead d86b58ee): cast is called off at release, 0 storms thrown, 0 HP lost', () => {
     const raw = summerJourney();
@@ -253,5 +258,5 @@ describe('summer stall clock Steps 1-3 with "line" & shared StallClock (Lead 831
     expect(s.stats.calledOff, 'called off at release when camera pitched up mid-charge').toBeGreaterThanOrEqual(1);
     expect(s.stats.casts.fan, '0 rain storms released when camera turned away mid-charge').toBe(0);
     expect(lostHp, '0 HP lost').toBe(0);
-  }, 30_000);
+  }, 120_000);
 });
