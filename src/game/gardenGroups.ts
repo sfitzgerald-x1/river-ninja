@@ -10,25 +10,54 @@
 //
 // THE DOORS' RULE (Palace Garrison e2937056: "the gates open with no enemies jumping out", "the area behind the gate after it opens is a magic wall"): a door opens only for somebody who goes through it, out or home, and shuts
 // behind the last of them, never on anybody. WHAT STOPS HIM HE SEES: its leaves are solid only while they are drawn shut. All four are shut at a load and after a death, those of the seasons he has won too.
-import type { Actor, EnemySpawn, Level, ProjectileLike, SimContext, Solid } from '../core/contract';
+import type { Actor, CharacterView, EnemySpawn, Level, ProjectileLike, SimContext, Solid } from '../core/contract';
 import { FIXED_DT } from '../core/contract';
 import { emptyInput } from '../core/input';
 import { box3, clamp, copy3, dist3, distXZ, forwardFromYaw, lerp3, yawOf, type Box3, type Vec3 } from '../core/math';
 import type { Sim } from '../core/sim';
 import { isNinja, squadFor, squadsOf, type NinjaActor } from '../mechanics/enemies';
 import { navFor, supportAt } from '../mechanics/enemies/nav';
-import { warpPost, type Member } from '../mechanics/enemies/battle';
+import { warpPost, type BattleStep, type Member } from '../mechanics/enemies/battle';
 import { WALL_WAVE, WallWave, chooseDescent, type DescentPoint } from '../mechanics/enemies/wallWave';
 import { setStandsBy } from '../mechanics/shared/battle';
 import { SORCERER } from '../mechanics/sorcerer';
 import { GardenWisps, isWisp } from '../mechanics/wisp';
-import { doorPlaces } from '../world/journey/palace/gardenDoors';
+import { doorPlaces } from '../world/journey/palace/gardenDoorsData';
 import { GARDEN_COMPANY, groupStage, type GardenCome, type GardenGroups, seasonOfGroups } from '../world/journey/palace/gardenGroups';
 import { AUTUMN_GHOST_AREAS } from '../world/journey/palace/gardenWaves';
-import { palaceLift } from '../world/journey/palace/graph';
+import { palaceLift } from '../world/journey/palace/courtData';
 import type { HeartBattles } from './battles';
 import { BossEntrance, type BossEntranceSpec, type EntranceBeat } from './bossEntrance';
-import { DROP_S, KEEPER_HEAL_PIPS, SHOT_S, type GardenBattle } from './gardenBattle';
+/** Health pips restored when a season's keeper falls. */
+export const KEEPER_HEAL_PIPS = 2;
+/** s an entrance lasts at least. */
+export const SHOT_S = 2.3;
+/** s a white takes from a wall's top to the floor. */
+export const DROP_S = 1.8;
+
+export interface GardenBattle {
+  readonly entrance: BossEntrance;
+  /** Whoever comes in with the entrance: the picture says that he is there, so no "!" hangs over him. */
+  readonly entranceActors: ReadonlySet<number>;
+  /** Ids of all who come later than the load: none of them is a spawn of the level. */
+  readonly latecomers: ReadonlySet<number>;
+  /** The leaves that stand now: for whoever composes the dynamic solids. */
+  solids(): readonly Solid[];
+  readonly gateOpen: boolean;
+  readonly pagodaLit: boolean;
+  /** `BattleHost.onStep`: what the runner asks for in this step, right after the sim's. */
+  onStep(out: BattleStep, ctx: SimContext): void;
+  /** Once per fixed step BEFORE the sim's, with the raw input. `still`: do not step the sim now. `ended`: the entrance is over with this step
+   *  (give the player his camera back: `entrance.applyCamera`). */
+  stepEntrance(input: SimContext['input'], dt: number, tapSkip?: boolean): { still: boolean; ended: boolean };
+  /** What the picture shows of one who is led in or fades away: his own view does not know of it. */
+  pose(v: CharacterView): void;
+  /** `BattleHost.onReset`: it has started over while the player lives. */
+  onReset(groupId: number): void;
+  /** `BattleHost.onRewind`: his death takes the world back. */
+  rewind(): void;
+}
+
 import { SPRING_GATE_RETURN_S, openingFromPlan } from './gardenOpening';
 import { GARDEN_SEAL_XZ } from './gardenSeasonSave';
 
@@ -1601,6 +1630,7 @@ export function createGardenGroupsBattle(opts: GardenGroupsOptions): GardenGroup
       for (const { act } of opening) begin(asSeason(act), arrivals.filter((a) => a.act === act && a.hideId === undefined));
       if (opening.some((e) => e.act === 1)) springOpened = true;
       const direct = arrivals.filter((a) => a.hideId !== undefined || !opening.some((e) => e.act === a.act)), doorSigns = mine(out.hideSigns).filter((h) => h.sign === 'door');
+      for (const { hideId, sign, at, exit, ids, forSec } of mine(out.hideSigns)) if (sign !== 'door') ctx.events.emit('hidingSign', { hideId, sign, at: copy3(at), exit: copy3(exit), seconds: forSec, count: ids.length });
       // (spring's: those who come with its opening, or with the Butcher's leap)
       const spring = direct.filter((a) => a.act === 1 && a.hideId === undefined), leaps = spring.some((a) => a.ids.includes(butcher.id)), opens = !leaps && !springOpened && spring.length > 0;
       if (leaps) butcherLeaps(spring, doorSigns.filter((h) => h.ids.every((id) => seasonOf.get(id) === 1)), ctx);

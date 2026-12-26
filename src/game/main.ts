@@ -3,7 +3,8 @@ import { awaitGardenChunk, canHideBootVeil } from './bootVeil';
 //   world (Level) + mechanics (player, enemies, boss) + renderers (world, characters, VFX, HUD, ink post).
 // Components that have not landed yet fall back to stubs (see ./registry.ts), so this page always runs.
 import { PauseControl } from './pauseControl';
-import { installLookPreview, prepareLook } from '../render/look/state';
+import { installLookPreview, look as activeLook, prepareLook } from '../render/look/state';
+import { createTierWatch } from '../render/look/tierFallback';
 import { chooseLook, phoneChoice } from '../render/look/choice';
 import { InkPost } from '../render/ink/post';
 import { cemeterySolids } from '../render/world/cemetery';
@@ -12,7 +13,7 @@ import { ThirdPersonCamera, cameraPasses, tunnelHeadroom } from '../core/camera'
 import { pocOverlay } from '../core/canvas';
 import type { Actor, CharacterView, EnemySpawn, GameEvents, GroundSampler, HudView, InputState, RunView, SimContext, Solid } from '../core/contract';
 import type { Vec2, Vec3 } from '../core/math';
-import { FIXED_DT } from '../core/contract';
+import { BODY_SIZE, CROUCH_HEIGHT, FIXED_DT } from '../core/contract';
 import { angleDiff, boxCenter, yawOf } from '../core/math';
 import { AttackSwing, swingTarget } from './attackSwing';
 import { Input, emptyInput } from '../core/input';
@@ -31,20 +32,18 @@ import { isEnemyActor } from '../mechanics/shared/enemy';
 import { rememberAuthoredZones } from '../mechanics/archer';
 import { fireField } from '../mechanics/shared/fire';
 import { denseDepth } from '../mechanics/shared/growth';
+import { concealment } from '../mechanics/shared/perception';
+import { bodyBox } from '../core/physics';
 import { frames, warmUp, type WarmExtra, type WarmVariant } from '../perf/warmup';
 import { components } from './registry';
 import { EndClock, RunTracker, formatRunTime, levelLink } from './run';
 import { HeartTracker, enterWithHearts } from './hearts';
 import { HeartBattles } from './battles';
 import type { InkCharacterRenderer, UpcomingCharacter } from '../render/characters';
-import { createGardenBattle, prepareGardenGate, type GardenBattle } from './gardenBattle';
-import { SceneOnlyEntrance, createGardenGroupsBattle, prepareGardenGroupDoors, type GardenGroupsBattle } from './gardenGroups';
-import { GARDEN_OPENING_ID, OPENING_TIMES, createGardenOpening, openingFromPlan, openingShogunWalk, overTrigger } from './gardenOpening';
-import { GARDEN_SEAL_XZ, gardenOpeningSeenBySave, gardenResumePose, type GardenSeason } from './gardenSeasonSave';
-import { GardenIntroShogun } from '../mechanics/boss/master/gardenIntro';
-import { GARDEN_BATTLE_GROUP, GARDEN_BATTLE_ON, placeGardenBattle } from '../world/journey/palace/gardenBattle';
-import { GARDEN_GROUPS_ON, GARDEN_IDS, classOfGroups, placeGardenGroups } from '../world/journey/palace/gardenGroups';
-import { COURT_GATE, COURT_HEAD_SHRINE } from '../world/journey/palace/courtKeepers';
+import type { GardenBattle } from './gardenGroups';
+import type { GardenGroupsBattle } from './gardenGroups';
+import type { GardenSeason } from './gardenSeasonSave';
+import { courtStands } from '../world/journey/palace/courtData';
 import { PLAYER } from '../mechanics/shared/tuning';
 import { LocalLeaderboard, boardKey } from './leaderboard';
 import { atDoor, chapterEnd } from './chapter';
@@ -94,47 +93,50 @@ const chapter = chapterEnd(level);
 // activation (contract ACTIVATION, Actor.canSleep): far, unaware actors that may sleep are thinned (60–120 m) or skipped
 // (beyond 120 m); bosses, their guards, anything engaged or within 60 m update every step. Boss fights are unchanged
 // (src/perf/activationTrace.test.ts compares them step by step with it off and on).
-// (read here already: the garden's battle has to know of a practice start before the Sim is built. Any ?at= counts, so every debug start does)
-const params = gatedParams(location.search);
-// &opening=1 (debug builds only): a practice start for the Shogun's opening scene in the temple's garden. Without an ?at= he starts at the foot of the steps, where it begins
-// &spring=1 (debug builds only): the same place, but the scene counts as seen, so the garden's first season opens at once
-// &summer=1 (debug builds only): spring won, starts at the seal facing summer's gate so summer opens at once
-// &autumn=1 (debug builds only): spring+summer won, starts at the seal facing autumn's gate so autumn opens at once
-// &winter=1 (debug builds only): spring+summer+autumn won, starts at the seal facing winter's gate so winter opens at once
-const springFirst = debugAllowed() && params.get('spring') === '1';
-const summerFirst = debugAllowed() && params.get('summer') === '1';
-const autumnFirst = debugAllowed() && params.get('autumn') === '1';
-const winterFirst = debugAllowed() && params.get('winter') === '1';
-if (debugAllowed() && (params.get('opening') === '1' || springFirst || summerFirst || autumnFirst || winterFirst) && !params.has('at')) {
-  if (level.barredGates?.some((g) => g.id === COURT_GATE.id)) {
-    if (summerFirst || autumnFirst || winterFirst) {
-      const { y } = openingFromPlan(level).seal;
-      const pose = gardenResumePose(winterFirst ? 3 : autumnFirst ? 2 : 1, y);
-      params.set('at', `${pose.pos.x},${pose.pos.y},${pose.pos.z}`);
-      if (!params.has('yaw')) params.set('yaw', String(pose.yaw));
-    } else {
-      const { x, y, z } = boxCenter(openingFromPlan(level).trigger);
-      params.set('at', `${x},${y},${z}`);
-      if (!params.has('yaw')) params.set('yaw', '0'); // (toward the seal)
-    }
-  } else console.warn('[debug start] &opening=1 / &spring=1 / &summer=1 / &autumn=1 / &winter=1: this level has no temple court gate (TEMPLE_COURT_ON); starting normally');
+/** THE TEMPLE's GARDEN, loaded late and only for a level in which the court stands: these files lead to the level builder, which no ordinary
+ *  visit downloads (levelImports.test.ts, gardenBundle.test.ts). By name, so that those tests can follow them. */
+async function loadGarden() {
+  const { SceneOnlyEntrance, createGardenGroupsBattle, prepareGardenGroupDoors } = await import('./gardenGroups');
+  const { GARDEN_OPENING_ID, OPENING_TIMES, createGardenOpening, openingFromPlan, openingShogunWalk, overTrigger } = await import('./gardenOpening');
+  const { GARDEN_SEAL_XZ, gardenOpeningSeenBySave, gardenResumePose } = await import('./gardenSeasonSave');
+  const { GardenIntroShogun } = await import('../mechanics/boss/master/gardenIntro');
+  const { GARDEN_BATTLE_GROUP, GARDEN_GATE_HELD, GARDEN_GROUPS_ON, GARDEN_IDS, classOfGroups, placeGardenGroups } = await import('../world/journey/palace/gardenGroups');
+  const { COURT_GATE, COURT_HEAD_SHRINE } = await import('../world/journey/palace/courtKeepers');
+  return {
+    SceneOnlyEntrance, createGardenGroupsBattle, prepareGardenGroupDoors,
+    GARDEN_OPENING_ID, OPENING_TIMES, createGardenOpening, openingFromPlan, openingShogunWalk, overTrigger,
+    GARDEN_SEAL_XZ, gardenOpeningSeenBySave, gardenResumePose, GardenIntroShogun,
+    GARDEN_BATTLE_GROUP, GARDEN_GATE_HELD, GARDEN_GROUPS_ON, GARDEN_IDS, classOfGroups, placeGardenGroups, COURT_GATE, COURT_HEAD_SHRINE,
+  };
 }
-const PRACTICE = isPractice(params);
-// the battle in the temple's garden (gardenBattle.ts), where the level has the garden's people. Its switch is off: then nothing here is touched and `garden` stays null.
-// Its gate's leaves leave the level before the Sim takes the solids in: they open and shut as dynamic ones.
-// &act=2, &act=3 and &act=4 (practice starts only) preview a later act: act 1 has no wave then, and `opensAt` passes over the acts between
-const gardenAct = PRACTICE ? params.get('act') : null;
-const noWave = gardenAct === '2' || gardenAct === '3' || gardenAct === '4';
-if (/[?&]walk=1\b/.test(location.search)) level.spawns.enemies = level.spawns.enemies.filter((e) => !(e.pos.x > -66 && e.pos.x < 120 && e.pos.z > 833 && e.pos.z < 897)); // NEVER MERGE: &walk=1, the garden without anybody
+/** Null on a level without the court: then nothing of the garden below runs. */
+const court = courtStands(level) ? await loadGarden() : null;
+/** The temple's gate. (Asked only where the court stands: without it number 4 is the drawbridge's.) */
+const courtGate = court ? level.barredGates?.find((g) => g.id === court.COURT_GATE.id) : undefined;
+// (read here already: the garden's battle has to know of a practice start before the Sim is built)
+const params = gatedParams(location.search);
+// Practice starts in the garden (debug builds only). Without an ?at= they choose the place themselves:
+// &opening=1: at the foot of the steps, where the Shogun's opening scene begins
+// &spring=1: the same place, but the scene counts as seen, so the first season opens at once
+// &summer=1, &autumn=1, &winter=1: the seasons before it won, on the seal, facing that season's gate
+const gardenStart = debugAllowed() ? (['winter', 'autumn', 'summer', 'spring', 'opening'] as const).find((k) => params.get(k) === '1') : undefined;
+if (gardenStart && !courtGate) console.warn(`[debug start] &${gardenStart}=1: this level has no temple court gate (TEMPLE_COURT_ON); starting normally`);
+const seasonsSkipped = gardenStart && courtGate ? ({ opening: 0, spring: 0, summer: 1, autumn: 2, winter: 3 } as const)[gardenStart] : 0;
+const openingSkipped = !!gardenStart && !!courtGate && gardenStart !== 'opening';
+if (gardenStart && court && courtGate && !params.has('at')) {
+  const { seal, trigger } = court.openingFromPlan(level);
+  const { pos, yaw } = seasonsSkipped ? court.gardenResumePose(seasonsSkipped, seal.y) : { pos: boxCenter(trigger), yaw: 0 }; // (0: toward the seal)
+  params.set('at', `${pos.x},${pos.y},${pos.z}`);
+  if (!params.has('yaw')) params.set('yaw', String((yaw * 180) / Math.PI)); // (?yaw= is in degrees)
+}
 // In four seasons (gardenGroups.ts) it has a switch of its own, off as well: then that battle takes the place of the first one, and all four doors' leaves leave the level.
-const inSeasons = GARDEN_GROUPS_ON.on && level.spawns.enemies.some((e) => e.groupId === GARDEN_BATTLE_GROUP);
-if ((springFirst || summerFirst) && !inSeasons) console.warn('[debug start] &spring=1 / &summer=1: the garden is not fought in seasons here (GARDEN_GROUPS_ON); no season opens');
-if (inSeasons) placeGardenGroups(level);
-else if (GARDEN_BATTLE_ON.acts && level.spawns.enemies.some((e) => e.groupId === GARDEN_BATTLE_GROUP)) placeGardenBattle(level, GARDEN_BATTLE_ON.acts, noWave);
-const seasonsSetup = inSeasons ? prepareGardenGroupDoors(level) : null;
-const gardenSetup = seasonsSetup ? null : prepareGardenGate(level); // (both battles have the same number: never the two of them)
+const gardenPeople = !!court && level.spawns.enemies.some((e) => e.groupId === court.GARDEN_BATTLE_GROUP);
+const inSeasons = !!court && court.GARDEN_GROUPS_ON.on && gardenPeople;
+if (openingSkipped && !inSeasons) console.warn(`[debug start] &${gardenStart}=1: the garden is not fought in seasons here (GARDEN_GROUPS_ON); no season opens`);
+if (court && inSeasons) court.placeGardenGroups(level);
+const seasonsSetup = court && inSeasons ? court.prepareGardenGroupDoors(level) : null;
 /** The leaves that stand shut until the battle is made; null: this level has none. */
-const gardenLeaves: Solid[] | null = seasonsSetup ? [...Object.values(seasonsSetup.doorSolids).flat(), ...seasonsSetup.shutterSolids, ...seasonsSetup.pagodaSolids] : (gardenSetup?.gateSolids ?? null);
+const gardenLeaves: Solid[] | null = seasonsSetup ? [...Object.values(seasonsSetup.doorSolids).flat(), ...seasonsSetup.shutterSolids, ...seasonsSetup.pagodaSolids] : null;
 let garden: GardenBattle | null = null; // (made once the world is there to show its gate)
 let seasons: GardenGroupsBattle | null = null; // (the same one, where it is fought in seasons)
 const sim = new Sim(level, { activation: true });
@@ -161,6 +163,7 @@ if (debugStart) applyDebugStart(level, debugStart);
 // read or write it (on the public site ?at= and ?skip= are stripped from the address, so such a link is an ordinary run);
 // ?newrun (or the pause screen's New run) clears it. Applied to the level like a debug start: BEFORE the
 // player, enemies, gates and renderers exist (dead spawns removed, beaten forts' seals open, spent pickups gone).
+const PRACTICE = !!debugStart || isPractice(params);
 setTrueAmbush(trueAmbushFor(PRACTICE, params)); // white ninjas unannounced, and arriving in view: off until the hunters come (whiteAmbush.ts)
 const storage = ((): SaveStorage | null => {
   try {
@@ -184,7 +187,11 @@ const loaded: RunSave | null = NEW_RUN ? null : store.load();
 const savedRun = loaded && provenWins(loaded, level);
 // barred gates (Level.barredGates): bars solid from here, so neither the shrine of a run carried onto today's map nor a resume
 // pose is ever validated inside one; the saved run's lifted gates start open. Null on a level without any: nothing below runs.
-const barred = level.barredGates?.length ? new BarredGates(sim, { opened: savedRun ? (savedRun.opened ?? []) : undefined, putBack: (id, woken) => putKeeperBack(id, woken) }) : null;
+const NOBODY_HOLDS: readonly number[] = [];
+const barred = level.barredGates?.length ? new BarredGates(sim, { opened: savedRun ? (savedRun.opened ?? []) : undefined, putBack: (id, woken) => putKeeperBack(id, woken),
+  // the temple's gate waits until the garden is won, not only for its four by name; a run that has it open already keeps it
+  held: (id) => (court && id === courtGate?.id && court.GARDEN_GROUPS_ON.on && !gardenWon() ? court.GARDEN_GATE_HELD : NOBODY_HOLDS), staysOpen: courtGate && court?.GARDEN_GROUPS_ON.on ? [courtGate.id] : [],
+}) : null;
 // the map has had a big update since this run was saved (mapEdition.ts): the level is built for "Continue" (the run carried
 // onto today's map) while a card asks; play waits for the answer, and nothing is saved before it (runLive). "Continue" is saved
 // before the card closes, as the run he accepted: else a reload before he appears, seconds later, would ask him again. He may press it
@@ -212,18 +219,19 @@ const battles = new HeartBattles(level, saved, {
   onReset: (groupId) => garden?.onReset(groupId),
   onRewind: () => garden?.rewind(),
 });
-/** Seasons of the garden's battle won in this run. Only the battle in seasons raises it (`onSeasonWon`); with the first one it is carried as it was loaded. */
-let gardenSeasons = (winterFirst ? 3 : autumnFirst ? 2 : summerFirst ? 1 : (saved?.gardenSeasons ?? 0)) as 0 | GardenSeason;
+/** Seasons of the garden's battle won in this run. Only the battle in seasons raises it (`onSeasonWon`); otherwise it is carried as it was loaded. */
+let gardenSeasons = (seasonsSkipped || (saved?.gardenSeasons ?? 0)) as 0 | GardenSeason;
 /** Is this resume point beyond the temple's gate? */
 function pastGarden(id: number | null): boolean {
-  const order = resumePointsOf(level).map((c) => c.id), first = order.indexOf(COURT_HEAD_SHRINE.id);
-  return id !== null && first >= 0 && order.indexOf(id) >= first;
+  if (!court || id === null) return false;
+  const order = resumePointsOf(level).map((c) => c.id), first = order.indexOf(court.COURT_HEAD_SHRINE.id);
+  return first >= 0 && order.indexOf(id) >= first;
 }
 /** With a season won he resumes on the garden's seal, looking at the next season's door, until he has reached a point beyond the temple's gate. */
 function sealPoint(): ResumePoint | null {
-  if (!gardenLeaves || gardenSeasons === 0 || pastGarden(shrineTracker.last)) return null;
-  const { x, z } = GARDEN_SEAL_XZ;
-  return { ...gardenResumePose(gardenSeasons, sim.physics.groundHeight(x, z, openingFromPlan(level).seal.y + 1).y), shrineId: shrineTracker.last };
+  if (!court || !gardenLeaves || gardenSeasons === 0 || pastGarden(shrineTracker.last)) return null;
+  const { x, z } = court.GARDEN_SEAL_XZ;
+  return { ...court.gardenResumePose(gardenSeasons, sim.physics.groundHeight(x, z, court.openingFromPlan(level).seal.y + 1).y), shrineId: shrineTracker.last };
 }
 const beaten: BeatenFort[] = [];
 const killedIds = new Set<number>();
@@ -358,35 +366,25 @@ cam.snap(player.pos, level.spawns.playerYaw);
 // --- renderers ---------------------------------------------------------------------------------
 // the sim time an in-step event belongs to (the end of that step; slow-motion steps are shorter than FIXED_DT)
 let stepDt = FIXED_DT;
+/** s of all entrances so far. The sim stands still in them, but the scenery (snow, leaves, water, fires) does not: the world is drawn at `sim.time` plus these,
+ *  and hears its events at the same clock, or a gate's swing would be over as it begins. 0 without an entrance: then it is the sim's own time. */
+let entranceT = 0;
 if (loadingLook) await loadingLook;
 const world = components.createWorldRenderer();
 if (gardenLeaves) level.solids.push(...gardenLeaves); // (the world draws the garden's doors from the level, so they are in it for this one call)
-world.init(level, stage.scene, stage.renderer, sim.events, () => sim.time + stepDt); // same event clock as chars / VFX
+world.init(level, stage.scene, stage.renderer, sim.events, () => sim.time + stepDt + entranceT); // same event clock as chars / VFX
 if (gardenLeaves) level.solids.splice(level.solids.length - gardenLeaves.length);
-if (gardenSetup) {
-  garden = createGardenBattle({
-    sim,
-    setup: gardenSetup,
-    battles,
-    spawn: (spawns) => components.spawnSome(sim, level, spawns),
-    placed: (id) => prevPos.delete(id),
-    onGateChange: (open) => world.setBerserkerGateOpen?.(open),
-    onPagodaLit: (lit) => world.setPagodaLit?.(lit),
-    seen: saved?.seenEntrances,
-    opensAt: noWave ? Number(gardenAct) : undefined,
-    reducedMotion: matchMedia('(prefers-reduced-motion: reduce)').matches,
-  });
-}
-if (seasonsSetup) {
-  garden = seasons = createGardenGroupsBattle({
+const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
+if (court && seasonsSetup) {
+  garden = seasons = court.createGardenGroupsBattle({
     sim,
     setup: seasonsSetup,
     battles,
     spawn: (spawns) => components.spawnSome(sim, level, spawns),
     placed: (id) => prevPos.delete(id),
     onDoorChange: (group, state) => world.setGardenDoorOpen?.(group, state),
-    onShutterChange: (state) => (world as { setGardenShutterOpen?: (s: boolean | 'closing') => void }).setGardenShutterOpen?.(state),
-    onPagodaOpen: (state) => (world as { setPagodaOpen?: (s: boolean | 'closing') => void }).setPagodaOpen?.(state),
+    onShutterChange: (state) => world.setGardenShutterOpen?.(state),
+    onPagodaOpen: (state) => world.setPagodaOpen?.(state),
     onPagodaLit: (lit) => world.setPagodaLit?.(lit),
     wonSeasons: gardenSeasons,
     onSeasonWon: (won) => {
@@ -394,25 +392,28 @@ if (seasonsSetup) {
       saveDue = true; // (he is healed: written at the end of this very step)
     },
     seen: saved?.seenEntrances,
-    reducedMotion: matchMedia('(prefers-reduced-motion: reduce)').matches,
+    reducedMotion,
   });
 }
 // THE SHOGUN's OPENING SCENE (gardenOpening.ts). He sits on the seal and the temple's gate is told to stand open, until the player stands at the foot of the steps. Then Shots A to D play
 // while time stands still, and the battle opens its first act in the step after them. He is a picture (GardenIntroShogun): no actor of the sim, no bar, no target.
-const courtGate = level.barredGates?.find((g) => g.id === COURT_GATE.id);
-const openingPlaces = courtGate ? openingFromPlan(level) : null;
-const openingPast = springFirst || summerFirst || autumnFirst || winterFirst || gardenOpeningSeenBySave(saved) || battles.held.won.has(GARDEN_BATTLE_GROUP) || !!saved?.opened?.includes(COURT_GATE.id) || pastGarden(shrineTracker.last);
-const introShogun = openingPlaces && !openingPast
-  ? new GardenIntroShogun({ seal: openingPlaces.seal, gate: openingPlaces.gate, walk: openingShogunWalk(openingPlaces.gate), times: { endAt: OPENING_TIMES.d } })
+const openingPlaces = court && courtGate ? court.openingFromPlan(level) : null;
+const gardenState = () => (court ? battles.list().find((b) => b.groupId === court.GARDEN_BATTLE_GROUP)?.state : undefined);
+const gardenWon = () => !!court && battles.held.won.has(court.GARDEN_BATTLE_GROUP);
+const openingPast = openingSkipped || !!court?.gardenOpeningSeenBySave(saved) || gardenWon() || (!!courtGate && !!saved?.opened?.includes(courtGate.id)) || pastGarden(shrineTracker.last);
+const introShogun = court && openingPlaces && !openingPast
+  ? new court.GardenIntroShogun({ seal: openingPlaces.seal, gate: openingPlaces.gate, walk: court.openingShogunWalk(openingPlaces.gate), times: { endAt: court.OPENING_TIMES.d } })
   : null;
-/** Entrance controller for the garden: uses the battle's controller when active, or one for the Shogun's scene alone in a garden without a battle: after it the camera is back behind the player, and no gate opens. */
-const sceneEntrance = garden?.entrance ?? (openingPlaces ? new SceneOnlyEntrance({ seen: saved?.seenEntrances, reducedMotion: matchMedia('(prefers-reduced-motion: reduce)').matches }) : null);
+/** The garden's entrances: the battle's own controller, or one for the Shogun's scene alone in a garden without a battle (after it the camera is back behind the player, and no gate opens). */
+const sceneEntrance = garden?.entrance ?? (court && openingPlaces ? new court.SceneOnlyEntrance({ seen: saved?.seenEntrances, reducedMotion }) : null);
+/** Does the Shogun's scene play now? */
+const inOpening = () => !!court && sceneEntrance?.current?.id === court.GARDEN_OPENING_ID;
 /** Only the picture: the bars themselves are solid throughout (BarredGates). */
 function tellCourtGate(e: Pick<GameEvents['barredGateShut'], 'state' | 'shutIn' | 'restored'>): void {
   if (courtGate) sim.events.emit('barredGateShut', { gateId: courtGate.id, pos: boxCenter(courtGate.bar[0]), ...e });
 }
-const gardenOpening = sceneEntrance && openingPlaces
-  ? createGardenOpening(sceneEntrance, {
+const gardenOpening = court && sceneEntrance && openingPlaces
+  ? court.createGardenOpening(sceneEntrance, {
       trigger: openingPlaces.trigger,
       shots: openingPlaces.shots,
       shogunId: introShogun?.id,
@@ -427,7 +428,7 @@ let openingDue = false;
 /** At the load, and again after a death that came before the scene. */
 function armOpening(): void {
   gardenOpening?.resetAttempt();
-  openingDue = !!introShogun && !!sceneEntrance && !sceneEntrance.seen.has(GARDEN_OPENING_ID) && !battles.held.won.has(GARDEN_BATTLE_GROUP);
+  openingDue = !!court && !!introShogun && !!sceneEntrance && !sceneEntrance.seen.has(court.GARDEN_OPENING_ID) && !gardenWon();
   if (!openingDue) return;
   introShogun?.reset();
   tellCourtGate({ state: 'open', restored: true });
@@ -435,16 +436,15 @@ function armOpening(): void {
 armOpening();
 /** Once per step, before the battles': does the scene begin? `held`: the battles wait in this step, for it begins, or he is over the foot of the steps and not on his feet yet. */
 function stepOpening(dt: number, free: boolean): { begins: boolean; held: boolean } {
-  if (!openingDue || !openingPlaces || !gardenOpening) return { begins: false, held: false };
+  if (!openingDue || !court || !openingPlaces || !gardenOpening) return { begins: false, held: false };
   introShogun?.step(dt, null, sim.events);
-  if (!overTrigger(openingPlaces.trigger, player.pos)) return { begins: false, held: false };
+  if (!court.overTrigger(openingPlaces.trigger, player.pos)) return { begins: false, held: false };
   const { grounded } = player.view();
   const ready = !garden || gardenState() === 'waiting';
   const begins = free && player.alive() && ready && gardenOpening.checkTrigger(player.pos, grounded);
   if (begins) openingDue = false;
   return { begins, held: begins || !free || !grounded };
 }
-const gardenState = () => battles.list().find((b) => b.groupId === GARDEN_BATTLE_GROUP)?.state;
 /** The battle has begun without the scene (he came in another way, or threw from the terrace): nobody meditates in the middle of a fight. */
 function lapseOpening(): void {
   const state = openingDue ? gardenState() : undefined;
@@ -455,10 +455,10 @@ function lapseOpening(): void {
 }
 await yieldFrame();
 sim.events.on('gate', ({ fortId, closed, seal, closeIn }) =>
-  seal ? world.setSealOpen?.(fortId) : closeIn !== undefined ? world.setGateClosing?.(fortId, closeIn, sim.time) : world.setGateClosed?.(fortId, closed),
+  seal ? world.setSealOpen?.(fortId) : closeIn !== undefined ? world.setGateClosing?.(fortId, closeIn, sim.time + entranceT) : world.setGateClosed?.(fortId, closed),
 );
 const chars = components.createCharacterRenderer();
-let nextPeople: readonly UpcomingCharacter[] | undefined, toPrepare: readonly UpcomingCharacter[] | undefined;
+let nextPeople: readonly UpcomingCharacter[] | undefined, toPrepare: readonly UpcomingCharacter[] | undefined; // the garden's next people, and those whose figures are not all built yet
 chars.init(stage.scene);
 chars.attach?.(sim.events, () => sim.time + stepDt); // teleport / abilityUsed: the Phase launch and the Fire release, for the player's pose
 await yieldFrame();
@@ -499,14 +499,13 @@ vfx?.setGroundSampler?.(vfxGroundSampler);
 vfx?.setLevel?.(level); // weather: falling snow by altitude (Backdrop.snow)
 vfx?.setPhysics?.(sim.physics); // live occlusion for area effects (the Fire burst draws only where it can hit)
 vfx?.setWeatherCover?.(world.weatherCover?.() ?? [], world.snowOnSurface?.bind(world));
-vfx?.setGardenSeasons?.(world.gardenSeasons?.());
 chars.setGroundSampler?.(groundSampler);
 const hud = components.createHud();
 hud?.attach(sim.events, () => sim.time + stepDt, () => sim.time); // events stamp the step's end; renders measure on committed sim time
 let drawn: readonly CharacterView[] = []; // everybody as in the picture now drawn: a knight's blow from above and his steps are heard from it
 // only listens; opens the device once this stretch of the boot is done (≈ 0.3 s of main thread, better spent while the driver links
 // the shaders started below); fetches nothing before load() (after the first picture, at the end of the boot)
-const sound = createAudio({ seen: (id) => { for (const v of drawn) if (v.id === id) return v; return undefined; }, events: sim.events, level, physics: sim.physics, playerId: () => player.id, growth: (p) => denseDepth(sim, p), overWater: () => (player.view().motorAnim ?? player.view().anim) === 'waterSkim', snowOn: (x, y, z) => world.snowOnSurface?.(x, y, z) ?? false, openLater: true });
+const sound = createAudio({ seen: (id) => { for (const v of drawn) if (v.id === id) return v; return undefined; }, events: sim.events, level, physics: sim.physics, playerId: () => player.id, hides: (p) => concealment(sim.physics, bodyBox({ pos: p, radius: BODY_SIZE.player.radius, height: CROUCH_HEIGHT }), true, denseDepth(sim, p)) !== null, overWater: () => (player.view().motorAnim ?? player.view().anim) === 'waterSkim', snowOn: (x, y, z) => world.snowOnSurface?.(x, y, z) ?? false, openLater: true });
 const post = components.createPost();
 stage.onResize((w, h, dpr) => post?.setSize(w, h, dpr));
 // PARALLEL SHADER COMPILE (perf, load time: the first frames behind the boot veil compiled every program synchronously,
@@ -703,7 +702,9 @@ function buildSave(): RunSave {
     ...(crossings.crossedIds().length ? { crossed: crossings.crossedIds() } : {}), // (also those of a map without any)
     ...finds.saved(), // (as they are now, not as at the save point)
     ...battles.saved(), // (the same)
-    seenEntrances: garden?.entrance.seenIds() ?? saved?.seenEntrances, // (the same)
+    seenEntrances: sceneEntrance?.seenIds() ?? saved?.seenEntrances, // (the same; the Shogun's scene in a garden without a battle too)
+    ...(r.assassinations !== undefined ? { assassinations: r.assassinations } : {}),
+    ...(r.splits !== undefined ? { splits: r.splits } : {}),
     ...(gardenSeasons > 0 ? { gardenSeasons } : {}),
   };
 }
@@ -890,16 +891,26 @@ if (touchFirst && colourMenu && new URLSearchParams(location.search).has('look')
 else if (loadingLook && post instanceof InkPost) post.installColours(stage.renderer, colourMenu);
 
 let paused = false;
-let visualTime = 0; // keeps snow, petals, leaves, water, smoke, fires, banners, and idle cloth/scarf breathing during every entrance (Captain 4e93e88f)
-let openingHudAlpha = 1; // fades the HUD smoothly out during the Shogun's opening scene (A–E) and back in when control returns
-let entranceReturnHold = false; // stays true for the single return frame after any entrance ends until the next sim step runs
+// a computer that stays slow in the high look opens in `medium` from the next load on, for a day (tierFallback.ts)
+const tierWatch = createTierWatch({
+  query: new URLSearchParams(location.search),
+  activeTier: activeLook && !activeLook.fx.medium && !touchFirst ? 'high' : 'other',
+  phone: touchFirst,
+  nowMs: () => Date.now(),
+  storage,
+});
+// (a hidden tab draws no pictures: without these the slow streak would run on over the gap)
+document.addEventListener('visibilitychange', () => tierWatch.sample(0, false));
+window.addEventListener('blur', () => tierWatch.sample(0, false));
+let openingHudAlpha = 1; // the HUD fades out for the Shogun's opening scene, and back in as he has his will again
+let entranceReturnHold = false; // the one picture between an entrance's end and the next sim step
 let debugTag: HTMLDivElement | null = null;
 const prevPos = new Map<number, { x: number; y: number; z: number }>();
 /** A finger on the screen skips an entrance that may be skipped, with the next step. */
 let tapSkip = false;
-if (garden) window.addEventListener('pointerdown', (e) => {
+if (sceneEntrance) window.addEventListener('pointerdown', (e) => {
   if ((e.target as Element | null)?.closest?.('.rn-touch-pause')) return; // (the Menu button opens the menu, and skips nothing)
-  if (e.pointerType !== 'mouse' && garden?.entrance.skippable) tapSkip = true;
+  if (e.pointerType !== 'mouse' && sceneEntrance.skippable) tapSkip = true;
 }, { capture: true });
 
 // Esc opens the menu (user: "the esc menu"; "add a subtle, esc to see menu cue on the bottom left"). With the mouse
@@ -1006,15 +1017,19 @@ const hooks: LoopHooks = {
       slowT -= dt;
       scale = slowScale;
     }
-    prevPos.clear(); // actors can leave the sim (gone()); keep only this frame's roster
-    for (const a of sim.actors) prevPos.set(a.id, { x: a.pos.x, y: a.pos.y, z: a.pos.z });
+    // (written over in place: a new object for everybody in every step filled the old heap, and its clean-up held a picture for 60 to 94 ms)
+    if (prevPos.size !== sim.actors.length) prevPos.clear(); // actors can leave the sim (gone()) or be placed anew; keep only this frame's roster
+    for (const a of sim.actors) {
+      const p = prevPos.get(a.id);
+      if (p) { p.x = a.pos.x; p.y = a.pos.y; p.z = a.pos.z; } else prevPos.set(a.id, { x: a.pos.x, y: a.pos.y, z: a.pos.z });
+    }
     // still loading (character models, the streamed forest, the GPU warm-up): render and pose the scene, but no
     // gameplay or scoring may advance before the player steps out of the ink swipe (playerSpawn('start') starts the
     // run clock). Without this an enemy could act — even kill — during a slow load.
     if (awaitingStart) return;
     // an entrance plays: time stands still for him and for everybody else, only those who come in move
     if (sceneEntrance) {
-      const opening = sceneEntrance.current?.id === GARDEN_OPENING_ID;
+      const opening = inOpening();
       const { still, ended, skipped } = garden
         ? { ...garden.stepEntrance(i, FIXED_DT, tapSkip), skipped: false }
         : (() => {
@@ -1025,7 +1040,7 @@ const hooks: LoopHooks = {
       if (opening) { // the Shogun's scene: its cues, and its end, whether it ran out or was skipped
         if (ended) gardenOpening?.finish(skipped);
         else {
-          const t = sceneEntrance.progress * (sceneEntrance.current?.duration ?? OPENING_TIMES.d); // (without a battle it is longer by the camera's way back)
+          const t = sceneEntrance.progress * (sceneEntrance.current?.duration ?? 0); // (without a battle it is longer by the camera's way back)
           introShogun?.step(FIXED_DT, t, sim.events);
           gardenOpening?.step(t);
         }
@@ -1035,7 +1050,10 @@ const hooks: LoopHooks = {
         if (!sceneEntrance.chaining) sceneEntrance.applyCamera(cam, sim.physics, level.bounds); // (his own camera is back before he aims with it)
         saveDue = true; // (seen: written at the end of the next step)
       }
-      if (still) return;
+      if (still) {
+        if (battles.any) battles.prepare(sim.context(i, FIXED_DT), true); // (no battle is stepped while it is shown: only the enemies' ways are prepared)
+        return;
+      }
     }
     entranceReturnHold = false;
     keysNow = i.move;
@@ -1056,7 +1074,9 @@ const hooks: LoopHooks = {
     sim.step(si, stepDt);
     const scene = stepOpening(stepDt, spawnT <= 0 && !run.falling); // (before the battles: his first step onto their ground begins the scene, not the fight)
     if (scene.begins) swing?.stop();
-    if (!scene.held && spawnT <= 0 && !run.falling && battles.any && battles.step(sim.context(si, stepDt))) saveDue = true; // a battle won: saved in this very step
+    const waits = scene.held || (!!garden && (spawnT > 0 || run.falling)); // (the garden's opens only for one who has his own will; without it all battles are stepped as ever)
+    if (garden && spawnT > 0 && !run.falling && battles.any) battles.prepare(sim.context(si, stepDt)); // (he appears after a load, and no battle is stepped yet: only the enemies' ways are prepared)
+    if (!waits && battles.any && battles.step(sim.context(si, stepDt))) saveDue = true; // a battle won: saved in this very step
     lapseOpening();
     pickups.step(player, sim.events); // ink caches: heal one pip on touch (Level.pickups rule)
     const couldCarry = finds.max;
@@ -1095,11 +1115,14 @@ const hooks: LoopHooks = {
     }
   },
   render(alpha, frameDt) {
-    if (!paused && !runEnded) visualTime += frameDt;
     const t = sim.time;
     const look = input.takeLook(frameDt);
     const wheel = input.takeWheel();
     const entering = !!sceneEntrance && (sceneEntrance.active || sceneEntrance.chaining);
+    if (entering && !paused && !runEnded) entranceT += frameDt;
+    // (at a held 30 pictures a second every one is slow by design: that says nothing about the machine)
+    tierWatch.sample(frameDt * 1000, !paused && !awaitingStart && !entering && !runEnded && !loop.pace && !document.hidden && document.hasFocus());
+    const worldT = t + entranceT;
     if (!runEnded && !entering) {
       cam.look(look.x, look.y); // the frozen end-of-run view and an entrance ignore look / zoom
       cam.zoom(wheel);
@@ -1118,8 +1141,7 @@ const hooks: LoopHooks = {
     const pv = views.find((v) => v.id === player.id);
     if (pv && deathDir && pv.anim === 'dead') pv.deathDir = deathDir;
     if (pv && (spawnT > 0 || awaitingStart)) pv.presence = awaitingStart ? 0 : Math.min(pv.presence ?? 1, 1 - spawnT / SPAWN_DURATION);
-    // While any cinematic scene / entrance holds the camera (and on the single return frame before sim steps), draw the player whole
-    // without stealth/spawn fade — render view only; his real simulation state stays untouched (World Art 2 e6cf4b94, Captain 76f7c4ae).
+    // while an entrance holds the camera, and in the one picture after it, he is drawn whole: no stealth or spawn fade (the picture only, not his state)
     if ((entering || entranceReturnHold) && pv) {
       pv.hidden = false;
       pv.invulnerable = false;
@@ -1143,9 +1165,9 @@ const hooks: LoopHooks = {
       vfx?.setBattles?.(list);
     }
     const burning = fire.views();
-    if (vfx && 'setWeatherTime' in vfx && typeof vfx.setWeatherTime === 'function') vfx.setWeatherTime(visualTime);
+    if (vfx && 'setWeatherTime' in vfx && typeof vfx.setWeatherTime === 'function') vfx.setWeatherTime(worldT);
     vfx?.update(dt, views, t, projectiles, burning);
-    world.update(stage.camera, visualTime, dt, views, projectiles);
+    world.update(stage.camera, worldT, dt, views, projectiles);
     hv.mouseLocked = touch.active ? undefined : input.locked(); // undefined = no mouse at all: suppresses the Click / Esc hints on touch
     hv.run = run.view(); // before the touch layer: it hides its buttons on the end screens
     hv.secrets = finds.secrets(battles.wellsFound); // (the pause menu's count)
@@ -1153,25 +1175,21 @@ const hooks: LoopHooks = {
     if (battles.any && !runEnded && !entering) {
       hv.keepers = battles.line(player, hv.keepers ?? null); // (one line: the nearest of gate, seal and well)
       hv.battleAway = battles.away(); // (takes precedence over `keepers` in the UI while outside an active battle's ground)
-      hv.battleReturn = seasons?.returnToSealFor(cam.position, visualTime) ?? null; // ("Return to the seal" after a live garden restart until stepping back on the mark; Garrison deb03081 / b3bc5310)
+      if (seasons) hv.battleReturn = seasons.returnToSealFor(cam.position, worldT); // ("Return to the seal", from a restart while he lives until he steps on the mark)
     }
+    const openingCinematic = !!sceneEntrance && (sceneEntrance.chaining || inOpening());
+    const openingSkip = openingCinematic ? (sceneEntrance?.hudView(touch.active ? 'Tap to skip' : 'Space to skip') ?? null) : null;
     if (entering) {
-      hv.keepers = null;
-      hv.battleAway = null;
-      hv.battleReturn = null;
       hv.affordances = [];
       hv.lockOn = null;
       hv.prompt = null;
     }
-    const openingCinematic = !!sceneEntrance && (sceneEntrance.chaining || (sceneEntrance.active && sceneEntrance.current?.id === GARDEN_OPENING_ID));
-    const targetAlpha = openingCinematic ? 0 : 1;
-    if (openingHudAlpha !== targetAlpha) {
-      const step = frameDt * 4; // ~0.25 s fade out / back in
-      openingHudAlpha = openingHudAlpha < targetAlpha ? Math.min(targetAlpha, openingHudAlpha + step) : Math.max(targetAlpha, openingHudAlpha - step);
+    if (sceneEntrance) {
+      const target = openingCinematic ? 0 : 1, step = frameDt * 4; // (about 0.25 s each way)
+      openingHudAlpha = openingHudAlpha < target ? Math.min(target, openingHudAlpha + step) : Math.max(target, openingHudAlpha - step);
+      if (debugTag) debugTag.style.opacity = String(openingHudAlpha);
+      hv.bossEntrance = openingCinematic ? null : sceneEntrance.hudView(touch.active ? 'Tap: skip' : undefined);
     }
-    if (debugTag) debugTag.style.opacity = String(openingHudAlpha);
-    const openingSkip = openingCinematic ? sceneEntrance!.hudView(touch.active ? 'Tap to skip' : 'Space to skip') : null;
-    hv.bossEntrance = openingCinematic ? null : (sceneEntrance?.hudView(touch.active ? 'Tap: skip' : undefined) ?? null);
     if (pv) hv.player = pv; // before the touch layer: its first-encounter hints read the player and nearby actors
     if (openingCinematic) hv.bossEntrance = openingSkip; // (for the touch layer alone, whose buttons hide during an entrance: the HUD draws the scene's cue itself, below)
     if (!runEnded) touch.update(hv, views);
@@ -1188,11 +1206,11 @@ const hooks: LoopHooks = {
 
     // (behind the boot veil, no scene draw until the parallel compile above has finished: see SCENE_COMPILE_CAP_MS)
     if (sceneCompiled || !awaitingStart) {
-      if (post) post.render(stage.renderer, stage.scene, stage.camera, visualTime);
+      if (post) post.render(stage.renderer, stage.scene, stage.camera, worldT);
       else stage.renderer.render(stage.scene, stage.camera);
       // the garden's next people: their figures are built ahead, one a picture (six to eight at once held an entrance up for 45 to 55 ms on a phone)
       // (not behind the veil, where one of each kind is warmed up below; and the first empty list, far from the garden, does not let go of those)
-      const people = awaitingStart ? undefined : (garden as Partial<GardenGroupsBattle> | null)?.upcoming?.();
+      const people = awaitingStart ? undefined : seasons?.upcoming();
       if (people !== nextPeople && (people?.length || nextPeople?.length)) toPrepare = nextPeople = people;
       if (toPrepare && (chars as Partial<InkCharacterRenderer>).prepare?.(toPrepare, stage.renderer)) toPrepare = undefined;
     }
@@ -1217,14 +1235,13 @@ const hooks: LoopHooks = {
     const rv = hv.run;
     if (rv.state !== 'running' && !hud?.drawsRun) drawRunEnd(ctx, rv);
     else if (!hud) drawRunLine(ctx, rv);
-    else if (openingHudAlpha > 0.005) {
-      if (openingHudAlpha < 0.999) {
-        ctx.save();
-        ctx.globalAlpha *= openingHudAlpha;
-        hud?.draw(ctx, stage.width, stage.height, t, stage.project);
-        ctx.restore();
-      } else hud?.draw(ctx, stage.width, stage.height, t, stage.project);
+    else if (openingHudAlpha < 1) {
+      ctx.save();
+      ctx.globalAlpha *= openingHudAlpha;
+      if (openingHudAlpha > 0.005) hud.draw(ctx, stage.width, stage.height, t, stage.project);
+      ctx.restore();
     }
+    else hud?.draw(ctx, stage.width, stage.height, t, stage.project);
     if (openingSkip) drawSkipCue(ctx, stage.width, stage.height, openingSkip, touch.active);
     if (paused && !hud) {
       ctx.fillStyle = 'rgba(242,238,228,0.6)';
@@ -1310,11 +1327,11 @@ void Promise.all([bounded(charsReady), bounded(worldReady), sceneCompile])
   .catch((e) => console.warn('GPU warm-up skipped:', e))
   // the garden: the first figure of a kind costs 30 to 45 ms on a phone, so each kind is built once here, and those who open the next season are kept. The leaders who stand in the level have theirs already
   .then(() => {
-    if (!gardenChunk || !inSeasons || gardenSeasons >= 4) return;
+    if (!gardenChunk || !court || !seasons || gardenSeasons >= 4) return;
     const cast = chars as Partial<InkCharacterRenderer>, inLevel = new Set<string>(['berserker', 'heavy', 'sorceress']);
-    const kinds = [...new Set(GARDEN_IDS.map((id) => classOfGroups(id)))].filter((c) => !!c && !inLevel.has(c)).map((variant): UpcomingCharacter => ({ kind: 'ninja', variant, armoured: false, guardian: variant === 'wisp' }));
+    const kinds = [...new Set(court.GARDEN_IDS.map((id) => court.classOfGroups(id)))].filter((c) => !!c && !inLevel.has(c)).map((variant): UpcomingCharacter => ({ kind: 'ninja', variant, armoured: false, guardian: variant === 'wisp' }));
     cast.warmFirstOfKind?.([...kinds, { kind: 'ninja', variant: 'wisp', armoured: false, guardian: false }], stage.renderer); // (the last: the ghosts the Lady calls herself)
-    cast.prepare?.((garden as Partial<GardenGroupsBattle> | null)?.openers?.() ?? [], stage.renderer);
+    cast.prepare?.(seasons.openers(), stage.renderer);
   })
   .catch((e) => console.warn("the garden's figures are not warmed up:", e))
   .then(() => frames(3)) // let the GPU drain the warm-up draw (everything unculled) before the run clock starts

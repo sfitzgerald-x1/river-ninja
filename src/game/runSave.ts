@@ -10,7 +10,7 @@
 //   - escorts of a boss that is NOT beaten are never persisted as dead (Mechanics Lead amendment): the whole group comes
 //     back fresh on every resume until the boss falls, then the whole group stays dead for good;
 //   - so are the members of a heart battle (Level.battles) that is not won, by the same rule.
-import type { EnemySpawn, AbilityId, BossId, Level } from '../core/contract';
+import type { EnemySpawn, AbilityId, BossId, BossSplit, Level } from '../core/contract';
 import { ABILITY_ORDER, BOSS_ORDER } from '../core/contract';
 
 export const SAVE_VERSION = 1;
@@ -91,6 +91,10 @@ export interface RunSave {
   /** Seasons of the temple garden's battle he has won, 1 to 4, always in their order (gardenSeasonSave.ts). Written between two seasons,
    *  never in a fight. Absent = none. */
   gardenSeasons?: number;
+  /** Unique player kills by `hit.kind === 'assassination'`. Absent on old saves (never invented as 0). */
+  assassinations?: number;
+  /** Per-boss splits in `BOSS_ORDER`. Absent on old saves. */
+  splits?: BossSplit[];
 }
 
 const shapes = new WeakMap<Level['terrain'], string>();
@@ -195,6 +199,16 @@ export function parseSave(raw: string | null, key: { level: string; seed: number
   const hearts = fin(o.hearts) && Number.isInteger(o.hearts) && o.hearts > 0 ? o.hearts : null; // (else by its counted kills)
   const seenEntrances = texts(o.seenEntrances); // optional: whatever is damaged in it is left out, never a reason to lose the run
   const gardenSeasons = fin(o.gardenSeasons) && Number.isInteger(o.gardenSeasons) && o.gardenSeasons >= 1 && o.gardenSeasons <= 4 ? o.gardenSeasons : null; // (anything else: none won)
+  const assassinations = fin(o.assassinations) && Number.isInteger(o.assassinations) && o.assassinations >= 0 ? o.assassinations : null; // absent on old saves
+  const splits: BossSplit[] | null = Array.isArray(o.splits)
+    ? (o.splits as unknown[])
+        .filter((s): s is Record<string, unknown> => !!s && typeof s === 'object' && BOSS_ORDER.includes((s as BossSplit).boss) && fin((s as BossSplit).at) && (s as BossSplit).at >= 0)
+        .map((s): BossSplit => ({
+          boss: s.boss as BossId,
+          at: s.at as number,
+          ...(fin(s.fight) && s.fight >= 0 ? { fight: s.fight } : {}),
+        }))
+    : null;
   const start = fin(o.startShurikens) && Number.isInteger(o.startShurikens) && o.startShurikens > 0 ? o.startShurikens : null; // (else an old run)
   if (!shrines || !killed || !counted || !spent) return null;
   if (o.shrine !== null && !fin(o.shrine)) return null;
@@ -239,6 +253,8 @@ export function parseSave(raw: string | null, key: { level: string; seed: number
     ...(hearts !== null ? { hearts } : {}),
     ...(seenEntrances.length ? { seenEntrances } : {}),
     ...(gardenSeasons !== null ? { gardenSeasons } : {}),
+    ...(assassinations !== null ? { assassinations } : {}),
+    ...(splits !== null ? { splits } : {}),
   };
 }
 

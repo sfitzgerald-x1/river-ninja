@@ -8,7 +8,7 @@ import { terrainFromFn } from '../core/terrain';
 import { makeTestLevel } from '../core/testLevel';
 import { FakeContext, camera, fakeBrowser } from './fakeAudio.testkit';
 import { createAudio, type FootDown, type GameAudio } from './index';
-import { createListener, type Cue } from './listen';
+import { FIGHT, createListener, type Cue } from './listen';
 import { SOUNDS, SOUND_NAMES, dB } from './sounds';
 
 const ME = 1;
@@ -261,10 +261,12 @@ describe('feet and events', () => {
   }
   const LEFT: FootDown = { landing: false, x: 0, z: 3 }, RIGHT: FootDown = { landing: false, x: 0.4, z: 3 };
 
-  it('a knight’s boots are heard as they come down, the left one and the right one; a landing is not', async () => {
+  it('a knight’s boots are heard as they come down, the left one and the right one, and both as one after a real fall; not as he is put into the world', async () => {
     const { down } = await marches();
     expect([down(6, [LEFT]), down(6, [RIGHT]), down(6, [LEFT])]).toEqual(Array(3).fill(['heavy-step-earth']));
     expect(down(6, [{ ...LEFT, landing: true }, { ...RIGHT, landing: true }]), 'also said of one who is put into the world').toEqual([]);
+    for (const drop of [0, 0.2, 0.45]) expect(down(6, [{ ...LEFT, landing: true, drop }, { ...RIGHT, landing: true, drop }]), `${drop} m`).toEqual([]);
+    expect(down(6, [{ ...LEFT, landing: true, drop: 2.5 }, { ...RIGHT, landing: true, drop: 2.5 }]), 'both boots after a real fall: once').toEqual(['heavy-step-earth']);
     expect(down(6, [])).toEqual([]);
     expect(down(6, [LEFT], false, him()), 'also with the player in the picture').toEqual(['heavy-step-earth']);
   });
@@ -281,6 +283,19 @@ describe('feet and events', () => {
     expect(down(6, [LEFT], true)).toEqual([]);
     expect(down(6, [{ landing: false, x: -reach - 1, z: 0 }])).toEqual([]);
     expect(down(6, [{ landing: false, x: 1 - reach, z: 0 }])).toEqual(['heavy-step-earth']);
+  });
+
+  it('a landing is louder the higher he fell, and under every warning', () => {
+    const lv = level([KNIGHT]);
+    const l = createListener({ level: lv, physics: new PhysicsWorld(lv), playerId: () => ME, seen: () => ({ pos: v3(0, 1, 0), anim: 'walk' }) });
+    const loud = (drop: number) => l.stamp(6, { landing: true, drop, x: 10, z: 0 })!.gain;
+    const step = l.stamp(6, { landing: false, x: 10, z: 0 })!.gain;
+    expect(loud(0.5), 'softer than a step by what all noise of a fight is').toBeCloseTo(step * dB(FIGHT));
+    expect(loud(1.2)).toBeCloseTo(step * dB(FIGHT));
+    expect([loud(3) > loud(1.2), loud(4.7) > loud(3)]).toEqual([true, true]);
+    expect(loud(30), 'and no louder than that').toBeCloseTo(loud(4.7));
+    const top = SOUNDS['heavy-step-wood'].level + 20 * Math.log10(loud(30));
+    for (const n of Object.keys(SOUNDS) as (keyof typeof SOUNDS)[]) if (SOUNDS[n].first) expect(SOUNDS[n].level - top, n).toBeGreaterThanOrEqual(6 - 1e-6);
   });
 
   it('by what lies under the boot, not under him', () => {

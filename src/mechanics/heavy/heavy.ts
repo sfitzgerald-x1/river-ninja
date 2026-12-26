@@ -39,7 +39,7 @@ import { classVariance, isBossActor, isEnemyActor, type AlertReason, type EnemyA
 import { fireField } from '../shared/fire';
 import { clearPath, facingWedge, HitOnce, hostileTo, swipePlaneNormal, targetsInCapsule, targetsInWedge, type Wedge } from '../shared/hitbox';
 import { applyGravity, arriveOnCap, isUnstandableTop, offTrunkTop, onCapAt, placeOnGround } from '../shared/kinematics';
-import { canHear, canSee, detectionRate, inPicture, isPhased, isUnawareForAssassination, type Sighting, walkerSpeed } from '../shared/perception';
+import { BACKSTAB_DAMAGE, canHear, canSee, detectionRate, inPicture, isBackstabHit, isPhased, isUnawareForAssassination, type Sighting, walkerSpeed } from '../shared/perception';
 import { applySeparation, passesThroughBodies } from '../shared/separation';
 import { planCovers, RunLedger, RUN_LEDGER_STATS } from '../boss/shared/runledger';
 import { yawToward } from '../shared/targeting';
@@ -747,6 +747,18 @@ export class HeavyActor implements EnemyActor {
     this.becomeSuspicious(ctx, at, reason);
   }
 
+  /** Nearby assassination (shared/perception): wakes this individual (even if lying in wait) to investigate the victim as
+   *  suspicious, with no shout, no squad spring, and no player knowledge; preserves battle, towerHold, and armAfter gates. */
+  noticeAssassination(ctx: SimContext, at: Vec3): void {
+    if (!this.waiting) return this.notice(ctx, at, 'noise');
+    if (this.retired || this.dead || this.entrance || !this.claimId(ctx)) return;
+    if (ctx.player && !ctx.player.alive()) return;
+    if (this.aware !== 'unaware' || this.held || this.towerWatching) return;
+    if (this.wait && this.wait.after.length > 0 && ctx.actors.some((a) => isEnemyActor(a) && this.wait!.after.includes(a.groupId) && a.hp() > 0 && !(a as { retired?: boolean }).retired && !a.gone?.())) return;
+    this.waiting = false;
+    this.becomeSuspicious(ctx, at, 'noise');
+  }
+
   // ---------------------------------------------------------------- hits: armour + poise, never a flinch
   receiveHit(hit: HitInfo, ctx: SimContext): HitResultEx {
     const result = this.takeHit(hit, ctx);
@@ -779,6 +791,8 @@ export class HeavyActor implements EnemyActor {
         this.noClimb = null; // (a "no way up" was judged on the shorter leash)
       }
     }
+    // Only an actual light swipe, not an execution or assassination downgraded below, can earn the backstab floor.
+    const lightSwipe = hit.kind === 'swipe' && !hit.heavy;
     // H-FINISH: a FINISHER is lethal ONLY from the LIVING PLAYER on a heavy finishable ON THIS TICK (its guard broken at
     // or below REWARD.finisher.heavyHpFrac — finishable()) → executed; any other finisher (incl. the streak's tier-3
     // marker: a heavy is not fodder) lands as an ORDINARY non-heavy swipe with its stated damage (armour as a swipe)
@@ -849,7 +863,10 @@ export class HeavyActor implements EnemyActor {
     const projectile = hit.kind === 'shuriken' || hit.kind === 'enemyShuriken' || hit.kind === 'enemyArrow';
     const armour = projectile ? HEAVY.shurikenTaken : armourMul(hit, HEAVY.damageTaken); // the heavy stroke / launcher pierce it
     const open = this.action === 'stagger' && !this.buckled ? HEAVY.staggeredTaken : 1;
-    const r = this.health.damage(hit.damage * armour * open * frontMul * (ambush ? AMBUSH.damageMul : 1));
+    // Keep the full 80° ambush, drops, waves and poise break. The narrower stealth opening can only raise damage.
+    const damage = hit.damage * armour * open * frontMul * (ambush ? AMBUSH.damageMul : 1);
+    const backstab = ambush && lightSwipe && isBackstabHit(ctx, this, hit);
+    const r = this.health.damage(backstab ? Math.max(damage, BACKSTAB_DAMAGE * HEAVY.damageTaken) : damage);
     this.respect.took(r.damage);
     this.poiseIdle = 0;
     const p = ctx.player;
@@ -4667,6 +4684,12 @@ export class HeavyActor implements EnemyActor {
     const sleeps = this.sleepNow(ctx);
     if (ctx) this.lastLook.asked(ctx.time, sleeps !== false, ctx.player?.alive() ? ctx.player.pos : null);
     return sleeps;
+  }
+  /** Not asked (Actor.sleepsOn): he notes where the player is, as his question would. */
+  sleepsOn(ctx: SimContext): boolean {
+    if (!this.inert && !this.retired && !(this.dead ? this.grounded && this.corpseExpired() : this.atRest())) return false;
+    this.lastLook.asked(ctx.time, true, ctx.player?.alive() ? ctx.player.pos : null);
+    return true;
   }
   private sleepNow(ctx?: SimContext): boolean {
     if (this.inert || this.retired) return true;

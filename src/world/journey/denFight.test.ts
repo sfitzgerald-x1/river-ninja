@@ -107,15 +107,15 @@ for (const seed of [1, 2, 3])
     });
 
     // (b)
-    it('b. on: exactly these five more enemies, last in the list, and one battle; every other field is the same, ids and order too', () => {
+    it('b. on: exactly these five more enemies and one battle; every other enemy and field is the same, ids and order too', () => {
       const n = off.spawns.enemies.length;
-      expect(on.spawns.enemies.slice(0, n)).toEqual(off.spawns.enemies);
+      expect(on.spawns.enemies.filter((e) => !IDS.includes(e.id))).toEqual(off.spawns.enemies);
       const want = [...THREE.map((q) => ({ ...q, group: 271, faces: ENTRY })), ...REDS.map((q) => ({ ...q, class: 'blade' }))].map((q) => ({
         id: q.id, leg: 2, kind: 'ninja', class: q.class, groupId: q.group,
         pos: { x: q.at[0], y: Math.round(h(...q.at) * 1000) / 1000, z: q.at[1] },
         yaw: Math.atan2(q.faces[0] - q.at[0], q.faces[1] - q.at[1]),
       }));
-      expect(on.spawns.enemies.slice(n)).toEqual(want);
+      expect(on.spawns.enemies.filter((e) => IDS.includes(e.id))).toEqual(want);
       expect(new Set(on.spawns.enemies.map((e) => e.id)).size, 'an id used twice').toBe(n + 5);
       expect({ ...on.spawns, enemies: [] }).toEqual({ ...off.spawns, enemies: [] });
       expect((on.battles ?? []).filter((b) => b.groupId === DEN_FIGHT.group).length).toBe(1);

@@ -49,7 +49,7 @@ export interface BattleHost {
   spawn(spawns: EnemySpawn[]): void;
   /** This one stands at his post again (drawn there at once, not sliding there). */
   placed?(id: number): void;
-  // A battle in acts (gardenBattle.ts) has more to be told than who won; the others need none of these.
+  // A battle in acts (gardenGroups.ts) has more to be told than who won; the others need none of these.
   /** What the runner said in this step, once it has been acted on here. */
   onStep?(out: BattleStep, ctx: SimContext): void;
   /** This battle has started over while he lives: its members are back at their posts, and whoever came later is gone. */
@@ -114,6 +114,11 @@ export class HeartBattles {
   }
 
   // ---------------------------------------------------------------- the fight
+  /** A fixed step in which `step` is not called, for he is only appearing: the enemies' ways of a season that comes are prepared (Battles.prepare). Nothing without such a battle. */
+  prepare(ctx: SimContext, still = false): void {
+    // (`still`: an entrance is shown and the sim's time stands. What the planners spent in its last step would hold the work back for all of it: no step of theirs has this time)
+    this.runner?.prepare(still ? { ...ctx, time: -1 } : ctx);
+  }
   /** Once per fixed step, right after the sim step, with its own context. True: one was won, and the save is due in this very step. */
   step(ctx: SimContext): boolean {
     if (!this.runner) return false;

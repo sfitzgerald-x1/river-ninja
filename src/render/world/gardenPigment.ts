@@ -19,7 +19,11 @@ export const gardenPigment={
               turf*=.68+.52*dry.r+.43*grain+.27*pool-.36*marks;
               // Break up the drifts with patches of open moss; leave the
               // larger, individually folded leaves to the moving tree batch.
-              float dabs=texture2D(gardenStrokes,p.xz*.185+.024*fine.r).r;
+              #ifdef PACKED_PETALS
+                float dabs=texture2D(field,.5*(p.xz*.185+.024*fine.r)).a;
+              #else
+                float dabs=texture2D(gardenStrokes,p.xz*.185+.024*fine.r).r;
+              #endif
               vec3 fallen=season.r*vec3(.53,.42,.079)+season.g*vec3(1.,.35,.014)+season.b*vec3(.95,.54,.59);
               turf+=fallen*(dabs*(1.18-.75*clump)+.23*flecks);
               col+=.94*(1.-slope)*(1.-road)*(turf-(1.-season.a)*col);
@@ -103,6 +107,15 @@ export const gardenPigment={
   floor:`
           vec3 tower=p-pagodaFoot;
           #ifdef TERRAIN
+            #if defined(GARDEN_LIGHT) && defined(FROST) && defined(RAKED_GRAVEL)
+              // The comb already caught powder between its teeth. Keep the
+              // snow's paper protection but use the raked wash and its shadow,
+              // not a solid drift or the darker lighting for exposed earth.
+              if(newLook && gravel>0.) {
+                vec3 sand=col*mix(vec3(1.),shadow,.71);
+                gl_FragColor.rgb=mix(gl_FragColor.rgb,sand,gravel);
+              }
+            #endif
             vec2 gardenUV=(p.xz-gardenRect.xy)/gardenRect.zw;
             if(all(lessThan(abs(gardenUV-.5),vec2(.5))) && abs(tower.y)<.6) {
               vec3 plate=texture2D(gardenPaving,gardenUV).rgb;
@@ -123,6 +136,15 @@ export const gardenPigment={
             }
             if(indoors(tower)) gl_FragColor.rgb=cedarFloor(tower,grain);
           #elif defined(FROST) && defined(WELDED)
+            #ifdef GARDEN_LIGHT
+              // Green strokes in the summer beds (culms, leaves, moss).
+              // Keep their joints dark without a white rim on every stalk.
+              if(newLook && abs(finish-5.)<.5 && season.r>0.) {
+                float leaf=season.r*smoothstep(.01,.055,tint.g-max(tint.r,tint.b));
+                vec3 ink=gl_FragColor.rgb;
+                gl_FragColor.rgb=mix(ink,.53*ink+.13*ink.g,leaf);
+              }
+            #endif
             if(plank>.5 && N.y>.9) {
               if(indoors(tower)) gl_FragColor.rgb=cedarFloor(tower,grain);
               else if(abs(tower.y-4.765)<.01 && abs(tower.x)<9.41 && abs(tower.z)<8.01) {

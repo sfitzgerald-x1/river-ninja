@@ -10,8 +10,10 @@
 //     shrines, timer keeps running"), counts a death and asks the game to resume after the death beat; the clock never
 //     stops. Kills count each spawn id at most once (a respawned escort re-killed adds nothing).
 import type { EventBus } from '../core/events';
-import type { GameEvents, RunResult, RunView } from '../core/contract';
+import type { BossId, BossSplit, GameEvents, RunResult, RunView } from '../core/contract';
 import { BOSS_NAMES, BOSS_ORDER } from '../core/contract';
+
+declare const __BUILD__: string | undefined;
 
 /** m:ss.s */
 export function formatRunTime(sec: number): string {
@@ -47,6 +49,10 @@ export interface RunSnapshot {
   bosses: number;
   /** Spawn ids already counted as kills. */
   counted: number[];
+  /** Unique player kills by `hit.kind === 'assassination'`. Absent on old saves (never invented as 0). */
+  assassinations?: number;
+  /** Per-boss splits in `BOSS_ORDER`. Absent on old saves. */
+  splits?: BossSplit[];
 }
 
 /** The post text for a finished run, WITHOUT the link (shareIntentUrl puts the link on its own last line). Kept well under
@@ -108,6 +114,11 @@ export class RunTracker {
   private kills = 0;
   private deaths = 0;
   private bosses = 0;
+  private assassinations: number | undefined = 0;
+  private splits: BossSplit[] = [];
+  private engagedBoss: BossId | null = null;
+  private engagedAt: number | null = null;
+  private readonly build: string | undefined;
   private readonly counted = new Set<number>();
   private result: RunResult | undefined;
   private rank: number | null = null;
@@ -133,9 +144,12 @@ export class RunTracker {
       resumeOnDeath?: boolean;
       /** The local leaderboard (src/game/leaderboard.ts); absent for a practice start, so it is never recorded. */
       board?: { record(r: RunResult): { rank: number | null; entries: RunResult[] } };
+      /** Game build version (short git commit SHA); defaults to Vite's `__BUILD__` define when present. */
+      build?: string;
     } = {},
   ) {
     const resume = !!opts.resumeOnDeath;
+    this.build = opts.build ?? (typeof __BUILD__ === 'string' && __BUILD__ ? __BUILD__ : undefined);
     this.offs.push(
       events.on('hit', (e) => {
         if (this.state !== 'running' || (this.dying && !resume) || !e.killed || e.attackerId !== this.playerId()) return;
@@ -145,14 +159,30 @@ export class RunTracker {
         if (e.targetId >= RUNTIME_ID_BASE || this.counted.has(e.targetId)) return;
         this.counted.add(e.targetId);
         this.kills++;
+        if (e.kind === 'assassination' && this.assassinations !== undefined) this.assassinations++;
+      }),
+      events.on('bossEngaged', (e) => {
+        if (this.state !== 'running' || (this.dying && !resume) || this.winPending || e.boss !== BOSS_ORDER[this.bosses]) return;
+        this.engagedBoss = e.boss;
+        this.engagedAt = this.time;
+      }),
+      events.on('bossDisengaged', () => {
+        this.engagedBoss = null;
+        this.engagedAt = null;
       }),
       events.on('bossDefeated', (e) => {
         if (this.state !== 'running' || (this.dying && !resume) || this.winPending || e.boss !== BOSS_ORDER[this.bosses]) return;
+        const fight = this.engagedBoss === e.boss && this.engagedAt !== null ? Math.max(0, this.time - this.engagedAt) : undefined;
+        this.splits.push(fight !== undefined ? { boss: e.boss, at: this.time, fight } : { boss: e.boss, at: this.time });
+        this.engagedBoss = null;
+        this.engagedAt = null;
         this.bosses++;
         if (this.bosses >= BOSS_ORDER.length) this.winPending = true;
       }),
       events.on('playerDied', () => {
         if (this.state !== 'running' || this.dying) return;
+        this.engagedBoss = null;
+        this.engagedAt = null;
         if (resume) {
           this.deaths++;
           if (this.fallBeat > 0) this.dying = this.fallBeat;
@@ -170,6 +200,10 @@ export class RunTracker {
     this.time = 0;
     this.kills = 0;
     this.deaths = 0;
+    this.assassinations = 0;
+    this.splits = [];
+    this.engagedBoss = null;
+    this.engagedAt = null;
     this.counted.clear();
     this.resumeDue = false;
     this.bosses = Math.max(0, Math.min(BOSS_ORDER.length - 1, Math.floor(bossesDone)));
@@ -181,12 +215,17 @@ export class RunTracker {
     this.events.emit('runStart', { at: this.now() });
   }
 
-  /** Continue a saved run (after start()): its clock, score, deaths, bosses and counted kill ids. */
+  /** Continue a saved run (after start()): its clock, score, deaths, bosses, counted kill ids, and optional assassinations / splits. */
   restore(s: RunSnapshot): void {
     this.time = Math.max(0, s.time);
     this.kills = Math.max(0, s.kills); // a score total: per-kill weights may drop in (playerKill.weight)
     this.deaths = Math.max(0, Math.floor(s.deaths));
     this.bosses = Math.max(0, Math.min(BOSS_ORDER.length - 1, Math.floor(s.bosses)));
+    // Old saves without assassinations leave it absent (half a count would look like a whole one); splits starts empty so later bosses are still recorded.
+    this.assassinations = s.assassinations !== undefined ? Math.max(0, Math.floor(s.assassinations)) : undefined;
+    this.splits = s.splits !== undefined ? s.splits.map((sp) => ({ ...sp })) : [];
+    this.engagedBoss = null;
+    this.engagedAt = null;
     this.counted.clear();
     for (const id of s.counted) this.counted.add(id);
   }
@@ -198,7 +237,15 @@ export class RunTracker {
   }
 
   snapshot(): RunSnapshot {
-    return { time: this.time, kills: this.kills, deaths: this.deaths, bosses: this.bosses, counted: [...this.counted].sort((a, b) => a - b) };
+    return {
+      time: this.time,
+      kills: this.kills,
+      deaths: this.deaths,
+      bosses: this.bosses,
+      counted: [...this.counted].sort((a, b) => a - b),
+      ...(this.assassinations !== undefined ? { assassinations: this.assassinations } : {}),
+      ...(this.splits.length ? { splits: this.splits.map((s) => ({ ...s })) } : {}),
+    };
   }
 
   /** resumeOnDeath: true once when the death beat is over (the game resumes the player now). */
@@ -269,7 +316,17 @@ export class RunTracker {
 
   private end(completed: boolean): void {
     this.state = completed ? 'won' : 'dead';
-    const result: RunResult = { time: this.time, kills: this.kills, bosses: this.bosses, completed, at: this.now(), deaths: this.deaths };
+    const result: RunResult = {
+      time: this.time,
+      kills: this.kills,
+      bosses: this.bosses,
+      completed,
+      at: this.now(),
+      deaths: this.deaths,
+      ...(this.assassinations !== undefined ? { assassinations: this.assassinations } : {}),
+      ...(this.splits.length ? { splits: this.splits.map((s) => ({ ...s })) } : {}),
+      ...(this.build ? { build: this.build } : {}),
+    };
     this.result = result;
     // only a FULL clear touches the board (a chapter end shows no clear leaderboard, and is never recorded)
     const placed = completed && this.bosses >= BOSS_ORDER.length ? this.opts.board?.record(result) : undefined;

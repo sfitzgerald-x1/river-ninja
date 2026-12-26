@@ -139,7 +139,7 @@ describe('a. without a battle of its own', () => {
   /** Counts every call of the shared turn while `run` runs. */
   const counted = <T>(run: () => T): { out: T; calls: number } => {
     const proto = SharedTurn.prototype as unknown as Record<string, (...a: unknown[]) => unknown>;
-    const names = Object.getOwnPropertyNames(proto).filter((n) => n !== 'constructor'), own = names.map((n) => proto[n]);
+    const names = Object.getOwnPropertyNames(proto).filter((n) => n !== 'constructor' && typeof Object.getOwnPropertyDescriptor(proto, n)?.value === 'function'), own = names.map((n) => proto[n]);
     let calls = 0;
     names.forEach((n, k) => {
       proto[n] = function (this: unknown, ...a: unknown[]) {

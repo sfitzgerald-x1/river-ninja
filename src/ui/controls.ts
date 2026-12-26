@@ -19,7 +19,7 @@ const labels: Record<ControlCue, Label> = {
   heavy: ['Right click', 'Heavy'], launcher: ['Left, Left, Right', 'Launcher'],
   throw: ['E', 'Throw shuriken (auto-aims)'], lockOn: ['Q', 'Lock on'], switchTarget: ['Q', 'Aim at another foe to switch'],
   assassinate: ['Left click', 'Assassinate'], plunge: ['Left click', 'Plunge attack'], dropAttack: ['Left click', 'Dive strike'],
-  cutArrow: ['Left click', 'Cut it down'],
+  backstab: ['Left click', 'Backstab'], cutArrow: ['Left click', 'Cut it down'],
   sprintAttack: ['Shift + Left click', 'Rush slash'], slideAttack: ['C + Left click', 'Leg sweep'],
   finish: ['Left click', 'Finish'], fireCharge: ['Hold R', 'Charge Dragon’s Breath'],
   ...powers,
@@ -76,7 +76,8 @@ function mouseHint(c: Ctx, width: number, height: number, scale: number, q: CueQ
 export function drawCues(c: Ctx, w: number, h: number, q: CueQueue, v: HudView) {
   const scale = Math.min(clamp(h / 720, 0.82, 1.28), w / 438);
   const lift = v.boss ? 123 : w / scale < 880 ? 83 : 55;
-  const intro = !v.boss && !v.prompt && !q.current && q.locked === false && q.lockAge < 2.4;
+  const backstab = v.affordances?.includes('backstab');
+  const intro = !backstab && !v.boss && !v.prompt && !q.current && q.locked === false && q.lockAge < 2.4;
   if (intro) {
     const alpha = smoothstep(0, 0.2, q.lockAge) * (1 - smoothstep(2.1, 2.4, q.lockAge));
     caption(c, labels.look, w / 2, h - lift * scale, scale, alpha);
@@ -89,7 +90,10 @@ export function drawCues(c: Ctx, w: number, h: number, q: CueQueue, v: HudView) 
   // Finish is combat's own cue alone: a prompt string that says Finish, or an enemy's finishable flag, never shows it.
   const finish = !!v.affordances?.includes('finish');
   const verb = v.prompt?.replace(/^\[?(?:(?:Left\s+)?Click|E|F(?:\s*\/\s*Click)?)\b\]?\s*[—:\-]?\s*/i, '');
-  if (v.prompt && verb !== undefined && !/^finish\b/i.test(verb)) {
+  // A drop can also offer a generic plunge. Only the live backstab cue changes Attack.
+  if (backstab) {
+    caption(c, labels.backstab, w / 2, y, scale * 0.91, 1);
+  } else if (v.prompt && verb !== undefined && !/^(finish|backstab)\b/i.test(verb)) {
     const action: Label = [labels.assassinate[0], verb];
     caption(c, action, w / 2, y, scale * 0.91, 1);
   } else if (finish) {

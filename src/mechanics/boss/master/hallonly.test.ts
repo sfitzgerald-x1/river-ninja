@@ -81,7 +81,6 @@ function books(w: W) {
   return {
     hp: w.master.hp() as number,
     poise: w.master.poise,
-    ambushUsed: m.ambushUsed as boolean,
     breakShurikens: m.breakShurikens as number,
     counterHits: m.counterHits.length as number,
     hitByPlayerAt: m.hitByPlayerAt as number,
@@ -128,7 +127,6 @@ describe('the Shogun is hurt only in his hall', () => {
       const r = strike(w, BLOWS[name]);
       expect(r, name).toEqual({ applied: false, damage: 0, killed: false });
       expect(books(w), name).toEqual(before);
-      expect(before.ambushUsed, name).toBe(false);
       expect(w.master.bossInfo().engaged, name).toBe(true);
       expect((w.master as B).lastKnown, name).toEqual(w.player.pos);
       expect(w.events('bossEngaged').length, name).toBe(1);
@@ -136,12 +134,11 @@ describe('the Shogun is hurt only in his hall', () => {
       expect(deflects(w)[0].p.guard, name).toBeUndefined();
       expect(w.events('hit', (p) => p.targetId === MASTER_ID).length, name).toBe(0);
     }
-    // (the control: without the rule each of them lands, and the drop spends the ambush)
+    // (the control: without the rule each of them lands)
     RULE.on = false;
     for (const name of NAMES) {
       const w = fresh();
       expect(strike(w, BLOWS[name]).damage, name).toBeGreaterThan(0);
-      if (name === 'drop') expect(books(w).ambushUsed).toBe(true);
     }
     console.log(`[hall] 1 outside, doors open: ${NAMES.join(', ')} → 0 damage, poise and ambush kept, engaged, deflect`);
   });

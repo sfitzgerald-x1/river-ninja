@@ -154,7 +154,8 @@ describe('K-SLEEP.1: a sleeper\'s world', () => {
       const w = setupReal([spawn(810, at(0, 0, 0), 0, { groupId: 91 }), { ...spawn(812, at(0, 0, 3), 0, { groupId: 91 }), class: 'blade' as const }], far, field(), 0, opts(activation));
       w.run(0.2);
       const blade = w.enemies.find((x) => x.id === 812)!;
-      expect(deliverHit(w.ctx(), blade, makeHit(w.player, blade, { kind: 'assassination', damage: 1000, knockback: 0 })).killed).toBe(true);
+      // Isolate sight of the corpse from the separate 5 m sound emitted by deliverHit.
+      expect(blade.receiveHit(makeHit(w.player, blade, { kind: 'assassination', damage: 1000, knockback: 0 }), w.ctx()).killed).toBe(true);
       w.run(0.5);
       return w.events('awareness', (p) => p.enemyId === 810).map((e) => `${Math.round(e.time * 60)} ${e.p.level} ${e.p.reason}`);
     });

@@ -65,6 +65,9 @@ export interface Scene {
   place: PlaceKey;
   cast?: Cast;
   boss?: Boss;
+  /** the steps on which the one it casts is lifted so many m off the ground, once he has stood on it; the fall is his own. (In the game a knight falls only
+   *  in his leaps on summer's tower in the temple garden, and this level has no garden) */
+  drops?: { at: number; from: number }[];
   /** his for this scene only */
   power?: AbilityId;
   /** the drawn camera stands this far to the side (radians), where he would hide what is to be seen. The scene itself does not know. */
@@ -103,6 +106,9 @@ const walk = (speed: number) => (p: Place): Script => {
   return { steps: to + s(0.7), stick: [{ from: 10, to, x: 0, y: speed / RUN }] };
 };
 
+/** To the end of the place, and there he stands and listens: the birds call every second or two. */
+const listens = (p: Place): Script => ({ ...walk(WALK)(p), steps: s(10) });
+
 /** m a knight walks from one step to the next, at the most: 3.2 m/s (HEAVY.walkSpeed) while the player is beyond his leash, 3.6 (HEAVY_V2.walkSpeed) within it, up to 8 % more
  *  by his id, for the 23 simulation steps between two of his. */
 const TREAD = 23, PACE = { far: 1.33, near: 1.49 };
@@ -111,6 +117,12 @@ const TREAD = 23, PACE = { far: 1.33, near: 1.49 };
 const comes = (ground: 'earth' | 'stone' | 'wood', name: string, id: number): Scene => ({
   id: `knight-${ground}`, part: 'game', name, sounds: [`heavy-step-${ground}`], place: `knight-${ground}`, rounds: 3, aside: 0.35, cast: { id, class: 'heavy', ahead: 17.5, wakes: 14 },
   script: (p) => ({ steps: 400, treads: p.length > 16.5 ? Math.floor(p.on! / PACE.far) : Math.floor(Math.min(p.on!, p.length - 7) / PACE.near), then: { steps: TREAD } }),
+});
+
+/** He stands with his back to the player and falls from the two heights of his leaps in the garden: 1.2 m, onto a higher platform, and 4.7 m, onto a lower one. */
+const lands = (ground: 'earth' | 'stone' | 'wood', name: string, id: number): Scene => ({
+  id: `lands-${ground}`, part: 'game', name, sounds: [`heavy-step-${ground}`], place: ground === 'earth' ? 'open' : ground === 'stone' ? 'stone-clear' : ground, rounds: 3, aside: 0.35, cast: { id, class: 'heavy', ahead: ground === 'stone' ? 6 : 5, back: true }, // (free of the next stone of the bridge's arch, which would push him aside)
+  drops: [{ at: 40, from: 1.2 }, { at: 140, from: 4.7 }], script: () => ({ steps: 230 }),
 });
 
 /** Where a scene stands on the page: under one of three headings, or below them, where only ?next shows it: the sounds still to be made, and those
@@ -153,7 +165,8 @@ export const SCENES: readonly Scene[] = [
   { id: 'campfire', part: 'game', name: 'Towards a camp fire', sounds: ['campfire'], place: 'campfire', aside: 0.6, lasts: true, script: walk(WALK) },
   { id: 'wind-bamboo', part: 'game', name: 'Wind in the bamboo', sounds: ['wind-bamboo'], place: 'bamboo', lasts: true, script: walk(WALK) },
   { id: 'wind-leaves', part: 'game', name: 'Wind in the leaves', sounds: ['wind-leaves'], place: 'leaves', lasts: true, script: walk(WALK) },
-  { id: 'wind-snow', part: 'game', name: 'Wind on a snowy height', sounds: ['wind-snow'], place: 'height', lasts: true, script: walk(WALK) },
+  // (with its single calls: they come by chance, so the scene does not promise them)
+  { id: 'spring', part: 'game', name: 'Spring', sounds: ['season-spring'], place: 'spring', lasts: true, script: listens },
   // From 6 m he comes with the drawn blade: 0.5 s after the warning his line is fixed, 0.9 s after it he runs along it. The player leaves it in between.
   { id: 'foe-long', part: 'game', name: 'A ronin’s long blade', sounds: ['ronin-draw', 'foe-swing-long'], place: 'open', rounds: 5, aside: 0.6, cast: { id: 9906, class: 'wanderer', ahead: 6, wakes: 20 },
     script: () => ({ steps: 480, faces: true, then: { steps: 98, stick: [{ from: 33, to: 54, x: 1, y: 0 }] } }) },
@@ -161,7 +174,7 @@ export const SCENES: readonly Scene[] = [
   { id: 'foe-short', part: 'game', name: 'A red ninja strikes', sounds: ['warn-light', 'foe-swing'], place: 'open', rounds: 5, aside: 0.6, cast: { id: 9903, class: 'blade', ahead: 3, wakes: 20 },
     script: () => ({ steps: 300, then: { steps: 50, stick: [{ from: 6, to: 40, x: 0, y: -1 }] } }) },
   // (a white one is gone as soon as he has seen him, and stands somewhere else 0.8 s later: there he announces his leap, 0.8 s before it cuts)
-  { id: 'foe-white', part: 'game', name: 'A white ninja leaps at him', sounds: ['warn-light', 'foe-swing'], place: 'open', rounds: 5, aside: 0.6, cast: { id: 9921, class: 'phantom', ahead: 7, wakes: 20 },
+  { id: 'foe-white', part: 'game', name: 'A white ninja leaps at him', sounds: ['phase-out', 'phase-in', 'warn-light', 'foe-swing'], place: 'open', rounds: 5, aside: 0.6, cast: { id: 9921, class: 'phantom', ahead: 7, wakes: 20 },
     script: () => ({ steps: 400, then: { steps: 74, stick: [{ from: 34, to: 62, x: 1, y: 0 }], keys: [{ key: 'dodge', at: 38, hold: 3 }] } }) },
   // (2.6 m: farther than 3 m he would thrust. Overhead or sideways is the toss of his own dice, which his id seeds: 9904 starts overhead, 0.8 s after the warning)
   { id: 'foe-above', part: 'game', name: 'The knight strikes from above', sounds: ['warn-heavy', 'foe-overhead'], place: 'open', rounds: 5, aside: 0.6, cast: { id: 9904, class: 'heavy', ahead: 2.6, wakes: 14 },
@@ -169,6 +182,9 @@ export const SCENES: readonly Scene[] = [
   // (9914's dice begin with the sweep, 0.7 s after the warning)
   { id: 'foe-heavy', part: 'game', name: 'The knight strikes wide', sounds: ['warn-heavy', 'foe-swing-heavy'], place: 'open', rounds: 5, aside: 0.6, cast: { id: 9914, class: 'heavy', ahead: 2.6, wakes: 14 },
     script: () => ({ steps: 300, then: { steps: 78, stick: [{ from: 24, to: 40, x: 0, y: -1 }], keys: [{ key: 'dodge', at: 26, hold: 3 }] } }) },
+  lands('earth', 'The knight lands on earth', 9922),
+  lands('stone', 'The knight lands on stone', 9923),
+  lands('wood', 'The knight lands on wood', 9924),
   // (14 m is as far as a knight sees one he does not know of: HEAVY.visionRange. The shout is over before he is near enough to announce anything. From afar that is always the
   // thrust, which reaches 7 m: 0.6 s of warning, in which he hardly turns any more, a lunge of 0.2 s and the cut. The player leaves its line in between, and the swing is heard out)
   { id: 'voice-knight', part: 'game', name: 'The knight comes at you', sounds: ['heavy-roar', 'heavy-step-earth', 'warn-heavy', 'foe-swing-heavy'], place: 'charge', cast: { id: 9918, class: 'heavy', ahead: 14, wakes: 14 },
@@ -435,6 +451,8 @@ export class SceneStage {
     if (this.k === (this.scene?.cast ?? boss)?.wakes) this.foe?.notice(this.sim.context(emptyInput(), FIXED_DT), { ...this.player.pos }, 'hit');
     if (boss?.leaves !== undefined && this.k === this.cue + boss.leaves) this.dismiss();
     if (boss?.hurt && this.k === boss.hurt.at) (this.foe as (EnemyActor & { debugSetHpFrac?(share: number): void }) | null)?.debugSetHpFrac?.(boss.hurt.to);
+    const lift = this.scene?.drops?.find((d) => d.at === this.k), up = this.foe?.view().grounded === false;
+    if (lift && this.foe) this.foe.pos.y += lift.from;
     let scale = 1;
     if (this.slowT > 0) {
       this.slowT -= FIXED_DT;
@@ -445,6 +463,7 @@ export class SceneStage {
     const cast = this.scene?.cast;
     if (cast?.fights && this.k === cast.wakes) this.sim.time += cast.fights * FIXED_DT;
     if (cast?.class === 'heavy' && !this.drawn) this.treadFor(this.foe);
+    if (this.scene?.drops && !this.drawn && up && this.foe?.view().grounded && this.k > this.scene.drops[0].at) this.told(this.foe);
     // (after the simulation's step, as in the game)
     const fort = this.place?.fort;
     if (fort) {
@@ -471,6 +490,9 @@ export class SceneStage {
   private treadFor(knight: EnemyActor | null): void {
     if (!knight?.alive() || !knight.view().grounded || Math.hypot(knight.vel.x, knight.vel.z) <= 1 || (this.treadIn -= this.stepDt) > 0) return;
     this.treadIn = 0.38;
+    this.told(knight);
+  }
+  private told(knight: EnemyActor): void {
     const { x, y, z } = knight.pos;
     this.sim.events.emit('footstep', { id: knight.id, pos: { x, y, z }, run: false, surface: this.sim.physics.groundHeight(x, z, y + 0.3).solid?.material ?? 'terrain' });
   }

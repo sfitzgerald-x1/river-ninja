@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Makes public/sfx/first.bin, first.json, loudness.json and CREDITS.txt from the raw packs.
+"""Makes public/sfx/first.bin, loops.bin and a file for each season, each with its table (.json), and loudness.json and CREDITS.txt from the raw packs.
 
     python3 make.py <raw folder> <public/sfx>
 
@@ -27,13 +27,21 @@ ALL = 1_700_000  # bytes (fetched only once the player is there: gates, Phase, B
 SILENCE = 10 ** (-50 / 20)  # the game looks for the start with the same threshold …
 MARGIN = 0.25  # s of the round before and after it in the file of a loop: decoders may put silence first, and the game loops from inside it (engine.ts, LOOP_FROM)
 LOOPS_ALL = 1_700_000  # bytes
+SEASON_BITRATE = "48k"
+SEASON_ALL = 220_000  # bytes, each of their files: they are fetched on the way
+SEASON_ROUND = 20.48  # s of a season's bed, exactly: whole MP3 frames
 SOFT = 10 ** (-36 / 20)  # … or with this much of the peak, if that is less
 
 # folder: title, author, address, what else there is to say of the licence
 STARNINJAS = ("20 Sword Sound Effects (Attacks and Clashes)", "StarNinjas", "https://opengameart.org/content/20-sword-sound-effects-attacks-and-clashes", "")
 PACKS = {
     "starninjas-clash": STARNINJAS,
+    "kenney-rpg": ("RPG Audio", "Kenney Vleugels (www.kenney.nl)", "https://kenney.nl/assets/rpg-audio", ""),
+    "rubberduck-100": ("100 CC0 SFX", "rubberduck", "https://opengameart.org/content/100-cc0-sfx", ""),
 }
+# The warp: a puff of smoke where somebody vanishes and where he is there (the user, 26 December 2026: "if you removed the wood sound and upped the volume slightly,
+# todays would be good"). Its takes are mixed beforehand from synthesised air and a little of the phase step made with OpenAI, and stay whole. Sound: the CC0 packs in it.
+MIXED = {"phase-out": (), "phase-in": ()}
 OPENAI = "openai"  # folder of what is made with OpenAI's sound generation: no CC0, named apart in the credits
 
 
@@ -94,6 +102,12 @@ def raw(pack, stem):
             raise SystemExit(f"raw file is silent: {pack}/{stem}")
         cache[pack, stem] = unit(x[max(0, loud[0] - sec(0.001)) : loud[-1] + 1])
     return cache[pack, stem]
+
+
+def whole(pack, stem):
+    """One that is mixed already, with the end it was given."""
+    used.setdefault(pack, set()).add(KEY)
+    return unit(decode(find(pack, stem)))
 
 
 def clash(n):
@@ -227,8 +241,8 @@ GIVEN = {
     "petal-swell": ("a", -5, 1.0, 0.02),
     "petal-wave": ("a", -8, 2.0, 0.2),
     "breath-out": ("x", -9, 1.0, 0.2),
-    "phase-out": ("b", -20, 0.22, 0.05),
-    "phase-in": ("b", -20, 0.25, 0.06),
+    "phase-out": ("z", -20, 0.5, 0.05),
+    "phase-in": ("z", -20, 0.5, 0.05),
     "phase-still": ("b", -20, 0.65, 0.15),
     "bar-lift": ("b", -9, 1.25, 0.2),
     "gate-swing": ("b", -12, 0.95, 0.05),
@@ -295,6 +309,8 @@ def named(what):
     whose = {}
     if what == "voices":
         files = [(f"{s}/{v}", RAW / "voices" / s / f"{n}.txt") for s, (men, *_) in VOICES.items() for v, n in men]
+    elif what == "seasons":
+        files = [(key, note) for key, f in season_files() for note in notes(f)]
     else:
         files = [(f"{s}/{name}", f) for s, (letters, *_) in REAL.items() for name, v in zip("abcd", letters) for f in sorted((RAW / "real" / s / v).glob("[0-9]*.txt"))]
     for key, f in files:
@@ -323,6 +339,34 @@ LOOPS = {
 }
 
 
+# The seasons that are heard, a file for each: <raw folder>/seasons/<season>/bed.wav, exactly one round as above (or none), and the single calls <n>.wav; beside each its notes, one
+# for every recording in it: <n>-<k>.txt. season: its bed, if it has one; sound -> the numbers of its takes
+SEASONS = {
+    "spring": ("season-spring", {"call-spring": (1, 2, 3, 4, 5, 6, 7), "call-cuckoo": (8,)}),
+}
+# dB to the ear against the steel; length (s), fade out (s) of a call
+SEASON_AIMS = {"season-spring": -34, "call-spring": -16, "call-cuckoo": -12}
+CALL = (5.0, 0.1)
+
+
+def season_files():
+    """(sound/version, its WAV) of all of them."""
+    for season, (bed, calls) in SEASONS.items():
+        if bed:
+            yield f"{bed}/a", RAW / "seasons" / season / "bed.wav"
+        for sound, takes in calls.items():
+            for n in takes:
+                yield f"{sound}/a", RAW / "seasons" / season / f"{n}.wav"
+
+
+def notes(wav):
+    """Whose recordings are in it: a note for each."""
+    found = sorted(wav.parent.glob(f"{wav.stem}-[0-9]*.txt"))
+    if not found:
+        raise SystemExit(f"no note says whose it is: {wav}")
+    return found
+
+
 used_at = {}  # what is generated: sound/version -> its raw folder
 
 
@@ -334,7 +378,9 @@ def given():
             if not stems:
                 raise SystemExit(f"nothing in {OPENAI}/{sound}/{v}")
             used_at[f"{sound}/{name}"] = f"{OPENAI}/{sound}/{v}"
-            yield f"{sound}/{name}", (lambda i, rng, at=f"{OPENAI}/{sound}/{v}", stems=stems: raw(at, stems[i]), len(stems), aim, length, fade)
+            for pack in MIXED.get(sound, ()):
+                used.setdefault(pack, set()).add(f"{sound}/{name}")
+            yield f"{sound}/{name}", (lambda i, rng, at=f"{OPENAI}/{sound}/{v}", stems=stems, take=whole if sound in MIXED else raw: take(at, stems[i]), len(stems), aim, length, fade)
 
 
 TABLE = {
@@ -366,11 +412,11 @@ def finish(x, level, length, fade, loud):
     return x * db(level) / loud(x)
 
 
-def encode(x, folder):
+def encode(x, folder, rate=BITRATE):
     path = folder / "take.mp3"
     # into a file, not a pipe: only then can ffmpeg write the header that tells decoders of the encoder's delay
     ffmpeg(
-        ["-y", "-f", "f32le", "-ar", str(SR), "-ac", "1", "-i", "-", "-map_metadata", "-1", "-id3v2_version", "0", "-c:a", "libmp3lame", "-b:a", BITRATE, str(path)],
+        ["-y", "-f", "f32le", "-ar", str(SR), "-ac", "1", "-i", "-", "-map_metadata", "-1", "-id3v2_version", "0", "-c:a", "libmp3lame", "-b:a", rate, str(path)],
         x.astype("<f4").tobytes(),
     )
     return path.read_bytes(), decode(path)
@@ -390,11 +436,11 @@ def measure(x):
     }
 
 
-def settle(x, level, by, folder):
+def settle(x, level, by, folder, rate=BITRATE):
     """Encode, listen to the result, correct the gain by it. `by`: which measure, "level" or "ear". The peak bound comes first."""
     down = 0.0
     for _ in range(6):
-        data, back = encode(x, folder)
+        data, back = encode(x, folder, rate)
         m = measure(back)
         want = level - m[by]
         room = PEAK - 0.1 - m["peak"]
@@ -428,7 +474,7 @@ def throat(x):
     return float(np.mean(peaks)) if peaks else 0.0, float(f[np.searchsorted(power, power[-1] / 2)])
 
 
-def turn(x, aim, folder):
+def turn(x, aim, folder, rate=BITRATE):
     """One round of a loop -> its file, how loud it is to the ear, and how far the end is from running on into the beginning (dB under itself)."""
     n, m = len(x), sec(MARGIN)
     if n < 4 * m:
@@ -436,7 +482,7 @@ def turn(x, aim, folder):
     x = high(np.concatenate([x, x, x]), 30)[n : 2 * n]  # (filtered within its own neighbours, or the filter would make a seam)
     x = x * db(aim) / ear(x)
     for _ in range(4):
-        data, back = encode(np.concatenate([x[-m:], x, x[:m]]), folder)
+        data, back = encode(np.concatenate([x[-m:], x, x[:m]]), folder, rate)
         off = aim - to_db(ear(back[m : m + n]))
         if abs(off) < 0.15:
             break
@@ -455,7 +501,7 @@ def credits():
             continue
         title, author, url, note = pack
         lines += [f'"{title}"', f"  Author:  {author}", f"  Address: {url}", f"  Licence: CC0 1.0{note}", "  Used in: " + ", ".join(k for k in TABLE if k in keys), ""]
-    for what, head in (("voices", "The voices of real men (cut and levelled, nothing else)"), ("real", "Real blades and armour (cut and levelled, nothing else)")):
+    for what, head in (("voices", "The voices of real men (cut and levelled, nothing else)"), ("real", "Real blades and armour (cut and levelled, nothing else)"), ("seasons", "The seasons (cut and levelled, nothing else)")):
         lines += [head]
         for (title, author, page), keys in named(what).items():
             lines += [f'"{title}"', f"  Author:  {author}", f"  Address: {page}", "  Licence: CC0 1.0", "  Used in: " + ", ".join(keys), ""]
@@ -465,7 +511,7 @@ def credits():
     lines += ["  Wholly:  " + (", ".join(k for k in TABLE if k in made and k not in raws) or "none")]
     lines += ["  In part: " + (", ".join(k for k in TABLE if k in made and k in raws - apart) or "none")]
     if apart:
-        lines += ["", "Made with OpenAI", "  AI-generated sound effects using OpenAI Sound via Codex, 2026-12-24 UTC: cloth-wrapped footfalls; fabric, straw, rope and paper; shallow water and drops; the air of blades, fans, cuffs and puffs; leaves and stalks; blades, whetstones, bows and arrows; flames, embers, kindling, petals, paper, glass and silk; pressed and rolling cloth; darts on wood and steel points on stone; stream, river, waterfalls, wind in bamboo, leaves and snow, and camp fire. Cut, layered, filtered and level-matched for River Ninja.", "  Licence: NOT CC0. No licence for further use is granted here.", "  Terms:   https://openai.com/policies/terms-of-use/ and https://openai.com/policies/service-terms/", "  Used in: " + ", ".join(k for k in [*TABLE, *rounds] if k in apart)]
+        lines += ["", "Made with OpenAI", "  AI-generated sound effects using OpenAI Sound via Codex, 2026-12-24 UTC: cloth-wrapped footfalls; fabric, straw, rope and paper; shallow water and drops; the air of blades, fans, cuffs and puffs; leaves and stalks; blades, whetstones, bows and arrows; flames, embers, kindling, petals, paper, glass and silk; pressed and rolling cloth; darts on wood and steel points on stone; stream, river, waterfalls, wind in bamboo, leaves and snow, and camp fire. Cut, layered, filtered and level-matched for River Ninja.", "  Licence: NOT CC0. No licence for further use is granted here.", "  Terms:   https://openai.com/policies/terms-of-use/ and https://openai.com/policies/service-terms/", "  Used in: " + ", ".join(k for k in [*TABLE, *rounds] if k in apart), "  Only in part: " + ", ".join(f"{n}/a" for n in MIXED) + ", mixed with the CC0 recordings named above and with synthesised air"]
     return "\n".join(lines) + "\n"
 
 
@@ -483,6 +529,39 @@ def main():
     steel = 0.0  # blade-on-blade/a to the ear, dBFS
     wrong = []
     seen = {}
+
+    def take(x, i, level, length, fade, loud, by, folder, rate=BITRATE):
+        data, m, down = settle(finish(x, level, length, fade, loud), level, by, folder, rate)
+        note = f"  turned down {down:.1f} dB for its peak" if down > 0.15 else ""
+        name = f"{KEY} take {i + 1}"
+        if m["peak"] > PEAK:
+            wrong.append(f"{name}: peak {m['peak']:.1f} dBFS")
+        if abs(m[by] - level) > OFF and not note:
+            wrong.append(f"{name}: {by} {m[by]:.1f} instead of {level:.1f} dBFS")
+        if m["start"] > QUIET_START:
+            wrong.append(f"{name}: {m['start'] * 1000:.1f} ms of silence at the start")
+        if m["length"] > max(LONGEST, length + 0.05):
+            wrong.append(f"{name}: {m['length']:.2f} s long")
+        if data in seen:
+            wrong.append(f"{name}: the same as {seen[data]}")
+        seen[data] = name
+        return data, m, note
+
+    def lasting(x, aim, folder, rate=BITRATE):
+        data, peak, loud, seam = turn(x, steel + aim, folder, rate)
+        print(f"{KEY:<22} loop {len(x) / SR:>6.2f} s{peak:>8.1f}{loud - steel:>8.1f}   seam {seam:.0f} dB{len(data):>8}")
+        if peak > PEAK:
+            wrong.append(f"{KEY}: peak {peak:.1f} dBFS")
+        if abs(loud - steel - aim) > OFF:
+            wrong.append(f"{KEY}: {loud - steel:.1f} instead of {aim} dB")
+        if seam > -12:
+            wrong.append(f"{KEY}: its end does not run on into its beginning ({seam:.0f} dB)")
+        loudness[KEY] = {"db": round(loud - steel, 1) + 0.0}
+        return data
+
+    def line(i, m, size, note):
+        print(f"{KEY:<22}{i + 1:>5}{m['length'] * 1000:>6.0f} ms{m['peak']:>8.1f}{m['level']:>8.1f}{m['ear'] - steel:>8.1f}{m['start'] * 1000:>5.1f} ms{m['end'] * 1000:>5.0f} ms{size:>8}{note}")
+
     print("ear: dB to the ear, against blade-on-blade/a")
     print(f"{'name':<22}{'take':>5}{'length':>9}{'peak':>8}{'level':>8}{'ear':>8}{'start':>8}{'end':>8}{'bytes':>8}")
     with tempfile.TemporaryDirectory() as tmp:
@@ -493,21 +572,8 @@ def main():
             rows = []
             for i in range(takes):
                 rng = np.random.Generator(np.random.PCG64(zlib.crc32(f"{KEY}/{i}".encode())))
-                data, m, down = settle(finish(recipe(i, rng), level, length, fade, loud), level, by, Path(tmp))
-                note = f"  turned down {down:.1f} dB for its peak" if down > 0.15 else ""
+                data, m, note = take(recipe(i, rng), i, level, length, fade, loud, by, Path(tmp))
                 rows.append((i, m, len(data), note))
-                take = f"{KEY} take {i + 1}"
-                if m["peak"] > PEAK:
-                    wrong.append(f"{take}: peak {m['peak']:.1f} dBFS")
-                if abs(m[by] - level) > OFF and not note:
-                    wrong.append(f"{take}: {by} {m[by]:.1f} instead of {level:.1f} dBFS")
-                if m["start"] > QUIET_START:
-                    wrong.append(f"{take}: {m['start'] * 1000:.1f} ms of silence at the start")
-                if m["length"] > LONGEST:
-                    wrong.append(f"{take}: {m['length']:.2f} s long")
-                if data in seen:
-                    wrong.append(f"{take}: the same as {seen[data]}")
-                seen[data] = take
                 index[KEY].append([len(blob), len(data)])
                 blob += data
             mean = sum(m["ear"] for _, m, _, _ in rows) / takes
@@ -519,8 +585,8 @@ def main():
                 like, middle = np.mean([throat(decode(f)) for f in made if f.stem.isdigit()], axis=0)
                 if like >= 0.4 and middle < 1500:
                     wrong.append(f"{KEY}: generated, and it sounds like a throat ({like:.2f} at {middle:.0f} Hz)")
-            for i, m, size, note in rows:
-                print(f"{KEY:<22}{i + 1:>5}{m['length'] * 1000:>6.0f} ms{m['peak']:>8.1f}{m['level']:>8.1f}{m['ear'] - steel:>8.1f}{m['start'] * 1000:>5.1f} ms{m['end'] * 1000:>5.0f} ms{size:>8}{note}")
+            for row in rows:
+                line(*row)
     print("\nto the ear, mean of the takes")
     for key, row in loudness.items():
         print(f"{key:<22}{row['db']:>8.1f}")
@@ -535,30 +601,52 @@ def main():
                 x = decode(RAW / OPENAI / sound / v / "loop.wav")
                 used.setdefault(f"{OPENAI}/{sound}/{v}", set()).add(KEY)
                 rounds.append(KEY)
-                data, peak, loud, seam = turn(x, steel + aim, Path(tmp))
-                print(f"{KEY:<22} loop {len(x) / SR:>6.2f} s{peak:>8.1f}{loud - steel:>8.1f}   seam {seam:.0f} dB{len(data):>8}")
-                if peak > PEAK:
-                    wrong.append(f"{KEY}: peak {peak:.1f} dBFS")
-                if abs(loud - steel - aim) > OFF:
-                    wrong.append(f"{KEY}: {loud - steel:.1f} instead of {aim} dB")
-                if seam > -12:
-                    wrong.append(f"{KEY}: its end does not run on into its beginning ({seam:.0f} dB)")
+                data = lasting(x, aim, Path(tmp))
                 turns[KEY] = [[len(whole), len(data), round(len(x) / SR, 5)]]
-                loudness[KEY] = {"db": round(loud - steel, 1) + 0.0}
                 whole += data
     if len(whole) > LOOPS_ALL:
         wrong.append(f"{len(whole)} bytes of loops, {LOOPS_ALL} allowed")
+    seasons = {}
+    with tempfile.TemporaryDirectory() as tmp:
+        for season, (bed, calls) in SEASONS.items():
+            at, table, data = f"seasons/{season}", {}, b""
+            if bed:
+                KEY = f"{bed}/a"
+                x = decode(find(at, "bed"))
+                if len(x) != sec(SEASON_ROUND):
+                    wrong.append(f"{KEY}: {len(x)} samples, its round has to have {sec(SEASON_ROUND)}")
+                data = lasting(x, SEASON_AIMS[bed], Path(tmp), SEASON_BITRATE)
+                table[KEY] = [[0, len(data), round(len(x) / SR, 5)]]
+            for sound, takes in calls.items():
+                KEY = f"{sound}/a"
+                aim, ears, table[KEY] = SEASON_AIMS[sound], [], []
+                for i, n in enumerate(takes):
+                    x = raw(at, str(n))
+                    one, m, note = take(x, i, steel + aim, *CALL, ear, "ear", Path(tmp), SEASON_BITRATE)
+                    line(i, m, len(one), note + (f"  cut, it was {len(x) / SR:.1f} s" if len(x) > sec(CALL[0]) else ""))
+                    ears.append(m["ear"] - steel)
+                    table[KEY].append([len(data), len(one)])
+                    data += one
+                loudness[KEY] = {"db": round(sum(ears) / len(ears), 1) + 0.0}
+            print(f"{season}: {len(data)} bytes")
+            if len(data) > SEASON_ALL:
+                wrong.append(f"{season}: {len(data)} bytes, {SEASON_ALL} allowed")
+            seasons[season] = (table, data)
     if wrong:
         print("\nNothing written:\n  " + "\n  ".join(wrong), file=sys.stderr)
         raise SystemExit(1)
+    told = credits()  # (before anything is written: a note may be missing)
     out.mkdir(parents=True, exist_ok=True)
     (out / "first.bin").write_bytes(blob)
     (out / "first.json").write_text(json.dumps(index, separators=(",", ":")) + "\n", encoding="utf8")
     if turns:
         (out / "loops.bin").write_bytes(whole)
         (out / "loops.json").write_text(json.dumps(turns, separators=(",", ":")) + "\n", encoding="utf8")
+    for season, (table, data) in seasons.items():
+        (out / f"{season}.bin").write_bytes(data)
+        (out / f"{season}.json").write_text(json.dumps(table, separators=(",", ":")) + "\n", encoding="utf8")
     (out / "loudness.json").write_text(json.dumps(loudness, indent=1) + "\n", encoding="utf8")
-    (out / "CREDITS.txt").write_text(credits(), encoding="utf8")
+    (out / "CREDITS.txt").write_text(told, encoding="utf8")
 
 
 if __name__ == "__main__":

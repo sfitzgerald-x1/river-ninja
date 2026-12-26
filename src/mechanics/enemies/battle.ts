@@ -13,6 +13,7 @@ import { inPicture, isPhased } from '../shared/perception';
 import { TURN, type SharedTurn } from '../shared/turn';
 import { isSorcerer } from '../sorcerer';
 import { isWisp, WispCoven, type Escort } from '../wisp';
+import { AheadOfBattle, type AheadAct } from './aheadOfBattle';
 import { cutOffFor, setCutOff } from './cutOff';
 import { isNinja } from './ninja';
 import { squadFor } from './squad';
@@ -109,7 +110,7 @@ export const GARDEN = {
  *  in). `caster`: the one of `company` who warps in, and to whom every second turn of the far lane belongs (turn.ts farShare). (The two are not in the contract yet: ACTS_C.md.) */
 export type GardenAct = GardenActV3 & { company?: readonly number[]; caster?: number };
 /** THE GARDEN'S BIG WAVES (until the fields are in contract.ts: GARDEN_WAVES_V3.md; each absent = as it was). What a hiding place shows before anybody comes out of it. */
-export type HideSign = 'bamboo' | 'wood' | 'sand' | 'ice' | 'door';
+export type HideSign = 'bamboo' | 'wood' | 'sand' | 'ice' | 'bridge' | 'wall' | 'door';
 /** `at`: where the sign is seen. `exit`: feet, where they step out. `maxAtOnce`: so many come out of it at a time. */
 export interface HidePlace { readonly id: string; readonly at: Vec3; readonly exit: Vec3; readonly maxAtOnce: number; readonly sign: HideSign }
 /** The fodder's cap by the health of `of`: caps[0] above at[0] of it, caps[1] above at[1], caps[2] from there down (and when he has fallen).
@@ -460,6 +461,11 @@ class Garden {
   setCleared(count: number): void {
     this.fromNext = Math.max(0, Math.min(this.acts.length - 1, Math.floor(count) || 0));
     if (this.act === 0) this.from = this.fromNext;
+  }
+  /** (aheadOfBattle.ts) The act that comes, or the one `after` so many more: with none open the one this attempt begins with, between two the next one, else the one that is open. null: there is none. */
+  comesNext(after: number): AheadAct | null {
+    const act = (this.act === 0 ? this.from : this.fellT === null ? this.act - 1 : this.act) + after;
+    return act < this.acts.length ? { act, ground: this.acts[act].ground ?? this.ground, ids: this.people(act) } : null;
   }
   /** The ground of the act that is open. */
   here(): readonly Box3[] {
@@ -1378,6 +1384,7 @@ const NOBODY: ReadonlySet<number> = new Set();
 
 export class Battles {
   private readonly runs: Run[];
+  private readonly ahead: AheadOfBattle;
   /** The shell can spawn a wave after step() and kill it before the next one. Remember bodies across restarts, not ids: a fresh arrival can fall at once, an old corpse cannot. */
   private readonly seenInGarden = new WeakSet<Actor>();
   private now = 0;
@@ -1388,6 +1395,7 @@ export class Battles {
    *  here, once. After it, a battle that is won would be missing from the list, its well with it, and one that is not would be won by its
    *  survivors alone. */
   constructor(level: Level) {
+    this.ahead = new AheadOfBattle(level);
     const groups = [...new Set(level.spawns.enemies.map((e) => e.groupId))];
     this.runs = groups.flatMap((groupId) => {
       const spec = battleOf(level, groupId);
@@ -1415,6 +1423,10 @@ export class Battles {
     });
   }
 
+  /** (a step in which the shell does not step the battles: he appears after a load) The ways of the act that comes are prepared, and nothing else moves: no battle, nobody in it, no clock. */
+  prepare(ctx: SimContext): void {
+    this.ahead.step(ctx, this.runs);
+  }
   /**
    * The groups to start over (`reset`) and those whose last member has just fallen (`won`). `ctx` is the sim step's own, with its input:
    * who is in his view as a battle opens is read from the screen it publishes (fovY / aspect).
@@ -1427,6 +1439,7 @@ export class Battles {
     this.physics = ctx.physics;
     this.now = ctx.time;
     this.awayNow = null;
+    this.ahead.step(ctx, this.runs);
     // A BOSS'S FIGHT OUTRANKS A HEART BATTLE: while one is on, every battle not yet won sleeps. One he had begun starts over as it falls
     // asleep, so no half-fought battle waits behind the boss.
     if (ctx.actors.some((a) => isBossActor(a) && (a as Member).hp!() > 0 && a.bossInfo().engaged)) this.bossUntil = ctx.time + BATTLE.wakeAfter;

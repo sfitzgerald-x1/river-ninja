@@ -30,7 +30,7 @@ export interface Cue {
 
 export const LISTENED = [
   'footstep', 'dodge', 'jump', 'land', 'swipe', 'chargeRelease', 'hit', 'deflect', 'throw', 'projectileImpact',
-  'enemyTelegraph', 'awareness', 'battleReset', 'playerRespawn', 'barredGate', 'barredGateShut', 'gate', 'abilityUsed', 'teleport',
+  'enemyTelegraph', 'awareness', 'battleReset', 'playerRespawn', 'barredGate', 'barredGateShut', 'gate', 'abilityUsed', 'teleport', 'teleportCancelled',
   'groundTell', 'groundTellMove', 'groundTellLit', 'checkpoint', 'heal', 'bossPhase',
 ] as const satisfies readonly (keyof GameEvents)[];
 export type Listened = (typeof LISTENED)[number];
@@ -98,6 +98,14 @@ export const SLAM_IN_RAGE = 0.8;
 export const WAVE_WARNS = 1;
 /** Who roars as he goes for the player */
 const ROAR: Partial<Record<Who, SoundName>> = { berserker: 'berserker-roar', heavy: 'heavy-roar' };
+/** dB on the warp's own level, for everybody else's: a little over a warning to the ear. A white ninja's begins in the moment he appears, and 6 dB under it the user heard no warp at
+ *  all (25 December); without its wood he wanted it "slightly" louder (26 December). They share no place: a warning is steel, over 2 kHz, a warp is air, under it. */
+export const WARPS = 16.5;
+/** … and for his own step: it is told apart from what is round him, and stays softer than anybody else's. */
+export const OWN_WARP = 6;
+/** A knight's landing (m he fell). By himself he walks off no ledge, and nothing throws him up: he falls only in his leaps on summer's tower in the temple
+ *  garden, 1.2 m onto a higher platform and some 4.7 m onto a lower one. From the first to the second it gets `HARDER` dB louder, and is under every warning even then. */
+const FELL = 0.5, LOW = 1.2, HIGH = 4.7, HARDER = 5;
 const STRUCK = 0.08; // s from the frame in which a knight's blade is seen to come down to its thud: it cuts for 0.12 s
 const RAISED = 8; // knights with the blade over the head at a time
 /** What an enemy's swing sounds of: the weapon in his hand. A new class must be sorted here. */
@@ -135,6 +143,10 @@ const SNEAK = -8; // in water; on dry ground he has steps of his own for it
 const OTHERS = -3;
 const THREAT = 8; // the heavy samurai and the bosses
 const UNSEEN = -5; // a kill from behind, against an ordinary blow
+/** dB, for the noise of a fight, his own and the enemies' alike. (The user, 25 December, of the louder mix: "but tone down combat noises a touch".) Warnings,
+ *  shouts, warps and spells are none: they tell him something, and stand out the better. Nor is a blow that lands on him, though it is the same recording. */
+export const FIGHT = -3;
+export const NOISE: ReadonlySet<SoundName> = new Set<SoundName>(['sword-swish', 'sword-swish-heavy', 'hit-body', 'hit-body-heavy', 'blade-on-blade', 'shuriken-throw', 'shuriken-wood', 'shuriken-stone', 'foe-swing', 'foe-swing-long', 'foe-swing-heavy', 'foe-overhead']);
 const WET = 0.05; // m: water counts up to so far under his feet, as in the player's motor (groundTick)
 const LIFT = 0.2; // m: he is drawn between two steps of the simulation, so a stair may lie a little over his feet
 
@@ -142,6 +154,8 @@ const LIFT = 0.2; // m: he is drawn between two steps of the simulation, so a st
  *  `x`, `z`: where; the player's steps do not ask for it. */
 export interface FootDown {
   landing: boolean;
+  /** m he fell, with `landing`. */
+  drop?: number;
   x?: number;
   z?: number;
 }
@@ -172,9 +186,9 @@ export interface Listener {
   pass(p: ProjectileView, me: Pick<Walker, 'pos'>): Cue | null;
 }
 
-export function createListener(o: { level: Level; physics: Pick<PhysicsWorld, 'raycast'> & Partial<Pick<PhysicsWorld, 'waterAt' | 'groundHeight'>>; playerId: () => number; growth?: (pos: Vec3) => number; overWater?: () => boolean; snowOn?: SnowOn; seen?: Seen; quiet?: () => boolean; all?: boolean }): Listener {
+export function createListener(o: { level: Level; physics: Pick<PhysicsWorld, 'raycast'> & Partial<Pick<PhysicsWorld, 'waterAt' | 'groundHeight'>>; playerId: () => number; hides?: (pos: Vec3) => boolean; overWater?: () => boolean; snowOn?: SnowOn; seen?: Seen; quiet?: () => boolean; all?: boolean }): Listener {
   const footing = createFooting(o.level, o.snowOn);
-  const rustle = new Rustle(o.level, o.growth);
+  const rustle = new Rustle(o.level, o.hides);
   const struck = createFooting(o.level); // a star goes through the snow and rings on what is under it
   const out: Cue = { name: 'step-earth', x: 0, y: 0, z: 0, owner: 0, his: false, own: false, gain: 1, speed: 1, after: 0, ends: undefined, falls: undefined };
   const ids = new Float64Array(RING).fill(NaN);
@@ -213,7 +227,7 @@ export function createListener(o: { level: Level; physics: Pick<PhysicsWorld, 'r
     out.owner = owner;
     out.his = isHis(owner);
     out.own = own;
-    out.gain = dB(db);
+    out.gain = dB(NOISE.has(name) ? db + FIGHT : db);
     out.speed = speed;
     out.after = 0;
     out.ends = undefined;
@@ -328,7 +342,7 @@ export function createListener(o: { level: Level; physics: Pick<PhysicsWorld, 'r
       const unseen = e.kind === 'assassination'; // (sent as heavy; but a ninja's kill from behind is quiet)
       const big = !unseen && (e.heavy || e.kind === 'spin');
       // a star that strikes far away is heard from there, though it is his
-      return cue(big ? 'hit-body-heavy' : 'hit-body', e.pos, e.attackerId, e.targetId === me || (how === 'near' && e.attackerId === me), unseen ? UNSEEN : !big && e.killed ? 2 : 0);
+      return cue(big ? 'hit-body-heavy' : 'hit-body', e.pos, e.attackerId, e.targetId === me || (how === 'near' && e.attackerId === me), (unseen ? UNSEEN : !big && e.killed ? 2 : 0) - (e.targetId === me ? FIGHT : 0));
     },
     deflect(e) {
       // `guard` is also set on a star he rolled or stepped away from, so `by` is asked first
@@ -372,7 +386,7 @@ export function createListener(o: { level: Level; physics: Pick<PhysicsWorld, 'r
       const owner = -1 - throwers[i];
       if (foot === 'wood') return cue('shuriken-wood', pos, owner, false);
       if (foot === 'stone') return cue('shuriken-stone', pos, owner, false);
-      return cue(STEP[foot], pos, owner, false, 4);
+      return cue(STEP[foot], pos, owner, false, 4 + FIGHT);
     },
     enemyTelegraph(e) {
       ended = e.enemyId; // called off, struck "now" or replaced: what he announced before is over in each case
@@ -412,6 +426,7 @@ export function createListener(o: { level: Level; physics: Pick<PhysicsWorld, 'r
       return null;
     },
     groundTell(e) {
+      if (e.kind === 'wispRise') return cue('phase-in', e.a, e.ownerId, false, WARPS); // (a ghost comes out of the ground: it says no `teleport`)
       if ((e.kind !== 'fireRing' && e.kind !== 'fireCage') || e.tellId === undefined) return null;
       const t = tells[nextTell];
       nextTell = (nextTell + 1) % TELLS;
@@ -472,12 +487,19 @@ export function createListener(o: { level: Level; physics: Pick<PhysicsWorld, 'r
       return e.to ? null : cue('phase-still', e.pos, e.ownerId, true); // (a step says `teleport` as well)
     },
     teleport(e) {
-      if (e.actorId !== o.playerId()) return null;
-      if (e.phase === 'vanish') return cue('phase-out', e.from, e.actorId, false);
-      const c = cue('phase-in', e.to, e.actorId, true);
+      // everybody is heard at both ends: where he vanishes, when it is still quiet, and where he appears
+      const his = e.actorId === o.playerId();
+      if (e.phase === 'vanish') {
+        const c = cue('phase-out', e.from, e.actorId, false, his ? OWN_WARP : WARPS);
+        c.his = his;
+        return c;
+      }
+      if (!his) return cue('phase-in', e.to, e.actorId, false, WARPS);
+      const c = cue('phase-in', e.to, e.actorId, true, OWN_WARP);
       c.after = e.duration; // both are said at once; he is there when it is over
       return c;
     },
+    teleportCancelled: () => null, // (only one that is not heard yet is taken back: `createAudio`)
     // A shrine. So far the player says `checkpoint` only of the plain ones, which nobody sees: they are silent. What the game says of a shrine
     // is the `heal` of its first reach, if he was hurt. Should it say both one day, they are one sound (the same owner in the same moment).
     checkpoint: (e) => (o.level.checkpoints.some((c) => c.id === e.id && c.shrine) ? cue('shrine', e.pos, o.playerId(), false) : null),
@@ -542,8 +564,8 @@ export function createListener(o: { level: Level; physics: Pick<PhysicsWorld, 'r
       return null;
     },
     stamp(id, foot) {
-      // (a landing is silent: the renderer reports one of everybody who is put into the world, too, and does not say which it is)
-      if (foot.landing || id === o.playerId() || who(id) !== 'heavy') return null;
+      // (the renderer reports a landing of everybody who is put into the world, too: he has not fallen)
+      if ((foot.landing && !((foot.drop ?? 0) >= FELL)) || id === o.playerId() || who(id) !== 'heavy') return null;
       const him = o.seen?.(id);
       if (!him) return null;
       const { pos } = boot;
@@ -552,7 +574,9 @@ export function createListener(o: { level: Level; physics: Pick<PhysicsWorld, 'r
       pos.y = him.pos.y;
       pos.z = foot.z ?? him.pos.z;
       boot.surface = surfaceAt(pos.x, pos.y, pos.z);
-      return hears.footstep(boot);
+      const step = hears.footstep(boot);
+      if (step && foot.landing) step.gain *= dB(FIGHT + HARDER * Math.min(1, Math.max(0, ((foot.drop ?? 0) - LOW) / (HIGH - LOW)))); // (it is a fight's noise, as a step is not)
+      return step;
     },
     brush(me) {
       if (!rustle.step(me.pos)) return null;

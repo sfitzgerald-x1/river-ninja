@@ -12,6 +12,8 @@ import { makeTestLevel } from '../../core/testLevel';
 import { components } from '../../game/registry';
 import { isEnemyActor } from '../../mechanics/shared/enemy';
 import { InkCharacterRenderer } from '../../render/characters';
+import { denseDepth } from '../../mechanics/shared/growth';
+import { hides } from './hides';
 
 beforeAll(async () => {
   const fs = await import('node:' + 'fs/promises');
@@ -131,13 +133,51 @@ describe('his steps', () => {
         }
       }
     }
+    const walked = from - knight.pos.z;
+    // and he falls, by the real physics, as far as in his leaps in the garden
+    const landed: number[] = [], drops: number[] = [];
+    for (let k = 0; k < 300; k++) {
+      if (k === 60 || k === 160) knight.pos.y += k === 60 ? 1.2 : 4.7;
+      sim.step(emptyInput(), FIXED_DT);
+      renderer.sync(sim.actors.map((a) => a.view()), FIXED_DT, sim.time);
+      const down = (contacts.get(501) ?? []).filter((c) => c.landing);
+      if (!down.length) continue;
+      drops.push(down[0].drop ?? -1);
+      const c = ears.stamp(501, down[0]);
+      if (c) landed.push(c.gain);
+    }
+    console.log(`FALLS of a knight: ${drops.map((d) => d.toFixed(2)).join(' ')} m, gains ${landed.map((g) => g.toFixed(2)).join(' ')}`);
+    expect(landed, 'two falls, two landings').toHaveLength(2);
+    expect(landed[1], 'the higher one is louder').toBeGreaterThan(landed[0] * 1.5);
     renderer.dispose();
-    console.log(`STEPS of a knight: ${at.length} over ${(from - knight.pos.z).toFixed(1)} m, on steps ${at.join(' ')}`);
-    expect(from - knight.pos.z, 'm he walks').toBeGreaterThan(3);
+    console.log(`STEPS of a knight: ${at.length} over ${walked.toFixed(1)} m, on steps ${at.join(' ')}`);
+    expect(walked, 'm he walks').toBeGreaterThan(3);
     expect(at.length).toBeGreaterThanOrEqual(5);
     expect([...names]).toEqual(['heavy-step-earth']);
     expect(drawn.every((k) => k <= 2), 'silent only as he appears, in one of the first pictures').toBe(true);
     expect(said, 'heavy.ts says his steps now: he would be heard twice').toBe(0);
+  });
+
+  it('it rustles exactly where he would be hidden if he crouched: not at a fern beside the path, not in a bush that hides nobody, but in a thicket, in tall grass and in dense growth; and never on a path', () => {
+    const plant = (tag: string, x: number, z: number, scale = 1) => ({ id: 1, kind: 'grass', tag, pos: v3(x, 0, z), yaw: 0, scale, seed: 1 }) as Level['decor'][number];
+    const zone = (id: number, kind: 'grass' | 'thicket', z: number, dense?: true) => ({ id, kind, dense, box: box3(104, -1, z, 110, 2, z + 8) }) as Level['zones'][number];
+    const level = plain({
+      paths: [{ id: 'trail', points: [v3(100, 0, -20), v3(100, 0, 120)], width: 3, surface: 'earth' }],
+      decor: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9].flatMap((i) => [plant('fern', 101.2, 5 + i), plant('shrub', 101.9, 5 + i * 2, 1.6), plant('bush', 107, 80 + i, 2.5), ...[20, 40, 60].map((z) => plant('fern', 107, z + i * 0.8)), plant('fern', 100, 100 + i)]),
+      zones: [zone(1, 'thicket', 20), zone(2, 'grass', 40), zone(3, 'thicket', 60, true), { id: 4, kind: 'thicket', dense: true, box: box3(96, -1, 100, 104, 2, 110) } as Level['zones'][number], zone(5, 'thicket', 130, true)],
+    });
+    const sim = new Sim(level), hidden = (p: { x: number; y: number; z: number }) => hides(sim, p);
+    const heard = (x: number, from: number, to: number): number => {
+      const ears = createListener({ level, physics: sim.physics, playerId: () => 1, hides: hidden, growth: (p: { x: number; y: number; z: number }) => denseDepth(sim, p) } as never);
+      let n = 0;
+      for (let z = from; z <= to; z += 0.14) if (ears.brush({ pos: v3(x, 0, z), anim: 'run' })) n++;
+      return n;
+    };
+    expect(heard(100.6, 0, 30), 'on the path, ferns and shrubs beside it').toBe(0);
+    expect(heard(107, 76, 94), 'big bushes that hide nobody').toBe(0);
+    expect(heard(100, 95, 115), 'a zone that hides reaches over the path').toBe(0);
+    expect(heard(107, 126, 142), 'bare ground in a zone that hides').toBe(0);
+    for (const [what, z] of [['thicket', 20], ['tall grass', 40], ['dense growth', 60]] as const) expect(heard(107, z - 4, z + 12), what).toBeGreaterThanOrEqual(5);
   });
 
   it('over a stream every step he makes on the water is heard, however few pictures are drawn; the wading ones come from his feet', () => {

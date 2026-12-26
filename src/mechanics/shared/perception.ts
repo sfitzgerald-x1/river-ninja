@@ -2,10 +2,13 @@
 // Owned by the mechanics lead. Ninjas and the shogun sense the player ONLY through these helpers, and player
 // combat finds assassination targets ONLY through findAssassinationTarget(), so stealth rules live in one place.
 import { edgeBetween, hitCrossesEdge, standsBy } from './battle';
-import type { Actor, Awareness, InputState, SimContext, Solid } from '../../core/contract';
+import type { Actor, Awareness, HitInfo, InputState, SimContext, Solid } from '../../core/contract';
+import type { MechanicsHitInfo } from './damage';
 import type { Box3, Vec3 } from '../../core/math';
 import { boxCenter, clamp, forwardFromYaw, lerp } from '../../core/math';
 import { isOpenRail } from '../../core/physics';
+import { isBossActor, isEnemyActor } from './enemy';
+import { isPlayerActor } from './player';
 import { denseDepth, denseSpeed, denseTouched } from './growth';
 import { COMBAT, MOVE, NINJA, STEALTH } from './tuning';
 
@@ -126,6 +129,8 @@ export interface VisionParams {
   downDeg: number;
   /** Eye height above the feet. */
   eyeHeight: number;
+  /** Keen sentries can see even a motionless target in dense cover up to this distance, still inside the cone. */
+  denseReveal?: number;
 }
 
 export interface Sighting {
@@ -164,7 +169,10 @@ export function canSee(ctx: SimContext, observer: { pos: Vec3; yaw: number }, ta
   const st = stealthOf(target);
   let range = p.range;
   if (ctx.physics.inZone(tb, 'shadow')) range *= STEALTH.shadowRangeMul;
-  if (st.hidden) range = Math.min(range, st.hiddenRange ?? STEALTH.hiddenRevealRange);
+  if (st.hidden) {
+    const close = p.denseReveal && denseDepth(ctx, target.pos) > 0 ? p.denseReveal : 0;
+    range = Math.min(range, Math.max(close, st.hiddenRange ?? STEALTH.hiddenRevealRange));
+  }
   const out: Sighting = { seen: false, dist, range };
   if (!target.alive() || st.untargetable || dist > range || edgeBetween(ctx, observer, target)) return out;
   const flat = Math.hypot(dx, dz);
@@ -202,8 +210,41 @@ export function detectionRate(s: Sighting, target: Actor, p: { detectTimeNear: n
 export function canHear(listenerPos: Vec3, source: Actor, hearing = 1): boolean {
   const r = stealthOf(source).noiseRadius * hearing;
   if (r <= 0) return false;
-  const c = boxCenter(source.bounds());
-  return Math.hypot(c.x - listenerPos.x, c.y - listenerPos.y - 1, c.z - listenerPos.z) <= r;
+  return hearsAt(listenerPos, boxCenter(source.bounds()), r);
+}
+function hearsAt(listener: Vec3, sound: Vec3, radius: number): boolean {
+  return Math.hypot(sound.x - listener.x, sound.y - listener.y - 1, sound.z - listener.z) <= radius;
+}
+
+// The exception to ordinary suspicious kills lasts one investigation, not a timer or an actor's lifetime.
+// One listener per simulation; neither an actor nor a reused id carries it into another awareness episode.
+const inquiries = new WeakMap<SimContext['events'], Set<number>>();
+const witnesses = new WeakMap<Actor, Set<number>>();
+export function investigatingAssassination(actor: Actor): boolean {
+  return witnesses.get(actor)?.has(actor.id) === true && actor.awareness() === 'suspicious';
+}
+
+/** A lethal assassination makes one small sound at the victim, not a report of the player's position.
+ *  Unlike footfalls a wall or a floor muffles it completely. No squad call and no change to a fight in progress. */
+export function assassinationNoise(ctx: SimContext, victim: Actor): void {
+  const sound = { ...victim.pos, y: victim.pos.y + 1 };
+  for (const a of ctx.actors) {
+    if (a === victim || !isEnemyActor(a) || !hearsAt(a.pos, sound, 5) || !a.alive() || isBossActor(a)) continue;
+    if (a.awareness() !== 'unaware' && !investigatingAssassination(a)) continue;
+    if (standsBy(ctx.physics, a) || edgeBetween(ctx, a, ctx.player && { id: ctx.player.id, pos: victim.pos })) continue;
+    if (!ctx.physics.lineOfSight({ ...a.pos, y: a.pos.y + 1 }, sound)) continue;
+    if (a.noticeAssassination) a.noticeAssassination(ctx, victim.pos);
+    else a.notice(ctx, victim.pos, 'noise');
+    if (a.awareness() !== 'suspicious') continue;
+    let ids = inquiries.get(ctx.events);
+    if (!ids) {
+      const active = new Set<number>();
+      ctx.events.on('awareness', ({ enemyId }) => active.delete(enemyId));
+      inquiries.set(ctx.events, ids = active);
+    }
+    ids.add(a.id);
+    witnesses.set(a, ids);
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -277,19 +318,21 @@ export function assassinationGeometry(attacker: Actor, target: Actor): Assassina
   if (flat <= COMBAT.assassinAboveRadius && headGap >= COMBAT.assassinAboveMin && headGap <= COMBAT.assassinAboveMax) return 'above';
   if (flat > COMBAT.assassinBehindRange || flat < 1e-6) return null;
   if (Math.abs(attacker.pos.y - target.pos.y) > COMBAT.assassinLevelTolerance) return null;
-  const f = forwardFromYaw(target.yaw);
-  const cosFromBack = -(dx * f.x + dz * f.z) / flat; // 1 = directly behind
-  return cosFromBack >= Math.cos(COMBAT.assassinBehindHalfAngle) ? 'behind' : null;
+  return inRearArc(target, attacker) ? 'behind' : null;
+}
+
+/** A first footfall heard in the existing rear arc: hold still in suspicion before turning. */
+export const REAR_STARTLE = 0.6;
+export function inRearArc(enemy: Actor, player: Actor): boolean {
+  const dx = player.pos.x - enemy.pos.x, dz = player.pos.z - enemy.pos.z;
+  const flat = Math.hypot(dx, dz);
+  const f = forwardFromYaw(enemy.yaw);
+  return flat >= 1e-6 && -(dx * f.x + dz * f.z) / flat >= Math.cos(COMBAT.assassinBehindHalfAngle);
 }
 
 /**
- * THE assassination rule (contract: sneak is required for assassinations from the ground):
- *  - 'above'  needs only the geometry — plunging onto a target from a wall, roof or mid-air never requires sneak.
- *  - 'behind' additionally requires the attacker to be SNEAKING, read from its published stealth state
- *    (`stealthOf(attacker).sneaking`, i.e. the motor state at the end of the previous step — not raw input).
- *    Pressing sneak and attack on the same step therefore swipes; the player must already be in the sneak state.
- *    An airborne attacker is never sneaking, so in the air only 'above' qualifies. A PHASED attacker (the Phase
- *    ability's invisibility, `stealthOf(attacker).phased`) needs no sneak for 'behind'.
+ * An approach from behind is open at any grounded gait. A plunge needs only the geometry.
+ * Phase keeps its old exceptions. An investigation of another assassination closes both ordinary openings.
  * Target awareness is NOT checked here (see canBeAssassinatedBy below).
  *
  * Enemies implement the contract method as:
@@ -298,8 +341,11 @@ export function assassinationGeometry(attacker: Actor, target: Actor): Assassina
  */
 export function assassinationOpening(attacker: Actor, target: Actor): AssassinationKind | null {
   const kind = assassinationGeometry(attacker, target);
-  // a PHASED attacker is silent and unseen whatever its gait: the sneak requirement is waived (grounded only)
-  if (kind === 'behind' && !stealthOf(attacker).sneaking && !stealthOf(attacker).phased) return null;
+  if (kind && investigatingAssassination(target) && !isPhased(attacker)) return null;
+  if (kind === 'behind' && !isPhased(attacker)) {
+    if (isEnemyActor(target) && target.rearInquiry === 'seen') return null;
+    if (!(isPlayerActor(attacker) && attacker.motor?.grounded) && !stealthOf(attacker).sneaking) return null;
+  }
   return kind;
 }
 
@@ -314,6 +360,61 @@ export const isPhased = (attacker: Actor): boolean => {
   return attacker.faction === 'player' && typeof st === 'function' && st.call(attacker).phased === true;
 };
 
+/** A light backstab is worth at least three ordinary first swipes. The receiver applies its ordinary light armour. */
+export const BACKSTAB_DAMAGE = COMBAT.backstabMul * COMBAT.swipes[0].damage;
+
+/** Special responses to an opener. Ordinary assassination targets and both kinds of wisp have none. */
+export function stealthResponse(target: Actor): 'backstab' | 'dodge' | 'warp' | 'none' {
+  if (target.kind !== 'ninja' || isBossActor(target)) return 'none';
+  switch (target.view().ninjaClass) {
+    case 'heavy': case 'berserker': case 'lieutenant': return 'backstab';
+    case 'wanderer': return 'dodge';
+    case 'sorcerer': case 'sorceress': return 'warp';
+    default: return 'none';
+  }
+}
+
+function openToStealth(target: Actor): boolean {
+  return target.kind === 'ninja' && isUnawareForAssassination(target.awareness()) && !investigatingAssassination(target);
+}
+
+/** A drop from any direction, or an actual sword contact at the back. Not a projectile, fire or hazard.
+ *  Phase changes neither the target's awareness nor the angle. The receiver owns the response. */
+export function isStealthAttempt(ctx: SimContext, target: Actor, hit: HitInfo): boolean {
+  const p = ctx.player;
+  if (!p || hit.attackerId !== p.id || !openToStealth(target) || stealthResponse(target) === 'none') return false;
+  switch (hit.kind) {
+    case 'drop': return hit.heavy; // direct impact only; not the peripheral wave
+    case 'swipe': case 'heavy': case 'launcher': case 'sprintSlash': case 'legSweep': case 'spin': case 'rush': case 'assassination':
+      return inRearArc(target, p);
+    default: return false;
+  }
+}
+
+export function isBackstabHit(ctx: SimContext, target: Actor, hit: HitInfo): boolean {
+  const p = ctx.player;
+  if (!p || hit.kind !== 'swipe' || hit.heavy || hit.attackerId !== p.id || !openToStealth(target)) return false;
+  if (!inRearArc(target, p) || stealthResponse(target) !== 'backstab') return false;
+  return (hit as MechanicsHitInfo).backstab === true || stealthOf(p).sneaking || isPhased(p);
+}
+
+/** Prompt for the ordinary first swipe only. No snap; the actual contact still has to land. */
+export function findBackstabTarget(ctx: SimContext, attacker: Actor): Actor | null {
+  if (!stealthOf(attacker).sneaking && !isPhased(attacker)) return null;
+  let best: Actor | null = null;
+  let nearest: number = COMBAT.swipes[0].radius;
+  for (const t of ctx.actors) {
+    if (t.faction === attacker.faction || !t.alive() || !openToStealth(t)) continue;
+    const d = Math.hypot(t.pos.x - attacker.pos.x, t.pos.z - attacker.pos.z);
+    if (d > nearest || assassinationGeometry(attacker, t) !== 'behind') continue;
+    if (stealthResponse(t) !== 'backstab') continue;
+    if (standsBy(ctx.physics, t) || hitCrossesEdge(ctx, t, attacker.id) || !ctx.physics.lineOfSight(boxCenter(attacker.bounds()), boxCenter(t.bounds()))) continue;
+    best = t;
+    nearest = d;
+  }
+  return best;
+}
+
 export interface AssassinationTarget {
   target: Actor;
   kind: AssassinationKind;
@@ -321,16 +422,16 @@ export interface AssassinationTarget {
 
 /**
  * The best assassination target for `attacker` right now (nearest), or null. Requires, for each hostile actor:
- * its own canBeAssassinatedBy(attacker) (awareness), assassinationOpening() (geometry + sneak rule — enforced here
+ * its own canBeAssassinatedBy(attacker) (awareness), assassinationOpening() (geometry + grounded rule — enforced here
  * too, so a lax enemy implementation cannot bypass it), and a clear line between the two bodies.
  * Player combat calls this every step: non-null → HUD prompt 'Assassinate', and `attack` (left click / F) performs
  * the assassination instead of a swipe (E is the shuriken key now; `interact` is gamepad-only). Majors are skipped.
  */
 /**
  * MAJOR enemies can never be assassinated (user: "assassination should not work on major enemies"): every boss
- * (kind 'shogun'), the heavy samurai (ninjaClass 'heavy'), and anything that declares `major: true`. No prompt, no
- * affordance, no behind-kill, no plunge. An unaware major takes an AMBUSH instead (tuning AMBUSH): the receiver
- * applies it to the first ordinary hit from behind or above.
+ * (kind 'shogun'), the heavy samurai (ninjaClass 'heavy'), and anything that declares `major: true`.
+ * Only heavies and berserkers keep their AMBUSH bonus. They and lieutenants can take a backstab;
+ * bosses get neither a stealth prompt nor an opening bonus, behind or above.
  */
 export function isMajorEnemy(a: Actor): boolean {
   if (a.kind === 'shogun' || (a as { major?: boolean }).major === true) return true;
@@ -342,6 +443,27 @@ export function isMajorEnemy(a: Actor): boolean {
   return heavy;
 }
 const heavyOf = new WeakMap<Actor, boolean>();
+
+/** Early cue only. The real opening, strike and snap remain confined to assassinBehindRange. */
+export const APPROACH_RANGE = 5;
+export function findApproachTarget(ctx: SimContext, attacker: Actor, heading?: (target: Actor) => boolean): AssassinationTarget | null {
+  let best: AssassinationTarget | null = null;
+  if (!isPlayerActor(attacker) || !attacker.motor?.grounded) return null;
+  let nearest = APPROACH_RANGE;
+  for (const t of ctx.actors) {
+    if (!isEnemyActor(t) || !t.openToApproach) continue;
+    const d = Math.hypot(t.pos.x - attacker.pos.x, t.pos.z - attacker.pos.z);
+    if (d <= COMBAT.assassinBehindRange || d > nearest || Math.abs(attacker.pos.y - t.pos.y) > COMBAT.assassinLevelTolerance) continue;
+    if (!inRearArc(t, attacker) || (heading && !heading(t)) || isMajorEnemy(t) || !t.openToApproach(attacker)) continue;
+    if ((t.rearInquiry === 'seen' || investigatingAssassination(t)) && !isPhased(attacker)) continue;
+    if (hitCrossesEdge(ctx, t, attacker.id) || standsBy(ctx.physics, t)) continue;
+    const from = boxCenter(attacker.bounds()), tb = t.bounds(), to = boxCenter(tb);
+    if (!ctx.physics.lineOfSight(from, to) && !ctx.physics.lineOfSight(from, { ...to, y: tb.max.y - 0.1 })) continue;
+    best = { target: t, kind: 'behind' };
+    nearest = d;
+  }
+  return best;
+}
 
 export function findAssassinationTarget(ctx: SimContext, attacker: Actor): AssassinationTarget | null {
   let best: AssassinationTarget | null = null;

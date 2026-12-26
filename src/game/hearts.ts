@@ -13,8 +13,8 @@
 import type { GameEvents } from '../core/contract';
 import type { RunSave } from './runSave';
 
-/** Do kills give hearts, and does the HUD count toward the next one (`maxHealthUp.nextAt`)? False goes in when all four wells are on the map, not before. */
-export const KILLS_GIVE_HEARTS = true;
+/** Do kills give hearts, and does the HUD count toward the next one (`maxHealthUp.nextAt`)? No longer: all four wells are on the map (user, 2026-12-25). */
+export const KILLS_GIVE_HEARTS: boolean = false;
 /** Does each beaten mini-boss give one? (Not chosen by the user.) */
 export const BOSSES_GIVE_HEARTS = false;
 /** Never more than this, whatever they come from. */

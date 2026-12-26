@@ -31,6 +31,7 @@ import { PeonySpells, maple as autumnFan, crimson as peony, silver as peonyLight
 import { SakuraCrest } from './sakuraCrest';
 import { WaveTrack } from './sakuraWave';
 import { crookOf, cssOf, type Flame, flameOf, handFlame, isSorcerer, isTumbling, palmOf, type ChargeLight, chargeSize, paintCharge, staffLight, TUMBLE } from './sorcerer';
+import { HidingSigns } from './hidingSigns';
 import { GateNudge } from './gateNudge';
 import { cutLife, MasterSwipe } from './masterSwipe';
 import { Pollen, Snow, gardenContact, type GardenField } from './snow';
@@ -320,6 +321,7 @@ export class InkVfx implements VfxSystem {
     (this.physics ?? this.levelPhysics())?.terrainHeight(x, z) ?? this.sample?.(x, z, y).y ?? y;
   /** The door line's push (`gateNudge`): ink chevrons under a pushed body's feet, sweeping it inward. */
   readonly gateNudge = new GateNudge();
+  private readonly hiding = new HidingSigns();
   /** Bound once: a mark whose caster has fallen lifts off. */
   private readonly casterDown = (id: number) => { const a = this.actor(id); return !!a && a.hp <= 0; };
   private drops?: Batch;
@@ -455,11 +457,14 @@ export class InkVfx implements VfxSystem {
   /** The level's snow line (Backdrop.snow): falling snow follows snowAt(level, player height). */
   /** The live physics (the game passes `sim.physics`): area effects are drawn only where their damage reaches. */
   setPhysics(physics: PhysicsWorld) { this.physics = physics; }
-  /** The water surface's height at x/z (NaN on dry ground): a fire tell crossing water lies on it. Cast time only. */
+  /** A glimpse between stalks and trunks, but never through a building. */
+  private readonly groveCover = (s: Solid) => s.tag === 'trunk' || s.tag === 'bamboo' || s.cameraTag === 'fades';
+  private readonly groveSight = (from: Vec3, to: Vec3) => !(this.physics ?? this.levelPhysics())?.raycast(from, to, this.groveCover);
   /** How far from `from` to `to` nothing solid stands in the way (0..1): what fire is sheltered from. */
   private readonly clearTo = (from: Vec3, to: Vec3) => (this.physics ?? this.levelPhysics())?.raycast(from, to)?.t ?? 1;
   /** Seconds until this enemy's own fire can hurt again (her openings; 0: it can now). */
   private readonly fireHeld = (id: number) => this.actor(id)?.fireHeldFor ?? 0;
+  /** The water surface's height at x/z (NaN on dry ground): a fire tell crossing water lies on it. Cast time only. */
   private readonly waterSurface = (x: number, z: number) => (this.physics ?? this.ownPhysics)?.waterAt(x, z)?.surfaceY ?? NaN;
   /** The world renderer's drawn overhead cover (roofs and their eaves): snow never falls under these either. */
   setWeatherCover(cover: readonly Box3[], snowOnSurface?: (x: number, y: number, z: number) => boolean) {
@@ -617,7 +622,7 @@ export class InkVfx implements VfxSystem {
     this.enemySwipes?.clear();
     this.cages?.clear();
     for (const warning of this.warnings) warning.remaining = 0;
-    this.cutMarks.clear(); this.wispTells.clear(); this.gateNudge.clear(); this.huntMarks.clear();
+    this.cutMarks.clear(); this.wispTells.clear(); this.hiding.clear(); this.gateNudge.clear(); this.huntMarks.clear();
     this.boss = undefined; this.bossActor = this.stepper = this.veiled = this.enraged = -1; this.exposedAt = undefined;
     this.masterRaging = false; this.struckAt.clear();
     this.cracked = this.roarPending = false; this.shatterAt = undefined;
@@ -1412,6 +1417,7 @@ export class InkVfx implements VfxSystem {
     this.billboard(at, Stamp.Bead, core * 1.7, core * 1.7, 0, f.edge, 1); this.billboard(at, Stamp.Bead, core, core, 0, f.heart, 1);
     // From afar the ink line that the finished picture gets round the crook hides it: there it burns on the layer over the picture too (paintCharge).
     const over = Math.min(1, Math.max(0, (d - 4) / 3)), seen = over > 0 && this.inSight(at, v), hue = seen ? cssOf(f) : undefined;
+    if (now && !elsewhere(v, this.player?.id)) this.checkSign(v, at, over, seen);
     if (hue) { const q = this.chargePool[this.charges.length] ??= { x: 0, y: 0, z: 0, size: 0, full: 0, edge: '', glow: '', heart: '' }; q.x = crook.x; q.y = crook.y; q.z = crook.z; q.size = over * storm * chargeSize(glow, d) * beat; q.full = glow; q.edge = hue.edge; q.glow = hue.spark; q.heart = hue.heart; this.charges.push(q); }
     if (!now) return;
     const star = (1 - over) * near * (0.42 + 0.2 * glow) * beat;
@@ -1449,7 +1455,12 @@ export class InkVfx implements VfxSystem {
       return;
     }
     // (with his staff in hand the fire is there, not on his palm)
-    const crook = crookOf(this.scene, v); if (crook) this.crookLight(v, crook, f, time); else fx.palmFlame(palm, handFlame(v), f);
+    const crook = crookOf(this.scene, v);
+    if (crook) this.crookLight(v, crook, f, time);
+    else {
+      if (v.telegraph === 'fire' && !elsewhere(v, this.player?.id)) this.checkSign(v, palm);
+      fx.palmFlame(palm, handFlame(v), f);
+    }
     if (!v.grounded) fx.hoverWisps(v.pos, f);
   }
   private rememberFire(id: number, kind: 'player' | 'empress' | 'master' | 'sorcerer' | 'enemy') {
@@ -1523,7 +1534,7 @@ export class InkVfx implements VfxSystem {
         // A safety return still drawing ends with him: its swipe and its splash (the respawn draws its own entrance).
         this.cancel('spawn', RETURN_OWNER);
         for (const f of this.flecks) if (f.owner === RETURN_OWNER) f.life = 0;
-        this.gateNudge.clear(); // the door line's push ends with him: nothing waits under the death beat
+        this.hiding.clear(); this.gateNudge.clear(); // the door line's push ends with him: nothing waits under the death beat
         // Her encounter ends with him — but AFTER the frame carrying his death is drawn: the step that killed him (its
         // hit, a meteor's last burn, a ring's close, their groundTellEnd — all on that one step, after this event) is
         // drawn on that frame, death or not; nothing of it is dropped before. Gone from the next frame.
@@ -1609,6 +1620,7 @@ export class InkVfx implements VfxSystem {
         if (!his && !(e.dangerStart! > 0)) this.scatter(e.pos, up, 18, 3.5, 0.15, ember, Stamp.Brush, true);
       }),
       bus.on('fireZoneEnd', e => { this.encounters?.extinguish(e.id); this.sorcererZones.delete(e.id); }),
+      bus.on('hidingSign', e => this.hiding.push(e, this.eventTime?.() ?? this.previousTime ?? 0)),
       bus.on('gateNudge', e => this.gateNudge.push(e, this.eventTime?.() ?? this.previousTime ?? 0)),
       // A barred gate lifting (live only): the ink dust it shakes loose along its bar, over its liftIn. A restored one: none.
       bus.on('barredGate', e => this.gateDust.begin(e, this.eventTime?.() ?? this.previousTime ?? 0)),
@@ -1961,7 +1973,7 @@ export class InkVfx implements VfxSystem {
     this.billboard(p, Stamp.Star, size, size, 0, color, 1);
     this.billboard(p, Stamp.Star, size * 0.63, size * 0.61, 0, paper, 1);
   }
-  /** Archers who draw and show him nothing of it this frame: the mark of the picture's edge hangs at their place instead (offscreen.ts). */
+  /** Bows and spells with no visible warning this frame get the same mark as at the picture's edge. */
   private readonly noSign = new Set<number>();
   /** Whether the player could be hit from there: he, or the camera, sees `at` or the attacker himself past everything solid. (Plants stop no arrow and
    *  no spell; and a staff that reaches into a wall beside him hides nothing.)
@@ -1984,6 +1996,10 @@ export class InkVfx implements VfxSystem {
   }
   private framed(p: Vec3) { const e = this.seen.set(p.x, p.y, p.z).project(this.camera!); return e.z < 1 && Math.abs(e.x) < 0.98 && Math.abs(e.y) < 0.98; }
   private readonly seen = new T.Vector3();
+  /** A readable overlay warns by itself. Otherwise the camera must see the weapon or the attacker. */
+  private checkSign(v: CharacterView, at: T.Vector3, overlay = 0, seen = false) {
+    if (!(overlay > 0.5 ? seen && this.framed(at) : this.cameraSees(at, v, true))) this.noSign.add(v.id);
+  }
   /** A drawn bow at a distance (see farSign.ts). */
   private bowSigns(views: readonly CharacterView[], time: number) {
     for (const v of views) {
@@ -1991,7 +2007,7 @@ export class InkVfx implements VfxSystem {
       // For every shot drawn at him there is a warning he can see (the captain, on Sol's beam): out here the glint; near by, where that is not
       // there yet, she herself, if the camera sees her; and where neither can be seen, the mark.
       const at = bowOf(v, this.p), k = farness(this.depth(at)), glint = k > 0 && this.inSight(at, v);
-      if (!(k > 0.5 ? glint && this.framed(at) : this.cameraSees(at, v, true))) this.noSign.add(v.id);
+      this.checkSign(v, at, k, glint);
       if (!glint) continue;
       const q = this.bowPool[this.bows++] ??= { x: 0, y: 0, z: 0, bow: true, share: 0, color: P.enemyRed, heart: P.eyeWhite, flash: 0 };
       q.x = at.x; q.y = at.y; q.z = at.z; q.share = Math.min(1, 2 * k) * 1.4 * swell(v.animProgress) * (1 + 0.06 * Math.sin(time * 19 + v.id)); q.flash = k * flashes(v.animProgress);
@@ -3254,6 +3270,10 @@ export class InkVfx implements VfxSystem {
     if (!this.ended) this.peonySpells.draw(this.stamps, this.camera, this.scene, views, projectiles, time);
     if (!this.ended) for (const v of this.views) {
       if (isSorcerer(v)) this.drawSorcerer(v, time);
+      if (v.ninjaClass === 'sorceress' && v.telegraph === 'fire' && !elsewhere(v, he?.id)) {
+        const ward = this.scene?.userData.sorceressWards?.get(v.id);
+        this.checkSign(v, ward ? this.p.copy(ward.centre) : this.p.set(v.pos.x, v.pos.y + 1.1, v.pos.z));
+      }
       // Distinguish the keeper from her balcony archers, never a warning over the duel.
       if (v.ninjaClass === 'sorceress' && v.stage === 'perch' && v.castPattern && v.hp > 0 && (v.presence ?? 1) > 0) {
         const at = this.p.set(v.pos.x, v.pos.y + 1.1, v.pos.z);
@@ -3474,6 +3494,7 @@ export class InkVfx implements VfxSystem {
     for (const s of this.pendingFlashes) this.drawStroke(s, time, dt, this.actor(s.id));
     if (this.masterFlash) this.heavyGlint(this.masterFlash, time);
     if (attackInk) this.flashWindows.include(this.camera, this.stamps.mesh, first);
+    if (this.hiding.active) this.hiding.draw(time, this.camera, this.stamps, this.decals);
     this.cages?.draw(time, this.cageGround, this.deckAt);
     this.decals.flush(); this.cutDecals?.flush(); this.stamps.flush(); this.ribbons.flush(); this.drops.flush(); this.lowFire?.flush(this.camera, time);
     this.framesDrawn(); // (the frame carrying their steps is drawn: they end before the next)
@@ -3492,6 +3513,9 @@ export class InkVfx implements VfxSystem {
       this.redVignette = c.createRadialGradient(0, 0, 0.65, 0, 0, 1.36);
       this.redVignette.addColorStop(0, 'rgba(180,10,10,0)'); this.redVignette.addColorStop(1, P.enemyRed);
     }
+    if (this.hiding.active && this.camera) {
+      this.hiding.eyes(c, w, h, this.camera, _time, this.groveSight);
+    }
     if (this.camera) this.lines.draw(c, w, h, this.camera);
     for (const q of this.charges) { const p = project(q); if (p.visible) paintCharge(c, p.x, p.y, q.size * signHeight(w, h) / 720, q); }
     for (const q of this.farSigns) { const p = project(q); if (p.visible) { const tall = signHeight(w, h), off = (q.gap ?? 0) * tall; paintSign(c, p.x + 0.55 * off, p.y - 0.83 * off, q.share * tall, q.color, q.heart, q.flash, q.bow); } }
@@ -3501,6 +3525,7 @@ export class InkVfx implements VfxSystem {
       let player: CharacterView | undefined;
       for (let i = 0; i < this.views.length; i++) if (this.views[i].kind === 'player') { player = this.views[i]; break; }
       this.offscreen.draw(c, w, h, _time, this.camera, player, this.frameDt); this.called.draw(c, w, h, this.camera, player, this.offscreen);
+      if (player && this.hiding.active) this.hiding.edge(c, w, h, this.camera, _time, this.offscreen, player);
     }
     // The hunt's ground warnings, over the canes (and over every scene pass and post: this overlay is drawn last).
     if (this.huntMarks.active) this.huntMarks.draw(c, project, this.actorFn, this.player, this.camera?.position, this.views); // (he draws in front of a mark beyond him)

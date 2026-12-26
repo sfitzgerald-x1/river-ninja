@@ -227,6 +227,101 @@ describe('two of one sound', () => {
     expect(ctx.sources).toHaveLength(2);
   });
 
+  it('who warp in the same moment are heard each in his place, three at most and the nearest, and the player’s own always', async () => {
+    const { e, ctx } = await engine(1);
+    const at = (owner: number, z: number) => e.play(cue('phase-in', owner, { z, gain: 2 }));
+    at(10, 20);
+    at(11, 4);
+    expect(ctx.sources, 'not one').toHaveLength(2);
+    at(11, 12); // (one who shows himself at two gates at once)
+    expect(ctx.sources).toHaveLength(3);
+    at(12, 25);
+    expect(ctx.sources, 'the farthest is not heard').toHaveLength(3);
+    at(13, 6);
+    expect(ctx.sources).toHaveLength(4);
+    expect(ctx.sources.map((s) => s.stopped), 'a nearer one takes the place of the farthest').toEqual([true, false, false, false]);
+    e.play(cue('phase-in', ME, { own: true }));
+    expect(ctx.sources).toHaveLength(5);
+  });
+
+  it('his own arrival has its place when all are taken, by whomever, and he gets one', async () => {
+    const LOUD: SoundName[] = ['hit-body', 'blade-on-blade', 'land-hard', 'shuriken-wood', 'gate-shut', 'breath-burst'];
+    const full = async (before: boolean) => {
+      const { e, ctx } = await engine(1);
+      if (before) e.play(cue('phase-in', ME, { own: true, after: 0.1 }));
+      for (let k = 0; k < 6; k++) for (const n of LOUD) e.play(cue(n, 100 + k, { gain: 100, after: k * 0.1 }));
+      return { e, ctx };
+    };
+    const one = await full(true);
+    const mine = one.ctx.sources[0];
+    for (const z of [3, 4, 5]) one.e.play(cue('phase-in', 10 + z, { z, gain: 1000 }));
+    one.e.arrive([1, 2, 3].map((x) => cue('phase-in', 20, { x, gain: 1000 })));
+    expect(mine.stopped, 'it still waits, and nobody takes it').toBe(false);
+    const two = await full(false);
+    const count = two.ctx.sources.length;
+    two.e.play(cue('phase-in', ME, { own: true, after: 0.1 }));
+    expect(two.ctx.sources, 'all places are taken by louder ones').toHaveLength(count + 1);
+  });
+
+  it('a feint: all its portals are heard, equally loud, or none is, and they count as one', async () => {
+    const feint = (e: Engine, owner: number, z = 6) => e.arrive([-4, 0, 4].map((x) => cue('phase-in', owner, { x, z, gain: 2 })));
+    const { e, ctx } = await engine(1);
+    e.play(cue('phase-in', 10, { z: 3, gain: 2 })); // (a wisp has just risen near by)
+    ctx.currentTime += 0.1;
+    feint(e, 11);
+    expect(ctx.sources).toHaveLength(4);
+    expect(ctx.sources.some((s) => s.stopped)).toBe(false);
+    const loud = ctx.sources.slice(1).map((s) => s.to!.gain.value);
+    expect(new Set(loud).size, 'one is as loud as the other, however far it is').toBe(1);
+    e.play(cue('phase-in', 12, { z: 4, gain: 2 }));
+    expect(ctx.sources, 'the third warp, not the fifth').toHaveLength(5);
+    e.play(cue('phase-in', 13, { z: 3, gain: 8 }));
+    expect(ctx.sources, 'a fourth, nearer').toHaveLength(6);
+    const gone = ctx.sources.slice(1, 4).map((s) => s.stopped);
+    expect(new Set(gone).size, 'the feint goes whole or stays whole').toBe(1);
+    expect(ctx.sources.slice(0, 5).filter((s) => s.stopped)).toHaveLength(gone[0] ? 3 : 1);
+    const far = await engine(1);
+    for (const z of [3, 3.5, 4]) far.e.play(cue('phase-in', 20 + z, { z, gain: 2 }));
+    feint(far.e, 11, 28);
+    expect(far.ctx.sources, 'farther than three others: none of the three').toHaveLength(3);
+  });
+
+  it('a warp carries: far away it loses 3 dB and no more, but the nearest are heard first all the same', async () => {
+    const loud = async (z: number) => { const { e, ctx } = await engine(1); e.play(cue('phase-out', 10, { z })); return ctx.sources[0].to!.gain.value; };
+    const near = await loud(3), far = await loud(28);
+    expect(20 * Math.log10(near / far)).toBeCloseTo(3.1, 1);
+    const { e, ctx } = await engine(1);
+    for (const z of [28, 26, 24]) e.play(cue('phase-out', z, { z }));
+    expect(ctx.sources).toHaveLength(3);
+    e.play(cue('phase-out', 9, { z: 9 }));
+    expect(ctx.sources, 'the nearer one is heard for one of them').toHaveLength(4);
+    e.play(cue('phase-out', 29, { z: 29 }));
+    expect(ctx.sources, 'the farther one is not').toHaveLength(4);
+  });
+
+  it.each(['phase-out', 'phase-in'] as const)('%s: the nearest three, however the dice fall', async (name) => {
+    for (let seed = 1; seed <= 40; seed++) {
+      const { e, ctx } = await engine(seed);
+      for (const z of [19.5, 19, 18]) e.play(cue(name, z * 2, { z }));
+      e.play(cue(name, 99, { z: 21 }));
+      expect(ctx.sources, `${seed}: 21 m against 19.5`).toHaveLength(3);
+      e.play(cue(name, 98, { z: 17 }));
+      expect(ctx.sources, `${seed}: 17 m against them`).toHaveLength(4);
+    }
+  });
+
+  it('when only two places are left, a feint is silent; a louder sound takes no single portal of one', async () => {
+    const { e, ctx } = await engine(1);
+    const fill = (n: number) => { for (let k = 0; ctx.sources.length < n; k++) e.play(cue((['hit-body', 'blade-on-blade', 'land-hard', 'shuriken-wood', 'gate-shut', 'breath-burst'] as const)[k % 6], 100 + k, { gain: 100, after: Math.floor(k / 6) * 0.1 })); };
+    fill(22);
+    e.arrive([1, 2, 3].map((x) => cue('phase-in', 11, { x })));
+    expect(ctx.sources).toHaveLength(22);
+    const two = await engine(1);
+    two.e.arrive([1, 2, 3].map((x) => cue('phase-in', 11, { x })));
+    for (let k = 0; k < 30; k++) two.e.play(cue((['hit-body', 'blade-on-blade', 'land-hard', 'shuriken-wood', 'gate-shut', 'breath-burst'] as const)[k % 6], 100 + k, { gain: 100, after: Math.floor(k / 6) * 0.1 }));
+    expect(two.ctx.sources.slice(0, 3).map((s) => s.stopped)).toEqual([false, false, false]);
+  });
+
   it('one that waits counts from when it begins', async () => {
     const { e, ctx } = await engine(1);
     e.play(cue('petal-wave', 10, { after: 1 }));
@@ -447,7 +542,7 @@ describe('a warning', () => {
 
   it.each(WARNINGS)('%s says that there is a fight', async (name) => {
     const { e, ctx } = await engine(1);
-    const world = ctx.nodes[2 + 2 * 32]; // (after the limiter, the master and the voices)
+    const world = ctx.nodes[4 + 2 * 32]; // (after the limiter, the master, the two gains round the limiter and the voices)
     e.play(cue('sword-swish', 10));
     expect(world.gain.calls).toEqual([]);
     e.play(cue(name, 10));
@@ -550,7 +645,7 @@ describe('what lasts', () => {
     await vi.waitFor(() => expect(audio.ready).toBe(true));
     const ctx = FakeContext.all[0];
     /** The nodes of a lasting sound: made last, a gain and a pan each, after the one gain of the places. */
-    const node = (n: LastingName): FakeNode => ctx.nodes.filter((q) => !ctx.sources.includes(q))[3 + 2 * 32 + 2 * LASTING.indexOf(n)];
+    const node = (n: LastingName): FakeNode => ctx.nodes.filter((q) => !ctx.sources.includes(q))[5 + 2 * 32 + 2 * LASTING.indexOf(n)];
     const go = (seconds: number, where: [number, number, number], me: Partial<CharacterView> = {}, paused = false) => {
       for (let i = 0; i < Math.round(seconds / DT); i++) {
         ctx.currentTime += DT;
@@ -581,9 +676,10 @@ describe('what lasts', () => {
       }
     });
     await play();
-    await vi.waitFor(() => expect(decoded).toBe(SOUND_NAMES.length * 2)); // (two versions of each, one take)
+    const here = SOUND_NAMES.filter((n) => !SOUNDS[n].file), loops = here.filter((n) => (LASTING as readonly SoundName[]).includes(n)); // (this level has no seasons)
+    await vi.waitFor(() => expect(decoded).toBe(here.length * 2)); // (two versions of each, one take)
     await new Promise((r) => setTimeout(r, 0));
-    expect(read).toBe((SOUND_NAMES.length - LASTING.length) * 2);
+    expect(read).toBe((here.length - loops.length) * 2);
   });
 
   it('a round that is longer than its file is not played, and the rest is', async () => {

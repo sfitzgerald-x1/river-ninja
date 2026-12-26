@@ -34,7 +34,7 @@ import { BERSERK_RESPECT, BerserkRespect, inBerserk, type Respect } from '../sha
 import { deliverHit, EVADED, Health, isThrownHit, makeHit, NO_HIT, scaledHp, type HitResultEx } from '../shared/damage';
 import { bossHoldsAlliesAt, classVariance, isEnemyActor, type AlertReason, type EnemyActor, type EnemyDeps } from '../shared/enemy';
 import { applyGravity, isUnstandableTop, offTrunkTop } from '../shared/kinematics';
-import { inFrame, canHear, canSee, detectionRate, isPhased } from '../shared/perception';
+import { inFrame, canHear, canSee, detectionRate, isPhased, isStealthAttempt } from '../shared/perception';
 import { bodyNearby } from '../shared/rest';
 import { chestOf, yawToward } from '../shared/targeting';
 import { AMBUSH, DROP, NINJA, STEALTH } from '../shared/tuning';
@@ -90,7 +90,7 @@ export class SorceressActor implements EnemyActor, PressureArcher {
   readonly id: number;
   readonly kind = 'ninja' as const;
   readonly faction = 'enemy' as const;
-  /** Never assassinated (perception.isMajorEnemy): a stealth strike is one heavy blow. */
+  /** Part D: Never assassinated (including while Phased), no prompt; stealth attempts warp her immediately. */
   readonly major = true;
   readonly groupId: number;
   private readonly season?: 'autumn';
@@ -317,7 +317,7 @@ export class SorceressActor implements EnemyActor, PressureArcher {
   corpseExpired(): boolean {
     return this.dead && this.deadTime >= NINJA.corpseTime;
   }
-  canBeAssassinatedBy(): boolean {
+  canBeAssassinatedBy(_attacker?: Actor): boolean {
     return false;
   }
   /** While she is between two places, and all through her entrance, nothing aims at her and nothing meets her. */
@@ -668,6 +668,14 @@ export class SorceressActor implements EnemyActor, PressureArcher {
     // (the player's blows are turned before they get here, shared/damage.ts; nothing else takes health from one who stands by either)
     if (ctx.level.battles && standsBy(ctx.physics, this)) return { ...NO_HIT, deflected: true };
     const his = !!ctx.player && hit.attackerId === ctx.player.id;
+    if (isStealthAttempt(ctx, this, hit)) {
+      this.learnFromHit(ctx, hit, his);
+      if (his) this.comeDown(ctx);
+      const P = ctx.player?.alive() ? ctx.player.pos : this.lastKnown;
+      const to = P ? (this.stage === 'perch' ? this.perchPlace(ctx, P) : this.warpPlace(ctx, P, false)) : null;
+      this.beginSlip(ctx, to ?? this.pos, false);
+      return EVADED;
+    }
     return isBlade(hit) ? this.cut(ctx, hit, his) : this.shot(ctx, hit, his);
   }
   /** Something thrown, fire, or a hazard: turned while her shield is up; once it is broken it lands as a blow does, and warps her. */
@@ -701,7 +709,7 @@ export class SorceressActor implements EnemyActor, PressureArcher {
   /** The blade. It lands whatever her shield does: it breaks one that is up, and warps her if it was broken already. */
   private cut(ctx: SimContext, hit: HitInfo, his: boolean): HitResultEx {
     if (hit.kind === 'drop' && ctx.time - this.diveStruckAt < 1) return EVADED; // (one dive strikes her once)
-    // a stealth strike is one heavy blow, and she lives
+    // non-stealth-attempt first hit while unaware/suspicious preserves her old frontal cut damage (actual rear/drop attempts already warped in receiveHit)
     const stealth = hit.kind === 'assassination' || (his && (this.aware === 'unaware' || this.aware === 'suspicious'));
     let dmg = hit.damage;
     if (stealth) dmg = Math.min(hit.kind === 'assassination' ? SORCERESS.stealth : Math.max(SORCERESS.stealth, dmg * AMBUSH.damageMul), Math.max(0, this.health.hp - 1));

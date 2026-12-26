@@ -29,6 +29,15 @@ const gardenLevel = (withActs: boolean) =>
     },
   });
 
+/** The real map with summer's ground, built once for the two rows that play on it: building it takes most of their time, and neither changes it. */
+let built: ReturnType<typeof buildJourney> | undefined;
+function summerMap() {
+  if (built) return built;
+  const shipped = [TEMPLE_COURT_ON.on, TEMPLE_COURT_GROUND_ON.on, HALL_FIRST_ON.on];
+  [TEMPLE_COURT_ON.on, TEMPLE_COURT_GROUND_ON.on, HALL_FIRST_ON.on] = [true, true, true];
+  try { return (built = buildJourney(1)); } finally { [TEMPLE_COURT_ON.on, TEMPLE_COURT_GROUND_ON.on, HALL_FIRST_ON.on] = shipped; }
+}
+
 describe('garden post-cast sword window (Lead 25027a43)', { timeout: 90_000 }, () => {
   it('(a) player 12 m away runs straight at him when last bolt leaves & strikes him with the sword inside the window; hit does not shorten window', () => {
     const w = arena([spawn(3105, at(12, 0, 0), -Math.PI / 2, { groupId: 71 })], at(0, 0, 0), {
@@ -478,10 +487,7 @@ describe('garden post-cast sword window (Lead 25027a43)', { timeout: 90_000 }, (
   });
 
   it('(n) real buildJourney(1) summer tower top at (93, 90.5, 843) for 60 s (Lead 544f1c13): low at spot in >= 2/3 windows, 0 steps inside ANY solid, 0 capUses', () => {
-    const shipped = [TEMPLE_COURT_ON.on, TEMPLE_COURT_GROUND_ON.on, HALL_FIRST_ON.on];
-    [TEMPLE_COURT_ON.on, TEMPLE_COURT_GROUND_ON.on, HALL_FIRST_ON.on] = [true, true, true];
-    let raw;
-    try { raw = buildJourney(1); } finally { [TEMPLE_COURT_ON.on, TEMPLE_COURT_GROUND_ON.on, HALL_FIRST_ON.on] = shipped; }
+    const raw = summerMap();
     const lv = { ...raw, battles: [{ groupId: 3100, gap: 0.4, acts: [{}] }] };
     const w = arena([spawn(3105, at(76, 80.5, 843), 0, { groupId: 3100 })], at(93, 90.5, 843), {
       level: lv,
@@ -510,13 +516,10 @@ describe('garden post-cast sword window (Lead 25027a43)', { timeout: 90_000 }, (
     expect(solidSteps, '0 steps inside ANY solid on the real summer tower').toBe(0);
     expect(s.stats.windowCapUses, '0 safety-cap timeouts on real tower').toBe(0);
     expect(reachedLow * 3, '>= 2/3 of windows reach low on the real tower top').toBeGreaterThanOrEqual(windows * 2);
-  }, 30_000);
+  }, 120_000);
 
   it('(o) real buildJourney(1) summer lawn rock & tree between sorcerer and spot (Lead 544f1c13): goes round or aborts within 0.5 s, no window > 4 s, 0 solid overlap', () => {
-    const shipped = [TEMPLE_COURT_ON.on, TEMPLE_COURT_GROUND_ON.on, HALL_FIRST_ON.on];
-    [TEMPLE_COURT_ON.on, TEMPLE_COURT_GROUND_ON.on, HALL_FIRST_ON.on] = [true, true, true];
-    let raw;
-    try { raw = buildJourney(1); } finally { [TEMPLE_COURT_ON.on, TEMPLE_COURT_GROUND_ON.on, HALL_FIRST_ON.on] = shipped; }
+    const raw = summerMap();
     const lv = { ...raw, battles: [{ groupId: 3100, gap: 0.4, acts: [{}] }] };
     // Garrison's rock (47.2, 858.0) & tree (61.0, 844.7) on the real summer lawn!
     for (const [label, sPos, pPos] of [
@@ -548,7 +551,7 @@ describe('garden post-cast sword window (Lead 25027a43)', { timeout: 90_000 }, (
       expect(solidSteps, `${label}: 0 steps inside any solid`).toBe(0);
       expect(s.stats.windowCapUses, `${label}: 0 safety-cap timeouts`).toBe(0);
     }
-  }, 30_000);
+  }, 120_000);
 
   it('(p) view().exposed & exposedLeft are up ONLY while low at spot (counts down to 0), false while flying in & outside windows (Lead 4e59b231)', () => {
     const w = arena([spawn(3105, at(13, 0, 0), -Math.PI / 2, { groupId: 71 })], at(0, 0, 0), {

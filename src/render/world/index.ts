@@ -16,6 +16,7 @@ import type { EventBus } from '../../core/events';
 import type { Box3, Vec3 } from '../../core/math';
 import { Heightfield } from '../../core/terrain';
 import { contact } from './contact';
+import { groundWashes } from './groundWashes';
 import { courtCourses } from './courtCoping';
 import { cemetery, cemeterySolids } from './cemetery';
 import { mausoleum } from './cemetery/mausoleum';
@@ -51,6 +52,7 @@ import { winterBridges } from './winterBridges';
 import { timberBridges } from './timberBridges';
 import { paperLamps } from './paperLamps';
 import { Pond, stillWater } from './pond';
+import { MirrorSight } from './mirrorSight';
 import { Koi } from './koi';
 import { cobbleBridges } from './cobbleBridge';
 import { waterfall } from './falls';
@@ -87,6 +89,7 @@ import { trunkBaseRadius } from '../../world/trunks';
 import { Stem, StemBatches, SHADOW_LAYER } from './stems';
 import { casterIndex, castWith } from './shadowCasters';
 import { ground, inkField, riverMeshes, snowLip, washMaterial } from './pigment';
+import { cutPool } from './waterline';
 import { farGround } from './ground';
 import { mapleLeaves } from './leaves';
 import { tollBanks, tollCrossing } from './toll';
@@ -107,7 +110,7 @@ import { clearElevation, wetWash } from './wetWash';
 type Garden=typeof GardenBundle;
 
 /** What the court's bars and the village's gates go by (palaceGates.ts, villageGates.ts). */
-const GATE_NEWS = ['barredGate', 'barredGateShut', 'worldReset'] as const;
+const GATE_NEWS = ['barredGate', 'barredGateShut', 'hidingSign', 'worldReset'] as const;
 
 export class InkWorldRenderer implements WorldRenderer {
   private root = new T.Group();
@@ -125,7 +128,7 @@ export class InkWorldRenderer implements WorldRenderer {
   private villageGates?: VillageGates;
   private bars?: CourtBars;
   private stables: T.Mesh[] = [];
-  private opening?:T.Group;
+  private opening?:ReturnType<typeof drift>[];
   private slopes:{group:T.Group;bounds:T.Box3}[]=[];
   private tracks?: SnowTracks;
   private seasons?: GardenSeasons;
@@ -133,6 +136,7 @@ export class InkWorldRenderer implements WorldRenderer {
   private gardenCues?: GardenBundle.GardenCues;
   private guardian?: ReturnType<Garden['waterGuardian']>;
   private gardenTrees?: (eye:T.Vector3,dt:number,actors?:readonly CharacterView[])=>void;
+  private gardenShake?: GardenBundle.GardenShake;
   private snowBanks?: ReturnType<typeof snowBanks>;
   private hearth?: ReturnType<typeof campfires>;
   private rustle?: ReturnType<typeof ambushRustle>;
@@ -157,6 +161,7 @@ export class InkWorldRenderer implements WorldRenderer {
   /** The building batches no hill may hide are drawn, the others not. */
   private hills?: BehindHills;
   private ponds: Pond[] = [];
+  private mirrorSight?: MirrorSight;
   /** The ground tiles the ponds mirror: views into the drawn blocks. */
   private banks: T.BufferGeometry[] = [];
   private koi?: Koi;
@@ -658,9 +663,8 @@ export class InkWorldRenderer implements WorldRenderer {
     if(stretch) STRETCH_OF.set(forest,stretch);
     this.grove = new Grove(forest, paths, camp?.tree.pos, camp?.fire.pos, crop.cover,this.sight,events);
     if(morning()) {
-      this.opening=new T.Group();
-      this.opening.add(drift(terrain),bracken(this.grove.stems,terrain,paths,wash));
-      this.root.add(this.opening);
+      this.opening=[drift(terrain,level),bracken(this.grove.stems,terrain,paths,wash,level)];
+      for(const brush of this.opening) this.root.add(brush.mesh);
     }
     look?.lightForest(renderer,this.grove.stems,stand?.roots);
     if(events) {
@@ -835,6 +839,7 @@ export class InkWorldRenderer implements WorldRenderer {
     // (the ground is shaped to the sills of a sloped crossing: ground.ts, `deck`)
     const sill = crossing?.deck && new T.Box2().setFromPoints(crossing.deck.points.map(p => new T.Vector2(p.x,p.z))).expandByScalar(crossing.deck.width/2+2);
     const hills = this.hills = new BehindHills(level.terrain, sill ? [sill] : []);
+    if(!seasons && this.ponds.length) this.mirrorSight=new MirrorSight(terrain,rampart?.panels,sill);
     // The two heaviest single pieces beside the building batches. The furrows' shape comes from a worker.
     const elder = memorial?.root.getObjectByName('Snow elder'), lips = this.root.getObjectByName('Snow furrows');
     if (elder instanceof T.Mesh) hills.add(elder);
@@ -913,12 +918,17 @@ export class InkWorldRenderer implements WorldRenderer {
         this.cover, audience?.bare,seasons,gardenArt);
       this.root.add(this.tracks.mesh);
     }
+    groundWashes(wash,this.root.children);
     const falls=level.falls??[];
     const crossings=walls.filter(s=>s.tag==='ford-paving'||(s.tag==='stepping-stone' && s.group!==2003)||
       s===gorge?.west || s===gorge?.east);
     const joins=tributaries(level);
-    const water=level.rivers.flatMap(r=>stillWater(r) ? [] : riverMeshes(r,field,b,falls,crossings,toll,
-      riverMouths(r,surfaces), joins.get(r)));
+    const courses=new Map(level.rivers.filter(r=>!stillWater(r)).map(r=>[r,
+      riverMeshes(r,field,b,falls,crossings,toll,riverMouths(r,surfaces),joins.get(r))]));
+    const water=[...courses.values()].flat();
+    for(const {mesh,mouth} of surfaces) if(mouth) {
+      cutPool(mesh.geometry,mouth.streams.flatMap(r=>courses.get(r)!.map(m=>m.geometry)));
+    }
     const cascade=seasons&&walls.find(s=>s.tag==='border-cascade'&&s.slideTop);
     const spring=gardenArt&&cascade?waterfall(gardenArt.borderFall(cascade),field):[];
     // Four soft blooms suffice for the 2 m garden spill. The broad river’s
@@ -940,10 +950,12 @@ export class InkWorldRenderer implements WorldRenderer {
       this.ready=Promise.all([this.ready,seal.ready]).then(()=>{});
     }
     if(this.snowBanks) this.ready=Promise.all([this.ready,this.snowBanks.ready]).then(()=>{});
+    const shake=this.gardenShake=gardenArt && garden && events ? new gardenArt.GardenShake() : undefined;
+    if(shake && events) this.coverListeners.push(events.on('hidingSign',e=>shake.push(e,eventTime?.())),events.on('worldReset',()=>shake.reset()));
     // Use the forest’s own cutouts for the 16 garden cultivars; no second fetch.
     const plant=(forest:Promise<Awaited<ReturnType<typeof readForest>>|undefined>)=>{
       if(gardenArt && garden && formMaterial) this.ready=Promise.all([this.ready,forest]).then(([,trees])=>{
-        if(this.grove===grove) this.gardenTrees=gardenArt.plantCourt(level,terrain,formMaterial,this.sight,grove.fade,this.root,this.rubble,seasons,trees,grove.bodyCover);
+        if(this.grove===grove) this.gardenTrees=gardenArt.plantCourt(level,terrain,formMaterial,this.sight,grove.fade,this.root,this.rubble,seasons,trees,grove.bodyCover,shake);
       });
     };
     const sealed = this.sealed = new SealedRooms(level, this.gates);
@@ -1039,11 +1051,14 @@ export class InkWorldRenderer implements WorldRenderer {
 
   update(camera: T.PerspectiveCamera, time: number, dt: number, actors?: readonly CharacterView[], projectiles?: readonly ProjectileView[]) {
     if(this.arriving) return; // nothing stands yet
+    if(look?.fx.shafts) look.daylight.track(camera.position);
     this.tracks?.update(camera.position,time,dt,actors);
     if(this.opening) {
       clock.value=time;
-      const {x,z}=camera.position;
-      this.opening.visible=!!look?.enabled.value && z< -238 && z> -492 && Math.abs(x-60)<75;
+      for(const brush of this.opening) {
+        if(look?.enabled.value && look.daylight.weights.value.x>0) brush.update(camera);
+        else brush.mesh.visible=false;
+      }
     }
     look?.bodies(actors);
     this.bars?.update(time,dt);
@@ -1081,7 +1096,9 @@ export class InkWorldRenderer implements WorldRenderer {
       far.visible = !near.visible;
     }
     if (this.grove?.update(camera, dt, actors, simDt, this.root.parent?.userData.pressed)) this.stems?.update(camera.position,camera.userData.overview);
+    this.gardenShake?.restore();
     this.gardenTrees?.(camera.position,dt,actors);
+    this.gardenShake?.update(time);
     this.canes?.update(camera,dt,actors);
     this.sight.update(camera,dt,actors);
     // After the gates and Sight: a panel that turns see-through on this frame shows the valley on this frame.
@@ -1101,7 +1118,7 @@ export class InkWorldRenderer implements WorldRenderer {
     }
     for (const m of this.animated) m.uniforms.time.value = time;
     this.koi?.update(camera,dt,actors,projectiles);
-    for(const pond of this.ponds) pond.update(this.renderer!,camera,time);
+    for(const pond of this.ponds) pond.update(this.renderer!,camera,time,camera.userData.overview?undefined:this.mirrorSight);
   }
 
   dispose() {
@@ -1131,7 +1148,7 @@ export class InkWorldRenderer implements WorldRenderer {
     this.unbindCaches?.(); this.unbindCaches = undefined;
     this.koi?.off(); this.koi=undefined;
     for(const pond of this.ponds) pond.dispose();
-    this.ponds=[]; this.renderer=undefined;
+    this.ponds=[]; this.mirrorSight=undefined; this.renderer=undefined;
     if (this.forest) {
       for (const mesh of this.forest.meshes) { mesh.removeFromParent(); mesh.dispose(); }
       this.forest.dispose(); this.forest = undefined;
@@ -1142,6 +1159,7 @@ export class InkWorldRenderer implements WorldRenderer {
     if(this.seasons) resources.add(this.seasons.texture);
     this.seasons=undefined;
     this.gardenTrees=undefined;
+    this.gardenShake=undefined;
     this.seal=undefined;
     this.gardenCues=undefined;
     this.guardian=undefined;

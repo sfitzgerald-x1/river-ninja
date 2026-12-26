@@ -21,7 +21,7 @@ import { StallClock } from '../shared/stallClock';
 //       attack, it brings the next one sooner;
 //     - mid-cast (from the first step of the warning to the end of the casting pose) a SHURIKEN lands and costs him health, and the spell goes on
 //       as if nothing had been; anything else makes him warp, and he finishes the same cast from his new place;
-//     - who strikes him unseen (he is not alert yet) still lands his blow, and may assassinate him at his post.
+//     - who attempts a stealth strike from behind or a direct drop from above while he is unaware/suspicious: he warps immediately (Part D, no assassination).
 //     He never lands until he is killed: then he falls out of the sky.
 //     (SORCERER.warp.on = false, or SORCERER.close = false: the way he took blows before. A light one or a shuriken set the charge back, by 1.2 s
 //     at most in all; one with weight, a drop attack or Ink Fire, broke it and threw him about)
@@ -29,7 +29,7 @@ import { StallClock } from '../shared/stallClock';
 //   With EnemySpawn.fightAt he WAITS in one place (it may hang in the air, above a roof) and FIGHTS over another: roused he glides
 //     across (flight.ts `Crossing`), casting nothing on the way; calm again he glides back.
 //
-// Aloft he cannot be assassinated, felled or executed. Before he has noticed the player he is a light enemy like any other. The player's shurikens refill all through a fight (COMBAT.shurikenRegen), so there is one again for a later cast.
+// He cannot be assassinated (including while Phased); aloft he cannot be felled or executed. Stealth attempts from behind or above warp him immediately. The player's shurikens refill all through a fight (COMBAT.shurikenRegen), so there is one again for a later cast.
 //
 // WHAT MAKES HIM FAIR, in code (not only by placement):
 //  - one sorcerer at a time has a cast or fire in the air (`busySorcerer`); each cast also takes one of the archers' shared
@@ -71,7 +71,7 @@ import { bossHoldsAlliesAt, classVariance, isEnemyActor, type AlertReason, type 
 import { closedGround, edgeBetween, heldGround, standsBy, struckStandingBy, wrongSide } from '../shared/battle';
 import { arrivedInAct, onActiveGround } from '../shared/battle';
 import { applyGravity, arriveOnCap, isUnstandableTop, nearestOffCap, offTrunkTop } from '../shared/kinematics';
-import { assassinationOpening, canHear, canSee, detectionRate, isPhased, isUnawareForAssassination } from '../shared/perception';
+import { isPhased, isStealthAttempt, canHear, canSee, detectionRate } from '../shared/perception';
 import { bodyNearby } from '../shared/rest';
 import { chestOf, yawToward } from '../shared/targeting';
 import { DROP, KNOCKDOWN, NINJA, REWARD, STEALTH } from '../shared/tuning';
@@ -311,7 +311,6 @@ export class SorcererActor implements EnemyActor, PressureArcher {
   private dead = false;
   private landed = false;
   private finished = false;
-  private assassinated = false;
   private deadTime = 0;
   private squad: Squad | null = null;
   private admission: 'pending' | 'admitted' | 'inert' = 'pending';
@@ -408,8 +407,9 @@ export class SorcererActor implements EnemyActor, PressureArcher {
   aloft(): boolean {
     return this.lift > 0.3;
   }
-  canBeAssassinatedBy(attacker: Actor): boolean {
-    return this.alive() && !this.warp && !this.aloft() && (isUnawareForAssassination(this.aware) || isPhased(attacker)) && assassinationOpening(attacker, this) !== null;
+  /** Part D: Sorcerers cannot be assassinated (including while Phased) and show no prompt; stealth attempts warp him immediately. */
+  canBeAssassinatedBy(_attacker?: Actor): boolean {
+    return false;
   }
   /** Executable only before he is aloft: staggered or swept off his feet. */
   finishable(): boolean {
@@ -792,7 +792,7 @@ export class SorcererActor implements EnemyActor, PressureArcher {
     if (hit.kind === 'drop' && ctx.time - this.diveStruckAt < 1) return EVADED; // (one dive strikes him once)
     const pl = ctx.player;
     const his = !!pl && hit.attackerId === pl.id;
-    if (this.evades(hit)) {
+    if (isStealthAttempt(ctx, this, hit) || this.evades(hit)) {
       this.evade(ctx, hit, his);
       return EVADED;
     }
@@ -814,8 +814,7 @@ export class SorcererActor implements EnemyActor, PressureArcher {
       }
       hit = { ...hit, kind: 'swipe', heavy: false };
     }
-    this.assassinated = hit.kind === 'assassination';
-    const r = this.health.damage(this.assassinated ? Math.max(hit.damage, this.health.hp) : hit.damage);
+    const r = this.health.damage(hit.damage);
     const prevR = this.respect.state();
     this.respect.took(r.damage);
     const nextR = this.respect.step(inBerserk(ctx.player), this.aware === 'alert');
@@ -873,7 +872,7 @@ export class SorcererActor implements EnemyActor, PressureArcher {
   /** Is he gone before this one lands? THE RULE, in one place: outside a cast before any of them, mid-cast before all but a shuriken. */
   private evades(hit: HitInfo): boolean {
     if (this.windowLeft > 0) return false;
-    return this.evasive() && hit.kind !== 'assassination' && !(this.act !== 'none' && hit.kind === 'shuriken');
+    return this.evasive() && !(this.act !== 'none' && hit.kind === 'shuriken');
   }
   /** He vanishes before the blow lands. A spell he is charging goes on meanwhile, but never so far that he would release it sooner than the player can
    *  read his new place: WARP.afterCharge s after the first arrival in a cast, SORCERER_AI.warpLater after any later one. */
@@ -2992,7 +2991,7 @@ export class SorcererActor implements EnemyActor, PressureArcher {
 
   // ---------------------------------------------------------------- view
   private currentAnim(): AnimState {
-    if (this.dead) return this.finished && this.deadTime < REWARD.finisher.duration ? 'finished' : this.assassinated ? 'assassinated' : 'dead';
+    if (this.dead) return this.finished && this.deadTime < REWARD.finisher.duration ? 'finished' : 'dead';
     if (this.struck === 'down') return this.struckT < KNOCKDOWN.down ? 'knockdown' : 'getUp';
     // (a light blow does not keep the spell from leaving him, and must not look as if it had)
     const casts = this.act === 'cast' || this.pose > 0 || this.throwing !== null;

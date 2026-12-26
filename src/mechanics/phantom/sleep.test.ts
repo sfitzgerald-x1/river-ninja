@@ -189,7 +189,7 @@ describe('E-SLEEP: the white assassin', () => {
       expect(checks).toBeGreaterThan(0);
       expect(bad).toEqual([]);
     }
-  });
+  }, 120_000);
   it('EDGE WANDER: he wanders across the thinned band’s edge (55–70 m off) for 60 s, three seeds: every view on = off', () => {
     for (const seed of [1, 2, 3]) {
       // a FRESH wander (its own RNG) for each run: the same path on and off

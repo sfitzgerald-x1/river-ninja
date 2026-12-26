@@ -37,7 +37,7 @@ const near = (p: Vec3, b: Box3): Vec3 => ({ x: Math.min(Math.max(p.x, b.min.x), 
 const dist = (a: Vec3, b: Vec3): number => Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z);
 const over = (p: Vec3, c: Box3): boolean => p.x >= c.min.x && p.x <= c.max.x && p.z >= c.min.z && p.z <= c.max.z;
 /** Is he in the court of this gate, at any height? (The one place that says what a court's footprint is.) */
-const inCourt = (p: Vec3, g: GateFacts): boolean => over(p, g.def.court);
+const inCourt = (p: Vec3, g: GateFacts): boolean => over(p, g.def.court) || !!g.def.ground?.some((b) => over(p, b));
 const toBar = (p: Vec3, bar: readonly Box3[]): number => Math.min(...bar.map((b) => dist(p, near(p, b))));
 
 /** Does he see any of the bar: a free line from his eyes to just before its nearest point, its middle, or near either end? */
@@ -295,13 +295,16 @@ export class GateKeepers {
     // THE NUMBER IS THE GATE'S OWN, those still in hiding included ("2 left" with one in sight): the user wants to be told that all of
     // them must fall, and it says that somebody is left, not where. Only the mark gives a place away, so only the mark waits.
     const sought = (a: Actor): boolean => this.astray(g, a) || (bodily(a) && (hiding(a) ? this.overdue(g, a) : held.length === 1));
-    const marked = g.def.keepers ? held : this.telling ? [] : held.filter(sought);
+    // (its keepers down, and it is held all the same: the last of the count stays open, and the mark is over the first of those who hold it, once he is there)
+    const holds = g.def.keepers && !g.open && g.held.length > 0;
+    const next = holds && !held.length ? g.held.map((id) => this.actors().find((a) => a.id === id)).find((a) => a && a.hp() > 0 && bodily(a)) : undefined;
+    const marked = next ? [next] : g.def.keepers ? held : this.telling ? [] : held.filter(sought);
     const living = marked.map((a) => {
       const v = views.find((q) => q.id === a.id);
       const at = v?.pos ?? a.pos;
       return { id: a.id, pos: { x: at.x, y: at.y + (v?.height ?? a.bounds().max.y - a.bounds().min.y), z: at.z } };
     });
     const court = g.def.courtName;
-    return { gateId: g.def.id, ...(g.def.keepers ? {} : { says: { kind: 'all' as const, left: held.length, ...(court ? { court } : {}) } }), total: g.ids.size, fallen: g.ids.size - held.length, living, open: g.open };
+    return { gateId: g.def.id, ...(g.def.keepers ? {} : { says: { kind: 'all' as const, left: held.length, ...(court ? { court } : {}) } }), total: g.ids.size, fallen: holds ? Math.min(g.ids.size - held.length, g.ids.size - 1) : g.ids.size - held.length, living, open: g.open };
   }
 }

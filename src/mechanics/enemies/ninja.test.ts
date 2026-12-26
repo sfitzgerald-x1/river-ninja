@@ -165,11 +165,11 @@ describe('group alert', () => {
 });
 
 describe('assassination', () => {
-  it('canBeAssassinatedBy: standing behind no, sneaking behind yes, above yes, alert no', () => {
+  it('canBeAssassinatedBy: standing or sneaking behind yes, above yes, alert no', () => {
     const w = setup([spawn(900, at(-10, 0, 10), 0)], at(-10, 0, 8.5));
     w.run(0.2);
     const n = w.ninjas[0];
-    expect(n.canBeAssassinatedBy(w.player)).toBe(false); // standing behind
+    expect(n.canBeAssassinatedBy(w.player)).toBe(true); // standing behind
     w.run(0.2, hold('sneak'));
     expect(w.player.stealth().sneaking).toBe(true);
     expect(n.canBeAssassinatedBy(w.player)).toBe(true); // sneaking behind
@@ -188,8 +188,8 @@ describe('assassination', () => {
     expect(front.ninjas[0].canBeAssassinatedBy(front.player)).toBe(false); // in front
   });
 
-  it('an assassination kills silently: no shout, no group alert', () => {
-    const w = setup([spawn(900, at(-10, 0, 10), 0), spawn(901, at(-6, 0, 12), 0)], at(-10, 0, 8.5));
+  it('an assassination beyond earshot kills silently: no shout, no group alert', () => {
+    const w = setup([spawn(900, at(-10, 0, 10), 0), spawn(901, at(-5, 0, 12), 0)], at(-10, 0, 8.5));
     w.run(0.3, hold('sneak'));
     const [n, other] = w.ninjas;
     const r = deliverHit(w.ctx(), n, makeHit(w.player, n, { kind: 'assassination', damage: COMBAT.assassinDamage, knockback: 0, heavy: true }));

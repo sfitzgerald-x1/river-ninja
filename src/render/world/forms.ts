@@ -20,6 +20,7 @@ import { stoneCrossing } from './gateBridge';
 import { matchingPost, portalPosts } from './portal';
 import { scarpRock, type Scarp } from './escarpment';
 import { Strokes } from './trees';
+import { GrowBuf } from './typedBuf';
 import { waystationGoods, waystationLoad } from './waystation';
 import type { Heightfield } from '../../core/terrain';
 
@@ -221,10 +222,11 @@ export function outcrops(walls:readonly Solid[]) {
 /** A vertex-only drape can bridge a hollow. Bound each whole shard by one
  * tilted plane. Terrain minus plane is bilinear within a grid cell, so its
  * minimum over the shard's bounding rectangle occurs at a clipped corner. */
-function capShard(points:number[],first:number,field:Heightfield,x:number,z:number,relief:number) {
+function capShard(points:GrowBuf<Float64Array>,first:number,field:Heightfield,x:number,z:number,relief:number) {
+  const {data}=points;
   let left=Infinity,right=-Infinity,back=Infinity,front=-Infinity;
   for(let i=first;i<points.length;i+=3) {
-    const u=Math.fround(points[i]),v=Math.fround(points[i+2]);
+    const u=Math.fround(data[i]),v=Math.fround(data[i+2]);
     left=Math.min(left,u);right=Math.max(right,u);
     back=Math.min(back,v);front=Math.max(front,v);
   }
@@ -239,8 +241,8 @@ function capShard(points:number[],first:number,field:Heightfield,x:number,z:numb
     }
   }
   for(let i=first;i<points.length;i+=3) {
-    const cap=floor+rise(Math.fround(points[i]),Math.fround(points[i+2]))+relief;
-    points[i+1]=Math.min(points[i+1],cap-.0001); // Float32 vertex packing
+    const cap=floor+rise(Math.fround(data[i]),Math.fround(data[i+2]))+relief;
+    data[i+1]=Math.min(data[i+1],cap-.0001); // Float32 vertex packing
   }
 }
 
@@ -254,7 +256,7 @@ export class Forms extends TollKit {
   sunkenCourt = false;
   gateOpenings:Box3[]=[];
   wallWalkDoor?: Box3;
-  private colors: number[] = [];
+  private colors = new GrowBuf<Uint8Array>(Uint8Array);
 
   // Relief stones predate the Journey structures and can have no leg.
   // Use the forest road's verge, not the seed-specific rock IDs or a
@@ -271,6 +273,7 @@ export class Forms extends TollKit {
   }
 
 
+  get vertexCount() { return this.points.length/3; }
   // Per-prop bounds and vertex span survive welding into a static cell.
   props:Occluder[]=[];
   markProp(draw:()=>void,decor?:Decor,walls:readonly Solid[]=[]) {
@@ -278,7 +281,7 @@ export class Forms extends TollKit {
     draw();
     if(this.points.length===start || (decor&&!propKind(decor))) return;
     const box=new T.Box3(),p=new T.Vector3();
-    for(let i=start;i<this.points.length;i+=3) box.expandByPoint(p.fromArray(this.points,i));
+    for(let i=start;i<this.points.length;i+=3) box.expandByPoint(p.fromArray(this.points.data,i));
     if(!decor||ghostProp(decor,walls,box))
       this.props.push(new Occluder(box,start/3,this.points.length/3,decor?.kind==='stoneLantern'));
   }
@@ -297,14 +300,14 @@ export class Forms extends TollKit {
     const { patina, rim } = g.attributes;
     for (let i = 0; i < a.count; i++) {
       v.fromBufferAttribute(a, i).applyMatrix4(mat);
-      this.points.push(v.x, v.y, v.z);
-      if (foot || ridge) this.colors.push(foot?0:64,Math.round((a.getY(i)+.5)*255),0,rim?finish+16*rim.getX(i):finish);
-      else if (this.plasterRun && color===ivory) this.colors.push(198,green,blue,finish);
-      else if (patina) this.colors.push(Math.round(T.MathUtils.clamp(patina.getX(i),0,1)*255),
+      this.points.push3(v.x, v.y, v.z);
+      if (foot || ridge) this.colors.push4(foot?0:64,Math.round((a.getY(i)+.5)*255),0,rim?finish+16*rim.getX(i):finish);
+      else if (this.plasterRun && color===ivory) this.colors.push4(198,green,blue,finish);
+      else if (patina) this.colors.push4(Math.round(T.MathUtils.clamp(patina.getX(i),0,1)*255),
         Math.round(T.MathUtils.clamp(patina.getY(i),0,1)*255),
         Math.round(T.MathUtils.clamp(patina.getZ(i),0,1)*255),rim ? finish+16*rim.getX(i) : finish);
       // Low nibble is still the material. Bit 4 marks the upper rim of a cap.
-      else this.colors.push(red,green,blue,rim ? finish+16*rim.getX(i) : finish);
+      else this.colors.push4(red,green,blue,rim ? finish+16*rim.getX(i) : finish);
     }
     const index = g.index;
     if (index) for (let i = 0; i < index.count; i++) this.indices.push(base + index.getX(i));
@@ -414,9 +417,9 @@ export class Forms extends TollKit {
     this.yaw=0;
     const [red,green,blue]=washBytes(stairShade),pos=panel.attributes.position;
     for(let i=0;i<pos.count;i++) if(pos.getY(i)<0) {
-      this.colors[first+i*4]=red;
-      this.colors[first+i*4+1]=green;
-      this.colors[first+i*4+2]=blue;
+      this.colors.data[first+i*4]=red;
+      this.colors.data[first+i*4+1]=green;
+      this.colors.data[first+i*4+2]=blue;
     }
   }
 
@@ -527,7 +530,7 @@ export class Forms extends TollKit {
       if (rightBottom === bottom && rightTop === top) return;
       const p = panel.attributes.position;
       for (let j = 0; j < p.count; j++) {
-        if (p.getX(j) > 0) this.points[start + 3 * j + 1] = this.origin.y + (p.getY(j) > 0 ? rightTop : rightBottom);
+        if (p.getX(j) > 0) this.points.data[start + 3 * j + 1] = this.origin.y + (p.getY(j) > 0 ? rightTop : rightBottom);
       }
     };
     const bays = 4, pitch = span / bays, dark = '#171a20', soot = '#3f3532';
@@ -620,13 +623,13 @@ export class Forms extends TollKit {
           dx = Math.sign(nx) * (rx - (Math.abs(nx) < .7 ? bevel : 0));
           dz = Math.sign(nz) * (rz - (Math.abs(nz) < .7 ? bevel : 0));
         }
-        this.points.push(this.origin.x + x + dx, this.origin.y + rings[j], this.origin.z + z + dz);
-        this.colors.push(Math.round(127.5 * (nx + 1)), Math.round(127.5 * (nz + 1)), phase, cane ? 7 : 6);
+        this.points.push3(this.origin.x + x + dx, this.origin.y + rings[j], this.origin.z + z + dz);
+        this.colors.push4(Math.round(127.5 * (nx + 1)), Math.round(127.5 * (nz + 1)), phase, cane ? 7 : 6);
         if (!j) continue;
         const top = base + j * sides, p = top + i, q = top + (i + 1) % sides;
-        this.indices.push(p - sides, p, q - sides, q - sides, p, q);
+        this.indices.push6(p - sides, p, q - sides, q - sides, p, q);
         if (j === rings.length - 1 && i > 0 && i < sides - 1) {
-          this.indices.push(top, q, p, base, base + i, base + i + 1);
+          this.indices.push6(top, q, p, base, base + i, base + i + 1);
         }
       }
     }
@@ -668,10 +671,10 @@ export class Forms extends TollKit {
     // would move the bottom corners past the ends of the footprint.
     const grade=(b.y-a.y)/span, dx=Math.sin(this.yaw), dz=Math.cos(this.yaw);
     for(let i=first;i<this.points.length;i+=3) {
-      const along=(this.points[i]-this.origin.x)*dx+(this.points[i+2]-this.origin.z)*dz;
+      const along=(this.points.data[i]-this.origin.x)*dx+(this.points.data[i+2]-this.origin.z)*dz;
       // The stone continues beyond the level span, dropping 17 cm over
       // the last metre. The hinge is a shared edge, not a rounded step.
-      this.points[i+1]+=along*grade-(sill ? .17*Math.max(0,Math.abs(along)-span/2) : 0);
+      this.points.data[i+1]+=along*grade-(sill ? .17*Math.max(0,Math.abs(along)-span/2) : 0);
     }
     // A high corner still carries the player's feet at the original bank
     // height. Return the footing alongside the edging there, never across
@@ -748,7 +751,7 @@ export class Forms extends TollKit {
     // no roofs of their own: the outer wall's coping runs straight across.
     const gate=this.templeCourt && s.material==='roof' && s.tag==='court-roof' && this.garden!.GARDEN_PLAN.berserkerGate;
     if(gate && s.box.min.x>=gate.x && s.box.max.x<=gate.back) {
-      for(let i=4*start+3;i<this.colors.length;i+=4) this.colors[i]=21;
+      for(let i=4*start+3;i<this.colors.length;i+=4) this.colors.data[i]=21;
     }
     if(looseProp(s.tag)) this.loose.add(start,this.points.length/3);
   }
@@ -867,11 +870,11 @@ export class Forms extends TollKit {
       for(let i=0;i<25;i++) this.add(stone,r.pick(['#4b2722','#ed722f','#ffbb48','#511a17']),
         (i%5-2)*.127,.968,(Math.floor(i/5)-2)*.127,.157,r.range(.045,.058),.15,r.range(-.1,.1));
       // Bit 4 on the lamp finish means hot iron, not a snow-collecting rim.
-      for(let i=hot+3;i<this.colors.length;i+=4) this.colors[i]=21;
+      for(let i=hot+3;i<this.colors.length;i+=4) this.colors.data[i]=21;
       for(let i=start;i<this.points.length;i+=3) {
-        this.points[i]=(a.x+b.x)/2+this.points[i]*w/.8;
-        this.points[i+1]=b.y+(this.points[i+1]-1)*height;
-        this.points[i+2]=(a.z+b.z)/2+this.points[i+2]*d/.8;
+        this.points.data[i]=(a.x+b.x)/2+this.points.data[i]*w/.8;
+        this.points.data[i+1]=b.y+(this.points.data[i+1]-1)*height;
+        this.points.data[i+2]=(a.z+b.z)/2+this.points.data[i+2]*d/.8;
       }
       return;
     }
@@ -889,7 +892,7 @@ export class Forms extends TollKit {
       const left=Math.abs(b[span]-min[span])<.001;
       if(!left&&Math.abs(a[span]-max[span])>=.001) continue;
       for(let i=start+(span==='x'?0:2);i<this.points.length;i+=3)
-        this.points[i]=left?Math.min(this.points[i],min[span]):Math.max(this.points[i],max[span]);
+        this.points.data[i]=left?Math.min(this.points.data[i],min[span]):Math.max(this.points.data[i],max[span]);
     }
     this.plasterRun=false;
     if (built) return;
@@ -1025,7 +1028,7 @@ export class Forms extends TollKit {
       const fine = this.winter && s.tag === 'walk-stair' && door && a.z >= door.max.z &&
         b.z <= door.max.z + .15 + reach && a.x >= door.min.x - reach && b.x <= door.max.x + reach;
       this.box(fine ? '#65717d' : ink, 0, h - cap, 0, width + (pier ? .14 : 2*end.trim), 2*halfTrim, depth + (pier ? .14 : 2*broad.trim));
-      if (fine) for (let i = start / 3 * 4 + 3; i < this.colors.length; i += 4) this.colors[i] |= 64;
+      if (fine) for (let i = start / 3 * 4 + 3; i < this.colors.length; i += 4) this.colors.data[i] |= 64;
       if (cap > .1) for (let x = -width / 2; x < width / 2; x += .32) this.box('#647080', x, h, 0, .1, .085, depth + .15);
     } else {
       // Short arched-bridge sections meet at the end plane. No wrapping
@@ -1396,7 +1399,7 @@ export class Forms extends TollKit {
       const size=(1-.72*t)*r.range(.5,1.44), first=this.points.length;
       this.add(stone,r.chance(.22)?moss:shale,u,0,v,size,.38*size,.72*size,r.range(-.24,.24));
       for(let i=first;i<this.points.length;i+=3) {
-        this.points[i+1]=field.height(this.points[i],this.points[i+2])+Math.min(.135,this.points[i+1]);
+        this.points.data[i+1]=field.height(this.points.data[i],this.points.data[i+2])+Math.min(.135,this.points.data[i+1]);
       }
     }
   }
@@ -1416,7 +1419,7 @@ export class Forms extends TollKit {
       const start=this.points.length;
       this.add(stone,i%3 ? shale : moss,x,y,z,size,.31,size*.83);
       for(let j=start;j<this.points.length;j+=3) {
-        this.points[j+1]=field.height(this.points[j],this.points[j+2])+Math.min(.13,this.points[j+1]-y);
+        this.points.data[j+1]=field.height(this.points.data[j],this.points.data[j+2])+Math.min(.13,this.points.data[j+1]-y);
       }
       const at=new T.Vector3(x,y,z);
       for(let k=0;k<6;k++) {
@@ -1481,8 +1484,8 @@ export class Forms extends TollKit {
     // every vertex (the downhill edge can be well below its centre).
     const drape=(first:number,base:number,relief=.135,ceiling=Infinity)=>{
       for(let i=first;i<this.points.length;i+=3) {
-        const support=field.height(this.points[i],this.points[i+2]);
-        this.points[i+1]=Math.min(ceiling,support+Math.min(relief,this.points[i+1]-base));
+        const support=field.height(this.points.data[i],this.points.data[i+2]);
+        this.points.data[i+1]=Math.min(ceiling,support+Math.min(relief,this.points.data[i+1]-base));
       }
     };
     if(s.shape==='cylinder') {
@@ -1592,15 +1595,15 @@ export class Forms extends TollKit {
         for(let side=-1;side<=1;side++) {
           const w=side*radius*.56*(1-.91*t), px=x+u*dist-v*w,pz=z+v*dist+u*w;
           const lift=side ? -.001 : .005*(1-t)-.0005*t;
-          this.points.push(px,ground.height(px,pz)+lift,pz);
+          this.points.push3(px,ground.height(px,pz)+lift,pz);
           // Finish 21 is the dry, grain-modulated tint: no snow cap.
-          if(autumn) this.colors.push(side?21:36,side?10:17,side?4:6,21);
-          else this.colors.push(side?5:16,side?4:10,side?4:8,3);
+          if(autumn) this.colors.push4(side?21:36,side?10:17,side?4:6,21);
+          else this.colors.push4(side?5:16,side?4:10,side?4:8,3);
         }
         if(j) {
           // Bound both rows together so no triangle bridges a terrain dip.
           capShard(this.points,(k-3)*3,ground,x+u*dist,z+v*dist,.006);
-          for(let n=k;n<k+2;n++) this.indices.push(n-3,n-2,n,n,n-2,n+1);
+          for(let n=k;n<k+2;n++) this.indices.push6(n-3,n-2,n,n,n-2,n+1);
         }
       }
     }
@@ -1749,8 +1752,8 @@ export class Forms extends TollKit {
     sack.dispose();
     if (ground) for (let i=feet; i<this.points.length; i+=3) {
       // Only the feet of the tripod follow the slope; keep the pot upright.
-      if (i < start && this.points[i+1] > d.pos.y) continue;
-      this.points[i+1] += ground.height(this.points[i],this.points[i+2]) - d.pos.y;
+      if (i < start && this.points.data[i+1] > d.pos.y) continue;
+      this.points.data[i+1] += ground.height(this.points.data[i],this.points.data[i+2]) - d.pos.y;
     }
     this.scale = d.scale;
     this.yaw = d.yaw;
@@ -1789,7 +1792,7 @@ export class Forms extends TollKit {
       // Ronin lights or other gold details that share the lamp finish.
       if (d.kind === 'stoneLantern' && d.tag === 'forest-lantern-lit') {
         for (let i = start + 3; i < this.colors.length; i += 4)
-          if (this.colors[i] === 5) this.colors[i] = 64; // above the bank-stone range (32–36)
+          if (this.colors.data[i] === 5) this.colors.data[i] = 64; // above the bank-stone range (32–36)
       }
       return;
     }
@@ -1805,7 +1808,7 @@ export class Forms extends TollKit {
           // Seat each column after yaw. The dark foot stays buried even
           // across cell boundaries where a single tangent plane would float.
           for(let i=start;i<this.points.length;i+=3) {
-            this.points[i+1]+=ground.height(this.points[i],this.points[i+2])-d.pos.y;
+            this.points.data[i+1]+=ground.height(this.points.data[i],this.points.data[i+2])-d.pos.y;
           }
           break;
         }
@@ -1839,8 +1842,8 @@ export class Forms extends TollKit {
           this.add(stone,shale,side*r.range(.61,1.01),0,r.range(-.56,.56),size,size*.77,size*.81,r.range(-.58,.58));
         }
         for(let i=start;i<this.points.length;i+=3) {
-          const surface=plane(this.points[i],this.points[i+2])-sink;
-          this.points[i+1]=surface+Math.min(.135,(this.points[i+1]-y)*.38);
+          const surface=plane(this.points.data[i],this.points.data[i+2])-sink;
+          this.points.data[i+1]=surface+Math.min(.135,(this.points.data[i+1]-y)*.38);
         }
         break;
       }
@@ -1903,14 +1906,14 @@ export class Forms extends TollKit {
           }
           const dx=Math.sin(d.yaw),dz=Math.cos(d.yaw);
           if(ground) for(let i=start;i<this.points.length;i+=3) {
-            const px=this.points[i],pz=this.points[i+2],y=this.points[i+1];
+            const px=this.points.data[i],pz=this.points.data[i+2],y=this.points.data[i+1];
             const depth=(px-d.pos.x)*dx+(pz-d.pos.z)*dz;
             let lo=0,hi=1.4;
             for(let j=0;j<7;j++) {
               const t=(lo+hi)/2;
               if(ground.height(px+(t-depth)*dx,pz+(t-depth)*dz)>y)lo=t;else hi=t;
             }
-            this.points[i]+=hi*dx;this.points[i+2]+=hi*dz;
+            this.points.data[i]+=hi*dx;this.points.data[i+2]+=hi*dz;
           }
           break;
         }
@@ -1982,7 +1985,7 @@ export class Forms extends TollKit {
       const start=this.points.length;
       this.add(stone,size>.39?shale:'#545e54',0,0,0,size,size*.49,size*.76,.21);
       for(let i=start;i<this.points.length;i+=3) {
-        this.points[i+1]=field.height(this.points[i],this.points[i+2])+Math.min(.11,this.points[i+1]);
+        this.points.data[i+1]=field.height(this.points.data[i],this.points.data[i+2])+Math.min(.11,this.points.data[i+1]);
       }
     }
   }
@@ -1999,11 +2002,16 @@ export class Forms extends TollKit {
 
   geometry() {
     const g = new T.BufferGeometry();
-    g.setAttribute('position', new T.Float32BufferAttribute(this.points, 3));
-    g.setAttribute('color', new T.Uint8BufferAttribute(this.colors, 4, true));
-    g.setIndex(this.indices);
+    const index = this.indices.view();
+    g.setAttribute('position', new T.Float32BufferAttribute(this.points.view(), 3));
+    g.setAttribute('color', new T.BufferAttribute(this.colors.finish(), 4, true));
+    // Three chooses the width of an index only for a plain array. Keep its rule: 16 bits below 65535.
+    g.setIndex(index.some(i => i >= 65535) ? new T.Uint32BufferAttribute(index, 1) : new T.Uint16BufferAttribute(index, 1));
     this.loose.write(g);
-    this.points = []; this.colors = []; this.indices = [];
+    // New buffers, not emptied ones: a RoofTemplate still reads these when its shrine is placed.
+    this.points = new GrowBuf<Float64Array>(Float64Array);
+    this.colors = new GrowBuf<Uint8Array>(Uint8Array);
+    this.indices = new GrowBuf<Uint32Array>(Uint32Array);
     return g;
   }
 }

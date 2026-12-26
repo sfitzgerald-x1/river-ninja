@@ -961,7 +961,7 @@ function placeEnemies(b: LevelBuilder): void {
       setClass(e, cls);
       if (cls === 'heavy') e.pos = b.feet(p.x, p.z, 0.5);
       if (p.sit) e.rest = 'sit';
-      if (p.ambush) e.ambush = { at: { x: p.ambush.x, y: r3(b.th(p.ambush.x, p.ambush.z)), z: p.ambush.z }, radius: p.ambush.radius };
+      if (p.ambush) e.ambush = { at: { x: p.ambush.x, y: r3(b.th(p.ambush.x, p.ambush.z)), z: p.ambush.z }, radius: p.ambush.radius, ...(e.groupId === 15 || e.groupId === 17 ? { keen: true } : {}) };
       if (p.watch) e.watch = p.watch.map(([wx, wz, h]) => ({ x: wx, y: r3(b.groundAt(wx, wz) + h), z: wz }));
       // an arena's squad is the boss's own group (the bosses' escort logic keys on it): group 90 + the arena's fort id
       if (g.arena) e.groupId = 90 + Number(g.stop.slice(1));

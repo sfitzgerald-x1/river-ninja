@@ -29,7 +29,7 @@ const SAMPLES = 6000;
 /** `at`: the place it was, or is being, asked for, and `holds`: m round it; `tops`: the points of its top, `open`: the one last seen past the
  *  hills (asked first, and mostly enough), both for each pass; `pass`, `step`: how far the asking has come;
  *  `hill`: how far along the line of sight (0 to 1) the ground last stood in the way. */
-interface Piece { mesh: T.Mesh; sphere: T.Sphere; tops: Float32Array[]; y: number; at: T.Vector3; holds: number; hidden: boolean; pass: number; step: number; done: boolean; open: number[]; hill: number }
+interface Piece { mesh: T.Mesh; box: T.Box3; sphere: T.Sphere; tops: Float32Array[]; y: number; at: T.Vector3; holds: number; hidden: boolean; pass: number; step: number; done: boolean; open: number[]; hill: number }
 
 /**
  * WHAT A HILL HIDES IS NOT DRAWN. Whole villages stand behind the hills round the first forest, and were drawn in full on every
@@ -92,7 +92,7 @@ export class BehindHills {
       for (let k = 0; k <= nz; k++) for (let i = 0; i <= nx; i++) out.push(min.x + ((max.x - min.x) * i) / nx, min.z + ((max.z - min.z) * k) / nz);
       return new Float32Array(out);
     });
-    this.pieces.push({ mesh, sphere, tops, y: max.y + ABOVE - ASIDE, at: new T.Vector3(Infinity, 0, 0), holds: 0, hidden: false, pass: 0, step: 0, done: false, open: PASSES.map(() => 0), hill: 0.5 });
+    this.pieces.push({ mesh, box, sphere, tops, y: max.y + ABOVE - ASIDE, at: new T.Vector3(Infinity, 0, 0), holds: 0, hidden: false, pass: 0, step: 0, done: false, open: PASSES.map(() => 0), hill: 0.5 });
   }
 
   /** Before each picture. `all`: everything is drawn (the map's view from above). */
@@ -102,6 +102,19 @@ export class BehindHills {
     let full = false;
     all ||= this.under(eye);
     this.spent = 0;
+    // In a long valley one ridge can hide the entire projected width of a
+    // distant building. Try these cheap proofs first, even on a camera cut.
+    // Reserve at least half the existing sample budget for the general test.
+    if (!all) for (const p of this.pieces) {
+      if (this.spent >= this.budget / 2) break;
+      if (p.box.min.z - eye.z < 300 || p.sphere.distanceToPoint(eye) < NEAR ||
+          (p.done && p.at.distanceToSquared(eye) <= p.holds * p.holds)) continue;
+      if (this.screen(p, eye)) {
+        p.at.copy(eye);
+        p.holds = 0.5;
+        p.done = p.hidden = true;
+      }
+    }
     for (let i = 0; i < n; i++) {
       const k = (first + i) % n, p = this.pieces[k];
       if (all || p.sphere.distanceToPoint(eye) < NEAR) {
@@ -124,6 +137,43 @@ export class BehindHills {
       }
       p.mesh.visible = !p.hidden;
     }
+  }
+
+  // Every ray to the box crosses each north-facing section between the
+  // eye and its near face. At that section the extrema of x and y occur
+  // on the corners. Sweep from the right: if a row falls short at a notch,
+  // all directions to the right of that cell are already proved hidden.
+  // Farther ridges need only cover what is left. At the same fractions a
+  // half-metre eye movement stays inside the fine grid's 1.5 m margin.
+  private screen(p: Piece, eye: T.Vector3): boolean {
+    const { min, max } = p.box, low = this.low[1];
+    const l = min.x - eye.x, r = max.x - eye.x;
+    const dx = eye.x - this.ground.originX;
+    // The unresolved right edge, in x metres per metre forward.
+    let edge = Math.max(r / (min.z - eye.z), r / (max.z - eye.z));
+    // On shorter rays we can afford twice as many sections per metre.
+    // Keep them fixed so a ridge stays in use as he moves.
+    const spacing = min.z - eye.z < 360 ? 2 * CELL : 4 * CELL;
+    const first = Math.ceil(Math.max(this.ground.originZ, eye.z + 20) / spacing) * spacing;
+    for (let z = first; z < min.z; z += spacing) {
+      const k = Math.floor((z - this.ground.originZ) / CELL);
+      if (k >= this.nz) return false;
+      const dz = z - eye.z;
+      const a = dz / (min.z - eye.z), b = dz / (max.z - eye.z);
+      const left = Math.floor((dx + Math.min(l * a, l * b)) / CELL);
+      const right = Math.floor((dx + edge * dz) / CELL);
+      if (left < 0 || right >= this.nx) continue;
+      const top = eye.y + Math.max(a * (p.y - eye.y), b * (p.y - eye.y)) + 0.5;
+      let i = right;
+      for (; i >= left; i--) {
+        if (this.spent >= this.budget / 2) return false;
+        this.spent++;
+        if (low[k * this.nx + i] <= top) break;
+      }
+      if (i < left) return true;
+      if (i < right) edge = ((i + 1) * CELL - dx) / dz;
+    }
+    return false;
   }
 
   /** Is the lens in the ground, under it, or so close that the ground's face may be cut away? */

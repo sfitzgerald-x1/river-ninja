@@ -124,18 +124,52 @@ function groundStrokes() {
 export function bindGarden(material:T.ShaderMaterial,field?:GardenSeasons) {
   if(!field) return;
   material.defines.GARDEN_SEASONS=1;
-  if(material.defines.TERRAIN) material.uniforms.gardenStrokes={value:groundStrokes()};
+  if(material.uniforms.newLook) material.defines.GARDEN_LIGHT=1;
+  if(material.defines.TERRAIN) {
+    const strokes=groundStrokes();
+    if(material.uniforms.newLook) {
+      // The ink field's RGB and the petals both repeat with trilinear
+      // filtering. Tile the 256 print twice in its unused alpha. Use raw
+      // bytes: writing through a canvas would premultiply the ink by alpha.
+      const canvas=material.uniforms.field.value.image as HTMLCanvasElement;
+      const pixels=canvas.getContext('2d')!.getImageData(0,0,512,512).data;
+      const data=new Uint8Array(pixels.buffer);
+      for(let y=0;y<512;y++) for(let x=0;x<512;x++)
+        data[4*(y*512+x)+3]=strokes.image.data![((511-y)&255)*256+(x&255)];
+      const packed=new T.DataTexture(data,512,512);
+      packed.flipY=true;
+      packed.wrapS=packed.wrapT=T.RepeatWrapping;
+      packed.magFilter=T.LinearFilter; packed.minFilter=T.LinearMipmapLinearFilter;
+      packed.generateMipmaps=true; packed.needsUpdate=true;
+      material.uniforms.field={value:packed};
+      material.defines.PACKED_PETALS=1;
+    } else material.uniforms.gardenStrokes={value:strokes};
+  }
   material.uniforms.gardenMap={value:field.texture};
   material.uniforms.gardenBounds={value:field.bounds};
 }
 
 export const gardenGLSL=`
-  #ifdef TERRAIN
+  #if defined(TERRAIN) && !defined(PACKED_PETALS)
     uniform sampler2D gardenStrokes;
   #endif
   uniform sampler2D gardenMap;
   uniform vec4 gardenBounds;
   vec4 gardenAt(vec2 xz) {
+    #if defined(GARDEN_LIGHT) && defined(TERRAIN)
+      // The shared field fades to winter across the last 1.25 m. Fresh
+      // powder turns that filter guard into a white stripe. On the inside
+      // face only, carry the adjoining turf all the way to the masonry.
+      const vec2 lo=vec2(${left.toFixed(1)},${near.toFixed(1)}),hi=vec2(${right.toFixed(1)},${far.toFixed(1)});
+      const vec2 notch=vec2(${hall.x.toFixed(1)},${hall.z.toFixed(1)});
+      if(newLook && all(greaterThanEqual(xz,lo)) && all(lessThanEqual(xz,hi)) && any(greaterThanEqual(xz,notch))) {
+        xz=clamp(xz,lo+1.5,hi-1.5);
+        if(all(lessThan(xz,notch+1.5))) {
+          if(xz.x-notch.x>xz.y-notch.y) xz.x=notch.x+1.5;
+          else xz.y=notch.y+1.5;
+        }
+      }
+    #endif
     vec2 uv=(xz-gardenBounds.xy)*gardenBounds.zw;
     if(any(lessThan(uv,vec2(0.))) || any(greaterThan(uv,vec2(1.)))) return vec4(0.,0.,0.,1.);
     return texture2D(gardenMap,uv);

@@ -21,7 +21,7 @@
 //   outside it is PURSUED on foot (through a ground-level opening of his camp's wall, running beyond pursuit.runBeyond).
 //   A PHASED / invisible player is lost, not gone: he stays engaged, finishes his strike, flurries the last known
 //   position once, then searches round it until he perceives him again.
-//   He is MAJOR: never assassinated; an unaware King takes the shared AMBUSH on the first hit from behind / above.
+//   He is MAJOR: never assassinated, and no blow from behind or above counts for more on him, aware or not (the user: "bosses are completely immune").
 import type { Actor, AnimState, Awareness, BossId, CharacterView, EnemySpawn, Fort, HitInfo, Level, ProjectileLike, SimContext } from '../../core/contract';
 import { BODY_SIZE, BOSS_NAMES, FIXED_DT } from '../../core/contract';
 import type { Box3, Vec3 } from '../../core/math';
@@ -34,7 +34,7 @@ import { facingWedge, HitOnce, hostileTo, swipePlaneNormal, targetsInCapsule, ta
 import { applyGravity, arriveOnCap, isUnstandableTop, offTrunkTop, placeOnGround } from '../shared/kinematics';
 import { canHear, canSee, inPlayerView, stealthOf } from '../shared/perception';
 import { chestOf, yawToward } from '../shared/targeting';
-import { AMBUSH, BANDIT_KING, COMBAT, MOVE, REWARD } from '../shared/tuning';
+import { BANDIT_KING, COMBAT, MOVE, REWARD } from '../shared/tuning';
 import { BANDIT_AI, BanditActor, createBanditActor, H as BANDIT_H, isBandit, R as BANDIT_R } from './bandit';
 import { GRID, GroundPlanner, isPartial, PENDING, type PathResult } from './groundPath';
 import { fireField } from '../shared/fire';
@@ -343,7 +343,6 @@ export class BanditKing implements BossActor {
   private perchSpotUntil = -Infinity;
   /** Phase changes to announce (bossPhase) on the next update — receiveHit has the context, the order matters. */
   private phaseEvents: (2 | 3)[] = [];
-  private ambushUsed = false;
   private poiseIdle = Infinity;
   private decideIn = 0;
   /** Seconds in 'approach' since his last attack (the variety rule relaxes after K.idleRelax). */
@@ -574,7 +573,7 @@ export class BanditKing implements BossActor {
   awareness(): Awareness {
     return this.aware;
   }
-  /** A major: never assassinated (an unaware King takes the AMBUSH instead). */
+  /** A boss: never assassinated, never backstabbed. */
   canBeAssassinatedBy(): boolean {
     return false;
   }
@@ -618,7 +617,7 @@ export class BanditKing implements BossActor {
     } else if (this.state === 'dormant') this.wantYaw = yawToward(this.pos, at);
   }
 
-  // ---------------------------------------------------------------- hits: armour, poise, ambush
+  // ---------------------------------------------------------------- hits: armour, poise
   receiveHit(hit: HitInfo, ctx: SimContext): HitResultEx {
     if (!this.admit(ctx) || !this.alive()) return NO_HIT;
     // K-RESUME.1: the player lies dead — he is resetting his camp (full health): a late hit (a shuriken already in
@@ -644,22 +643,6 @@ export class BanditKing implements BossActor {
     // anything else that reaches him (a blade: the player came to him) ends the latch: the fight starts
     // (K8b.3: a REAL melee blow — not a thrown hit, not a burn tick of the player's fire, whose damage still applies)
     if (fromPlayer && this.resetLatched && !isThrownHit(hit) && !isBurnTick(hit)) this.resetLatched = false;
-    // AMBUSH: the first hit (not a shuriken) on an unaware King from behind or from above
-    let dmgMul = 1;
-    let poiseMul = 1;
-    if (fromPlayer && !this.engaged && !this.ambushUsed && !isThrownHit(hit)) {
-      const above = hit.kind === 'drop' || p!.pos.y >= this.pos.y + KING_H - 0.3;
-      const f = forwardFromYaw(this.yaw);
-      const dx = p!.pos.x - this.pos.x;
-      const dz = p!.pos.z - this.pos.z;
-      const l = Math.hypot(dx, dz);
-      const behind = l > 1e-3 && -(dx * f.x + dz * f.z) / l >= Math.cos(deg(AMBUSH.behindDeg));
-      if (above || behind) {
-        this.ambushUsed = true;
-        dmgMul = AMBUSH.damageMul;
-        poiseMul = AMBUSH.bossPoiseMul;
-      }
-    }
     // an 'assassination' can only reach him through a lax caller: it counts as a sword finisher
     const asFinisher = hit.kind === 'assassination';
     const raw = asFinisher ? COMBAT.swipes[2].damage : hit.damage;
@@ -669,8 +652,8 @@ export class BanditKing implements BossActor {
     // a guard-breaking blow, and a level-3 burst at his feet — 36 — would out-chip the volley the cut refuses him)
     const pursuedSplash = fromPlayer && !!p && (hit as MechanicsHitInfo).splash === true && this.pursuingBeyond(p);
     const big = (poiseOf(hit) >= K.armourBreakPoise || hit.kind === 'drop') && !pursuedSplash;
-    const openMul = this.state === 'stun' ? this.stunMul : this.isOpen() || big || dmgMul > 1 ? 1 : armourMul(hit, K.guardedTakenMul);
-    const r = this.health.damage(raw * armourMul(hit, K.damageTakenMul) * openMul * dmgMul);
+    const openMul = this.state === 'stun' ? this.stunMul : this.isOpen() || big ? 1 : armourMul(hit, K.guardedTakenMul);
+    const r = this.health.damage(raw * armourMul(hit, K.damageTakenMul) * openMul);
     this.syncBeads();
     // a thrown hit's push (a shuriken, the Fire bolt and its burst) never moves him: poise only
     if (!isThrownHit(hit)) {
@@ -687,10 +670,10 @@ export class BanditKing implements BossActor {
     this.poiseIdle = 0;
     let staggered = false;
     // HYPER-ARMOUR: light blows take poise only in his openings (a masher in his face never breaks him); big blows
-    // (a full spin, a drop attack, the AMBUSH) always do
-    const armoured = !big && dmgMul === 1 && !this.isOpen();
+    // (a full spin, a drop attack) always do
+    const armoured = !big && !this.isOpen();
     if (this.state !== 'stagger' && this.state !== 'stun' && !armoured) {
-      this.poise -= (asFinisher ? COMBAT.swipes[2].poise : poiseOf(hit)) * poiseMul;
+      this.poise -= asFinisher ? COMBAT.swipes[2].poise : poiseOf(hit);
       if (this.poise <= 0 && this.state !== 'leap') {
         this.poise = 0;
         this.enterStagger();
@@ -981,7 +964,7 @@ export class BanditKing implements BossActor {
 
   /**
    * Entering his arena engages him — unless the player SNEAKS in or is above the arena floor (on the palisade, a crate
-   * stack, the watch platform): then only his senses do, which leaves the AMBUSH (behind / above) to a careful player.
+   * stack, the watch platform): then only his senses do, which leaves the first blow to a careful player.
    */
   private enteredArena(p: Actor): boolean {
     if (!boxContains(this.courtyard, p.pos) || this.isPhased(p)) return false;

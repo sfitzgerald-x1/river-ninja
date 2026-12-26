@@ -1661,14 +1661,69 @@ describe('the basics', () => {
       }
     });
   });
-  it('unaware: he can be assassinated, and his guard is down', () => {
-    const w = mk([ronin(50, P(0, 20), 0)], P(0, 0));
-    w.run(0.5);
+  it('unaware: he cannot be assassinated (even phased), and his guard is down until a stealth attempt is dodged', () => {
+    const w = mk([ronin(50, P(0, 20), 0)], P(0, 18.5));
+    w.run(0.2);
     const r = w.r[0];
     expect(r.awareness()).toBe('unaware');
     expect(r.guard()).toBe('open');
-    expect(strike(w, r, 'assassination')).toMatchObject({ applied: true, killed: true });
-    expect(r.view().anim).toBe('assassinated');
+    expect(r.canBeAssassinatedBy(w.player)).toBe(false);
+    // Phased behind him: still no assassination prompt
+    (w.player as unknown as { view: () => { invisible?: boolean } }).view = () => ({ invisible: true });
+    expect(r.canBeAssassinatedBy(w.player)).toBe(false);
+    // Rear melee while unaware: visibly dodged, no damage, no free strike, combat on
+    const hp0 = r.hp(), pos0 = { ...r.pos };
+    const res = strike(w, r, 'swipe');
+    expect(res).toMatchObject({ applied: false, damage: 0, killed: false, evaded: true });
+    expect(r.hp()).toBe(hp0);
+    expect(r.awareness()).toBe('alert');
+    expect((r as unknown as { action: string }).action).toBe('leap');
+    expect(r.view().telegraph).toBeUndefined();
+    w.run(0.4);
+    expect(Math.hypot(r.pos.x - pos0.x, r.pos.z - pos0.z)).toBeGreaterThan(1.0);
+  });
+  it('unaware: drop attack from above is dodged immediately with evaded and combat on; alert rear/drop lands', () => {
+    const w = mk([ronin(50, P(0, 10), 0)], P(0, 10, 3));
+    w.run(0.2);
+    const r = w.r[0], hp0 = r.hp();
+    expect(r.awareness()).toBe('unaware');
+    const res = strike(w, r, 'drop', { heavy: true });
+    expect(res).toMatchObject({ applied: false, damage: 0, killed: false, evaded: true });
+    expect(r.hp()).toBe(hp0);
+    expect(r.awareness()).toBe('alert');
+    expect((r as unknown as { action: string }).action).toBe('leap');
+    // Once alert and finished leaping, a rear melee or drop attack lands normally
+    w.run(1.0);
+    w.player.pos.x = r.pos.x;
+    w.player.pos.y = r.pos.y;
+    w.player.pos.z = r.pos.z - 1.5;
+    r.yaw = 0; // facing +Z, player behind at -Z
+    const hit2 = strike(w, r, 'swipe');
+    expect(hit2.applied).toBe(true);
+    expect(hit2.evaded).toBeUndefined();
+    expect(r.hp()).toBeLessThan(hp0);
+  });
+  it('unaware boxed in: stealth attempt still plays visible in-place evade without moving on the ground, then ordinary warning', () => {
+    const walls = [
+      solid(box3(-2, 0, 10.8, 2, 4, 11.8)), // +Z wall close in front
+      solid(box3(-2, 0, 8.2, 2, 4, 9.2)),   // -Z wall close behind (player just inside)
+      solid(box3(-1.8, 0, 8, -0.8, 4, 12)), // -X wall
+      solid(box3(0.8, 0, 8, 1.8, 4, 12)),   // +X wall
+    ];
+    const w = mk([ronin(50, P(0, 10), 0)], P(0, 9.4), flatLevel(walls));
+    w.run(0.2);
+    const r = w.r[0], hp0 = r.hp(), pos0 = { ...r.pos };
+    expect(r.awareness()).toBe('unaware');
+    const res = strike(w, r, 'swipe');
+    expect(res).toMatchObject({ applied: false, damage: 0, killed: false, evaded: true });
+    expect(r.hp()).toBe(hp0);
+    expect(r.awareness()).toBe('alert');
+    expect((r as unknown as { action: string }).action).toBe('leap');
+    expect(r.view().anim).toBe('jump');
+    expect(r.view().telegraph).toBeUndefined();
+    w.run(0.5);
+    expect(Math.hypot(r.pos.x - pos0.x, r.pos.z - pos0.z)).toBeLessThan(0.15);
+    expect(r.awareness()).toBe('alert');
   });
   it('loses the player, walks home and sleeps there', () => {
     const w = mk([ronin(50, P(0, 12))], P(0, 0), flatLevel([solid(box3(-30, 0, -14, 30, 6, -12))]));

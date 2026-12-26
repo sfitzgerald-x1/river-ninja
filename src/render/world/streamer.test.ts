@@ -13,7 +13,7 @@ class Paper extends Forms {
     if (color !== '#f4eadd') return;
     const start = this.points.length;
     super.box(color, x, y, z, w, h, d, tilt);
-    this.pieces.push(new T.Box3().setFromArray(this.points.slice(start)));
+    this.pieces.push(new T.Box3().setFromArray(this.points.view(start)));
   }
 }
 

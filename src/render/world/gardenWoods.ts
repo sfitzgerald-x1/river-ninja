@@ -7,6 +7,7 @@ import { createInkMaterial } from '../ink/material';
 import { fanBrush } from './foliage';
 import type { FoliageFade } from './foliageFade';
 import type { BodyCover } from './bodyCover';
+import type { GardenShake } from './gardenShake';
 import { Stem } from './stems';
 import { nearCrown, clearSkirt, extraBole, gardenHeight, gardenYaw, type GardenForest } from './gardenCrowns';
 import { gardenTreeLod } from './gardenTreeLod';
@@ -41,6 +42,12 @@ function treeInk(name:string,fade:FoliageFade,map:T.Texture) {
           float pigment=texture2D(inkMap,inkPos.xz*.5+inkPos.y*.17).r;
           vec3 wash=vColor.rgb*(.94+.35*pigment);
           outgoingLight=mix(outgoingLight,wash,.82);
+          ${shader.uniforms.newLook ? `
+          // Summer is the only yellow-green spray; leave blue pines,
+          // red and gold maples and pink cherries at their painted values.
+          if(newLook && vColor.g>vColor.r && vColor.r>vColor.b) {
+            outgoingLight=.63*outgoingLight+.10*outgoingLight.g;
+          }` : ''}
         }
         #include <opaque_fragment>
         if(spray) gl_FragColor.a=.24;
@@ -75,7 +82,8 @@ function leafInk(t:BigTree,g:T.BufferGeometry) {
   return t.season==='spring'?'CherryBlossom_1':'Maple_1';
 }
 
-export function gardenWoods(level:Level,fade:FoliageFade,root:T.Object3D,kit?:GardenForest,cover?:BodyCover) {
+export function gardenWoods(level:Level,fade:FoliageFade,root:T.Object3D,kit?:GardenForest,cover?:BodyCover,shake?:GardenShake) {
+  const crowns=new Map<T.BufferGeometry,{x:number;y:number;z:number}>();
   const columns=level.solids.filter(s=>s.tag?.startsWith('garden-tree-'));
   // Never exchange a tree for a differently painted fan within the court.
   // Instead let the view and shadow frusta independently cull static stands.
@@ -94,6 +102,7 @@ export function gardenWoods(level:Level,fade:FoliageFade,root:T.Object3D,kit?:Ga
       if(!groups.has(name)) groups.set(name,new Map());
       const stands=groups.get(name)!,key=name==='far'||!kit?'all':cell;
       if(!stands.has(key)) stands.set(key,[]);
+      if(shake && name!=='wood' && name!=='far') crowns.set(g,{x,y,z});
       stands.get(key)!.push(g.translate(x,y,z));
     };
   };
@@ -151,6 +160,12 @@ export function gardenWoods(level:Level,fade:FoliageFade,root:T.Object3D,kit?:Ga
     const ink=treeInk(name,fade,(leaf?.material as T.MeshLambertMaterial|undefined)?.map??fan);
     for(const parts of cells.values()) {
       const g=parts.length===1?parts[0]:mergeGeometries(parts)!;
+      let start=0;
+      if(shake) for(const part of parts) {
+        const base=crowns.get(part),end=start+part.attributes.position.count;
+        if(base) shake.add(base,start,end,g);
+        start=end;
+      }
       g.computeBoundingSphere();
       const mesh=new T.Mesh(g,ink);
       mesh.name='Garden '+name;

@@ -1,14 +1,16 @@
+import {Daylight} from './daylight';
 import {Emitters} from './bloom';
 import {groundField} from './field';
 import {bakeBanks} from './probes';
 import {caneShade} from './caneShade';
 import {canopy} from './canopy';
+import {browserStorage,readSavedTier} from './tierFallback';
 import * as T from 'three';
 import type { Level,CharacterView } from '../../core/contract';
 
-export function settings(q:URLSearchParams, phone=false) {
+export function settings(q:URLSearchParams, phone=false, storage:Pick<Storage,'getItem'|'removeItem'>|null=browserStorage(), nowMs=Date.now()) {
   // A shared desktop link must not lift a touch-first device above grading.
-  const tier=phone?'low':q.get('tier') ?? 'high';
+  const tier=phone?'low':q.get('tier') ?? readSavedTier(q,storage,nowMs) ?? 'high';
   const allowed=q.get('fx')?.split(',');
   const has=(name:string)=>q.get('look')!=='today' && (tier!=='low'||name==='grade') &&
     (!allowed || allowed.includes(name));
@@ -83,6 +85,7 @@ export class Look {
       renderer.initTexture(this.canopy.holes);
     }
   }
+  daylight!:Daylight;
   private level!:Level;
   bodies(actors?:readonly CharacterView[]){
     if(!this.fx.contact) return;
@@ -111,6 +114,7 @@ export class Look {
   async load(renderer:T.WebGLRenderer,signal:AbortSignal,level:Level|Promise<Level>) {
     const [sky,maps,lut]=await Promise.all([this.fx.env && bytes('sky',64*32*12*8,signal),this.fx.pbr && bytes('surfaces',512*512*8*4,signal),this.fx.grade && bytes('grade',32**3*16,signal)]);
     this.level=await level;
+    this.daylight=new Daylight(this.level);
     signal.throwIfAborted();
     this.sun.copy(this.level.backdrop.sunDir).normalize();
     if(this.fx.probes||this.fx.ssr){
@@ -142,15 +146,14 @@ export class Look {
   // Both valley layouts progress north. Blend across long approaches,
   // using the actual snow band rather than latitude for the last transition.
   track({x,y,z}:T.Vector3){
-    const {forts,backdrop}=this.level;
+    const {forts}=this.level;
     const middle=forts.find(f=>f.id===2)?.courtyard;
     const court=forts.find(f=>f.id===3)?.courtyard;
     this.grave.value=court?1-T.MathUtils.smoothstep(Math.hypot(x-(court.max.x+court.min.x)/2,z-(court.max.z+court.min.z)/2),20,60):0;
-    const snow=backdrop.snow;
-    const winter=snow?T.MathUtils.smoothstep(y-2,snow.line,snow.full):0;
-    const boundary=middle?.max.z ?? 30;
+    const winter=this.daylight.winterAt(y);
+    const boundary=this.daylight.autumn;
     if(winter>0) this.mood.set(1,3,winter);
-    else if(z>boundary) this.mood.set(0,1,T.MathUtils.smoothstep(z,boundary,boundary+40));
+    else if(z>boundary) this.mood.set(0,1,this.daylight.autumnAt(z));
     else this.mood.set(middle?2:0,0,T.MathUtils.smoothstep(z,boundary-150,boundary-65));
   }
   dispose(){

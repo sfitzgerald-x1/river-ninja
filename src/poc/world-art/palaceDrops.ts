@@ -37,7 +37,7 @@ export function palaceDrops(s:Solid, physics:PhysicsWorld) {
   class Rings extends Forms {
     rings:number[][]=[];
     protected override recordRoof(start:number) {
-      this.rings.push(this.indices.slice(start));
+      this.rings.push([...this.indices.view(start)]);
     }
   }
   const forms=new Rings();

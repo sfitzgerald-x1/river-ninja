@@ -1,5 +1,5 @@
-import {look} from '../look/state';
 import * as T from 'three';
+import {look} from '../look/state';
 import { lightWash } from '../look/wash';
 import { protectPowder, reserveSurface } from '../look/powder';
 import { sightAlpha, sightFragment, sightSelect, sightVertex } from '../ink/sight';
@@ -8,7 +8,7 @@ import { tributaryWash, type Junction } from './tributary';
 import { riverWash, type Mouth } from './confluence';
 import type { Crossing } from './toll';
 import { capContact, crestWash, feeds, receives } from './falls';
-import {clock,season,morning} from './dawn';
+import {season,lightUniforms,morning} from './dawn';
 import { caneCurve } from './bamboo';
 import { TRUNK_COLUMN_HEIGHT } from '../../world/trunks';
 import { snowBand, snowGLSL } from './snow';
@@ -80,10 +80,10 @@ const uniforms = (field: T.Texture, b: Backdrop) => ({
 });
 
 // The same directional PCF map grounds the river, walkable solids and heightfield.
-const shadowVertex = `
+export const shadowVertex = `
   #include <common>
   #include <shadowmap_pars_vertex>`;
-const cast = `
+export const cast = `
   vec4 worldPosition = vec4(p,1.);
   // Welded solids have fragment normals only. Offset the shadow lookup
   // toward the light and above the cap, without moving the visible geometry.
@@ -97,7 +97,7 @@ const cast = `
   #endif
   vec3 transformedNormal = normalMatrix*normal;
   #include <shadowmap_vertex>`;
-const shadowFragment = `
+export const shadowFragment = `
   #include <common>
   #include <packing>
   #include <shadowmap_pars_fragment>
@@ -172,7 +172,7 @@ export function snowLip(field:T.Texture,b:Backdrop) {
  * passages, preprocessor lines and all, inside a `garden ?`. */
 export function washMaterial(field: T.Texture, b: Backdrop, terrain = false, spill?: Fall, garden?: typeof gardenPigment) {
   const paint=uniforms(field,b);
-  if(morning()) Object.assign(paint,{reedLight:look!.enabled,reedClock:clock});
+  if(morning()) Object.assign(paint,lightUniforms(),{daylight:look!.daylight.weights});
   const material = new T.ShaderMaterial({
     uniforms: paint, vertexColors: true, lights: true, fog: true, defines: terrain ? { TERRAIN: 1 } : { WELDED: 1 },
     vertexShader: `
@@ -297,7 +297,11 @@ export function washMaterial(field: T.Texture, b: Backdrop, terrain = false, spi
       }`,
     fragmentShader: `
       #include <fog_pars_fragment>
-      ${morning()?season+'uniform sampler2D reedRoots;':''}
+      ${morning()?season+`
+      #if defined(TERRAIN) && defined(WALKING_PATHS) && !defined(PAST_SPRING)
+        uniform sampler2D reedRoots;
+      #endif
+      uniform vec4 reedArea, daylight;`:''}
       varying vec3 p,n,tint;
       varying float finish;
       ${sightFragment}
@@ -1119,7 +1123,7 @@ ${garden.stone}
               ${morning()?`              float beam=clamp(.56+.26*sin(p.z*.82+p.x*.46-p.y*.43+2.35*streak)+.39*cos(p.y*.58+p.z*.52+p.x*.54)+.23*gust(p),.0,1.);
               float newShoot=.25*tint.b+.55*beam+.2*wrap;
                 vec3 stemDye=mix(vec3(.062,.237,.011),vec3(.57,.85,.052),newShoot*newShoot);
-              jade=mix(jade,stemDye,bower(p)*.96);
+              jade=mix(jade,stemDye*(1.+.47*smoothstep(6.,26.,distance(cameraPosition,p))),bower(p)*.96);
 `:''}
               paperInk=jade*(.71+.59*scar.g+.32*streak)*(1.-.79*band+.76*lip);
               #if defined(FROST) && defined(DRIFT_LEDGE)
@@ -1464,7 +1468,7 @@ ${garden.slate}
           float sunlit=clamp(.84*level+.22*N.y+.36*fleck+.61*sunlitRim,0.,1.);
           vec3 powder=mix(vec3(.29,.413,.57),vec3(1.,.993,.95),sunlit);${garden ? `
           #if defined(KEEPERS) && defined(TERRAIN) && defined(RAKED_GRAVEL)
-            rake(paperInk,depth,p.xz,grain,pool,ground.r);
+            float gravel=rake(paperInk,depth,p.xz,grain,pool,ground.r);
           #endif` : ''}
           paperInk=mix(paperInk,powder,depth);
           #if defined(CANE_FLOOR) && defined(WALKING_PATHS) && defined(TERRAIN)
@@ -1585,19 +1589,34 @@ ${garden.slate}
             col=mix(col,vec3(.048,.053,.064)*(.9+.36*grain+.29*pool),steep*smoothstep(109.,112.,p.x));
           }
         #endif
-        ${morning()?`#if defined(TERRAIN) && defined(WALKING_PATHS)
-        if(p.z < -278.){
+        ${morning()?`#if defined(TERRAIN) && defined(WALKING_PATHS) && !defined(PAST_SPRING)
+        float dawn=bower(p)*smoothstep(.61,.84,N.y);
+        if(dawn>0.){
           float path=smoothstep(.03,.5,texture2D(pathMap,(p.xz-bounds.xy)/bounds.zw).r);
-          float green=bower(p)*(1.-path);
+          float green=dawn*(1.-path);
           float flank=sin(.92*p.x-.54*p.z+.74*pool+.7*gust(p));
           float gaps=smoothstep(.28,.64,.35*flank+.25*cos(.9*p.z+.74*p.x+grain)+.35*pool+.34*grain);
             vec3 moss=mix(vec3(.046,.117,.009),vec3(.354,.537,.025),clamp(grain*.44+.54*gaps+.34*pool-.18,0.,1.));
             col=mix(col,moss*(.57+.62*grain+pool*.38),green*.83);
-            col*=mix(vec3(1.),mix(vec3(.75,.71,.62),vec3(1.68,1.36,.82),gaps),bower(p));
-          float tuft=texture2D(reedRoots,(p.xz-vec2(36.,-446.))/vec2(48.,192.)).r;
+            col*=mix(vec3(1.),mix(vec3(.75,.71,.62),vec3(1.68,1.36,.82),gaps),dawn);
+          float tuft=texture2D(reedRoots,(p.xz-reedArea.xy)/reedArea.zw).r;
           col*=1.-green*.965*sqrt(tuft);
         }
 #endif`:''}
+        ${morning()?`#if defined(TERRAIN) && defined(WALKING_PATHS)
+        if(reedLight){
+          float fieldLight=smoothstep(.56,.98,shadow.g);
+          float levelGround=smoothstep(.65,.91,N.y);
+          // Broad growth broken by the finer grain, never across the road.
+          float tuft=smoothstep(-.25,.32,pool*.8+grain*.51+fine.r*.5-.25);
+          vec3 grassDye=mix(vec3(.043,.102,.008),vec3(.226,.397,.029),tuft);
+          col=mix(col,grassDye*(.94+grain*.49)*ground.r,.92*daylight.y*levelGround*(1.-mask));
+          // Turn only light received through the gate into liquid gold.
+          float amber=daylight.z*levelGround;
+          col*=1.+amber*mix(vec3(.23,.079,-.077),vec3(1.,.25,-.54),fieldLight);
+          col+=amber*fieldLight*vec3(.19,.073,.005)*ground.r*(1.+grain*.38);
+        }
+        #endif`:''}
         gl_FragColor=vec4(max(col*mix(vec3(1.),shadow,.71),vec3(.004)),nib);${garden ? `
         #ifdef KEEPERS
 ${garden.floor}
@@ -1694,9 +1713,9 @@ export function riverMeshes(r: River, field: T.Texture, b: Backdrop, falls: read
   const end=r.points.at(-1)!;
   const lip=upper ? new T.Vector4(upper.lip.x,upper.lip.z,upper.dir.x,upper.dir.z) : null;
   const water=new T.Mesh(geo, new T.ShaderMaterial({
-    // Still ponds own their reflection over a same-height outlet. Bias
-    // only raster depth, never move the sampled swim plane.
-    polygonOffset:true, polygonOffsetFactor:1, polygonOffsetUnits:1,
+    // The pool is cut back to this bank. Its depth must agree with the
+    // adjoining strip even at grazing angles, including tributary shoulders.
+    polygonOffset:!wash.uniforms && !join, polygonOffsetFactor:1, polygonOffsetUnits:1,
     defines:{GORGE:!!gorge,TRIBUTARY:!!join,MOUTH:!!wash.uniforms,PLUNGE:!!f,CREST:!!upper,FORD:!!ford,STONE_COUNT:stones.length,TOLL:!!landing,PILE_COUNT:piles.length},
     uniforms: { ...wash.uniforms, ...uniforms(field, b), time: { value: 0 }, flow: { value: r.flow },
       gorge:{value:gorge}, jet:{value:join?.jet}, ford:{value:ford}, stones:{value:stones}, landing:{value:landing}, piles:{value:piles},
@@ -1872,10 +1891,9 @@ export function riverMeshes(r: River, field: T.Texture, b: Backdrop, falls: read
           col=mix(col,vec3(.96,.98,.92),clamp(foam*(.84+tooth)+.64*lace*(1.-smoothstep(.78,2.31,radial)),0.,1.));
         #endif
         #ifdef TRIBUTARY
-          float weight=0.;
-          col=blendJet(col,p.xz-jet.xy,weight);
-          col*=mix(shadowTint(),vec3(1.),.85*weight);
-        #else
+          col=blendJet(col,p.xz-jet.xy);
+        #endif
+        #ifndef MOUTH
           col*=shadowTint();
         #endif
         #ifdef CREST
@@ -1887,11 +1905,8 @@ export function riverMeshes(r: River, field: T.Texture, b: Backdrop, falls: read
           col=mix(col,crestWash(p.xz,lip,time,field),head);
         #endif
         float nib=1.;
-        #ifdef TRIBUTARY
-          nib*=1.-.95*weight;
-        #endif
         #ifdef MOUTH
-          col=confluence(col,p.xz,false,nib);
+          col=confluence(col,p.xz,false,nib)*shadowTint();
         #endif
         #ifdef PLUNGE
           // Retrace capContact in the receiving reach's frame, not the jet's.

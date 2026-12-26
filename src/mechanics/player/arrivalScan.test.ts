@@ -192,7 +192,7 @@ const SUPPORT: [string, string][] = [
   ['bandit/bandit.ts::staticSupport', "capArrive.test.ts › Sol's (4)"],
   ['bandit/common.ts::supportedAt', 'capSites.test.ts › supportedAt'],
   ['bandit/common.ts::standable', 'capSites.test.ts › bandit standable'],
-  ['bandit/groundPath.ts::cell', 'capSites2.test.ts › 19 cell()'],
+  ['bandit/groundPath.ts::sampleCell', 'capSites2.test.ts › 19 cell()'],
   ['enemies/ninja.ts::staticSupport', "capArrive2.test.ts › the blades' staticSupport"],
   ['enemies/steer.ts::safeFooting', "capArrive2.test.ts › steer's safeFooting"],
   ['enemies/nav.ts::supportAt', 'capSites.test.ts › nav supportAt'],

@@ -6,7 +6,8 @@ import type { PhysicsWorld } from '../core/physics';
 import { Engine } from './engine';
 import type { SnowOn } from './ground';
 import { Places, type Heard } from './lasting';
-import { LISTENED, createListener, type FootDown, type Listened, type Seen } from './listen';
+import { LISTENED, createListener, type Cue, type FootDown, type Listened, type Seen } from './listen';
+import { Seasons } from './seasons';
 import { createSettings, type SoundSettings } from './settings';
 import type { LastingName, SoundName, Version } from './sounds';
 
@@ -45,12 +46,14 @@ export function createAudio(o: {
   overWater?: () => boolean;
   /** the renderer's answer (WorldRenderer.snowOnSurface): steps on built floors sound of the snow one sees there */
   snowOn?: SnowOn;
-  /** how deep (m) he stands in dense growth, 0 when clear: it rustles there too */
-  growth?: (pos: Vec3) => number;
+  /** would he be hidden if he crouched with his feet here? There, and only there, it rustles */
+  hides?: (pos: Vec3) => boolean;
   /** an actor as he is drawn in this frame, asked only within `frame`: a knight's blow from above and his steps are told by nothing else */
   seen?: Seen;
   /** nobody shouts as the fight begins (asked each time): on the page, a scene about something else */
   quiet?: () => boolean;
+  /** the shares of spring, summer, autumn and winter (their squares add up to 1) where the game knows better than the level's legs: in the temple garden; null elsewhere */
+  season?: (x: number, z: number) => readonly number[] | null;
   /** also the sounds the game does not use yet (the page) */
   all?: boolean;
   /** open the sound device in a task of its own right after this one, not inside this call (the game's boot) */
@@ -59,7 +62,7 @@ export function createAudio(o: {
   seed?: number;
 }): GameAudio {
   const settings = createSettings();
-  const engine = new Engine(settings, new Places(o.level, o.physics), o.seed);
+  const engine = new Engine(settings, new Places(o.level, o.physics, new Seasons(o.level.paths, o.season)), o.seed);
   const listener = createListener(o);
   /** Nothing that goes wrong with the sound may reach the game (the event bus rethrows). */
   const safely = (fn: () => void): void => {
@@ -69,12 +72,33 @@ export function createAudio(o: {
       engine.complain(e);
     }
   };
+  const portals: Cue[] = [];
+  const arrive = (): void => {
+    if (portals.length) engine.arrive(portals.splice(0));
+  };
+  /** The one who is about to appear does not: he is dead, called back, or his fight begins anew. (Of nobody else is this asked) */
+  const callsOff = <K extends Listened>(type: K, e: GameEvents[K], over: number | null): boolean => {
+    const { owner } = portals[0];
+    if (type === 'playerRespawn') return true;
+    if (type === 'teleportCancelled') return (e as GameEvents['teleportCancelled']).actorId === owner;
+    if (type === 'battleReset') return o.level.spawns.enemies.some((s) => s.id === owner && s.groupId === (e as GameEvents['battleReset']).groupId);
+    return over === owner && listener.dies();
+  };
   const listen = <K extends Listened>(type: K): (() => void) =>
     o.events.on(type, (e) => {
       try {
         const cue = listener.hear(type, e);
         const over = listener.over();
         if (over !== null) engine.hush(over, listener.dies());
+        // an enemy who appears may do so in several places, told one by one: they are heard once it is known how many (the first looks like any other)
+        if (portals.length && callsOff(type, e, over)) portals.length = 0;
+        const portal = type === 'teleport' ? (e as GameEvents['teleport']).portalId ?? 0 : 0;
+        const appears = type === 'teleport' && (e as GameEvents['teleport']).phase === 'appear' && cue !== null && !cue.his; // (who vanishes is gone at once: that is heard, whatever comes of him)
+        if (!(appears && portal > 0 && portals[0]?.owner === cue.owner)) arrive();
+        if (appears) {
+          portals.push({ ...cue });
+          return;
+        }
         if (type === 'playerRespawn') engine.forget('all');
         if (type === 'battleReset') for (const s of o.level.spawns.enemies) if (s.groupId === (e as GameEvents['battleReset']).groupId) engine.forget(s.id);
         if (cue) engine.play(cue);
@@ -108,6 +132,7 @@ export function createAudio(o: {
       }
       try {
         // (feet without a view: nobody can tell what they stand on, so his events go on)
+        if (!paused) arrive(); // (the game stands still: who appears goes on doing so after it)
         listener.look(me, me !== undefined && feet !== undefined);
         if (paused) return;
         for (let blow = listener.strike(); blow; blow = listener.strike()) engine.play(blow);

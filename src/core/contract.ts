@@ -535,6 +535,7 @@ export interface EnemySpawn {
   ambush?: {
     at: Vec3;
     radius: number;
+    keen?: true; // Waiting bandits watch the flanks as well as the road.
     /** ROAD-TRIGGER PREREQUISITES (a fortress court's second beat: "the white assassins rise once the squad is down").
      *  If present, every ambush-marked spawn of this `groupId` must specify the same nonempty set of other authored
      *  enemy `groupId`s; order does not matter. On the unpruned level, validation rejects unknown IDs,
@@ -897,6 +898,9 @@ export interface BarredGate {
    *  follow him and need not fall. Every id must be a counted spawn of one of `groups`. Absent = everyone in `groups`. An
    *  empty list is a level fault: the gate waits for nobody, is reported, and stays shut. */
   only?: number[];
+  /** (keepers) Where its court reaches beyond `court`, piece by piece: the temple's garden in its four seasons. Read ONLY by the screen's line and marks
+   *  (gateKeepers.ts) and by the level check (barredGateProblems). Whoever fights by a court goes by `court`. Absent = `court` is all of it. */
+  ground?: readonly Box3[];
   /** The court's name as it reads after "in" on the HUD's line ("the garden"): short, plain English. Absent = the line names no
    *  court. Not used with `keepers`. */
   courtName?: string;
@@ -1308,6 +1312,32 @@ export interface Battle {
       | { kind: 'fallenCount'; ids: number[]; count: number; orAll?: { ids: number[]; afterSec: number }; orStruck?: number }
       | { kind: 'healthAt'; id: number; fraction: number }
     }[];
+    /** TIDES (the user, 25 Dec: "recurring tides of ninja enemies"; "they should instantly fan out"; "a fourth member that is either a white ninja or an archer").
+     *  Fours of fodder that come one after the other in a chain. `of[k]`: tide k's members (three blades and a fourth), who come whole or not at all out of the hiding place `from[k]` (Battle.hides).
+     *  The first `opening` tides (absent = 1) come as the act opens. Tide k + 1 shows its sign when one of tide k is left, and comes out when the last has fallen and the sign is over; or after
+     *  `lastManSec` (absent = 3) in which that last one has neither opened a warning nor been hit. From tide `half.from` (zero-based) on they wait until all of `half.allFallen` are down, and `half.after` s more:
+     *  a season's second half, whose leader comes out with that tide. A tide that is due has first claim on `maxAlive`. As they appear its members fan out round the player (mechanics). Absent = none. */
+    tides?: {
+      of: number[][]; from: string[];
+      /** `or[k]`: tide k's OTHER hiding place (null or absent: none). The place is chosen once, as the tide's sign goes up, and never after: its own if it passes,
+       *  else its other if that passes, else its own all the same. If it has `cover`, he must see none of the four from where his camera is.
+       *  Without `or` a tide's own place is not tested: as ever. */
+      or?: (string | null)[];
+      /** `clear` (m, default 12): a place passes only if the player's feet are at least so far, in plan, from where its four come into being: its `exit`, or, at a place with a `by` way, its `at`, for they run that way in the open and are seen coming. */
+      clear?: number;
+      opening?: number; lastManSec?: number; half?: { from: number; allFallen: number[]; after?: number };
+      /** (with `half`) THE HALF's TIDES DON'T WAIT BEHIND THE TIDES BEFORE THEM. When `half.allFallen` have fallen (and `half.after` is over), the half's first tide
+       *  shows its sign at once, however many of the tide before it still stand. A tide already showing its sign comes out as signed; only tides of the earlier
+       *  half that have shown no sign yet move: they come after the half's own, out of `late` instead of their own place. And once every main of the act has fallen,
+       *  each tide still to come shows its sign as soon as the one before it is out, without waiting for anybody's fall. Never two signs at once; a tide still comes
+       *  whole, and `maxAlive` holds. Absent: one after the other, as ever. */
+      halfFirst?: { late: string };
+      /** (with `opening`) The opening's tides come in WITH THE ACT's ENTRANCE: they are admitted as the act opens, without a sign; the shell's entrance leads them in, and
+       *  their fan and its 1.5 s begin as it hands them back. Whoever of them has no room under `maxAlive` then follows the moment there is: only an opening with this
+       *  switch may split a four for room, taking its ids in order (the gate keeps its lane order). Absent: the opening's tides show their sign as the act opens and come
+       *  out after it, as ever. */
+      entrance?: true;
+    };
     /** Stair heads, bridges and feet of climbs (feet positions): blade fodder off its turn takes them and stands there in his view, at most 3 at once, one always left free. Absent = none. */
     holds?: Vec3[];
     /** Holds `caster` (far-lane turn.hold): he begins nothing while `whileAlive` lives and the player's last grounded floor lies inside `box` (a jump on the top keeps the hold; hanging at the rim does not). Absent = none. */
@@ -1318,7 +1348,14 @@ export interface Battle {
     leaves?: number[];
   }[];
   /** (acts) Hiding places fodder emerge from, 3 s after a sign shown there (Garrison gardenWaves.ts). Absent = none. */
-  hides?: { id: string; at: Vec3; exit: Vec3; maxAtOnce: number; sign: 'bamboo' | 'wood' | 'sand' | 'ice' | 'door' }[];
+  hides?: {
+    id: string; at: Vec3; exit: Vec3; maxAtOnce: number; sign: 'bamboo' | 'wood' | 'sand' | 'ice' | 'bridge' | 'wall' | 'door';
+    /** They come into being BEHIND these trunks as his camera sees them, two behind each, `behind[0]` and `behind[1]` m beyond the trunk on the line from the
+     *  camera through it; the spots are worked out as they appear. Absent: lined up across `at`, as ever. */
+    cover?: { trunks: { x: number; z: number }[]; behind: [number, number] };
+    /** Their way from where they come into being to `exit` (feet positions, in order), run in the open before they fan out. Absent: straight to `exit`. */
+    by?: Vec3[];
+  }[];
   /** (acts) THE MARK IN THE MIDDLE, seen from above: the battle begins as he steps in here and not anywhere on its ground. Until then no member sees him from off the mark, nor can he hurt one from there. Absent = begins anywhere on ground. */
   starts?: Box3;
   /** (acts) THE WARNING STRIP: so many m beyond the open act's ground he is still in the fight, they press him, his hits count, and the 10 s stand; `Battles.away()` says so with
@@ -2023,6 +2060,15 @@ export interface AbilityView {
   charging?: number;
 }
 
+/** One boss's split time in a run. */
+export interface BossSplit {
+  boss: BossId;
+  /** Run time in seconds when this boss fell. */
+  at: number;
+  /** Length of the winning attempt in seconds (from `bossEngaged` to `bossDefeated`); absent if no clean engage was seen. */
+  fight?: number;
+}
+
 /** A finished run as stored on the leaderboard. Only COMPLETED runs are ranked (by time, ascending); kills are a column. */
 export interface RunResult {
   /** Run time in seconds (simulation clock, pauses excluded). */
@@ -2036,6 +2082,12 @@ export interface RunResult {
   completed: boolean;
   /** Wall-clock end time (ms since epoch). */
   at: number;
+  /** Unique player kills landed with `hit.kind === 'assassination'` (spawn ids counted once each, same rules as `kills`). Absent on older runs. */
+  assassinations?: number;
+  /** Per-boss splits in `BOSS_ORDER` (run time at defeat + winning fight length from `bossEngaged`). A boss without an entry: unknown, he fell before this was recorded. Absent on older runs. */
+  splits?: BossSplit[];
+  /** Game build version (short git commit SHA) that produced this run. Absent when unknown. */
+  build?: string;
 }
 
 export interface RunView {
@@ -2117,6 +2169,7 @@ export type ControlCue =
   | 'lockOn'
   | 'switchTarget'
   | 'assassinate'
+  | 'backstab'
   | 'plunge'
   | 'dropAttack'
   | 'cutArrow'
@@ -2468,6 +2521,9 @@ export interface GameEvents {
   barredGateShut: { gateId: number; pos: Vec3; state: 'shutting' | 'shut' | 'open'; shutIn?: number; restored?: boolean };
   /** One of the temple garden's four season gates moved: 1 spring (wood), 2 summer (stone), 3 autumn (wood), 4 winter (rolling stone); `seconds` is how long the leaves move for `'open'` and `'closing'`. */
   gardenDoor: { group: 1 | 2 | 3 | 4; state: 'waiting' | 'open' | 'closing' | 'shut'; pos: Vec3; seconds?: number };
+  /** Ninjas are gathering in a hiding place of the garden (Battle.hides; a door has `gardenDoor`): `count` of them come out at `exit` in `seconds`. To be SEEN and HEARD there until then, so that nobody
+   *  is simply there. Sent anew for the same `hideId` while they have to wait: that prolongs the sign, it does not start it over. */
+  hidingSign: { hideId: string; sign: 'bamboo' | 'wood' | 'sand' | 'ice' | 'bridge' | 'wall'; at: Vec3; exit: Vec3; seconds: number; count: number };
   /** Timed audio/VFX beat inside a boss entrance (fired on the entrance's own clock, never on load/reset; `'skipped'` fades out active cues on skip). */
   bossEntranceCue: { id: string; cue: 'leap' | 'land' | 'scrape' | 'roar' | 'run' | 'draw' | 'swipe' | 'slide' | 'wave' | 'skipped'; pos: Vec3; seconds?: number };
   /** The full heal at a barred gate's threshold (`BarredGate.heal`), emitted once after HP increases: `amount` = the whole
@@ -2692,6 +2748,16 @@ export interface Actor {
    * Only read when activation is on.
    */
   canSleep?(ctx?: SimContext): boolean | 'hold';
+  /**
+   * ASLEEP AND NOT ASKED (optional; only with activation on). An actor that has it is not asked canSleep on every step while he is dormant, far
+   * from the player with everything that is his group's, and nothing has happened that could change his answer (src/core/sleepers.ts: at any such
+   * thing all are asked in that same step). On each step he is not asked the Sim calls this instead. It does what his canSleep does besides
+   * answering (a clip's clock, noting where the player is), so that his state is the same as if he had been asked, and says whether by HIS OWN
+   * fields he still sleeps: nobody has alerted, hit, called or moved him, and nothing of his is due by the clock. false: canSleep is asked in the
+   * same step, so doing both in one step must be the same as doing one. It looks at nobody else and allocates nothing.
+   * A class whose canSleep does more than that, and every boss, leaves it out and is asked on every step.
+   */
+  sleepsOn?(ctx: SimContext): boolean;
   /**
    * Called by the game just before it REMOVES a living actor from the sim (e.g. an unbeaten boss's group re-spawned on
    * a run resume). The actor must leave nothing behind: release every claim it holds (attack tokens, slots,

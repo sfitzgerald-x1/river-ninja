@@ -1,5 +1,5 @@
-// Keep the ordinary game on Today until the quiet hardware check passes.
-const desktopDefault = false;
+// Computers start in the new look (the user, 25 Dec); phones keep Today. `look=today` still opens the old one.
+const desktopDefault = true;
 export function chooseLook(q: URLSearchParams, touchFirst: boolean) {
   const mode = q.get('look');
   return mode === 'aaa' || (!touchFirst && mode === null && desktopDefault);

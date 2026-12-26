@@ -15,12 +15,11 @@ import zlib from 'node:zlib';
 // Deterministic download-size ceilings (KiB, gzipped unless noted) — excludes loading/*.mp4|webm.
 // Calibrated on main 178c5d20 (~3% margin above post-swarm main); raising any limit requires Captain's explicit approval.
 export const SIZE_BUDGETS_KIB = {
-  runtimeGzTotal: 13_500,   // non-video runtime files on disk (gzipped; ~13,081 KiB on 178c5d20)
+  runtimeGzTotal: 16_215, // 16_030 and spring's birds (180, fetched only near spring; Captain, 25 Dec); before: 14_080 and the new look's 1_950, which computers fetch at the start now; before: 13_500 and the three still pictures of the garden's loading screen (577 KiB, fetched by nobody without the garden);   // non-video runtime files on disk (gzipped; ~13,081 KiB on 178c5d20)
   levelJsonGz: 1_130,       // assets/level-journey-1-*.json (gzipped; ~1,094 KiB on 178c5d20)
-  jsGzTotal: 2_080,         // all .js bundles (gzipped; 2,010 + 70 KiB garden lazy-loaded drawing share, Captain 96bd331a)
+  jsGzTotal: 2_110,         // 2_100 and the seasons' sounds (2), with a little room (Captain, 25 Dec); before: 2_080 and the bandits' ways worked out ahead (5), with a little room (Captain, 25 Dec); before: all .js bundles (gzipped; 2,010 + 70 KiB garden lazy-loaded drawing share, Captain 96bd331a)
   glbGzTotal: 1_975,        // all .glb models (gzipped; ~1,713 KiB on 178c5d20, per Captain/Characters limit)
-  // public/look/** is fetched only by a page that asks for the new look, so it has its own ceiling and is NOT in
-  // runtimeGzTotal. The change that makes the look the default must count it there again.
+  // public/look/** is fetched by computers at the start and by phones only on request. It has a ceiling of its own and counts in runtimeGzTotal too.
   lookTotal: 1_950,         // all of public/look (~1,871 KiB)
 };
 
@@ -81,7 +80,7 @@ function scanDist(distDir) {
       const buf = fs.readFileSync(fp);
       const raw = buf.length;
       const gz = (ext === '.webp' || ext === '.png' || ext === '.jpg' || ext === '.bin') ? raw : zlib.gzipSync(buf, { level: 6 }).length;
-      if (rel.startsWith('look/')) { look += gz; continue; }
+      if (rel.startsWith('look/')) look += gz;
       runtimeRaw += raw;
       runtimeGz += gz;
       if (ext === '.js') jsGz += gz;
@@ -111,7 +110,7 @@ function main() {
     ['level-journey-1.json (gz)', sz.levelJsonGzKiB, SIZE_BUDGETS_KIB.levelJsonGz],
     ['JS bundles (gz)', sz.jsGzKiB, SIZE_BUDGETS_KIB.jsGzTotal],
     ['GLB models (gz)', sz.glbGzKiB, SIZE_BUDGETS_KIB.glbGzTotal],
-    ['New look, on request', sz.lookKiB, SIZE_BUDGETS_KIB.lookTotal],
+    ['New look', sz.lookKiB, SIZE_BUDGETS_KIB.lookTotal],
   ];
   for (const [label, val, lim] of checks) {
     const ok = val <= lim;

@@ -9,7 +9,9 @@ import { Sim } from '../core/sim';
 import { makeTestLevel } from '../core/testLevel';
 import { createAudio, type GameAudio } from './index';
 import { LASTING, Places } from './lasting';
-import { SOUNDS, SOUND_NAMES, VERSIONS, type SoundName } from './sounds';
+import { FIGHT } from './listen';
+import { FILED, SEASONS, type Season } from './seasons';
+import { SOUNDS, SOUND_NAMES, VERSIONS, dB, type SoundName } from './sounds';
 
 type FS = { existsSync(p: URL): boolean; readFileSync(p: URL, e: string): string; readdirSync(p: URL): string[]; statSync(p: URL): { size: number } };
 const { existsSync, readFileSync, readdirSync, statSync } = (await import(/* @vite-ignore */ 'node:fs' as string)) as FS;
@@ -38,6 +40,7 @@ class Node {
   pan = new Param();
   threshold = new Param();
   ratio = new Param();
+  knee = new Param();
   attack = new Param();
   release = new Param();
   playbackRate = new Param();
@@ -473,7 +476,7 @@ describe('voices', () => {
       const n = ctx.sources.length;
       events.emit('chargeRelease', { ownerId: id, pos, radius: 3, charge: 1 });
       const s = ctx.sources[n];
-      return s && { gain: s.to!.gain.value, pan: s.to!.to!.pan.value };
+      return s && { gain: s.to!.gain.value / dB(FIGHT), pan: s.to!.to!.pan.value };
     };
     const far = at(5, v3(10, 0, 0));
     expect(far.gain).toBeLessThan(0.63);
@@ -536,6 +539,16 @@ describe('frame and settings', () => {
     audio.frame(camera(), false);
     expect(g.calls.at(-2)![1]).toBeCloseTo(0.35);
     expect(g.calls.at(-1)![1]).toBeCloseTo(0.7);
+  });
+
+  it('the whole mix goes up by one amount, through one limiter that all share, and what comes out stays under 0 dB', async () => {
+    const { ctx, audio } = await playing(), lift = ctx.master.to!, limiter = lift.to!, under = limiter.to!;
+    expect(under.to).toBe(ctx.destination);
+    expect(20 * Math.log10(lift.gain.value)).toBeCloseTo(14);
+    expect(20 * Math.log10(under.gain.value)).toBeCloseTo(-2);
+    expect([limiter.threshold.value, limiter.ratio.value, limiter.knee.value]).toEqual([-6, 20, 6]);
+    audio.settings.volume = 0.2; // the player's volume is before it, and changes nothing there
+    expect([ctx.master.gain.value, +lift.gain.value.toFixed(3)]).toEqual([0.2, 5.012]);
   });
 
   it('volume and mute take effect at once and are kept', async () => {
@@ -707,7 +720,7 @@ describe('public/sfx', () => {
   const made = existsSync(sfx('first.json')) && existsSync(sfx('first.bin'));
   const lasts = (n: SoundName) => (LASTING as readonly SoundName[]).includes(n);
   /** Every version of these sounds has its rows in the table, and the rows fill the file without a gap. Returns the rows. */
-  const fits = (file: 'first' | 'loops', names: SoundName[]) => {
+  const fits = (file: 'first' | 'loops' | Season, names: SoundName[]) => {
     const index = JSON.parse(readFileSync(sfx(`${file}.json`), 'utf8')) as Record<string, [number, number, number?][]>;
     expect(Object.keys(index).sort()).toEqual(names.flatMap((n) => VERSIONS.slice(0, SOUNDS[n].versions).map((v) => `${n}/${v}`)).sort());
     let end = 0;
@@ -723,24 +736,41 @@ describe('public/sfx', () => {
     return index;
   };
   it.skipIf(!made)(made ? 'first.json names every take and fits first.bin' : 'SKIPPED, the files are not made yet: python3 src/audio/tools/make.py <raw folder> public/sfx', () => {
-    fits('first', SOUND_NAMES.filter((n) => !lasts(n)));
+    fits('first', SOUND_NAMES.filter((n) => !lasts(n) && !SOUNDS[n].file));
   });
 
   it.skipIf(!made)('loops.json names every sound that lasts, each with the length of its round, and fits loops.bin', () => {
-    for (const [key, rows] of Object.entries(fits('loops', SOUND_NAMES.filter(lasts)))) {
+    for (const [key, rows] of Object.entries(fits('loops', SOUND_NAMES.filter((n) => lasts(n) && !SOUNDS[n].file)))) {
       expect(rows, key).toHaveLength(1);
       expect(rows[0][2], `${key}: s`).toBeGreaterThan(1); // (make.py takes none shorter: four times its MARGIN)
     }
   });
 
-  it.skipIf(!made)('the credits name what is made with OpenAI, and never among the CC0 recordings', () => {
-    const text = readFileSync(new URL('../../public/sfx/CREDITS.txt', import.meta.url), 'utf8'), [cc0, rest] = text.split('Made with OpenAI');
+  it.skipIf(!made)('each season that is heard has its bed and its calls in a file of its own, not over 220 kB, and the credits name them; the others have none', () => {
+    const cc0 = readFileSync(sfx('CREDITS.txt'), 'utf8').split('Made with OpenAI')[0].split(/[\s,]+/);
+    SEASONS.forEach((s, i) => {
+      expect(existsSync(sfx(`${s}.json`)), s).toBe(FILED[i]);
+      if (!FILED[i]) return;
+      const names = SOUND_NAMES.filter((n) => SOUNDS[n].file === s), index = fits(s, names);
+      for (const n of names) {
+        if (lasts(n)) expect(index[`${n}/a`].map((row) => row[2]), n).toEqual([20.48]);
+        else expect(index[`${n}/a`], n).toHaveLength(SOUNDS[n].takes);
+        expect(cc0, n).toContain(`${n}/a`);
+      }
+      expect(statSync(sfx(`${s}.bin`)).size, s).toBeLessThanOrEqual(220_000);
+    });
+  });
+
+  it.skipIf(!made)('the credits name what is made with OpenAI, and never among the CC0 recordings; of the warp they say that it is so only in part', () => {
+    const text = readFileSync(new URL('../../public/sfx/CREDITS.txt', import.meta.url), 'utf8'), [cc0, rest] = text.split('Made with OpenAI'), MIXED = ['phase-out/a', 'phase-in/a'];
     const theirs = SOUND_NAMES.filter((n) => SOUNDS[n].openai).flatMap((n) => VERSIONS.slice(0, SOUNDS[n].versions).map((v) => `${n}/${v}`));
     expect(theirs).toHaveLength(61);
     for (const key of theirs) {
       expect(cc0.split(/[\s,]+/), key).not.toContain(key);
       expect(rest.split(/[\s,]+/), key).toContain(key);
     }
+    expect(text, 'the wood is out of the warp').not.toMatch(/RPG Audio|100 CC0 SFX/);
+    expect(rest).toContain(`Only in part: ${MIXED.join(', ')}`);
   });
 
   it.skipIf(!made)('the credits name every real recording among the CC0 ones, and never with OpenAI’s', () => {

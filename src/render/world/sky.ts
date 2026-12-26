@@ -30,7 +30,7 @@ export function skydome(b: Backdrop) {
   const sky = new T.Mesh(new T.SphereGeometry(2000, 36, 18), new T.ShaderMaterial({
     side: T.BackSide, depthWrite: false,
     uniforms: {
-      ...(morning()?{reedLight:look!.enabled}:{}),
+      ...(morning()?{reedLight:look!.enabled,daylight:look!.daylight.weights}:{}),
       sun: { value: new T.Vector3().copy(b.sunDir).normalize() },
       accent: { value: new T.Color(b.accent) }, paper: { value: new T.Color(b.paper) },
     },
@@ -39,14 +39,25 @@ export function skydome(b: Backdrop) {
     fragmentShader: `
       varying vec3 ray;
       uniform vec3 sun,accent,paper;
-      ${morning()?'uniform bool reedLight;':''}
+      ${morning()?'uniform bool reedLight; uniform vec4 daylight;':''}
       void main(){
         vec3 d=normalize(ray); float dist=length(d-sun);
         vec3 col=mix(paper,vec3(.59,.65,.71),smoothstep(-.09,.88,d.y));
         col+=vec3(.18,.105,.04)*exp(-dist*4.5);
         col=mix(col,accent+vec3(.13,.064,.02),1.-smoothstep(.041,.044,dist));
-        ${morning()?`float dawn=reedLight?1.-smoothstep(-317.,-278.,cameraPosition.z):0.;
-        col=mix(col,mix(vec3(.99,.77,.51),vec3(.93,.43,.24),smoothstep(.04,.56,d.y)),.67*dawn);
+        ${morning()?`float dawn=reedLight?daylight.x:0.;
+        col=mix(col,mix(vec3(1.,.484,.254),vec3(.305,.55,.856),smoothstep(.32,.78,d.y)),.83*dawn);
+        col+=dawn*vec3(.23,.18,.12)*(1.-smoothstep(.001,.0045,abs(dist-.042)));
+        if(reedLight && daylight.y+daylight.z>0.) {
+          vec3 blue=mix(vec3(.54,.84,1.),vec3(.034,.315,.81),smoothstep(.01,.62,d.y));
+          vec3 apricot=mix(vec3(1.,.64,.18),vec3(1.,.307,.073),smoothstep(.13,.44,d.y));
+          apricot=mix(apricot,vec3(.72,.25,.253),smoothstep(.34,.61,d.y+.08*min(1.,dist)));
+          apricot=mix(apricot,vec3(.39,.257,.396),smoothstep(.68,.94,d.y));
+          float disc=1.-smoothstep(.041,.044,dist);
+          blue+=vec3(.83,.69,.47)*(disc+.45*exp(-dist*5.));
+          apricot+=vec3(.39,.89,.76)*disc+vec3(.34,.35,.095)*exp(-dist*3.6);
+          col+=(blue-col)*daylight.y+(apricot-col)*daylight.z;
+        }
         `:''}
         gl_FragColor=vec4(col,1.);
         #include <colorspace_fragment>
@@ -241,7 +252,8 @@ export function mist(level: Level, field: T.Texture, toll?:Crossing) {
     }
   }
   const material = new T.ShaderMaterial({
-    uniforms: { field: { value: field }, time: { value: 0 } },
+    uniforms: { field: { value: field }, time: { value: 0 },
+      ...(morning()?{reedLight:look!.enabled,daylight:look!.daylight.weights}:{}) },
     transparent: true, depthWrite: false, side: T.FrontSide,
     vertexShader: `varying vec3 p,unit,cold;
       void main(){
@@ -249,7 +261,7 @@ export function mist(level: Level, field: T.Texture, toll?:Crossing) {
         unit=position; vec4 v=instanceMatrix*vec4(position,1.); p=v.xyz;
         gl_Position=projectionMatrix*modelViewMatrix*v;
       }`,
-    fragmentShader: `varying vec3 p,unit,cold; uniform sampler2D field; uniform float time;
+    fragmentShader: `${morning()?'uniform bool reedLight; uniform vec4 daylight;':''}varying vec3 p,unit,cold; uniform sampler2D field; uniform float time;
       void main(){
         float w=texture2D(field,p.xz*.041+vec2(time*.009,0.)).r;
         vec3 view=normalize(cameraPosition-p);
@@ -260,6 +272,7 @@ export function mist(level: Level, field: T.Texture, toll?:Crossing) {
           float stroke=smoothstep(.12,.73,w+.64*(tear-.48)-.32*abs(unit.y));
           gl_FragColor=vec4(vec3(.84,.89,.88),.51*soft*stroke*smoothstep(15.,41.,length(cameraPosition-p)));
         } else gl_FragColor=vec4(mix(vec3(.97,.94,.91),vec3(.25,.59,.92),cold.r),a*(1.+1.51*cold.r));
+        ${morning()?`if(reedLight) gl_FragColor.rgb=mix(gl_FragColor.rgb,vec3(1.,.725,.442),.65*daylight.x);`:''}
         #include <colorspace_fragment>
       }`,
   });

@@ -19,6 +19,7 @@ import { WINTER_CLASS, winterCrowd } from './winterWaves';
 import { gardenDescents, type GardenDescent } from './templeCourt';
 
 /** THE SWITCH */
+export const GARDEN_BATTLE_GROUP = 530;
 export const GARDEN_GROUPS_ON = { on: true }; // PREVIEW, never merge: on
 export const GARDEN_GROUP = 530;
 const GROUPS = [1, 2, 3, 4] as const;
@@ -139,6 +140,8 @@ const groundBox = (r: Rect, up: number, over = OVER): Box3 => flat(r, P.floor + 
 const roomsOf = (which: (g: GardenGroup) => boolean): Rect[] => doorPlaces().filter((d) => which(d.group)).map((d) => d.room);
 const groundOf = (g: GardenGroup, up: number): Box3[] => less([...P.grounds[g].map((r) => groundBox(r, up)), ...roomsOf((q) => q === g).map((r) => groundBox(r, up, P.doors.high))], up);
 
+/** WHO HOLDS THE TEMPLE'S GATE once its four by name are down and the garden is not won yet, the one to be marked first: winter's second ronin, then the wraith. */
+export const GARDEN_GATE_HELD: readonly number[] = [C[4].keepers[1], C[4].ghost!];
 /** The groups' places on this level, or null if the garden is not built. */
 export function groupStage(level: Level): GardenGroups | null {
   const leavesOf = (g: GardenGroup) => level.solids.filter((s) => s.tag === doorTag(g)).map((s) => s.box);
@@ -256,8 +259,11 @@ export function placeGardenGroups(level: Level): Battle {
     return { ...base, groupId: GARDEN_GROUP, class: CLASS.get(id), ...(g === 1 ? {} : { pos: { ...d.inside }, yaw: d.yaw }) };
   });
   level.spawns.enemies = [...E.filter((e) => !posted.includes(e.id)), ...keepers];
-  // THE GATE waits for the four by name. THAT ALONE IS NOT ENOUGH IN WINTER, which ends when all seven are down: the game opens it as the battle is won
-  level.barredGates = level.barredGates!.map((g) => (g === gate ? { ...g, groups: [GARDEN_GROUP], only: first } : g));
+  // THE GATE waits for the four by name. THAT ALONE IS NOT ENOUGH IN WINTER, whose second half begins when its two ronins are down: the game holds it until the battle is won (GARDEN_GATE_HELD)
+  // (its `court` is the old court's, x -26 and up, and stays: the Butcher, the whites and the sorcerer go by it. The seasons reach further west and south, and there the line of the
+  //  keepers has to stand as well: every season's own ground, ended at the bar like the court)
+  const ground = GROUPS.flatMap((g) => stage.grounds[g]).filter((b) => b.min.z < gate.court.max.z).map((b) => box3(b.min.x, b.min.y, b.min.z, b.max.x, b.max.y, Math.min(b.max.z, gate.court.max.z)));
+  level.barredGates = level.barredGates!.map((g) => (g === gate ? { ...g, groups: [GARDEN_GROUP], only: first, ground } : g));
   const W = springCrowd(level)!, M = summerCrowd(level)!, A = autumnCrowd(level)!, N = winterCrowd(level)!, bowsBack = [...W.refill.members.filter((m) => m.class === 'archer').map((m) => m.id), ...M.siege.bows, ...M.refill.bows];
   const far = GROUPS.flatMap((g): number[] => [...C[g].posted, ...(C[g].caster === undefined ? [] : [C[g].caster as number])]);
   // (the siege: a blow exchanged with the knight, wherever, or 5 s on the top)
@@ -329,6 +335,8 @@ export function placeGardenGroups(level: Level): Battle {
     })),
     waves: GROUPS.map((g) => ({ ids: [...C[g].wall] })),
   };
+  // (only enemies/aheadOfBattle.ts reads `classes`: most of them are called in as their act opens and stand in no list of the level until then. Without it nothing is prepared for them)
+  Object.assign(battle, { classes: CLASS });
   level.battles = [...(level.battles ?? []).filter((b) => b.groupId !== GARDEN_GROUP), battle];
   return battle;
 }

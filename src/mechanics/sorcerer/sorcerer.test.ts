@@ -617,7 +617,7 @@ describe('struck', () => {
     expect(s.stats.casts.ring).toBe(rings + 1);
     expect(s.stats).toMatchObject({ broken: 0, calledOff: 0, warps: 1 });
   });
-  it('aloft he is neither assassinated nor executed; calm at his post he is assassinated like any light enemy', () => {
+  it('Part D: neither aloft nor calm at his post is he assassinated (and aloft he is not executed)', () => {
     const f = watcher();
     f.run(2);
     hitBy(f, 'heavy', 20, true);
@@ -625,9 +625,9 @@ describe('struck', () => {
     expect(f.sorcerers[0].canBeAssassinatedBy(f.player as Actor)).toBe(false);
     const w = arena([spawn(301, at(0, 0, 1.5), 0)]);
     w.run(0.5, () => scriptedInput(['sneak'], [], [], 0));
-    expect(w.sorcerers[0].canBeAssassinatedBy(w.player as Actor)).toBe(true);
+    expect(w.sorcerers[0].canBeAssassinatedBy(w.player as Actor)).toBe(false);
   });
-  it('a dive from higher up strikes him once, in the air, and he stays up', () => {
+  it('Part D: a dive from higher up against an unaware sorcerer warps him immediately (0 damage, becomes alert)', () => {
     const flag = SORCERER as { calmAloft: boolean };
     flag.calmAloft = true;
     try {
@@ -643,9 +643,9 @@ describe('struck', () => {
       });
       const hits = w.events('hit', (p) => p.targetId === 301);
       console.log(`[sorcerer] a dive from 14 m: ${hits.map((h) => `${h.p.kind} ${(h.p.damage as number).toFixed(0)}`).join(', ') || 'missed'}`);
-      expect(hits).toHaveLength(1);
-      expect(hits[0].p.kind).toBe('drop');
-      if (s.alive()) expect(s.pos.y).toBeGreaterThan(SORCERER.height - 0.5);
+      expect(hits).toHaveLength(0);
+      expect(s.stats.warps).toBeGreaterThanOrEqual(1);
+      expect(s.awareness()).toBe('alert');
     } finally {
       flag.calmAloft = false;
     }

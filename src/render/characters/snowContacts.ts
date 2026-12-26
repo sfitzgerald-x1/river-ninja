@@ -10,6 +10,8 @@ export interface SnowContact {
   yaw: number;
   side: -1 | 1;
   landing: boolean;
+  /** Metres from the last airborne peak to touchdown. Zero for placement and ordinary steps. */
+  drop: number;
 }
 
 // A crouched toe rests at 13 mm and can bob 8 mm in stance. Arm only
@@ -26,21 +28,24 @@ export class FootPlants {
   private last = 0;
   private at = -Infinity;
   private airborne = false;
+  private peakY?: number;
+  private pendingDrop?: number;
   /** While he sneaks: this foot has been off the ground since it last came down. */
   private upL = false;
   private upR = false;
-  private readonly left: SnowContact = { x: 0, z: 0, yaw: 0, side: -1, landing: false };
-  private readonly right: SnowContact = { x: 0, z: 0, yaw: 0, side: 1, landing: false };
+  private readonly left: SnowContact = { x: 0, z: 0, yaw: 0, side: -1, landing: false, drop: 0 };
+  private readonly right: SnowContact = { x: 0, z: 0, yaw: 0, side: 1, landing: false, drop: 0 };
   private readonly contacts: SnowContact[] = [];
 
   reset() {
     this.last = 0;
     this.at = -Infinity;
     this.airborne = false;
+    this.peakY = this.pendingDrop = undefined;
     this.upL = this.upR = false;
   }
 
-  private plant(ball: Object3D, root: Object3D, out: SnowContact, landing: boolean, sample?: Rig['groundSampler']) {
+  private plant(ball: Object3D, root: Object3D, out: SnowContact, sample?: Rig['groundSampler']) {
     toe.setFromMatrixPosition(ball.matrixWorld).applyQuaternion(root.quaternion);
     ankle.setFromMatrixPosition(ball.parent!.matrixWorld).applyQuaternion(root.quaternion);
     out.yaw = Math.atan2(toe.x - ankle.x, toe.z - ankle.z);
@@ -53,7 +58,8 @@ export class FootPlants {
     } else toe.lerp(ankle, 0.39).add(root.position);
     out.x = toe.x;
     out.z = toe.z;
-    out.landing = landing;
+    out.landing = this.pendingDrop !== undefined;
+    out.drop = this.pendingDrop ?? 0;
     this.contacts.push(out);
   }
 
@@ -63,16 +69,26 @@ export class FootPlants {
       return;
     }
     if (!v.grounded) {
+      // A newly placed figure can start ungrounded. Only measure a fall
+      // after seeing him stand, including the lip he stepped off.
+      if (this.peakY !== undefined) this.peakY = Math.max(this.peakY, v.pos.y);
       this.airborne = true;
       this.last = 0;
       return;
     }
+    // The toes can still be raised on the first grounded frame.
+    if (this.airborne) {
+      this.pendingDrop = Math.max(0, (this.peakY ?? v.pos.y) - v.pos.y);
+      this.airborne = false;
+    }
+    this.peakY = v.pos.y;
+    const landing = this.pendingDrop !== undefined;
     // The last stride can touch down during braking, a tell or recoil.
-    if (rig.heavy && !this.airborne) {
+    if (rig.heavy && !landing) {
       const side = rig.heavy.stomp;
       if (side && time !== this.at) {
         this.contacts.length = 0;
-        this.plant(side < 0 ? rig.parts.footL : rig.parts.footR, root, side < 0 ? this.left : this.right, false, rig.groundSampler);
+        this.plant(side < 0 ? rig.parts.footL : rig.parts.footR, root, side < 0 ? this.left : this.right, rig.groundSampler);
         this.at = time;
         this.last = side;
         frame.set(v.id, this.contacts);
@@ -83,7 +99,7 @@ export class FootPlants {
     const moving = a === 'walk' || a === 'run' || a === 'sprint' || a === 'sneak' || a === 'rush';
     // Keep the last support across a stop. Starting again with that same
     // foot still on the ground isn't another strike.
-    if (!moving && !this.airborne) {
+    if (!moving && !landing) {
       this.upL = this.upR = false; // he stands: a foot that was in the air is set down without a step
       return;
     }
@@ -95,7 +111,7 @@ export class FootPlants {
     // to lift reports alternating 250/500 ms gaps. Prefer the returning toe;
     // keep the lower-foot fallback for slopes and the first step.
     let down = false;
-    if (a === 'sneak' && !this.airborne) {
+    if (a === 'sneak' && !landing) {
       if (l > LIFTED) this.upL = true;
       if (r > LIFTED) this.upR = true;
       if (this.upL && l < RESTS && this.last !== -1) { side = -1; down = true; }
@@ -103,14 +119,14 @@ export class FootPlants {
     } else this.upL = this.upR = false;
     if (Math.min(l, r) > 0.18) return;
     this.contacts.length = 0;
-    if (this.airborne) {
+    if (landing) {
       // A two-foot landing is one event, not the beginning of a walk.
-      if (l <= 0.18) this.plant(footL, root, this.left, true);
-      if (r <= 0.18) this.plant(footR, root, this.right, true);
-      this.airborne = false;
+      if (l <= 0.18) this.plant(footL, root, this.left);
+      if (r <= 0.18) this.plant(footR, root, this.right);
+      this.pendingDrop = undefined;
     } else {
       if (this.last === side || (!down && Math.abs(l - r) < 0.012) || time - this.at < 0.094) return;
-      this.plant(side < 0 ? footL : footR, root, side < 0 ? this.left : this.right, false);
+      this.plant(side < 0 ? footL : footR, root, side < 0 ? this.left : this.right);
     }
     this.last = side;
     this.at = time;

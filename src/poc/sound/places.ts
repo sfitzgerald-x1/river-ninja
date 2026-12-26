@@ -3,6 +3,8 @@
 // and the first that passes every check is taken. Nothing found = null: the scene's button says so.
 import { createFooting } from '../../audio/ground';
 import { Rustle } from '../../audio/rustle';
+import { Seasons, farLeft } from '../../audio/seasons';
+import { hides } from './hides';
 import type { BarredGate, Checkpoint, EnemySpawn, Fort, Level, LevelPath, PathSurface, River, SimContext, Solid } from '../../core/contract';
 import { FIXED_DT } from '../../core/contract';
 import { angleDiff, boxContains, boxesOverlap, box3, forwardFromYaw, inflateBox, yawOf, type Box3, type Vec3 } from '../../core/math';
@@ -17,7 +19,9 @@ import { Fire } from '../../mechanics/sorcerer/spells';
 export type Ground = 'earth' | 'wood' | 'stone' | 'snow' | 'water' | 'grass';
 /** What a way must be under his feet: `dry` = anything but water, `growth` = bare earth or grass, thick or not. */
 type Want = Ground | 'dry' | 'growth' | 'any';
-export type PlaceKey = 'earth' | 'wood' | 'stone' | 'snow' | 'water' | 'skim' | 'dense' | 'brush' | 'level' | 'open' | 'drop' | 'trunk' | 'wall' | 'blast' | 'river' | 'waterfall' | 'campfire' | 'height' | 'bars' | 'fort' | 'range' | 'duel' | 'cage' | 'wave' | 'shrine' | 'court' | 'stream' | 'bamboo' | 'leaves' | 'charge' | KnightKey;
+export type PlaceKey = 'earth' | 'wood' | 'stone' | 'stone-clear' | 'snow' | 'water' | 'skim' | 'dense' | 'brush' | 'level' | 'open' | 'drop' | 'trunk' | 'wall' | 'blast' | 'river' | 'waterfall' | 'campfire' | 'height' | 'bars' | 'fort' | 'range' | 'duel' | 'cage' | 'wave' | 'shrine' | 'court' | 'stream' | 'bamboo' | 'leaves' | 'charge' | SeasonKey | KnightKey;
+/** in the middle of a season's leg, under the open sky */
+export type SeasonKey = 'spring';
 /** where the knight comes at him over this ground */
 export type KnightKey = 'knight-earth' | 'knight-stone' | 'knight-wood';
 export interface Place {
@@ -207,6 +211,8 @@ export class PlaceFinder {
 
   earth = (): Place | null => this.lane(this.straights('earth', () => true, 14, 26, 1), 'earth');
   stone = (): Place | null => this.lane([...this.straights('stone', () => true, 14, 26, 1), ...this.tops('stone', 14, 26)], 'stone');
+  /** without the thousand gates: their posts would hide whoever stands before him */
+  stoneClear = (): Place | null => this.lane([...this.straights('stone', () => true, 8, 26, 1), ...this.tops('stone', 8, 26)].filter((c) => !c.where.includes('thousand-gates')), 'stone');
   /** 14 m of boards; only if the level has none, 11 m, which still takes six steps and more. */
   wood = (): Place | null => {
     const planks = this.planks();
@@ -418,10 +424,10 @@ export class PlaceFinder {
     return true;
   }
 
-  /** From an earth path 15 m straight through bushes and ferns that stand in the open: no thick growth, bare earth, and the plants not all at one end. */
+  /** From an earth path 15 m straight through growth that hides him, but does not slow him: no thick growth, bare earth, and not all of it at one end. */
   brush = (): Place | null => {
     const LONG = 15, list: Candidate[] = [], ctx = { level: this.level, physics: this.ph };
-    const rustle = new Rustle({ decor: this.level.decor, zones: [] });
+    const rustle = new Rustle(this.level, (p) => hides(ctx, p));
     for (const path of this.level.paths ?? []) {
       if (path.surface !== 'earth') continue;
       const pts = resample(path.points);
@@ -616,9 +622,9 @@ export class PlaceFinder {
   /** Up to a waterfall from below, 49 m (or 44 m) to 15 m, heading at most 24 degrees past its foot, the falling water in free view at the
    *  start, half way and at the end. The highest falls first, and the straightest way. */
   waterfall = (): Place | null => {
-    const list: (Candidate & { goal: Vec3; sheet: Vec3 })[] = [];
+    const list: (Candidate & { goal: Vec3; sheet: Vec3 })[] = [], seasons = new Seasons(this.level.paths);
     for (const [n, f] of (this.level.falls ?? []).entries()) {
-      if (f.drop < 3) continue;
+      if (f.drop < 3 || farLeft(seasons.weights(f.foot.x, f.foot.z)) < 1) continue; // (in the snow it is not heard from afar)
       const down = Math.atan2(f.dir.x, f.dir.z), sheet = { ...at(f.foot, down, 1), y: f.foot.y + f.drop * 0.6 };
       for (let a = -75; a <= 75; a += 15) for (const turn of [0, -12, 12, -24, 24]) for (const length of [35, 30]) {
         const out = down + a * DEG, heading = out + turn * DEG;
@@ -702,6 +708,19 @@ export class PlaceFinder {
   bamboo = (): Place | null => this.grove('bamboo', 10, false);
   /** below the snow line */
   leaves = (): Place | null => this.grove('leaves', 6, true);
+  /** A few level steps on an earth path of this leg, 40 m and more from both its ends (there one season fades into the next), the sky over both ends of them. */
+  private season(leg: number): Place | null {
+    const zs = (this.level.paths ?? []).filter((p) => p.leg === leg).flatMap((p) => p.points.map((q) => q.z));
+    const from = Math.min(...zs) + 40, to = Math.max(...zs) - 40;
+    for (const c of ranked(this.straights('earth', (p) => p.leg === leg, 4, 8, 1).filter((l) => l.start.z > from && l.start.z < to))) {
+      const pos = validReturnPose(this.ph, c.start);
+      if (!pos || Math.abs(pos.y - c.start.y) > 1) continue;
+      const sky = [pos, this.onGround(at(pos, c.yaw, c.length))].every((p) => !this.ph.raycast({ ...p, y: p.y + 1.7 }, { ...p, y: p.y + 25 }));
+      if (sky && this.runs(pos, c.yaw, c.length, 'dry', WALK)) return { pos, yaw: c.yaw, length: c.length, where: c.where };
+    }
+    return null;
+  }
+  spring = (): Place | null => this.season(1);
   /** Up to a resume shrine, from 12 m to 2.5 m (or 3 m), where it is well in reach by the game's own rule; the start lies in none of its
    *  zones. The most level way. */
   shrine = (): Place | null => {
@@ -828,6 +847,7 @@ export class PlaceFinder {
       case 'level': return this.flat();
       case 'knight-earth': return this.approach('earth', [this.levels('earth')]);
       // (not through the thousand gates: a post of theirs would stand before the camera and hide him)
+      case 'stone-clear': return this.stoneClear();
       case 'knight-stone': return this.approach('stone', [this.levels('stone').filter((c) => !c.where.includes('thousand-gates')), this.tops('stone', 8.5, 18)]);
       case 'knight-wood': return this.knightWood();
       default: return this[key]();
@@ -835,7 +855,7 @@ export class PlaceFinder {
   }
 }
 
-export const PLACE_KEYS: readonly PlaceKey[] = ['earth', 'wood', 'stone', 'snow', 'water', 'skim', 'dense', 'brush', 'level', 'open', 'drop', 'trunk', 'wall', 'blast', 'river', 'waterfall', 'campfire', 'height', 'bars', 'fort', 'range', 'duel', 'cage', 'wave', 'shrine', 'court', 'stream', 'bamboo', 'leaves', 'charge', 'knight-earth', 'knight-stone', 'knight-wood'];
+export const PLACE_KEYS: readonly PlaceKey[] = ['earth', 'wood', 'stone', 'stone-clear', 'snow', 'water', 'skim', 'dense', 'brush', 'level', 'open', 'drop', 'trunk', 'wall', 'blast', 'river', 'waterfall', 'campfire', 'height', 'bars', 'fort', 'range', 'duel', 'cage', 'wave', 'shrine', 'court', 'stream', 'bamboo', 'leaves', 'charge', 'spring', 'knight-earth', 'knight-stone', 'knight-wood'];
 const WOODEN = /trunk|post|pillar|gate/;
 
 /** m from him to the mark, and the lines beside the middle one: m to the side, m up. */

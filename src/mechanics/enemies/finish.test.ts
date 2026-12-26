@@ -139,6 +139,7 @@ describe('E-FINISH: finishable windows with the REAL kit', () => {
     try {
       const w = makeArena(real, AT(-20, 0), 0);
       const n = blade(w);
+      n.yaw = Math.PI; // Face the player so the first light starts the combo, not a rear assassination.
       // two timed lights, then the heavy (the launcher)
       const step = (i = emptyInput()) => w.step(i);
       step(w.input([], ['attack']));

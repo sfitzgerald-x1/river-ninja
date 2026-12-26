@@ -8,6 +8,39 @@ import { feeds, receives, shelf, waterfall } from './falls';
 import { paddies, terraceWash } from './paddies';
 import { riverMeshes } from './pigment';
 import { Pond, stillWater } from './pond';
+import { cutPool } from './waterline';
+
+// Raster the emitted triangles, not idealised centreline widths. A dry
+// island must stay dry and a submerged double cap must become one layer.
+function checkPool(pool:Pond, streams:T.Mesh[]) {
+  // cutPool tightens the box in place. Keep the original sample grid.
+  const g=pool.mesh.geometry, {min,max}=g.boundingBox!.clone(), step=.125;
+  const nx=Math.ceil((max.x-min.x)/step), nz=Math.ceil((max.z-min.z)/step);
+  function stamp(mesh:T.Mesh,mask:Uint8Array) {
+    const {index,attributes:{position:p}}=mesh.geometry;
+    const point=(i:number)=>new T.Vector2((p.getX(i)-min.x)/step-.31,(p.getZ(i)-min.z)/step-.57);
+    const side=(a:T.Vector2,b:T.Vector2,x:number,z:number)=>(b.x-a.x)*(z-a.y)>(b.y-a.y)*(x-a.x);
+    for(let i=0;i<index!.count;i+=3) {
+      const a=point(index!.getX(i)),b=point(index!.getX(i+1)),c=point(index!.getX(i+2));
+      const x0=Math.max(0,Math.ceil(Math.min(a.x,b.x,c.x))), x1=Math.min(nx,Math.max(a.x,b.x,c.x));
+      const z0=Math.max(0,Math.ceil(Math.min(a.y,b.y,c.y))), z1=Math.min(nz,Math.max(a.y,b.y,c.y));
+      for(let z=z0;z<z1;z++) for(let x=x0;x<x1;x++) {
+        const left=side(a,b,x,z);
+        if(left===side(b,c,x,z) && left===side(c,a,x,z)) mask[z*nx+x]++;
+      }
+    }
+  }
+  const before=new Uint8Array(nx*nz), flow=new Uint8Array(nx*nz), after=new Uint8Array(nx*nz);
+  stamp(pool.mesh,before);
+  for(const stream of streams) stamp(stream,flow);
+  const budget=g.index!.count;
+  cutPool(g,streams.map(m=>m.geometry));
+  expect(g.index!.count).toBeLessThanOrEqual(budget);
+  stamp(pool.mesh,after);
+  let errors=0;
+  for(let i=0;i<before.length;i++) if(after[i]!==Number(before[i]>0 && !flow[i])) errors++;
+  expect(errors).toBe(0);
+}
 
 // The submerged toe can land inside the reach even when the curtain
 // crosses pool height over a dry bank. Slice every rendered triangle and
@@ -95,6 +128,11 @@ for (const [name, build] of Object.entries({ Ascent: buildAscent, Journey: build
         if (plots.has(r)) continue;
         if (stillWater(r)) {
           const pond = new Pond(r, field, rivers, ground, falls);
+          if(pond.mouth) {
+            const streams=pond.mouth.streams.flatMap(s=>riverMeshes(s,field,backdrop,falls));
+            try { checkPool(pond,streams); }
+            finally { for(const m of streams) {m.geometry.dispose();m.material.dispose();} }
+          }
           try { check(pond.mesh, `still water ${i}`, r); }
           finally { pond.mouth?.uniforms.wetMap.value.dispose(); pond.dispose(); }
         } else {

@@ -135,6 +135,11 @@ export interface BarredGatesOptions {
   /** A lost keeper (BarredGate.keepers): put a fresh one on his post and remove the lost one. `woken`: he had noticed the
    *  player or fought, so he comes back alert. False: there is no room for him. Absent = always false. */
   putBack?: (enemyId: number, woken: boolean) => boolean;
+  /** (keepers) WHO HOLDS THIS GATE ALTHOUGH NONE OF ITS KEEPERS LIVES: ids, the one to be marked first; empty = nobody, its keepers alone decide. Asked in every
+   *  step and in `restore`. The temple's garden: until its last season is won. */
+  held?: (gateId: number) => readonly number[];
+  /** (keepers) Gates whose "open" in a save, or at the save point, is believed although a keeper stands there again. */
+  staysOpen?: readonly number[];
   /** Where level faults (`barredGateProblems`) are reported at load. Default: console.error. */
   error?: (message: string) => void;
 }
@@ -187,6 +192,8 @@ interface Gate {
   /** How often running he was put back, and when last; the keepers let go after that. */
   back: Map<number, { tries: number; at: number; ok: boolean; from: Vec3 }>;
   released: Set<number>;
+  /** `BarredGatesOptions.held` at the last `step`. */
+  held: readonly number[];
   /** Whom it waited for at the last `step`: nobody else holds it. Null before the first. */
   holders: readonly Actor[] | null;
   /** Those of `holders` who are not in its court (`inCourt`). Always empty for a gate with keepers: they stand anywhere. */
@@ -212,9 +219,10 @@ interface Place {
   ways: CourtFloor | undefined;
 }
 const NOBODY: ReadonlySet<number> = new Set();
+const NONE: readonly number[] = [];
 /** What the game's HUD side reads of a gate. `ids`: all its members, those who fell before a reload included. `open`: lifted for
  *  good; `shut`: it bars the way now (neither: a way in that stands open, or is still swinging shut). */
-export type GateFacts = Readonly<Pick<Gate, 'def' | 'ids' | 'open' | 'shut' | 'holders' | 'outsiders'>> & { readonly released: ReadonlySet<number> };
+export type GateFacts = Readonly<Pick<Gate, 'def' | 'ids' | 'open' | 'shut' | 'held' | 'holders' | 'outsiders'>> & { readonly released: ReadonlySet<number> };
 
 /** The authored spawns a gate waits for: its `groups`, minus every boss, boss group and escort. */
 export function memberIds(level: Pick<Level, 'forts' | 'spawns'>, gate: Pick<BarredGate, 'groups' | 'only'>): Set<number> {
@@ -254,7 +262,7 @@ export function barredGateProblems(level: Pick<Level, 'forts' | 'spawns' | 'barr
       for (const e of level.spawns.enemies) {
         if (!ids.has(e.id)) continue;
         if (e.ambush || e.class === 'phantom') out.push(`[barred gate ${g.id}] marks a hidden enemy as its keeper: enemy ${e.id}`);
-        if (e.pos.x < g.court.min.x || e.pos.x > g.court.max.x || e.pos.z < g.court.min.z || e.pos.z > g.court.max.z) out.push(`[barred gate ${g.id}] has a keeper posted outside its court: enemy ${e.id}`);
+        if (![g.court, ...(g.ground ?? [])].some((c) => e.pos.x >= c.min.x && e.pos.x <= c.max.x && e.pos.z >= c.min.z && e.pos.z <= c.max.z)) out.push(`[barred gate ${g.id}] has a keeper posted outside its court: enemy ${e.id}`);
       }
     const s = g.shutsBehind;
     if (s) {
@@ -447,6 +455,7 @@ export class BarredGates {
   private last: number;
   private readonly warn: (message: string) => void;
   private readonly putBack: (enemyId: number, woken: boolean) => boolean;
+  private readonly held: (gateId: number) => readonly number[];
   /** The ground around the courts and the keepers' posts, every bar down (absent: no gates), and its areas joined through the
    *  open gates. `grounds`: the courts' share of it. */
   private walks?: WalkAreas;
@@ -471,6 +480,7 @@ export class BarredGates {
       this.mustered = null; // (whoever listens may have changed the figures; so may `putBack`, which a warning always follows)
     };
     this.putBack = opts.putBack ?? (() => false);
+    this.held = opts.held ?? (() => NONE);
     this.last = sim.time;
     this.gates = (sim.level.barredGates ?? []).map((def) => ({
       def,
@@ -478,7 +488,7 @@ export class BarredGates {
       ids: memberIds(sim.level, def),
       solids: def.bar.map((box): Solid => ({ id: solidId++, box, material: 'wood', tag: 'gate', slideTop: true })),
       pos: unionCentre(def.bar.length ? def.bar : [def.court]),
-      open: saved.has(def.id) && !def.keepers, // (a keepers' gate opens in restore(), if none of them lives)
+      open: saved.has(def.id) && (!def.keepers || !!opts.staysOpen?.includes(def.id)), // (any other keepers' gate opens in restore(), if none of them lives)
       shut: false, // (this and `mates`: below)
       swing: null,
       outside: null,
@@ -501,6 +511,7 @@ export class BarredGates {
       still: new Map(),
       back: new Map(),
       released: new Set(),
+      held: NONE,
       holders: null,
       outsiders: NOBODY,
       places: new WeakMap(),
@@ -601,6 +612,7 @@ export class BarredGates {
       g.swing = g.outside = null;
       if (g.mates.some((q) => q.def.shutsBehind)) g.ways = undefined; // (an ordinary court's bars stand as they did)
       g.clearSince = null;
+      g.held = NONE;
       g.holders = null; // (nobody has been counted yet)
       g.outsiders = NOBODY;
       g.stall = g.idle = g.called = g.sinceAlert = g.sinceKill = 0;
@@ -621,7 +633,7 @@ export class BarredGates {
    * in that has not lifted emits `barredGateShut` 'open', `restored`, however it stood before; on a load there is none.
    */
   restore(): void {
-    for (const g of this.gates) if (!g.open && g.def.only?.length !== 0 && !(g.def.keepers ? this.keepers(g) : this.counted(g)).length) {
+    for (const g of this.gates) if (!g.open && g.def.only?.length !== 0 && !(g.def.keepers ? this.keepers(g) : this.counted(g)).length && !(g.def.keepers && this.held(g.def.id).length)) {
       g.open = true;
       g.shut = false;
     }
@@ -657,10 +669,11 @@ export class BarredGates {
       if (g.open || g.def.only?.length === 0) continue; // (an empty list is a fault, reported at load: it stays shut)
       const holders = g.def.keepers ? this.keepers(g, this.own(g)) : this.counted(g, this.own(g));
       g.holders = holders;
+      if (g.def.keepers) g.held = this.held(g.def.id);
       const out = g.def.keepers ? [] : holders.filter((a) => !this.inCourt(g, a));
       g.outsiders = out.length ? new Set(out.map((a) => a.id)) : NOBODY;
       const stalled = !g.def.keepers && this.stalled(g, dt, holders); // (also while nobody counts: a member hopping over the edge can't slow it)
-      if (!holders.length) {
+      if (!holders.length && !g.held.length) {
         g.clearSince ??= now;
         if (now - g.clearSince >= LIFT_CLEAR_S - EPS) lift(g);
         continue;

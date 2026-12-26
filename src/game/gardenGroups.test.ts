@@ -1,7 +1,8 @@
 // The garden's battle in four seasons in the game's own hands (gardenGroups.ts), on the finished level (seed 1): the real level, player, enemies, runner and gates, wired and stepped in main.ts's
 // order. Spring from its opening over the Butcher's leap to the save; a load after it, at the seal before summer; a death in summer, which leaves spring won, and one in spring, which takes it all back.
 import { beforeAll, describe, expect, it } from 'vitest';
-import { BarredGates } from '../core/barredGates';
+import { BarredGates, LIFT_CLEAR_S } from '../core/barredGates';
+import { GateKeepers } from './gateKeepers';
 import type { Actor, EnemySpawn, InputState, Level, ProjectileView, SimContext } from '../core/contract';
 import { FIXED_DT } from '../core/contract';
 import { GateController } from '../core/gates';
@@ -18,7 +19,7 @@ import { deliverHit, makeHit } from '../mechanics/shared/damage';
 import { buildJourney } from '../world/ascent/journey';
 import { COURT_GATE } from '../world/journey/palace/courtKeepers';
 import { doorPlaces } from '../world/journey/palace/gardenDoors';
-import { GARDEN_COMPANY as C, GARDEN_GROUP as G, GARDEN_GROUPS_ON, placeGardenGroups, seasonOfGroups } from '../world/journey/palace/gardenGroups';
+import { GARDEN_COMPANY as C, GARDEN_GATE_HELD, GARDEN_GROUP as G, GARDEN_GROUPS_ON, placeGardenGroups, seasonOfGroups } from '../world/journey/palace/gardenGroups';
 import { GARDEN_PLAN as P } from '../world/journey/palace/gardenPlan';
 import { SPRING_REDS } from '../world/journey/palace/gardenWaves';
 import { palaceLift } from '../world/journey/palace/graph';
@@ -26,7 +27,7 @@ import { HALL_FIRST_ON } from '../world/journey/palace/hallIsFirst';
 import { TEMPLE_COURT_ON } from '../world/journey/palace/templeCourt';
 import { TEMPLE_COURT_GROUND_ON } from '../world/palaceGround';
 import { HeartBattles } from './battles';
-import { KEEPER_HEAL_PIPS } from './gardenBattle';
+import { KEEPER_HEAL_PIPS } from './gardenGroups';
 import { createGardenGroupsBattle, prepareGardenGroupDoors, type DoorState, type GardenGroupsBattle, type Season } from './gardenGroups';
 import { openingFromPlan } from './gardenOpening';
 import { GARDEN_SEAL_XZ, gardenResumePose, type GardenSeason } from './gardenSeasonSave';
@@ -92,7 +93,7 @@ describe("the garden's four seasons in the game (seed 1)", () => {
     level.spawns.player = outside;
     const setup = prepareGardenGroupDoors(level)!, { stage } = setup;
     const sim = new Sim(level, { activation: true });
-    const barred = new BarredGates(sim, save ? { opened: save.opened ?? [] } : {});
+    const barred = new BarredGates(sim, { ...(save ? { opened: save.opened ?? [] } : {}), held: () => (battles.held.won.has(G) ? [] : GARDEN_GATE_HELD), staysOpen: [COURT_GATE.id] });
     const made: { garden: GardenGroupsBattle | null } = { garden: null };
     const came: EnemySpawn[] = [];
     const spawn = (s: EnemySpawn[]): void => { came.push(...s); components.spawnSome(sim, level, s); };
@@ -603,6 +604,17 @@ describe("the garden's four seasons in the game (seed 1)", () => {
     expect([p.living(LATER), garden.shutterDown, garden.doorState(1)]).toEqual([[], false, false]);
   }, T);
 
+  it('hidingSign: whoever gathers in the wood is announced with his place and his seconds; a door has its own event, another battle is not ours', () => {
+    const p = page(), { garden, sim } = p, seen: unknown[] = [];
+    sim.events.on('hidingSign', (e) => seen.push(e));
+    const at = { x: 1, y: 2, z: 3 }, exit = { x: 4, y: 2, z: 5 };
+    const say = (groupId: number, hideId: string, sign: 'wood' | 'ice' | 'door') => garden.onStep({ hideSigns: [{ groupId, hideId, sign, at, exit, ids: [901, 902, 903, 904], forSec: 3 }], arrivals: [], entrance: [], waves: [], reset: [], won: [] }, sim.context(emptyInput(), FIXED_DT));
+    say(G, 'wood-1', 'wood');
+    say(G, 'ice-2', 'ice');
+    say(G + 1, 'wood-1', 'wood');
+    expect(seen).toEqual([{ hideId: 'wood-1', sign: 'wood', at, exit, seconds: 3, count: 4 }, { hideId: 'ice-2', sign: 'ice', at, exit, seconds: 3, count: 4 }]);
+  }, T);
+
   it('gardenDoor sound event: silent on load/won/reset, emits open/closing/shut with leaf midpoint & seconds, and open during closing cancels shut', () => {
     const p = page(), { garden, stage } = p;
     const seen: { group: number; state: string; pos: { x: number; y: number; z: number }; seconds?: number }[] = [];
@@ -698,8 +710,8 @@ describe("the garden's four seasons in the game (seed 1)", () => {
         p.step();
         if (garden.entrance.active || k % 10 !== 9) continue;
         const others = new Set(([1, 2, 3, 4] as Season[]).filter((g) => g !== won + 1).flatMap((g) => p.stage.entrances[g].map((e) => e.id))), up = p.living(p.sim.actors.filter((q) => q.faction === 'enemy' && !others.has(q.id)).map((q) => q.id));
-        // (the sorcerer slips away from a blade, but not from a silent kill)
-        if (up.length === 1 || k % 90 === 89) for (const id of up.slice(0, 3)) if (p.stage.classOf(id) !== 'sorcerer') p.strike(id); else deliverHit(p.sim.context(emptyInput(), FIXED_DT), p.enemy(id)!, makeHit(p.player, p.enemy(id)!, { kind: 'assassination', damage: 999, knockback: 0, heavy: true }));
+        // The sorcerer evades blades but can be hit by a shuriken mid-cast.
+        if (up.length === 1 || k % 90 === 89) for (const id of up.slice(0, 3)) if (p.stage.classOf(id) !== 'sorcerer') p.strike(id); else deliverHit(p.sim.context(emptyInput(), FIXED_DT), p.enemy(id)!, makeHit(p.player, p.enemy(id)!, { kind: 'shuriken', damage: 999, knockback: 0 }));
       }
       expect([short, garden.wonSeasons, seen > 4], `season ${won + 1}, ${p.state()}, left ${p.living(p.came.map((q) => q.id)).map((id) => `${id} ${p.enemy(id)!.hp()} (${p.enemy(id)!.pos.x.toFixed(0)}, ${p.enemy(id)!.pos.z.toFixed(0)})`).join('; ')}; he (${p.player.pos.x.toFixed(0)}, ${p.player.pos.z.toFixed(0)}); keeper ${p.stage.entrances[(won + 1) as Season].map((e) => `${e.id} ${p.enemy(e.id)?.hp()}`)}; came ${p.came.length}`).toEqual([[], won + 1, true]);
       if (won === 3) expect(garden.upcoming(), 'all four won').toEqual([]);
@@ -766,6 +778,53 @@ describe("the garden's four seasons in the game (seed 1)", () => {
     const r2 = p.enemy(3115)!;
     expect(r2.view().gardenLeader).toBe('winterAsh');
     expect(r2.maxHp()).toBeGreaterThanOrEqual(Math.round(p.enemy(3080)!.maxHp() * 0.9));
+  }, T);
+
+  it("the temple's gate waits for the whole garden: the ronins down and the wraith up it is shut and says 3 of 4; it lifts 1 s after the last of winter has fallen (the Captain, 25 Dec)", () => {
+    const p = page(emptySave({ gardenSeasons: 3 })), { sim, barred, garden, battles, player } = p, id = COURT_GATE.id;
+    const line = new GateKeepers(barred.facts(), () => sim.actors, sim.physics, [id]), lifts: number[] = [], marks = new Set<string>();
+    sim.events.on('barredGate', ({ gateId }) => void (gateId === id && lifts.push(sim.time)));
+    let won = -1, lastUp = -1;
+    p.watch.push(() => {
+      line.step({ pos: player.pos, alive: player.alive() }, FIXED_DT);
+      if (sim.actors.some((a) => a.faction === 'enemy' && a.hp() > 0)) lastUp = sim.time;
+      if (won < 0 && battles.held.won.has(G)) won = sim.time;
+      const v = line.view([]);
+      if (won < 0 && !p.living([3080, 3115]).length && garden.entrance.current === null && v) marks.add(`${v.fallen}/${v.total}${v.open ? ' open' : ''} [${v.living.map((l) => l.id)}]`);
+    });
+    p.go(p.foot);
+    p.until(() => p.living([3080, 3115]).length === 2 && !garden.entrance.active, 12, 'both ronins are there');
+    p.fell([3080]);
+    for (let n = 0; n < 2 / FIXED_DT; n++) p.step();
+    expect([barred.isOpen(id), line.view([])?.fallen, line.view([])?.living.map((l) => l.id)], 'one ronin left').toEqual([false, 3, [3115]]);
+    p.fell([3115]);
+    p.until(() => p.living([3118]).length === 1, 12, 'the wraith rises');
+    for (let n = 0; n < 2 / FIXED_DT; n++) p.step();
+    expect([barred.isOpen(id), lifts, line.view([])?.living.map((l) => l.id)], 'the wraith is up').toEqual([false, [], [3118]]);
+    p.until(() => { for (const a of sim.actors) if (a.faction === 'enemy' && a.hp() > 0) p.strike(a.id); return won >= 0; }, 90, 'the garden is won');
+    p.until(() => barred.isOpen(id), 2, 'it lifts');
+    console.log(`GATE4 last enemy up ${lastUp.toFixed(2)}, won ${won.toFixed(2)}, lifted ${lifts.map((t) => t.toFixed(2))}, said until then ${[...marks].join(' | ')}`);
+    expect(lifts.length).toBe(1);
+    expect(lifts[0] - won).toBeGreaterThanOrEqual(LIFT_CLEAR_S - 2 * FIXED_DT);
+    expect(lifts[0] - won).toBeLessThanOrEqual(LIFT_CLEAR_S + 3 * FIXED_DT);
+    expect([...marks].every((m) => m.startsWith('3/4 ['))).toBe(true);
+  }, T);
+
+  it("the temple's gate and a run: he dies in winter's second half and it is still shut; a run that has it open keeps it open, also after a death", () => {
+    const p = page(emptySave({ gardenSeasons: 3 })), id = COURT_GATE.id;
+    p.go(p.foot);
+    p.until(() => p.living([3080, 3115]).length === 2 && !p.garden.entrance.active, 12, 'both ronins are there');
+    p.fell([3080, 3115]);
+    p.until(() => p.living([3118]).length === 1, 12, 'the wraith rises');
+    p.die(p.outside);
+    for (let n = 0; n < 3 / FIXED_DT; n++) p.step();
+    expect(p.barred.isOpen(id), 'after the death').toBe(false);
+    const old = page(emptySave({ opened: [id] }));
+    for (let n = 0; n < 3 / FIXED_DT; n++) old.step();
+    expect([old.barred.isOpen(id), old.living([3081]).length], 'an old run: open, and the garden is still to be fought').toEqual([true, 1]);
+    old.die(old.outside);
+    for (let n = 0; n < 3 / FIXED_DT; n++) old.step();
+    expect(old.barred.isOpen(id), 'after a death').toBe(true);
   }, T);
 
   it("winter's round gate stays open through the entire entrance: never 'closing' from step 0 to cut back (Garrison ba4598b6)", () => {

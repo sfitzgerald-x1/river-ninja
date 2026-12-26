@@ -55,7 +55,6 @@ describe('White ninja act-ground fence via inArena (Lead e6d60dc9)', () => {
     ph.notice(w.ctx(), playerPos, 'group');
     let outsideSteps = 0;
     let worstStepChecks = 0;
-    let worstStepMs = 0;
     for (let i = 0; i < Math.round(12 / FIXED_DT); i++) {
       Object.assign(w.player.pos, playerPos);
       w.player.heal?.(99);
@@ -64,10 +63,7 @@ describe('White ninja act-ground fence via inArena (Lead e6d60dc9)', () => {
       inp.cameraPos = { x: playerPos.x - 4, y: 2.2, z: 0 };
       inp.aimDir = { x: 1, y: -0.1, z: 0 };
       const c0 = ph.arenaChecks;
-      const t0 = performance.now();
       w.sim.step(inp, FIXED_DT);
-      const dtMs = performance.now() - t0;
-      if (dtMs > worstStepMs) worstStepMs = dtMs;
       b.step(w.ctx());
       pinAct1(w, level, [71]);
       const dc = ph.arenaChecks - c0;
@@ -75,7 +71,7 @@ describe('White ninja act-ground fence via inArena (Lead e6d60dc9)', () => {
       if (!inArena(w.sim.physics, ph, ph.pos.x, ph.pos.z, ph.pos.y)) outsideSteps++;
     }
 
-    console.log(`[phantom-arena] portals=${appearSpots.length} worstStepInArenaCalls=${worstStepChecks} worstStepMs=${worstStepMs.toFixed(2)}ms totalRefusals=${ph.arenaRefusals}`);
+    console.log(`[phantom-arena] portals=${appearSpots.length} worstStepInArenaCalls=${worstStepChecks} totalRefusals=${ph.arenaRefusals}`);
     expect(appearSpots.length, 'opened at least one portal near the strip edge').toBeGreaterThan(0);
     for (const q of appearSpots) {
       expect(inArena(w.sim.physics, ph, q.x, q.z, q.y), `appear spot (${q.x.toFixed(1)}, ${q.z.toFixed(1)}) inside inArena`).toBe(true);

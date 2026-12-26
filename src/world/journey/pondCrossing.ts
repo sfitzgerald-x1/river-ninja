@@ -4,7 +4,7 @@
 // south (group 2002, z -60..-44), each 3.0 m clear walking width, 1.32 m sine rise in 40 treads (max step 10.8 cm)
 // with a 0.8 m level threshold on the island side, real parabolic vault underneath, solid abutments at the outer 2.4 m
 // each end, low 0.35 m stone parapets (0.55 m high) and four 0.50 m corner posts (0.90 m high); he may climb and stand on them.
-// All new solids use negative ids so no other solid id moves anywhere else.
+// All new solids use negative ids so no other solid id moves anywhere else. The four old stepping stones under the north bridge are taken out.
 import type { Level, Solid } from '../../core/contract';
 import { box3, type Box3 } from '../../core/math';
 import { Heightfield } from '../../core/terrain';
@@ -45,8 +45,6 @@ export const POND_CROSSING = {
   post: { side: 0.5, h: 0.9 },
   /** m: solid abutments and posts extend this far below the lowest bed under the bridge */
   sink: 0.4,
-  /** m: old stepping stones are sunk this far below the pond bed (19.50 -> 19.45) */
-  stoneSink: 0.05,
   /** m between ground samples */
   sample: 0.2,
 } as const;
@@ -105,7 +103,7 @@ export const pondSoffitY = (z: number): number | null => soffitY(POND_CROSSING, 
 /** south arch soffit height at z (null outside the open vault) */
 export const pondSouthSoffitY = (z: number): number | null => soffitY(POND_SOUTH, z);
 
-/** the stones, south to north, and the landing behind them */
+/** the old stones, south to north, and the landing behind them, on a level without the north bridge (which takes the stones out) */
 export function pondStones(level: Level): { stones: Solid[]; landing: Solid } {
   const of = (tag: string) => level.solids.filter((s) => s.group === POND_CROSSING.group && s.tag === tag);
   const stones = of('stepping-stone').sort((a, b) => a.box.min.z - b.box.min.z);
@@ -175,12 +173,6 @@ export const pondCrossingAfterStretch: PostStretchJob = (level, _parts, stretch)
     const [x0, x1] = [r3(x - C.width / 2), r3(x + C.width / 2)];
 
     landing.box = box3(x0, foot, C.z1, x1, C.bankY, landing.box.max.z);
-    const hf = new Heightfield(level.terrain);
-    for (const st of stones) {
-      const bed = hf.height(mid(st, 'x'), mid(st, 'z'));
-      const top = r3(bed - C.stoneSink);
-      st.box = box3(st.box.min.x, Math.min(st.box.min.y, r3(top - 0.3)), st.box.min.z, st.box.max.x, top, st.box.max.z);
-    }
 
     let nextDeck = C.firstId;
     let nextExtra = C.extraFirstId;
@@ -191,11 +183,14 @@ export const pondCrossingAfterStretch: PostStretchJob = (level, _parts, stretch)
     const laidParapets: Solid[] = parapets.map((box) => ({ box, material: 'stone', tag: C.parapetTag, group: C.group, id: alloc(), leg: 2 }));
     const laidPosts: Solid[] = posts.map((box) => ({ box, material: 'stone', tag: C.postTag, group: C.group, id: alloc(), leg: 2 }));
     const laid = [...laidDeck, ...laidParapets, ...laidPosts];
-    for (const s of [...stones, landing]) (stretch.replaced ??= []).push({ kind: 'solid', id: s.id, by: BY });
+    for (const s of stones) (stretch.replaced ??= []).push({ kind: 'solid', id: s.id, by: BY, removed: true });
+    (stretch.replaced ??= []).push({ kind: 'solid', id: landing.id, by: BY });
     for (const s of laid) {
       if (taken.has(s.id)) throw new Error(`pond crossing: solid id ${s.id} is taken`);
       (stretch.replaced ??= []).push({ kind: 'solid', id: s.id, by: BY, added: true });
     }
+    const gone = new Set(stones);
+    level.solids = level.solids.filter((s) => !gone.has(s));
     level.solids.splice(level.solids.indexOf(landing) + 1, 0, ...laid);
     const zMid = (C.z0 + C.z1) / 2;
     POND_CROSSING_OF.set(level, {

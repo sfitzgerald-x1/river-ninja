@@ -14,6 +14,8 @@ import { empressDenOn } from '../empressDen';
 import { trunkBaseRadius } from '../trunks';
 import { denseCover } from './denseCover';
 import { Parts } from './kit';
+import { gatePathCentred } from './leg3';
+import { boxOffWay, PATH_CLEAR_ON } from './pathClear';
 import type { JourneyCtx, LegStructures, SolidSpec } from './types';
 
 type P2 = readonly [number, number];
@@ -235,6 +237,10 @@ export function journeyEmpressWoods(ctx: JourneyCtx, late: readonly SolidSpec[] 
   }
   // the dense growth (denseCover.ts), piece by piece
   const spots = moved.map((m) => ({ x: T.originX + (m.i % T.cols) * T.cellSize, z: T.originZ + Math.floor(m.i / T.cols) * T.cellSize, y: m.now }));
+  // (the first metres of the thousand gates' road run through the wood's north edge: its boxes are laid as if it were not there, then each it
+  //  crosses gives the road free, so that no box elsewhere moves. The line as leg 3 draws it: on the middle of her back gate)
+  const gates = PATH_CLEAR_ON.on ? ctx.layout.paths.find((p) => p.id === 'thousand-gates') : undefined;
+  const road = gates ? gatePathCentred(gates.points.map(([x, y, z]) => ({ x, y, z })), ctx.seals).map((p): P2 => [p.x, p.z]) : [];
   for (const a of W.areas) {
     const cover = denseCover({
       ...a,
@@ -245,7 +251,11 @@ export function journeyEmpressWoods(ctx: JourneyCtx, late: readonly SolidSpec[] 
     for (const b of cover.boxes) {
       // (a box over moved ground reaches down to it)
       const y0 = Math.min(b.y0, ...spots.filter((q) => q.x >= b.x0 && q.x <= b.x1 && q.z >= b.z0 && q.z <= b.z1).map((q) => mm(q.y) - 1));
-      P.out.zones.push({ kind: 'thicket', dense: true, box: box3(b.x0, y0, b.z0, b.x1, b.y1, b.z1), tag: 'empress woods' });
+      for (const q of gates ? boxOffWay(b, road, gates.width) : [b]) {
+        // (boxes overlap, so their pieces repeat one another: a piece that lies whole in a box already laid adds nothing)
+        if (q !== b && P.out.zones.some(({ box: o }) => o.min.x <= q.x0 && o.max.x >= q.x1 && o.min.z <= q.z0 && o.max.z >= q.z1 && o.min.y <= y0 && o.max.y >= b.y1)) continue;
+        P.out.zones.push({ kind: 'thicket', dense: true, box: box3(q.x0, y0, q.z0, q.x1, b.y1, q.z1), tag: 'empress woods' });
+      }
     }
   }
   return P.out;

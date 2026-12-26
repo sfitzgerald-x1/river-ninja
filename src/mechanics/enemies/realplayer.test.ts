@@ -46,11 +46,11 @@ describe.each(['stub', 'real'] as Kind[])('player seam with the %s player', (kin
     expect(w.awarenessOf(900).map((e) => e.level)[0]).toBe('suspicious');
   });
 
-  it('assassination opening: behind needs sneaking; from above does not', () => {
+  it('assassination opening: behind on foot or sneaking, and from above', () => {
     const w = make(kind)([spawn(900, at(-10, 0, 10), 0)], at(-10, 0, 8.5));
     w.run(0.2);
     const n = w.ninjas[0];
-    expect(n.canBeAssassinatedBy(w.player)).toBe(false);
+    expect(n.canBeAssassinatedBy(w.player)).toBe(true);
     w.run(0.3, scriptedInput(['sneak']));
     expect(n.canBeAssassinatedBy(w.player)).toBe(true);
     // above: the player on the 5 m crate stack, the ninja just beside it

@@ -22,7 +22,7 @@ import { deliverHit, makeHit } from '../shared/damage';
 import { fireField } from '../shared/fire';
 import { throwShuriken, type EnemyActor, type ShurikenFactory } from '../shared/enemy';
 import { boxInWedge, clearPath, deg, facingWedge, HitOnce, hostileTo, swipePlaneNormal, targetsInSphere, targetsInWedge, type Wedge } from '../shared/hitbox';
-import { assassinationSnap, findAssassinationTarget, inFrame, isMajorEnemy, isUnawareForAssassination, type AssassinationTarget } from '../shared/perception';
+import { APPROACH_RANGE, assassinationSnap, findApproachTarget, findAssassinationTarget, findBackstabTarget, inFrame, isMajorEnemy, isUnawareForAssassination, type AssassinationTarget } from '../shared/perception';
 import { canAttackIn, canSlideAttack, canSprintAttack, canStartAttack, canThrowIn, FREE, isPlayerActor, ROOTED, type AnimOverride, type CombatHud, type InterruptReason, type MotorDirective, type MotorMode, type MotorView, type PlayerActor, type PlayerCombatModule } from '../shared/player';
 import { angleTo, chestOf, isThrowEligible, leadPoint, THROW_SCREEN_NDC, pickLockTarget, pickSoftTarget, stepTowardTarget, throwAim, throwDirection, yawToward } from '../shared/targeting';
 import { ABILITY, ARCHER, COMBAT, DROP, LAUNCH, MOVE, NINJA, PHANTOM, REWARD, STEALTH, STROKES } from '../shared/tuning';
@@ -98,6 +98,12 @@ export const SWING_RECOIL = 0.25;
  * REWARD.finisher.openers). Never a light hit, incl. the light combo's third.
  */
 export const FINISHER_OPENERS = REWARD.finisher.openers as Readonly<Record<string, number>>;
+/** C: straight-run rear approach prompt & kept-press thresholds (2.2–APPROACH_RANGE m; Captain db80fd5d). */
+const APPROACH_MIN_SPEED = MOVE.runSpeed * 0.6;
+const APPROACH_KEEP_SPEED = MOVE.runSpeed * 0.45;
+const APPROACH_COS = Math.cos(deg(35));
+const APPROACH_KEEP_COS = 0.5;
+const APPROACH_HOLD_MAX = 0.85;
 /** A10 STEALTH HEAL switch (bench: decent / skilled with the heal on vs off). */
 export const STEALTH_HEAL = { on: true };
 /** A10: a launched target is finishable while its feet are at most this far above the player's (m). */
@@ -174,6 +180,8 @@ type SwipeSpec = {
 };
 
 interface SwipeAction {
+  /** D: intended target id when started from a sneak/Phase backstab opening (marks only that target's hit). */
+  backstabTargetId?: number;
   kind: 'swipe';
   /** BOUNCE: at least one target of this swing DEFLECTED it (HitResultEx.deflected). */
   deflected?: boolean;
@@ -611,6 +619,9 @@ export class PlayerCombat implements PlayerCombatModule {
   private throwing: { t: number; dir: Vec3; released: boolean; target?: Actor | null; shadow?: boolean } | null = null;
   // assassination prompt
   private assassin: AssassinationTarget | null = null;
+  /** C: 2.2–5 m straight-run rear approach target (early 'Assassinate' prompt; press kept until <= 2.2 m). */
+  private approach: AssassinationTarget | null = null;
+  private approachPending: { target: Actor; until: number } | null = null;
   private chargeNow = 0;
   private chargeStageNow: 'heavy' | 'spin' | undefined = undefined;
   private touchChargeBuffer = 0;
@@ -675,6 +686,8 @@ export class PlayerCombat implements PlayerCombatModule {
   /** The player's HP at combat's last look (a drop = damage taken: the streak ends). */
   private lastHp = NaN;
   /** The finishable enemy the prompt names this step (null when none, or when an assassination prompt wins). */
+  /** D: sneaking/Phased rear backstab target (heavy/berserker/lieutenant), priority below assassinate and above Finish. */
+  private backstabTarget: Actor | null = null;
   private finishTarget: Actor | null = null;
   /** A10 STEALTH HEAL: whether each assassination's victim was AWARE at the strike (anything but 'unaware'), by id. */
   private readonly assassinAware = new Map<number, boolean>();
@@ -802,7 +815,7 @@ export class PlayerCombat implements PlayerCombatModule {
       shurikenMax: this.shurikenMax,
       charge: this.chargeNow,
       ...(this.chargeStageNow ? { chargeStage: this.chargeStageNow } : {}),
-      prompt: this.assassin && this.action === null ? 'Assassinate' : this.finishTarget && (this.action === null || this.recoveryCancelsToFinisher()) ? ('Finish' as never) : null,
+      prompt: (this.assassin || this.approach) && this.action === null ? 'Assassinate' : this.backstabTarget && this.action === null ? ('Backstab' as never) : this.finishTarget && (this.action === null || this.recoveryCancelsToFinisher()) ? ('Finish' as never) : null,
       lockOn,
       // (a shuriken flies at the lock all the same and drops short: it never goes at somebody he did not lock; a Fire
       // release is refused — see handleCast)
@@ -848,6 +861,10 @@ export class PlayerCombat implements PlayerCombatModule {
     // transient state never outlives an interruption: the rhythm window (no later swipeWindow), an unused riposte, the
     // wall-kick drop window, a queued dodge, the cues of the interrupted moment
     this.cues = [];
+    this.assassin = null;
+    this.approach = null;
+    this.approachPending = null;
+    this.backstabTarget = null;
     this.finishTarget = null; // (the HUD reads it before the next update recomputes it: no `Finish` on a body that is gone)
     this.throwTargetNow = null;
     this.window = null;
@@ -1108,11 +1125,14 @@ export class PlayerCombat implements PlayerCombatModule {
     // ONE predicate for the prompt and for its activation: idle, a mode that can attack, a valid opening
     // (not on a jump-cancel step: the jump keeps priority and E is not replayed afterwards)
     this.assassin = !jumpCancelled && this.action === null ? this.opening(ctx, self, motor) : null;
-    // A10: the FINISHER prompt — only where no assassination prompt shows (assassination keeps priority)
+    this.approach = !jumpCancelled && this.action === null && !this.assassin ? this.approachOpening(ctx, self, motor) : null;
+    if (jumpCancelled) this.approachPending = null;
+    this.backstabTarget = !jumpCancelled && this.action === null && !this.assassin && !this.approach && !this.approachPending && motor.grounded && canStartAttack(motor) && motor.mode !== 'swim' ? findBackstabTarget(targetables.of(ctx, self, COMBAT.swipes[0].radius), self) : null;
+    // A10: the FINISHER prompt — only where no assassination or backstab prompt shows
     // (on the ground only: the execution is rooted — an air attack on a launched enemy stays a juggle)
     // (REWARD.finisher.cancelsRecovery: also from the RECOVERY of a ground move of his that hit — never its start-up or
     // active frames — the sweep / launcher / heavy that opened the window flows into the execution)
-    this.finishTarget = FINISHER.on && !jumpCancelled && (this.action === null || this.recoveryCancelsToFinisher()) && !this.assassin && !this.casting && motor.grounded && canStartAttack(motor) ? this.findFinishable(ctx, self, motor) : null;
+    this.finishTarget = FINISHER.on && !jumpCancelled && (this.action === null || this.recoveryCancelsToFinisher()) && !this.assassin && !this.approach && !this.approachPending && !this.backstabTarget && !this.casting && motor.grounded && canStartAttack(motor) ? this.findFinishable(ctx, self, motor) : null;
     const attackedBefore = this.lastAttackAt;
     if (!jumpCancelled) this.useAbilities(ctx, self, motor);
     const before = this.action;
@@ -1254,8 +1274,9 @@ export class PlayerCombat implements PlayerCombatModule {
         if (ht && Math.hypot(ht.pos.x - motor.pos.x, ht.pos.z - motor.pos.z) <= HEAVY_CUE_RANGE && (armouredOf(ht) || ht.view().telegraphCommitted)) out.push(CUE_HEAVY);
       }
     }
-    if (!a && canSlideAttack(motor) && !this.slideCutUsed) out.push(CUE_SLIDE);
-    else if (!a && canSprintAttack(motor) && this.sprintT >= COMBAT.sprintAttack.minSprint - EPS && !this.specialOffBearing(ctx, self, motor)) out.push(CUE_SPRINT);
+    const assnHold = !!(this.assassin || this.approach || this.approachPending);
+    if (!a && !assnHold && canSlideAttack(motor) && !this.slideCutUsed) out.push(CUE_SLIDE);
+    else if (!a && !assnHold && canSprintAttack(motor) && this.sprintT >= COMBAT.sprintAttack.minSprint - EPS && !this.specialOffBearing(ctx, self, motor)) out.push(CUE_SPRINT);
     if (a?.kind === 'windup' || (fight && canStartAttack(motor) && !a)) out.push('charge');
     // throw: the same gates as the action (ammo, mode, cooldown, no throw pending, not mid-assassination)
     const busy = a?.kind === 'assassinate' || a?.kind === 'plunge';
@@ -1315,7 +1336,8 @@ export class PlayerCombat implements PlayerCombatModule {
     // (in a level with battles: only whom Q would take)
     if (!this.lock.target && lockable > 0 && pickLockTarget(ctx.level.battles ? targetables.of(ctx, self, COMBAT.lockRange) : ctx, self, ctx.input)) out.push('lockOn');
     if (this.lock.target && this.lock.switchCandidate(ctx, self)) out.push('switchTarget');
-    if (this.assassin && this.action === null) out.push(this.assassin.kind === 'behind' ? 'assassinate' : 'plunge');
+    if ((this.assassin || this.approach) && this.action === null) out.push(this.assassin?.kind === 'above' ? 'plunge' : 'assassinate');
+    else if (this.backstabTarget && this.action === null) out.push('backstab');
     else if (this.finishTarget && (this.action === null || this.recoveryCancelsToFinisher())) out.push(CUE_FINISH);
     else if (!a && this.dropReady(ctx, self, motor)) out.push('dropAttack');
     if (free && this.cutWouldLand(ctx, self, motor)) out.push('cutArrow');
@@ -1755,6 +1777,24 @@ export class PlayerCombat implements PlayerCombatModule {
     return o?.kind === 'above' ? o : null;
   }
 
+  /** C: true when horizontal velocity is at least `minSpeed` and aimed within `minCos` of `target`. */
+  private straightAt(motor: MotorView, target: Actor, minSpeed: number, minCos: number): boolean {
+    const sp = Math.hypot(motor.vel.x, motor.vel.z);
+    if (sp < minSpeed) return false;
+    const dx = target.pos.x - motor.pos.x;
+    const dz = target.pos.z - motor.pos.z;
+    const d = Math.hypot(dx, dz);
+    if (d < 1e-6) return false;
+    return (motor.vel.x * dx + motor.vel.z * dz) / (sp * d) >= minCos;
+  }
+
+  /** C: 2.2–5 m rear approach prompt — grounded and running/sprinting straight at an eligible enemy's back. */
+  private approachOpening(ctx: SimContext, self: PlayerActor, motor: MotorView): AssassinationTarget | null {
+    if (!motor.grounded || motor.mode === 'swim' || !canStartAttack(motor)) return null;
+    if (Math.hypot(motor.vel.x, motor.vel.z) < APPROACH_MIN_SPEED) return null;
+    return findApproachTarget(targetables.of(ctx, self, APPROACH_RANGE), self, (t) => this.straightAt(motor, t, APPROACH_MIN_SPEED, APPROACH_COS));
+  }
+
   /** Start a new action from presses / holds. */
   private start(live: SimContext, self: PlayerActor, motor: MotorView): void {
     // V2.3 B2: the winning press's own look and stick — the light paths use the light snapshot, the heavy branch its
@@ -1767,8 +1807,18 @@ export class PlayerCombat implements PlayerCombatModule {
     const a = this.action;
     // assassination replaces the swipe when the prompt shows (this.assassin is only set where it may start)
     // (attack only: E is the shuriken now; `interact` is gamepad-only and not read by combat)
-    if (!a && this.assassin && input.pressed.attack) {
-      const { target, kind } = this.assassin;
+    // C: validate any kept approach press before choosing this step's action (no pulling, no longer reach)
+    if (this.approachPending) {
+      const ap = this.approachPending;
+      const cancelBtn = input.pressed.dodge || input.pressed.jump || input.pressed.throw || input.pressed.heavy || input.pressed.ability1 || input.pressed.ability2 || input.pressed.ability3;
+      const stillRunning = motor.grounded && canStartAttack(motor) && ap.target.alive() && this.clock <= ap.until + EPS && this.straightAt(motor, ap.target, APPROACH_KEEP_SPEED, APPROACH_KEEP_COS);
+      if (a || cancelBtn || !stillRunning) this.approachPending = null;
+    }
+    // Saved 5 m press ONLY assassinates its intended target (never a different ninja entering contact first).
+    const takeAssassin = !a && this.assassin && (input.pressed.attack || (this.approachPending !== null && this.assassin.kind === 'behind' && this.assassin.target === this.approachPending.target));
+    if (takeAssassin) {
+      const { target, kind } = this.assassin!;
+      this.approachPending = null;
       this.buffer = 0;
       this.chargeArmed = false;
       // an assassination cancels a throw still in the hand: no shuriken leaves during the silent kill, ammo refunded
@@ -1785,6 +1835,40 @@ export class PlayerCombat implements PlayerCombatModule {
         this.lastAttackAt = this.clock; // (S3) the attack starts at the press, not at the impact
       }
       this.assassin = null;
+      this.approach = null;
+      return;
+    }
+    // C: kept press reaches contact (<= 2.2 m) after enemy became alerted / lost opening → ordinary light attack (not rush)
+    if (!a && this.approachPending) {
+      const d = Math.hypot(this.approachPending.target.pos.x - motor.pos.x, this.approachPending.target.pos.z - motor.pos.z);
+      if (d <= COMBAT.assassinBehindRange + EPS) {
+        this.approachPending = null;
+        this.buffer = 0;
+        this.chargeArmed = false;
+        this.startSwipe(ctx, self, motor, 0, false, 'normal');
+        return;
+      }
+      // Still running in (2.2–5 m): keep holding the press without starting sprintAttack or pulling
+      this.buffer = 0;
+      this.chargeArmed = false;
+      return;
+    }
+    // C: fresh attack press during 2.2–5 m straight-run approach prompt → keep it until <= 2.2 m (never rush attack)
+    if (!a && this.approach && input.pressed.attack) {
+      this.approachPending = { target: this.approach.target, until: this.clock + APPROACH_HOLD_MAX };
+      this.buffer = 0;
+      this.chargeArmed = false;
+      return;
+    }
+    // D: BACKSTAB (heavy / berserker / lieutenant from behind while sneaking or Phased): ordinary light swipe,
+    // no snap, ordinary recovery; tag ONLY the intended target's hit `backstab: true` because attacking breaks concealment.
+    if (!a && !this.assassin && !this.approach && !this.approachPending && this.backstabTarget && input.pressed.attack) {
+      const targetId = this.backstabTarget.id;
+      this.backstabTarget = null;
+      this.buffer = 0;
+      this.chargeArmed = false;
+      this.startSwipe(ctx, self, motor, 0, false, 'normal');
+      if (this.action?.kind === 'swipe') this.action.backstabTargetId = targetId;
       return;
     }
     // A10: the FINISHER replaces the swing when its prompt shows (also out of a hitting move's recovery)
@@ -3080,6 +3164,7 @@ export class PlayerCombat implements PlayerCombatModule {
             // the strokes pierce armour / guard; the launcher throws light enemies up (receivers do the launching)
             ...(isStroke(a.move) ? { pierce: true } : {}),
             ...(a.move === 'launcher' ? { launch: LAUNCH.vy } : {}),
+            ...(kind === 'swipe' && a.backstabTargetId === t.id ? { backstab: true as const } : {}),
           },
         );
         if (res.applied && !(t as { noPogo?: boolean }).noPogo) pogoHit = true;
@@ -3598,6 +3683,8 @@ export class PlayerCombat implements PlayerCombatModule {
       this.downedBonused.delete(id);
     }
     if (this.finishTarget && back.has(this.finishTarget.id)) this.finishTarget = null;
+    if (this.approachPending && back.has(this.approachPending.target.id)) this.approachPending = null;
+    if (this.backstabTarget && back.has(this.backstabTarget.id)) this.backstabTarget = null;
     this.hitQueue.length = 0; // (of everyone: also of one who stays dead or was a reinforcement; the new life starts as after a reload)
   }
 

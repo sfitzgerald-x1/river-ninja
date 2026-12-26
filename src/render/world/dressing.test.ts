@@ -56,7 +56,7 @@ it('matches every Ascent roof column to a drawn underside, in both directions',(
       super.recordRoof(start);
       const drawn=new Map<string,number>(), boxes=new Map<string,number>();
       const read=(p:T.Vector3,i:number)=>{
-        p.fromArray(this.points,3*this.indices[i]);
+        p.fromArray(this.points.data,3*this.indices.data[i]);
         p.set(Math.fround(p.x),Math.fround(p.y),Math.fround(p.z));
       };
       const next=(v:number)=>Math.ceil(2*v-.5)*.5+.25;

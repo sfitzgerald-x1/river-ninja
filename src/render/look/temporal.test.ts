@@ -23,10 +23,10 @@ it('uses a warmed pigment pair and forgets previous ink across discontinuities',
   const frame=(t:number,step=.12)=>{
     camera.position.z+=step;camera.updateMatrixWorld();vi.mocked(r.render).mockClear();post.render(r,scene,camera,t);
     expect(r.render).toHaveBeenCalledTimes(2);expect(camera.projectionMatrix.equals(projection)).toBe(true);
-    expect(u.pigment.value).not.toBe(u.lastPaint.value);expect(u.depthMap.value).not.toBe(u.lastDepth.value);
+    expect(u.pigment.value).not.toBe(u.ghost.value);expect(u.depthMap.value).not.toBe(u.ghostDepth.value);
     return u.reuseInk.value;
   };
-  expect(frame(0)).toBe(false);expect(u.lastPaint.value).toBe(second.texture);
+  expect(frame(0)).toBe(false);expect(u.ghost.value).toBe(second.texture);
   expect(frame(.016)).toBe(true);expect(u.pigment.value).toBe(second.texture);
   expect(frame(.032,0)).toBe(false);expect(frame(.032)).toBe(false);
   expect(frame(.048,25)).toBe(false);expect(frame(.064)).toBe(true);
@@ -35,5 +35,19 @@ it('uses a warmed pigment pair and forgets previous ink across discontinuities',
   look!.epoch++;expect(frame(.128)).toBe(false);
   post.setSize(800,450,1);expect(second.width).toBe(800);expect(frame(.144)).toBe(false);
   expect(frame(.5)).toBe(false);expect(frame(.516)).toBe(true);
+  // A Sight frame overwrites both bindings, including depth. The first
+  // normal frame rebinds the pair but cannot reuse the ghost's picture.
+  const temporal=post['temporal']!, ghost=post['ghost'], primary=post['target'];
+  const draw=(t:number,active:boolean)=>{
+    u.hasGhost.value=active;
+    const target=temporal.begin(primary,ghost);
+    const pair=active?ghost:target===primary?second:primary;
+    expect(u.ghost.value).toBe(pair.texture);
+    expect(u.ghostDepth.value).toBe(pair.depthTexture);
+    camera.position.z+=.12;camera.updateMatrixWorld();temporal.capture(camera,t,active);
+    return u.reuseInk.value;
+  };
+  expect(draw(.532,true)).toBe(false);expect(draw(.548,true)).toBe(false);
+  expect(draw(.564,false)).toBe(false);expect(draw(.580,false)).toBe(true);
   const dispose=vi.spyOn(second,'dispose');post.dispose();expect(dispose).toHaveBeenCalledOnce();expect(nibTargets.has(second)).toBe(false);
 });

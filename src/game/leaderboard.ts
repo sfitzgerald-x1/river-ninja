@@ -5,7 +5,7 @@
 // One board per level + seed in this browser's localStorage (nothing leaves the machine). Only FULL CLEARS are recorded
 // (completed with all four bosses; a practice start never reaches here: the game passes no board for it). Best first:
 // the clear time, then fewer deaths, then more kills. At most BOARD_SIZE entries are kept.
-import type { RunResult } from '../core/contract';
+import type { BossId, BossSplit, RunResult } from '../core/contract';
 import { BOSS_ORDER } from '../core/contract';
 import type { SaveStorage } from './runSave';
 
@@ -34,7 +34,23 @@ function parseEntry(v: unknown): RunResult | null {
   if (!finite(e.at) || e.at <= 0 || !Number.isFinite(new Date(e.at).getTime())) return null;
   const deaths = e.deaths === undefined ? 0 : e.deaths;
   if (!finite(deaths) || deaths < 0 || deaths > MAX_COUNT || Math.floor(deaths) !== deaths) return null;
-  return { time: e.time, kills: e.kills, deaths, bosses: BOSS_ORDER.length, completed: true, at: e.at };
+  const assassinations = finite(e.assassinations) && e.assassinations >= 0 && e.assassinations <= MAX_COUNT && Math.floor(e.assassinations) === e.assassinations ? e.assassinations : undefined;
+  const splits = Array.isArray(e.splits)
+    ? (e.splits as unknown[])
+        .filter((s): s is Record<string, unknown> => !!s && typeof s === 'object' && BOSS_ORDER.includes((s as BossSplit).boss) && finite((s as BossSplit).at) && (s as BossSplit).at >= 0 && (s as BossSplit).at < MAX_TIME_S)
+        .map((s): BossSplit => ({
+          boss: s.boss as BossId,
+          at: s.at as number,
+          ...(finite(s.fight) && s.fight >= 0 && s.fight < MAX_TIME_S ? { fight: s.fight } : {}),
+        }))
+    : undefined;
+  const build = typeof e.build === 'string' && e.build.length > 0 && e.build.length <= 40 ? e.build : undefined;
+  return {
+    time: e.time, kills: e.kills, deaths, bosses: BOSS_ORDER.length, completed: true, at: e.at,
+    ...(assassinations !== undefined ? { assassinations } : {}),
+    ...(splits !== undefined ? { splits } : {}),
+    ...(build !== undefined ? { build } : {}),
+  };
 }
 
 export class LocalLeaderboard {
@@ -63,14 +79,24 @@ export class LocalLeaderboard {
   record(r: RunResult): { rank: number | null; entries: RunResult[] } {
     const before = this.entries();
     if (!r.completed || r.bosses < BOSS_ORDER.length) return { rank: null, entries: before };
-    const mine: RunResult = { time: r.time, kills: r.kills, deaths: r.deaths ?? 0, bosses: r.bosses, completed: true, at: r.at };
+    const mine: RunResult = {
+      time: r.time, kills: r.kills, deaths: r.deaths ?? 0, bosses: r.bosses, completed: true, at: r.at,
+      ...(r.assassinations !== undefined ? { assassinations: r.assassinations } : {}),
+      ...(r.splits !== undefined ? { splits: r.splits.map((s) => ({ ...s })) } : {}),
+      ...(r.build !== undefined ? { build: r.build } : {}),
+    };
     const all = [...before, mine].sort(compareRuns);
     const idx = all.indexOf(mine);
     const entries = all.slice(0, BOARD_SIZE);
     const rank = idx < BOARD_SIZE ? idx + 1 : null;
     if (rank !== null && this.storage) {
       try {
-        this.storage.setItem(this.key, JSON.stringify(entries.map(({ time, kills, deaths, at }) => ({ time, kills, deaths, at }))));
+        this.storage.setItem(this.key, JSON.stringify(entries.map(({ time, kills, deaths, at, assassinations, splits, build }) => ({
+          time, kills, deaths, at,
+          ...(assassinations !== undefined ? { assassinations } : {}),
+          ...(splits !== undefined ? { splits } : {}),
+          ...(build !== undefined ? { build } : {}),
+        }))));
       } catch {
         // storage refused: the screen still shows the rank; nothing persists
       }
