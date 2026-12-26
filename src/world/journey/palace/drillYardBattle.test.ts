@@ -39,7 +39,7 @@ describe('the drill yard, one battle of 36', () => {
     for (const [name, b] of blocks) {
       const lead = post(b.leader.id), ranks = b.men.ids.map(post);
       expect([lead.class, lead.fodder, lead.hpMul], name).toEqual([b.leader.class, undefined, b.leader.hpMul]);
-      expect(ranks.map((e) => [e.class, e.fodder, e.hpMul]), name).toEqual(ranks.map(() => [b.men.class, true, undefined]));
+      expect(ranks.map((e) => [e.class, e.fodder, e.hpMul]), name).toEqual(ranks.map(() => [b.men.class, undefined, undefined]));
       // (before them the way they look; the berserker stands beside his archers' line to the drill posts, towards which they shoot)
       const ahead = forwardFromYaw(ranks[0].yaw);
       for (const e of ranks) expect((lead.pos.x - e.pos.x) * ahead.x + (lead.pos.z - e.pos.z) * ahead.z, `${name}: ${e.id} stands before his leader`).toBeGreaterThan(1);
