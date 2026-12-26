@@ -106,6 +106,9 @@ const walk = (speed: number) => (p: Place): Script => {
   return { steps: to + s(0.7), stick: [{ from: 10, to, x: 0, y: speed / RUN }] };
 };
 
+/** To the end of the place, and there he stands and listens: the birds call every second or two. */
+const listens = (p: Place): Script => ({ ...walk(WALK)(p), steps: s(10) });
+
 /** m a knight walks from one step to the next, at the most: 3.2 m/s (HEAVY.walkSpeed) while the player is beyond his leash, 3.6 (HEAVY_V2.walkSpeed) within it, up to 8 % more
  *  by his id, for the 23 simulation steps between two of his. */
 const TREAD = 23, PACE = { far: 1.33, near: 1.49 };
@@ -162,7 +165,8 @@ export const SCENES: readonly Scene[] = [
   { id: 'campfire', part: 'game', name: 'Towards a camp fire', sounds: ['campfire'], place: 'campfire', aside: 0.6, lasts: true, script: walk(WALK) },
   { id: 'wind-bamboo', part: 'game', name: 'Wind in the bamboo', sounds: ['wind-bamboo'], place: 'bamboo', lasts: true, script: walk(WALK) },
   { id: 'wind-leaves', part: 'game', name: 'Wind in the leaves', sounds: ['wind-leaves'], place: 'leaves', lasts: true, script: walk(WALK) },
-  { id: 'wind-snow', part: 'game', name: 'Wind on a snowy height', sounds: ['wind-snow'], place: 'height', lasts: true, script: walk(WALK) },
+  // (with its single calls: they come by chance, so the scene does not promise them)
+  { id: 'spring', part: 'game', name: 'Spring', sounds: ['season-spring'], place: 'spring', lasts: true, script: listens },
   // From 6 m he comes with the drawn blade: 0.5 s after the warning his line is fixed, 0.9 s after it he runs along it. The player leaves it in between.
   { id: 'foe-long', part: 'game', name: 'A ronin’s long blade', sounds: ['ronin-draw', 'foe-swing-long'], place: 'open', rounds: 5, aside: 0.6, cast: { id: 9906, class: 'wanderer', ahead: 6, wakes: 20 },
     script: () => ({ steps: 480, faces: true, then: { steps: 98, stick: [{ from: 33, to: 54, x: 1, y: 0 }] } }) },

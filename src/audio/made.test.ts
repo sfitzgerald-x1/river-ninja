@@ -676,9 +676,10 @@ describe('what lasts', () => {
       }
     });
     await play();
-    await vi.waitFor(() => expect(decoded).toBe(SOUND_NAMES.length * 2)); // (two versions of each, one take)
+    const here = SOUND_NAMES.filter((n) => !SOUNDS[n].file), loops = here.filter((n) => (LASTING as readonly SoundName[]).includes(n)); // (this level has no seasons)
+    await vi.waitFor(() => expect(decoded).toBe(here.length * 2)); // (two versions of each, one take)
     await new Promise((r) => setTimeout(r, 0));
-    expect(read).toBe((SOUND_NAMES.length - LASTING.length) * 2);
+    expect(read).toBe((here.length - loops.length) * 2);
   });
 
   it('a round that is longer than its file is not played, and the rest is', async () => {

@@ -81,6 +81,37 @@ Real blades and armour (cut and levelled, nothing else)
   Licence: CC0 1.0
   Used in: heavy-step-wood/a
 
+The seasons (cut and levelled, nothing else)
+"Dawn chorus Ashdown Forrest Distact Cuckoo.wav"
+  Author:  Simon Spiers
+  Address: https://freesound.org/people/Simon%20Spiers/sounds/344880/
+  Licence: CC0 1.0
+  Used in: season-spring/a, call-spring/a
+
+"Silencyo_COUNTRY_DAY_Birds_Cuckoo_Morning_6AM.aif"
+  Author:  silencyo
+  Address: https://freesound.org/people/silencyo/sounds/81720/
+  Licence: CC0 1.0
+  Used in: season-spring/a, call-spring/a, call-cuckoo/a
+
+"Rain and Japanese Nightingale"
+  Author:  hoshisato
+  Address: https://freesound.org/people/hoshisato/sounds/822518/
+  Licence: CC0 1.0
+  Used in: call-spring/a
+
+"bird-chirping-sounds"
+  Author:  syncopika
+  Address: https://opengameart.org/content/bird-chirping-sounds
+  Licence: CC0 1.0
+  Used in: call-spring/a
+
+"ambient-bird-sounds"
+  Author:  isaiah658
+  Address: https://opengameart.org/content/ambient-bird-sounds
+  Licence: CC0 1.0
+  Used in: call-spring/a
+
 Synthesised by the script
   Wholly:  none
   In part: none

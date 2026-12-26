@@ -7,6 +7,7 @@ import { Engine } from './engine';
 import type { SnowOn } from './ground';
 import { Places, type Heard } from './lasting';
 import { LISTENED, createListener, type Cue, type FootDown, type Listened, type Seen } from './listen';
+import { Seasons } from './seasons';
 import { createSettings, type SoundSettings } from './settings';
 import type { LastingName, SoundName, Version } from './sounds';
 
@@ -51,6 +52,8 @@ export function createAudio(o: {
   seen?: Seen;
   /** nobody shouts as the fight begins (asked each time): on the page, a scene about something else */
   quiet?: () => boolean;
+  /** the shares of spring, summer, autumn and winter (their squares add up to 1) where the game knows better than the level's legs: in the temple garden; null elsewhere */
+  season?: (x: number, z: number) => readonly number[] | null;
   /** also the sounds the game does not use yet (the page) */
   all?: boolean;
   /** open the sound device in a task of its own right after this one, not inside this call (the game's boot) */
@@ -59,7 +62,7 @@ export function createAudio(o: {
   seed?: number;
 }): GameAudio {
   const settings = createSettings();
-  const engine = new Engine(settings, new Places(o.level, o.physics), o.seed);
+  const engine = new Engine(settings, new Places(o.level, o.physics, new Seasons(o.level.paths, o.season)), o.seed);
   const listener = createListener(o);
   /** Nothing that goes wrong with the sound may reach the game (the event bus rethrows). */
   const safely = (fn: () => void): void => {
