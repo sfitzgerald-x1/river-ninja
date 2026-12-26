@@ -1,5 +1,6 @@
 import * as T from 'three';
-import type { GameEvents } from '../../core/contract';
+import { markSize, type OffscreenTells } from './offscreen';
+import type { CharacterView, GameEvents } from '../../core/contract';
 import { Stamp, type Batch } from './ink';
 
 type Sign = GameEvents['hidingSign'];
@@ -17,6 +18,17 @@ const dust = new T.Color('#c9bfaf'),
   snow = new T.Color('#efffff'),
   blue = new T.Color('#386077');
 const unit = (x: number) => Math.min(1, Math.max(0, x));
+function slits(c: CanvasRenderingContext2D, age: number, i = 0) {
+  const blink = unit(Math.abs(((age + i * 0.53) % 1.92) - 1.22) * 14);
+  c.fillStyle = '#fffce3';
+  for (let side = -1; side <= 1; side += 2) {
+    c.beginPath();
+    c.moveTo(side * 1.7, 0);
+    c.lineTo(side * 13, -3.4 * blink);
+    c.quadraticCurveTo(side * 10, 4.5 * blink, side * 2, 1.8 * blink);
+    c.fill();
+  }
+}
 const tail = 0.48;
 const { sin, cos } = Math;
 
@@ -304,7 +316,6 @@ export class HidingSigns {
         if (!visible(camera.position, p)) continue;
         p.project(camera);
         if (Math.abs(p.x) > 1.1 || Math.abs(p.y) > 1.1) continue;
-        const blink = unit(Math.abs(((age + i * 0.53) % 1.92) - 1.22) * 14);
         c.save();
         c.translate((w * (1 + p.x)) / 2, (h * (1 - p.y)) / 2);
         c.scale(scale, scale);
@@ -314,50 +325,46 @@ export class HidingSigns {
         shade.addColorStop(1, 'rgba(6,12,16,0)');
         c.fillStyle = shade;
         c.fillRect(-24, -24, 48, 48);
-        c.fillStyle = '#fffce3';
-        for (let side = -1; side <= 1; side += 2) {
-          c.beginPath();
-          c.moveTo(side * 1.7, 0);
-          c.lineTo(side * 13, -3.4 * blink);
-          c.quadraticCurveTo(side * 10, 4.5 * blink, side * 2, 1.8 * blink);
-          c.fill();
-        }
+        slits(c, age, i);
         c.restore();
       }
     }
   }
 
-  /** Three paired brush tips like a little flight of birds, never an attack arrow. */
-  edge(c: CanvasRenderingContext2D, w: number, h: number, camera: T.PerspectiveCamera, now: number) {
+  /** The first pair follows the same clock even as the camera turns away. */
+  edge(
+    c: CanvasRenderingContext2D,
+    w: number,
+    h: number,
+    camera: T.PerspectiveCamera,
+    now: number,
+    tells: OffscreenTells,
+    player: CharacterView,
+  ) {
     for (const { sign: s, start, end } of this.live.values()) {
       if (now >= end || now <= start) continue;
       const p = this.p.set(s.at.x, s.at.y, s.at.z).applyMatrix4(camera.matrixWorldInverse);
       const x = p.x * camera.projectionMatrix.elements[0],
         y = -p.y * camera.projectionMatrix.elements[5];
       if (p.z < 0 && Math.abs(x) < -p.z && Math.abs(y) < -p.z) continue;
-      const dx = x,
-        dy = p.z >= 0 ? Math.max(0.001, Math.abs(y) + p.z) : y;
-      // Keep the right-hand flock inside the touch buttons on short landscape screens.
-      const side = dx > 0 && h < 500 ? 0.24 : 0.42;
-      const fit = Math.min((w * side) / Math.max(0.001, Math.abs(dx)), (h * 0.36) / Math.max(0.001, Math.abs(dy)));
+      const scale = markSize(w, h) / 16;
+      const spot = tells.edgeSpot(s.at, 21 * scale, w, h, camera, player);
+      if (!spot) continue;
+      const age = now - start,
+        duck = unit(1 - (end - now) * 4);
       c.save();
-      c.translate(w / 2 + dx * fit, h / 2 + dy * fit);
-      c.scale(Math.min(1, h / 520), Math.min(1, h / 520));
-      c.globalAlpha = 0.8 * unit((now - start) * 4) * unit((end - now) * 5);
-      for (let j = -1; j <= 1; j++) {
-        const a = j * 13,
-          b = 6 * Math.abs(j) + 2 * sin(now * 8 + j);
-        c.beginPath();
-        c.moveTo(a - 7, b - 3);
-        c.lineTo(a, b + 1);
-        c.lineTo(a + 7, b - 3);
-        c.lineWidth = 5;
-        c.strokeStyle = '#fff3d5';
-        c.stroke();
-        c.lineWidth = 2.5;
-        c.strokeStyle = '#263832';
-        c.stroke();
-      }
+      c.translate(spot.x, spot.y);
+      c.scale(scale, scale);
+      c.globalAlpha = unit(age * 7) * (1 - duck * duck);
+      c.fillStyle = '#091217';
+      c.beginPath();
+      c.moveTo(-19, -3);
+      c.quadraticCurveTo(-12, -10, 3, -7);
+      c.quadraticCurveTo(10, -9, 19, -4);
+      c.quadraticCurveTo(15, 6, 7, 6);
+      c.quadraticCurveTo(-12, 11, -19, -3);
+      c.fill();
+      slits(c, age);
       c.restore();
     }
   }

@@ -3503,7 +3503,6 @@ export class InkVfx implements VfxSystem {
     }
     if (this.hiding.active && this.camera) {
       this.hiding.eyes(c, w, h, this.camera, _time, this.groveSight);
-      this.hiding.edge(c, w, h, this.camera, _time);
     }
     if (this.camera) this.lines.draw(c, w, h, this.camera);
     for (const q of this.charges) { const p = project(q); if (p.visible) paintCharge(c, p.x, p.y, q.size * signHeight(w, h) / 720, q); }
@@ -3514,6 +3513,7 @@ export class InkVfx implements VfxSystem {
       let player: CharacterView | undefined;
       for (let i = 0; i < this.views.length; i++) if (this.views[i].kind === 'player') { player = this.views[i]; break; }
       this.offscreen.draw(c, w, h, _time, this.camera, player, this.frameDt); this.called.draw(c, w, h, this.camera, player, this.offscreen);
+      if (player && this.hiding.active) this.hiding.edge(c, w, h, this.camera, _time, this.offscreen, player);
     }
     // The hunt's ground warnings, over the canes (and over every scene pass and post: this overlay is drawn last).
     if (this.huntMarks.active) this.huntMarks.draw(c, project, this.actorFn, this.player, this.camera?.position, this.views); // (he draws in front of a mark beyond him)

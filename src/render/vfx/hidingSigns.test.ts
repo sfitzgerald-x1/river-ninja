@@ -1,6 +1,7 @@
 import * as T from 'three';
 import { expect, it } from 'vitest';
-import type { GameEvents } from '../../core/contract';
+import { OffscreenTells } from './offscreen';
+import type { CharacterView, GameEvents } from '../../core/contract';
 import { HidingSigns } from './hidingSigns';
 import { Stamp, type Batch } from './ink';
 
@@ -99,26 +100,48 @@ it('reveals one pair at a time, never through distant stone or beyond emergence'
   expect(count(3)).toBe(0);
 });
 
-it('a quiet edge flock only for off-camera sites, until emergence', () => {
-  const h = new HidingSigns();
-  let draws = 0;
+it('blinks with the first pair off camera, yielding to attacks and touch buttons', () => {
+  const h = new HidingSigns(),
+    tells = new OffscreenTells();
+  const player = { pos: { x: 0, y: 0, z: -6 } } as CharacterView;
+  const draws: number[][] = [],
+    lids: number[] = [];
   const noop = () => {};
   const ctx = {
     save: noop,
     restore: noop,
     scale: noop,
-    translate: () => draws++,
+    translate: (x: number, y: number) => draws.push([x, y]),
     beginPath: noop,
     moveTo: noop,
-    lineTo: noop,
-    stroke: noop,
+    lineTo: (_: number, y: number) => lids.push(y),
+    quadraticCurveTo: noop,
+    fill: noop,
   } as unknown as CanvasRenderingContext2D;
   h.push(sign, 0);
-  h.edge(ctx, 844, 390, camera, 1);
-  expect(draws).toBe(0);
-  h.push({ ...sign, hideId: 'behind', at: { x: 0, y: 0, z: 10 } }, 0);
-  h.edge(ctx, 844, 390, camera, 1);
-  expect(draws).toBe(1);
-  h.edge(ctx, 844, 390, camera, 3);
-  expect(draws).toBe(1);
+  const draw = (t: number) => h.edge(ctx, 844, 390, camera, t, tells, player);
+  draw(1);
+  expect(draws).toHaveLength(0);
+  h.push({ ...sign, hideId: 'behind', at: { x: 10, y: 0, z: 10 } }, 0);
+  draw(0);
+  draw(1);
+  expect(draws).toHaveLength(1);
+  expect(lids).toEqual([-3.4, -3.4]);
+  const [x, y] = draws[0];
+  tells.shown = 1;
+  Object.assign(tells.marks[0], { x, y, reach: 35 });
+  draw(1.22);
+  expect(Math.hypot(draws[1][0] - x, draws[1][1] - y)).toBeGreaterThan(53);
+  expect(lids.slice(2).every((v) => v === 0)).toBe(true);
+  tells.readButtons = (out) => {
+    out.set([0, 0, 844, 390]);
+    return 1;
+  };
+  tells.draw(ctx, 844, 390, 1.5, camera, player, 0.5);
+  draw(1.5);
+  expect(draws).toHaveLength(2);
+  tells.readButtons = () => 0;
+  tells.draw(ctx, 844, 390, 3, camera, player, 0.5);
+  draw(3);
+  expect(draws).toHaveLength(2);
 });
