@@ -110,8 +110,8 @@ export interface WispHost {
   wispSquad(): Squad | null;
   /** (a battle, not a master) its group: its wisps are its members, on its ground (shared/battle.ts) */
   readonly battleGroup?: number;
-  /** (the garden's act 4, battleWisp.ts) its wisps take their FULL part in the battle: a place among those who press him, the ring without one,
-   *  nothing across the edge, still at their post while they stand by. Absent: none of it, every wisp as ever. */
+  /** Garden wisps share the blade turn and ask for a pressing place except in close quarters.
+   *  They respect the ground and stand-by orders in either case. */
   readonly garden?: true;
   /** Only a garden keeper with a ground of its own. An uprooted wisp flies back to the nearest edge of that ground. */
   readonly actGround?: readonly Box3[];
@@ -816,8 +816,12 @@ export class WispActor implements Actor {
   /** (the garden) A PLACE AMONG THOSE WHO PRESS HIM: asked for while it is ready to charge, or is near him. Null: it has one, or there is no limit;
    *  else the ring in which it holds off. (Between two charges, out there, it asks for none: it would only keep a red from his.) */
   private askPlace(ctx: SimContext, d: number, ready: boolean): typeof RING | null {
-    const turn = this.host.wispSquad()?.turn, limit = turn?.limit(ctx.time);
-    if (!turn || !limit) return null;
+    const turn = this.host.wispSquad()?.turn;
+    // On the lawn, bid and renew as before. Inside, stop renewing; the ring can reclaim
+    // the place normally, without dropping a warning already in progress at the crossing.
+    if (!turn || turn.closeQuarters) return null;
+    const limit = turn.limit(ctx.time);
+    if (!limit) return null;
     return (ready || d < limit.within + TURN.clear) && turn.mayPress(this.id, ctx.time, d) ? null : RING;
   }
   /** (the garden) He is across the edge: it knows nothing of him and hovers where it is. It stands by: at its post, its eyes on him. It begins nothing. */
@@ -883,7 +887,7 @@ export class WispActor implements Actor {
     const contact = ctx.time + dangerStart;
     if (!this.landingClear(contact)) return false;
     const turn = this.host.wispSquad()?.turn;
-    if (turn && !turn.ask(this.id, ctx.time, false, dangerStart, dangerStart + 0.2)) return false; // (one warning at a time, where the battle says so)
+    if (turn && !turn.ask(this.id, ctx.time, false, dangerStart, dangerStart + 0.2, !!this.host.garden && turn.closeQuarters)) return false; // (one warning at a time, where the battle says so)
     turn?.begin(this.id, ctx.time, contact + 0.2);
     // commit: the claim, the tell (both ends fixed now)
     this.coven.claimCharge(this);
