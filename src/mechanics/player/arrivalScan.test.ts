@@ -160,6 +160,7 @@ const TABLE: Record<string, Row> = {
   'sorceress/sorceress.ts::fall': { n: 1, cats: ["water-surface"], why: "dead: she comes to rest on the water's surface" },
   'sorceress/sorceress.ts::fly': { n: 3, cats: ["never-grounds"], why: "in the air: hover height follows her ground" },
   'sorceress/sorceress.ts::glide': { n: 2, cats: ["never-grounds", "restore"], why: "in the air: her 2 s descent from the balcony to her duel ground" },
+  'sorceress/sorceress.ts::planSpell': { n: 2, cats: ["restore"], why: "asks what she would cast from a place she may warp to: her own place is put back in the same call" },
   'sorceress/sorceress.ts::startAgain': { n: 1, cats: ["restore"], why: "battle restart: returns to her post" },
   'sorceress/sorceress.ts::stepSlip': { n: 1, cats: ["never-grounds"], why: "in the air: warp arrival on dry ground via shared warp.ts" },
   'sorceress/sorceress.ts::enter': { n: 1, cats: ["never-grounds"], why: "in the air: Act 4 float entrance start at balcony" },
