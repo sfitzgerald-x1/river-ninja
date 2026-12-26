@@ -33,6 +33,7 @@ export class Motion {
   private carryDraw = false;
   private drawPace = -1;
   private slideCarry = 0;
+  private sprintCycle = 0;
   private blend = 1;
   private lastState: CharacterView['anim'] | undefined;
   private speed = 0;
@@ -327,20 +328,33 @@ export class Motion {
       arm.hand.quaternion.slerp(this.rot, weight);
     }
   }
-  // Sprint rake from vertical. Move the shoulders under the fixed scarf socket.
+  // Pull back at the clavicles, not the spine: the sprint already has
+  // its lean, and the scarf socket and planted leg must keep their paths.
   private sprintArms(weight: number, pace = smoothstep(8.5, 12.5, this.speed)) {
     if (!this.sleeves) return;
-    const rake = 1.38 * (0.75 + 0.25 * pace);
-    const upper = rake + 0.075, lower = rake - 0.075;
+    const rake = 1.46 - 0.12 * (1 - pace);
+    // Counter the clip's shoulder seesaw so the wrists trail together.
+    const roll = Math.cos(this.sprintCycle + 0.55);
+    // Cancel the sideways bob, leaving a lane on his right for the red
+    // tail. Both arms lag the same way as he banks into a turn.
+    const lag = this.bank * 0.09 - 0.045 * (1 + roll);
     this.weight = weight;
     for (let i = 0; i < 2; i++) {
       const arm = this.limbs[i], sign = i ? -1 : 1;
       const { shoulder, palm } = this.sleeves[i];
-      this.angle = sign * weight * -0.23 * (0.6 + 0.4 * pace);
+      this.angle = sign * weight * -0.22;
       this.rotate(shoulder, T.Object3D.DEFAULT_UP);
-      this.dir.set(sign * 0.33, -Math.cos(upper), -Math.sin(upper));
+      // Unwind the torso bank at the clavicles so a tight turn doesn't
+      // lift one hand clear of the other. Keep the lateral lag below.
+      this.angle = (0.31 * this.bank - 0.46 * roll) * weight;
+      this.rotate(shoulder, zAxis);
+      // One small rebound per footfall, one hand a fraction of a step late.
+      const spring = 0.032 * Math.sin(2 * this.sprintCycle - 1.8 - sign * 0.4);
+      const trail = rake - 0.054 * roll * sign + spring;
+      const upper = trail + 0.027, lower = trail - 0.027;
+      this.dir.set(sign * 0.17 + lag, -Math.cos(upper), -Math.sin(upper));
       this.aim(arm.upper, arm.lower.bone);
-      this.dir.set(sign * 0.16, -Math.cos(lower), -Math.sin(lower));
+      this.dir.set(sign * 0.13 + lag, -Math.cos(lower), -Math.sin(lower));
       this.aim(arm.lower, arm.hand);
       // UAL points the fingers along local +Y, thumb along +Z.
       this.save(palm);
@@ -439,7 +453,11 @@ export class Motion {
       if (!carry) return;
       const weight = smoothstep(2.5, 6, speed) * carry;
       if (jog && (v.anim === 'run' || a === 'throw')) this.runArms(cycle, v.animTime, weight);
-      else this.sprintArms(weight);
+      else {
+        // Preserve the last displayed phase through a slide or draw.
+        this.sprintCycle = cycle;
+        this.sprintArms(weight);
+      }
     } else if (fast || air) {
       const p = v.animProgress;
       const sweep = a === 'throw' || a === 'cast' ? 1 - smoothstep(0, 0.16, p) + smoothstep(0.73, 1, p) : 1;
