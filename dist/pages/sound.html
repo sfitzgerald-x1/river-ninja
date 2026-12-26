@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <title>River Ninja — the sounds, seen</title>
+    <style>:root{--side:380px;--below:0px}canvas#game,canvas#overlay{transform:translate(calc(var(--side) / -2), calc(var(--below) / -2))}#list{z-index:10;width:var(--side);box-sizing:border-box;overscroll-behavior:contain;touch-action:pan-y;background:#f2eee4;border-left:1px solid #15151538;padding:18px 18px 28px;font-size:17px;line-height:1.4;position:fixed;top:0;bottom:0;right:0;overflow-y:auto}#list h1{margin:0 0 6px;font-size:24px;font-weight:600}#list p{margin:0 0 12px}#state{color:#151515b8;min-height:1.4em}button{min-width:44px;min-height:44px;font:inherit;color:#151515;cursor:pointer;touch-action:manipulation;background:0 0;border:1px solid #15151559;border-radius:3px;padding:8px 14px}button:hover:not(:disabled){background:#15151512}button:focus-visible,input:focus-visible{outline-offset:2px;outline:2px solid #b22a1a}button:disabled{color:#1515158c;cursor:default;border-style:dashed}.tools{flex-wrap:wrap;align-items:center;gap:8px;margin-bottom:12px;display:flex}.tools label{flex:160px;align-items:center;gap:10px;min-height:44px;display:flex}.tools input{accent-color:#151515;touch-action:pan-x;flex:1;min-width:80px;height:44px;margin:0}#list h2{margin:22px 0 8px;font-size:19px;font-weight:600}#scenes ol{margin:0;padding:0;list-style:none}#scenes li{border-top:1px solid #15151524;padding:8px 0}.scene{text-align:left;border-color:#0000;width:100%;font-size:19px}.scene[aria-current=true]{background:#1515150d;border-color:#0000 #0000 #0000 #b22a1a;border-left-style:solid;border-left-width:4px}.versions{align-items:center;gap:8px;margin:6px 0 0 14px;display:flex}.versions span{flex:1;font-size:16px}.versions button[aria-pressed=true]{color:#f2eee4;background:#151515}.meter{background:#15151524;width:72px;height:4px}.meter i{transform-origin:0;background:#b22a1a;height:100%;display:block;transform:scaleX(0)}#choices{overflow-wrap:anywhere;-webkit-user-select:text;user-select:text;margin-top:8px;font-size:16px;display:block}#loudness table{border-collapse:collapse;font-variant-numeric:tabular-nums;width:100%;font-size:16px}#loudness th,#loudness td{text-align:left;font-weight:inherit;border-top:1px solid #15151524;padding:4px 8px 4px 0}#loudness th:nth-child(3),#loudness td:nth-child(3){text-align:right}#loudness td:last-child{width:72px;padding-right:0}#loudness tr.chosen{font-weight:700}#loudness i{background:#151515;height:4px;display:block}#caption{z-index:5;left:0;right:var(--side);bottom:calc(var(--below) + 14px);text-align:center;pointer-events:none;text-shadow:0 0 6px #f2eee4,0 0 6px #f2eee4,0 0 3px #f2eee4;padding:0 16px;position:fixed}#title{font-size:20px}#heard{min-height:1.4em;font-size:16px}@media (width<=800px){:root{--side:0px;--below:50vh}#list{width:auto;height:var(--below);border-top:1px solid #15151538;border-left:0;padding:12px 14px 28px;top:auto;left:0}}</style>
+    <script type="module" crossorigin src="../assets/sound-Bh2KPYfn.js"></script>
+    <link rel="modulepreload" crossorigin href="../assets/style-BtSKn6k6.js">
+    <link rel="modulepreload" crossorigin href="../assets/preload-helper-R788qrqa.js">
+    <link rel="modulepreload" crossorigin href="../assets/math-BzhFhGz_.js">
+    <link rel="modulepreload" crossorigin href="../assets/contract-nFMWhh2P.js">
+    <link rel="modulepreload" crossorigin href="../assets/three.core-BON8mvXy.js">
+    <link rel="modulepreload" crossorigin href="../assets/terrain-CvPNfuHI.js">
+    <link rel="modulepreload" crossorigin href="../assets/trunks-CQ5DjOYA.js">
+    <link rel="modulepreload" crossorigin href="../assets/foliage-33QiWavd.js">
+    <link rel="modulepreload" crossorigin href="../assets/hallIsFirst-DhpmORfy.js">
+    <link rel="modulepreload" crossorigin href="../assets/targeting-D86c2Y5J.js">
+    <link rel="modulepreload" crossorigin href="../assets/phantom-Fkc0UNSe.js">
+    <link rel="modulepreload" crossorigin href="../assets/sorcerer-ClJ98OF4.js">
+    <link rel="modulepreload" crossorigin href="../assets/watchV2On-D4XCN5U1.js">
+    <link rel="modulepreload" crossorigin href="../assets/courtData-SHAdhWRh.js">
+    <link rel="modulepreload" crossorigin href="../assets/resume-l0vWqjP-.js">
+    <link rel="modulepreload" crossorigin href="../assets/gardenPlan-DGfTUbZ-.js">
+    <link rel="modulepreload" crossorigin href="../assets/gardenLayouts-CTsbOO--.js">
+    <link rel="modulepreload" crossorigin href="../assets/courtKeepers-BJcKKIdy.js">
+    <link rel="modulepreload" crossorigin href="../assets/graph-BQP3W_ui.js">
+    <link rel="modulepreload" crossorigin href="../assets/gardenWaters-Iy9g9W-o.js">
+    <link rel="modulepreload" crossorigin href="../assets/world-BhpL_EOh.js">
+    <link rel="stylesheet" crossorigin href="../assets/style-CMErgWa0.css">
+    <link rel="stylesheet" crossorigin href="../assets/resume-C6gwOPdP.css">
+  </head>
+  <body>
+    <main id="stage" aria-label="The stage. A click plays the scene again."></main>
+    <div id="caption"><div id="title"></div><div id="heard"></div></div>
+    <aside id="list">
+      <h1>The sounds, seen</h1>
+      <p>Pick a scene. Where there are versions, choose the one that fits.</p>
+      <p id="state" role="status">Opening the page…</p>
+      <div class="tools">
+        <button id="all" type="button" disabled>Play all</button>
+        <button id="mute" type="button" aria-pressed="false" disabled>Mute</button>
+        <label>Volume <input id="volume" type="range" min="0" max="1" step="0.01" disabled /></label>
+      </div>
+      <div id="scenes"></div>
+      <div><button id="copy" type="button" disabled>Copy my choices</button><output id="choices"></output></div>
+      <section id="loudness" hidden>
+        <h2>How loud each sound is</h2>
+        <p>0 dB is steel on steel. Ten dB less sounds about half as loud.</p>
+        <table>
+          <thead><tr><th scope="col">Sound</th><th scope="col">Version</th><th scope="col">dB</th><td></td></tr></thead>
+          <tbody></tbody>
+        </table>
+      </section>
+    </aside>
+  </body>
+</html>

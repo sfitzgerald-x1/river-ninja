@@ -1,0 +1,424 @@
+Sound effects of River Ninja (first.bin), made by src/audio/tools/make.py.
+All recordings are CC0 1.0 (https://creativecommons.org/publicdomain/zero/1.0/); they are cut, filtered and mixed. What is made with OpenAI is no recording and not under CC0: see the end.
+
+"20 Sword Sound Effects (Attacks and Clashes)"
+  Author:  StarNinjas
+  Address: https://opengameart.org/content/20-sword-sound-effects-attacks-and-clashes
+  Licence: CC0 1.0
+  Used in: blade-on-blade/a
+
+"RPG Audio"
+  Author:  Kenney Vleugels (www.kenney.nl)
+  Address: https://kenney.nl/assets/rpg-audio
+  Licence: CC0 1.0
+  Used in: garden-temple-shut/a, garden-temple-lift/a
+
+"100 CC0 SFX"
+  Author:  rubberduck
+  Address: https://opengameart.org/content/100-cc0-sfx
+  Licence: CC0 1.0
+  Used in: garden-temple-shut/a, garden-temple-lift/a
+
+The voices of real men (cut and levelled, nothing else)
+"Voice Clip Pack - Male Adventurer RPG / RPG Male Adventurer/attackbig0.wav"
+  Author:  Brandon Song (wolfwoot)
+  Address: https://opengameart.org/content/voice-clip-pack-male-adventurer-rpg
+  Licence: CC0 1.0
+  Used in: tower-roar/a
+
+"MaleAttacks_Medium"
+  Author:  BaggoNotes
+  Address: https://freesound.org/people/BaggoNotes/sounds/719511/
+  Licence: CC0 1.0
+  Used in: butcher-roar/a, berserker-roar/a, heavy-roar/a
+
+"sigh.wav"
+  Author:  Ashtalon
+  Address: https://freesound.org/people/Ashtalon/sounds/275055/
+  Licence: CC0 1.0
+  Used in: shogun-hmm/a
+
+Real blades and armour (cut and levelled, nothing else)
+"Nakiri Knife sharpening 01"
+  Author:  Sadiquecat
+  Address: https://freesound.org/people/Sadiquecat/sounds/816681/
+  Licence: CC0 1.0
+  Used in: warn-light/a
+
+"Sharpen Knife.wav"
+  Author:  3bagbrew
+  Address: https://freesound.org/people/3bagbrew/sounds/575945/
+  Licence: CC0 1.0
+  Used in: warn-heavy/a
+
+"Whoosh - 60cm ish stick Best-of - Multitake Stereo 2"
+  Author:  Sadiquecat
+  Address: https://freesound.org/people/Sadiquecat/sounds/855839/
+  Licence: CC0 1.0
+  Used in: foe-swing/a
+
+"Katana sword.wav"
+  Author:  see the address
+  Address: https://freesound.org/s/403235/
+  Licence: CC0 1.0
+  Used in: foe-swing-long/a
+
+"Whoosh - 60cm ish stick Best-of - Multitake Stereo"
+  Author:  Sadiquecat
+  Address: https://freesound.org/people/Sadiquecat/sounds/855840/
+  Licence: CC0 1.0
+  Used in: foe-swing-heavy/a, foe-overhead/a
+
+"Knight Left Footstep on Gravel 5 (With Chainmail)"
+  Author:  Ali_6868
+  Address: https://freesound.org/people/Ali_6868/sounds/384884/
+  Licence: CC0 1.0
+  Used in: heavy-step-earth/a
+
+"Knight Right Footstep on Gravel 1 (With Chainmail)"
+  Author:  Ali_6868
+  Address: https://freesound.org/people/Ali_6868/sounds/384887/
+  Licence: CC0 1.0
+  Used in: heavy-step-earth/a
+
+"Knight Left Footstep on Gravel 4 (With Chainmail)"
+  Author:  Ali_6868
+  Address: https://freesound.org/people/Ali_6868/sounds/384885/
+  Licence: CC0 1.0
+  Used in: heavy-step-earth/a
+
+"Knight Right Footstep on Gravel 2 (With Chainmail)"
+  Author:  Ali_6868
+  Address: https://freesound.org/people/Ali_6868/sounds/384886/
+  Licence: CC0 1.0
+  Used in: heavy-step-earth/a
+
+"Footsteps Knight team - Walk & run, castle hall"
+  Author:  Vrymaa
+  Address: https://freesound.org/people/Vrymaa/sounds/770083/
+  Licence: CC0 1.0
+  Used in: heavy-step-stone/a
+
+"Footsteps on wood floor"
+  Author:  IENBA
+  Address: https://freesound.org/people/IENBA/sounds/485421/
+  Licence: CC0 1.0
+  Used in: heavy-step-wood/a
+
+"Leaves rustling.wav"
+  Author:  leah15
+  Address: https://freesound.org/people/leah15/sounds/191454/
+  Licence: CC0 1.0
+  Used in: hide-wood/a
+
+"twig snap classic.wav"
+  Author:  martian
+  Address: https://freesound.org/people/martian/sounds/251464/
+  Licence: CC0 1.0
+  Used in: hide-wood/a
+
+"Flapping wings (foley)"
+  Author:  Nakhas
+  Address: https://freesound.org/people/Nakhas/sounds/506940/
+  Licence: CC0 1.0
+  Used in: hide-wood/a, hide-wall/a, hide-wall-land/a, hide-wings/a
+
+"WOODBrk-Int_Twig Snap high Freq_JvZ_OwSFX"
+  Author:  Joshua_van_Zyl
+  Address: https://freesound.org/people/Joshua_van_Zyl/sounds/763612/
+  Licence: CC0 1.0
+  Used in: hide-wood/a
+
+"WOODBrk_Twig Snap_ODIMog_OWISFX"
+  Author:  OMogadime
+  Address: https://freesound.org/people/OMogadime/sounds/766760/
+  Licence: CC0 1.0
+  Used in: hide-wood/a
+
+"LeavesRustling"
+  Author:  MathewGuerrero
+  Address: https://freesound.org/people/MathewGuerrero/sounds/838833/
+  Licence: CC0 1.0
+  Used in: hide-wood/a
+
+"Bird Flap B 04.wav"
+  Author:  deleted_user_2104797
+  Address: https://freesound.org/people/deleted_user_2104797/sounds/330963/
+  Licence: CC0 1.0
+  Used in: hide-wood/a
+
+"WOODEN WINDCHIMES.wav"
+  Author:  Alex_hears_things
+  Address: https://freesound.org/people/Alex_hears_things/sounds/412416/
+  Licence: CC0 1.0
+  Used in: hide-bamboo/a
+
+"bamboo wind chimes.wav"
+  Author:  laffik
+  Address: https://freesound.org/people/laffik/sounds/587294/
+  Licence: CC0 1.0
+  Used in: hide-bamboo/a
+
+"bamboo.wav"
+  Author:  gmni
+  Address: https://freesound.org/people/gmni/sounds/67046/
+  Licence: CC0 1.0
+  Used in: hide-bamboo/a
+
+"SAND POUR.wav"
+  Author:  nicoproson
+  Address: https://freesound.org/people/nicoproson/sounds/627070/
+  Licence: CC0 1.0
+  Used in: hide-sand/a
+
+"Ice cracking"
+  Author:  timbreknight
+  Address: https://freesound.org/people/timbreknight/sounds/342546/
+  Licence: CC0 1.0
+  Used in: hide-ice/a
+
+"Ice cracking_northern87"
+  Author:  northern87
+  Address: https://freesound.org/people/northern87/sounds/369982/
+  Licence: CC0 1.0
+  Used in: hide-ice/a
+
+"Ice - Lake fractures"
+  Author:  Vrymaa
+  Address: https://freesound.org/people/Vrymaa/sounds/737896/
+  Licence: CC0 1.0
+  Used in: hide-ice/a
+
+"hand brush small rocks"
+  Author:  oscaraudiogeek
+  Address: https://freesound.org/people/oscaraudiogeek/sounds/328937/
+  Licence: CC0 1.0
+  Used in: hide-wall/a
+
+"Wing Flap 2.wav"
+  Author:  _stubb
+  Address: https://freesound.org/people/_stubb/sounds/389633/
+  Licence: CC0 1.0
+  Used in: hide-wall/a, hide-wall-land/a
+
+"Wing Flap 1.wav"
+  Author:  _stubb
+  Address: https://freesound.org/people/_stubb/sounds/389634/
+  Licence: CC0 1.0
+  Used in: hide-wall/a, hide-wall-land/a
+
+"Left Grass/Grassy Footstep 2"
+  Author:  Ali_6868
+  Address: https://freesound.org/people/Ali_6868/sounds/384858/
+  Licence: CC0 1.0
+  Used in: hide-wall-land/a
+
+"Left Grass/Grassy Footstep 6"
+  Author:  Ali_6868
+  Address: https://freesound.org/people/Ali_6868/sounds/384865/
+  Licence: CC0 1.0
+  Used in: hide-wall-land/a
+
+"Right Grass/Grassy Footstep 2"
+  Author:  Ali_6868
+  Address: https://freesound.org/people/Ali_6868/sounds/384867/
+  Licence: CC0 1.0
+  Used in: hide-wall-land/a
+
+"Right Grass/Grassy Footstep 5"
+  Author:  Ali_6868
+  Address: https://freesound.org/people/Ali_6868/sounds/384868/
+  Licence: CC0 1.0
+  Used in: hide-wall-land/a
+
+"Left Grass/Grassy Footstep 5"
+  Author:  Ali_6868
+  Address: https://freesound.org/people/Ali_6868/sounds/384862/
+  Licence: CC0 1.0
+  Used in: hide-wall-land/a
+
+"Left Grass/Grassy Footstep 4"
+  Author:  Ali_6868
+  Address: https://freesound.org/people/Ali_6868/sounds/384863/
+  Licence: CC0 1.0
+  Used in: hide-wall-land/a
+
+"Right Grass/Grassy Footstep 3"
+  Author:  Ali_6868
+  Address: https://freesound.org/people/Ali_6868/sounds/384866/
+  Licence: CC0 1.0
+  Used in: hide-wall-land/a
+
+"Right Grass/Grassy Footstep 4"
+  Author:  Ali_6868
+  Address: https://freesound.org/people/Ali_6868/sounds/384869/
+  Licence: CC0 1.0
+  Used in: hide-wall-land/a
+
+"Left Grass/Grassy Footstep 3"
+  Author:  Ali_6868
+  Address: https://freesound.org/people/Ali_6868/sounds/384859/
+  Licence: CC0 1.0
+  Used in: hide-wall-land/a
+
+"Left Grass/Grassy Footstep 1"
+  Author:  Ali_6868
+  Address: https://freesound.org/people/Ali_6868/sounds/384860/
+  Licence: CC0 1.0
+  Used in: hide-wall-land/a
+
+"Left Grass/Grassy Footstep 6"
+  Author:  Ali_6868
+  Address: https://freesound.org/people/Ali_6868/sounds/384861/
+  Licence: CC0 1.0
+  Used in: hide-wall-land/a
+
+"Right Grass/Grassy Footstep 1"
+  Author:  Ali_6868
+  Address: https://freesound.org/people/Ali_6868/sounds/384864/
+  Licence: CC0 1.0
+  Used in: hide-wall-land/a
+
+The seasons (cut and levelled, nothing else)
+"Dawn chorus Ashdown Forrest Distact Cuckoo.wav"
+  Author:  Simon Spiers
+  Address: https://freesound.org/people/Simon%20Spiers/sounds/344880/
+  Licence: CC0 1.0
+  Used in: season-spring/a, call-spring/a
+
+"Silencyo_COUNTRY_DAY_Birds_Cuckoo_Morning_6AM.aif"
+  Author:  silencyo
+  Address: https://freesound.org/people/silencyo/sounds/81720/
+  Licence: CC0 1.0
+  Used in: season-spring/a, call-spring/a, call-cuckoo/a
+
+"Rain and Japanese Nightingale"
+  Author:  hoshisato
+  Address: https://freesound.org/people/hoshisato/sounds/822518/
+  Licence: CC0 1.0
+  Used in: call-spring/a
+
+"bird-chirping-sounds"
+  Author:  syncopika
+  Address: https://opengameart.org/content/bird-chirping-sounds
+  Licence: CC0 1.0
+  Used in: call-spring/a, call-summer/a
+
+"ambient-bird-sounds"
+  Author:  isaiah658
+  Address: https://opengameart.org/content/ambient-bird-sounds
+  Licence: CC0 1.0
+  Used in: call-spring/a
+
+"Cicadas at Broken Rock Falls 2016-06-11 5:12 p.m."
+  Author:  dan_keck
+  Address: https://freesound.org/people/dan_keck/sounds/347607/
+  Licence: CC0 1.0
+  Used in: season-summer/a
+
+"Blue rock-thrush • bubbling warble — Monticola solitarius / observation 324130606"
+  Author:  blueybirdy
+  Address: https://www.inaturalist.org/observations/324130606
+  Licence: CC0 1.0
+  Used in: call-summer/a
+
+"Asian tit • two-note refrain — Parus cinereus / observation 356867013"
+  Author:  quercus_e
+  Address: https://www.inaturalist.org/observations/356867013
+  Licence: CC0 1.0
+  Used in: call-summer/a
+
+"Asian tit • two-note refrain — Parus cinereus / observation 188787165"
+  Author:  kalvinchan
+  Address: https://www.inaturalist.org/observations/188787165
+  Licence: CC0 1.0
+  Used in: call-summer/a
+
+"Oriental turtle-dove • low coo — Streptopelia orientalis / observation 356518326"
+  Author:  quercus_e
+  Address: https://www.inaturalist.org/observations/356518326
+  Licence: CC0 1.0
+  Used in: call-summer/a
+
+"Warbling white-eye • chatter — Zosterops japonicus / observation 356956047"
+  Author:  quercus_e
+  Address: https://www.inaturalist.org/observations/356956047
+  Licence: CC0 1.0
+  Used in: call-summer/a
+
+"Varied tit • single rising whistle — Sittiparus varius / observation 361046342"
+  Author:  turdus_exuviae
+  Address: https://www.inaturalist.org/observations/361046342
+  Licence: CC0 1.0
+  Used in: call-summer/a
+
+"Japanese grosbeak • rolling slides — Eophona personata personata / observation 347955399"
+  Author:  hunterefs
+  Address: https://www.inaturalist.org/observations/347955399
+  Licence: CC0 1.0
+  Used in: call-summer/a
+
+"Rustling of dry leaves"
+  Author:  SpinOpel
+  Address: https://freesound.org/people/SpinOpel/sounds/771130/
+  Licence: CC0 1.0
+  Used in: call-leaves/a
+
+"Bull-headed shrike • autumn trill — Lanius bucephalus / observation 412925893"
+  Author:  bko98212
+  Address: https://www.inaturalist.org/observations/412925893
+  Licence: CC0 1.0
+  Used in: call-autumn/a
+
+"Large-billed crow • two calls — Corvus macrorhynchos / observation 188787162"
+  Author:  kalvinchan
+  Address: https://www.inaturalist.org/observations/188787162
+  Licence: CC0 1.0
+  Used in: call-autumn/a
+
+"Large-billed crow • dusk response — Corvus macrorhynchos / observation 331178834"
+  Author:  islander_iskander
+  Address: https://www.inaturalist.org/observations/331178834
+  Licence: CC0 1.0
+  Used in: call-autumn/a
+
+"Great spotted woodpecker • distant drum — Dendrocopos major / observation 108168400"
+  Author:  jeremybarker
+  Address: https://www.inaturalist.org/observations/108168400
+  Licence: CC0 1.0
+  Used in: call-autumn/a
+
+"Eurasian jay • brief rasp — Garrulus glandarius / observation 409426024"
+  Author:  andy819
+  Address: https://www.inaturalist.org/observations/409426024
+  Licence: CC0 1.0
+  Used in: call-jay/a
+
+"Ural owl • distant double call — Strix uralensis / observation 349724208"
+  Author:  hunterefs
+  Address: https://www.inaturalist.org/observations/349724208
+  Licence: CC0 1.0
+  Used in: call-owl/a
+
+"Greater white-fronted geese • passing flock — Anser albifrons / observation 407091302"
+  Author:  christiansw
+  Address: https://www.inaturalist.org/observations/407091302
+  Licence: CC0 1.0
+  Used in: call-geese/a
+
+"Oecanthus longicauda / observation 238746438"
+  Author:  trolleway
+  Address: https://www.inaturalist.org/observations/238746438
+  Licence: CC0 1.0
+  Used in: call-cricket/a
+
+Synthesised by the script
+  Wholly:  none
+  In part: none
+
+Made with OpenAI
+  AI-generated sound effects using OpenAI Sound via Codex, 2026-12-24 UTC: cloth-wrapped footfalls; fabric, straw, rope and paper; shallow water and drops; the air of blades, fans, cuffs and puffs; leaves and stalks; blades, whetstones, bows and arrows; flames, embers, kindling, petals, paper, glass and silk; pressed and rolling cloth; darts on wood and steel points on stone; stream, river, waterfalls, wind in bamboo, leaves and snow, and camp fire. Cut, layered, filtered and level-matched for River Ninja.
+  Licence: NOT CC0. No licence for further use is granted here.
+  Terms:   https://openai.com/policies/terms-of-use/ and https://openai.com/policies/service-terms/
+  Used in: step-earth/a, step-wood/a, step-stone/a, step-snow/a, step-water/a, step-skim/a, sneak-earth/a, sneak-wood/a, sneak-stone/a, sneak-snow/a, rustle-sneak/a, rustle/a, sword-swish/a, sword-swish-heavy/a, hit-body/a, hit-body-heavy/a, shuriken-throw/a, shuriken-wood/a, shuriken-stone/a, jump/a, land-soft/a, land-hard/a, roll/a, ronin-draw/a, bow-draw/a, bow-release/a, arrow-pass/a, cast-charge/a, cast-light/a, fireball/a, fire-rain/a, fire-ring/a, light-throw/a, petal-swell/a, petal-wave/a, breath-out/a, phase-out/a, phase-in/a, phase-still/a, bar-lift/a, gate-swing/a, gate-shut/a, gate-open/a, berserk-start/a, breath-burst/a, shrine/a, cry-player/a, cry-king/a, hide-bridge/a, cast-sink/a, garden-spring-rattle/a, garden-spring-open/a, garden-spring-shut/a, garden-summer-open/a, garden-summer-shut/a, garden-autumn-open/a, garden-autumn-shut/a, garden-winter-open/a, garden-winter-shut/a, garden-temple-shut/a, garden-temple-lift/a, butcher-leap/a, butcher-land/a, tower-run/a, tower-unsheathe/a, winter-slide/a, winter-cut/a, berserk-on/a, phase-on/a, breath-charge/a, breath-charge-2/a, breath-charge-3/a, stream/a, river/a, waterfall-near/a, waterfall-far/a, wind-bamboo/a, wind-leaves/a, wind-snow/a, campfire/a
+  Only in part: phase-out/a, phase-in/a, garden-temple-shut/a, garden-temple-lift/a, mixed with the CC0 recordings named above and with synthesised air

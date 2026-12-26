@@ -1,0 +1,1 @@
+import{L as e}from"./math-BzhFhGz_.js";import"./gardenOpening-B6nZsrXX.js";var t={x:31,z:866},n={1:{x:54,z:833},2:{x:15.5,z:839},3:{x:-57,z:873},4:{x:0,z:895}};function r(r,i){let{x:a,z:o}=t,s=n[r];return{pos:{x:a,y:i,z:o},yaw:e({x:s.x-a,y:0,z:s.z-o})}}var i=e=>(e?.gardenSeasons??0)>=1||!!e?.seenEntrances?.includes(`garden-shogun-opening`);export{r as i,n,i as r,t};

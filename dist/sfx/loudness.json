@@ -1,0 +1,341 @@
+{
+ "blade-on-blade/a": {
+  "db": 0.0
+ },
+ "step-earth/a": {
+  "db": -26.0
+ },
+ "step-wood/a": {
+  "db": -26.0
+ },
+ "step-stone/a": {
+  "db": -26.0
+ },
+ "step-snow/a": {
+  "db": -24.0
+ },
+ "step-water/a": {
+  "db": -13.0
+ },
+ "step-skim/a": {
+  "db": -24.0
+ },
+ "sneak-earth/a": {
+  "db": -32.0
+ },
+ "sneak-wood/a": {
+  "db": -32.0
+ },
+ "sneak-stone/a": {
+  "db": -32.0
+ },
+ "sneak-snow/a": {
+  "db": -30.0
+ },
+ "rustle-sneak/a": {
+  "db": -30.1
+ },
+ "rustle/a": {
+  "db": -22.0
+ },
+ "sword-swish/a": {
+  "db": -15.0
+ },
+ "sword-swish-heavy/a": {
+  "db": -11.0
+ },
+ "hit-body/a": {
+  "db": -7.0
+ },
+ "hit-body-heavy/a": {
+  "db": -4.1
+ },
+ "shuriken-throw/a": {
+  "db": -24.0
+ },
+ "shuriken-wood/a": {
+  "db": -13.0
+ },
+ "shuriken-stone/a": {
+  "db": -12.0
+ },
+ "jump/a": {
+  "db": -26.0
+ },
+ "land-soft/a": {
+  "db": -22.0
+ },
+ "land-hard/a": {
+  "db": -15.0
+ },
+ "roll/a": {
+  "db": -24.0
+ },
+ "ronin-draw/a": {
+  "db": -7.0
+ },
+ "bow-draw/a": {
+  "db": -8.0
+ },
+ "bow-release/a": {
+  "db": -11.9
+ },
+ "arrow-pass/a": {
+  "db": -12.0
+ },
+ "cast-charge/a": {
+  "db": -8.0
+ },
+ "cast-light/a": {
+  "db": -8.0
+ },
+ "fireball/a": {
+  "db": -11.0
+ },
+ "fire-rain/a": {
+  "db": -11.0
+ },
+ "fire-ring/a": {
+  "db": -9.0
+ },
+ "light-throw/a": {
+  "db": -13.0
+ },
+ "petal-swell/a": {
+  "db": -5.0
+ },
+ "petal-wave/a": {
+  "db": -8.0
+ },
+ "breath-out/a": {
+  "db": -9.0
+ },
+ "phase-out/a": {
+  "db": -20.0
+ },
+ "phase-in/a": {
+  "db": -20.0
+ },
+ "phase-still/a": {
+  "db": -20.0
+ },
+ "bar-lift/a": {
+  "db": -9.0
+ },
+ "gate-swing/a": {
+  "db": -12.0
+ },
+ "gate-shut/a": {
+  "db": -7.0
+ },
+ "gate-open/a": {
+  "db": -9.0
+ },
+ "berserk-start/a": {
+  "db": -14.0
+ },
+ "breath-burst/a": {
+  "db": -4.9
+ },
+ "shrine/a": {
+  "db": -14.0
+ },
+ "cry-player/a": {
+  "db": -14.0
+ },
+ "cry-king/a": {
+  "db": -6.0
+ },
+ "hide-bridge/a": {
+  "db": -14.9
+ },
+ "cast-sink/a": {
+  "db": -18.0
+ },
+ "garden-spring-rattle/a": {
+  "db": -11.0
+ },
+ "garden-spring-open/a": {
+  "db": -6.0
+ },
+ "garden-spring-shut/a": {
+  "db": -9.0
+ },
+ "garden-summer-open/a": {
+  "db": -6.0
+ },
+ "garden-summer-shut/a": {
+  "db": -9.0
+ },
+ "garden-autumn-open/a": {
+  "db": -6.0
+ },
+ "garden-autumn-shut/a": {
+  "db": -9.0
+ },
+ "garden-winter-open/a": {
+  "db": -6.0
+ },
+ "garden-winter-shut/a": {
+  "db": -9.0
+ },
+ "garden-temple-shut/a": {
+  "db": -3.5
+ },
+ "garden-temple-lift/a": {
+  "db": -7.5
+ },
+ "butcher-leap/a": {
+  "db": -12.0
+ },
+ "butcher-land/a": {
+  "db": -5.0
+ },
+ "tower-run/a": {
+  "db": -12.0
+ },
+ "tower-unsheathe/a": {
+  "db": -10.0
+ },
+ "winter-slide/a": {
+  "db": -12.0
+ },
+ "winter-cut/a": {
+  "db": -9.0
+ },
+ "tower-roar/a": {
+  "db": -6.9
+ },
+ "butcher-roar/a": {
+  "db": -6.0
+ },
+ "shogun-hmm/a": {
+  "db": -8.9
+ },
+ "berserker-roar/a": {
+  "db": -7.0
+ },
+ "heavy-roar/a": {
+  "db": -8.1
+ },
+ "warn-light/a": {
+  "db": -8.0
+ },
+ "warn-heavy/a": {
+  "db": -4.0
+ },
+ "foe-swing/a": {
+  "db": -16.0
+ },
+ "foe-swing-long/a": {
+  "db": -13.0
+ },
+ "foe-swing-heavy/a": {
+  "db": -9.0
+ },
+ "foe-overhead/a": {
+  "db": -8.0
+ },
+ "heavy-step-earth/a": {
+  "db": -16.0
+ },
+ "heavy-step-stone/a": {
+  "db": -16.0
+ },
+ "heavy-step-wood/a": {
+  "db": -16.0
+ },
+ "hide-wood/a": {
+  "db": -13.1
+ },
+ "hide-bamboo/a": {
+  "db": -14.9
+ },
+ "hide-sand/a": {
+  "db": -15.0
+ },
+ "hide-ice/a": {
+  "db": -13.0
+ },
+ "hide-wall/a": {
+  "db": -14.8
+ },
+ "hide-wall-land/a": {
+  "db": -15.0
+ },
+ "hide-wings/a": {
+  "db": -15.0
+ },
+ "berserk-on/a": {
+  "db": -22.0
+ },
+ "phase-on/a": {
+  "db": -24.0
+ },
+ "breath-charge/a": {
+  "db": -20.0
+ },
+ "breath-charge-2/a": {
+  "db": -17.0
+ },
+ "breath-charge-3/a": {
+  "db": -14.0
+ },
+ "stream/a": {
+  "db": -29.0
+ },
+ "river/a": {
+  "db": -29.0
+ },
+ "waterfall-near/a": {
+  "db": -24.0
+ },
+ "waterfall-far/a": {
+  "db": -28.0
+ },
+ "wind-bamboo/a": {
+  "db": -35.0
+ },
+ "wind-leaves/a": {
+  "db": -35.0
+ },
+ "wind-snow/a": {
+  "db": -34.0
+ },
+ "campfire/a": {
+  "db": -32.0
+ },
+ "season-spring/a": {
+  "db": -34.0
+ },
+ "call-spring/a": {
+  "db": -16.0
+ },
+ "call-cuckoo/a": {
+  "db": -12.0
+ },
+ "season-summer/a": {
+  "db": -34.0
+ },
+ "call-summer/a": {
+  "db": -20.0
+ },
+ "call-leaves/a": {
+  "db": -23.0
+ },
+ "call-autumn/a": {
+  "db": -19.0
+ },
+ "call-jay/a": {
+  "db": -20.0
+ },
+ "call-owl/a": {
+  "db": -14.0
+ },
+ "call-geese/a": {
+  "db": -12.0
+ },
+ "call-cricket/a": {
+  "db": -24.0
+ }
+}
