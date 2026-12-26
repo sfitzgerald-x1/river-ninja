@@ -407,6 +407,49 @@ describe('the Sorceress', { timeout: 40_000 }, () => {
     expect(above).toBe(0);
   });
 
+  it('7b: with no way down free she warps: with the sign, in his picture, never within 4.5 m of him, and her first warning comes a second later at the soonest', () => {
+    /** the court, her place on the balcony shut in on every side */
+    const shutIn = () => {
+      const l = buildCourt(), { x, y, z } = PERCH, a = 1.3, b = 1.5;
+      l.solids.push(
+        solid(box3(x - b, y - 0.8, z - b, x - a, y + 3.2, z + b)), solid(box3(x + a, y - 0.8, z - b, x + b, y + 3.2, z + b)),
+        solid(box3(x - b, y - 0.8, z - b, x + b, y + 3.2, z - a)), solid(box3(x - b, y - 0.8, z + a, x + b, y + 3.2, z + b)), solid(box3(x - b, y + 3, z - b, x + b, y + 3.2, z + b)),
+      );
+      return l;
+    };
+    const mid = herSpawn(true).fightAt!, warps = (d: Duel) => d.w.events('teleport', (e) => e.actorId === d.she.id);
+    const strike = (d: Duel) => { land(d, 'swipe', 5); expect(d.she.debug().stage).toBe('down'); };
+    let came = 0, nearest = Infinity, soonest = Infinity;
+    const spots: Vec3[] = [{ ...mid }, ...[1, 3, 6].flatMap((r) => Array.from({ length: 8 }, (_, i) => ({ x: mid.x + Math.sin((i * Math.PI) / 4) * r, y: 0, z: mid.z + Math.cos((i * Math.PI) / 4) * r })))];
+    for (const he of spots) {
+      const d = duel({ x: he.x, y: 0, z: he.z }, PERCH, { level: shutIn(), extra: herSpawn(true) });
+      strike(d);
+      let at: Vec3 | null = null, seen = false;
+      const gone = d.until(() => {
+        if (!at && dist3(d.she.pos, PERCH) > 0.01) [at, seen] = [{ ...d.she.pos }, wholeOnScreen(eye(d), d.she.pos)];
+        return d.she.debug().stage === 'ground';
+      }, 6);
+      if (!gone) continue;
+      came++;
+      nearest = Math.min(nearest, distXZ(at!, d.w.player.pos));
+      expect(seen, 'in his picture').toBe(true);
+      expect(warps(d).map((e) => [e.p.phase, (e.p.duration as number) > 0.1]), 'gone and there again, each with its time').toEqual([['vanish', true], ['appear', true]]);
+      const from = d.w.sim.time, told = d.tells().length;
+      d.until(() => d.tells().length > told, 6);
+      if (d.tells().length > told) soonest = Math.min(soonest, d.w.sim.time - from);
+    }
+    say(`7b no way down: she came from ${came} of ${spots.length} places of his, never nearer than ${nearest.toFixed(1)} m, her soonest warning ${soonest.toFixed(2)} s after`);
+    expect(came).toBeGreaterThan(spots.length / 2);
+    expect(nearest).toBeGreaterThanOrEqual(4.5);
+    expect(soonest).toBeGreaterThanOrEqual(SORCERESS.first - 0.02);
+    // he looks away: she stays where she is, and comes when he looks
+    const d = duel({ ...mid, y: 0 }, PERCH, { level: shutIn(), extra: herSpawn(true) });
+    strike(d);
+    for (let n = 0; n < 6 / FIXED_DT; n++) d.w.step({ ...emptyInput(), cameraYaw: d.look() + Math.PI });
+    expect([d.she.debug().stage, dist3(d.she.pos, PERCH) < 0.01, warps(d).length]).toEqual(['down', true, 0]);
+    expect(d.until(() => d.she.debug().stage === 'ground', 6), 'he looks').toBe(true);
+  });
+
   // ---------------------------------------------------------------- 8
   it('8: killed, removed, called off, or the player dead: nothing of hers is left, every warning is settled once, the turn is free', () => {
     const battles = (group: number) => [{ groupId: group, gap: 0.4 }];
