@@ -71,7 +71,7 @@ export function gateLayout(level: Pick<Level, 'solids' | 'barredGates'>, terrain
   const sakura = sakuraOpenings({ solids: level.solids, barredGates: [...palace] }, terrain);
   const court = palace.filter(
     (g) =>
-      !g.shutsBehind &&
+      (!g.shutsBehind || (g.shutsAtAlarm && g.look === 'doors')) &&
       g.bar.length > 0 &&
       (g.bar[0] === sakura?.toll?.bar ||
         g.look === 'portcullis' ||
