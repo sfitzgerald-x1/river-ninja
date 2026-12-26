@@ -13,7 +13,7 @@ export type LastingName =
 export type BedName = 'season-spring' | 'season-summer';
 
 /** The single sounds of a season, from places round him. */
-export type CallName = 'call-spring' | 'call-cuckoo' | 'call-summer' | 'call-leaves';
+export type CallName = 'call-spring' | 'call-cuckoo' | 'call-summer' | 'call-leaves' | 'call-autumn' | 'call-jay' | 'call-owl' | 'call-geese' | 'call-cricket';
 
 export type SoundName =
   | 'step-earth'
@@ -235,6 +235,11 @@ export const SOUNDS: Record<SoundName, Sound> = {
   'season-summer': { says: 'Cicadas', made: true, file: 'summer', versions: 1, takes: 1, level: BLADE - 34, reach: 0, game: true, vary: 0 },
   'call-summer': { says: 'A bird in summer', made: true, file: 'summer', versions: 1, takes: 14, kin: 2, level: BLADE - 20, reach: 30, game: true, vary: 0, least: true },
   'call-leaves': { says: 'Leaves stir in a tree', made: true, file: 'summer', versions: 1, takes: 3, level: BLADE - 23, reach: 30, game: true, vary: 0, least: true },
+  'call-autumn': { says: 'A bird in autumn', made: true, file: 'autumn', versions: 1, takes: 6, kin: 2, level: BLADE - 19, reach: 30, game: true, vary: 0, least: true },
+  'call-jay': { says: 'A jay', made: true, file: 'autumn', versions: 1, takes: 2, level: BLADE - 20, reach: 30, game: true, vary: 0, least: true },
+  'call-owl': { says: 'An owl, far off', made: true, file: 'autumn', versions: 1, takes: 2, level: BLADE - 14, reach: 50, game: true, vary: 0, least: true },
+  'call-geese': { says: 'Wild geese pass over', made: true, file: 'autumn', versions: 1, takes: 2, level: BLADE - 12, reach: 50, game: true, vary: 0, least: true },
+  'call-cricket': { says: 'A cricket, far off', made: true, file: 'autumn', versions: 1, takes: 1, level: BLADE - 24, reach: 30, game: true, vary: 0, least: true },
 };
 
 /** Those with files. */

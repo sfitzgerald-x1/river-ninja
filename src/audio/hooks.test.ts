@@ -984,9 +984,9 @@ describe('a sound without files', () => {
     for (const n of real) expect([SOUNDS[n].made, SOUNDS[n].openai, SOUNDS[n].vary, SOUNDS[n].versions], n).toEqual([true, undefined, 0, 1]);
   });
 
-  it('seventy-nine are made, three of them of spring and three of summer, the next are not', () => {
-    expect(SOUND_NAMES).toHaveLength(79);
-    expect(SOUND_NAMES.filter((n) => SOUNDS[n].file).sort()).toEqual(['call-cuckoo', 'call-leaves', 'call-spring', 'call-summer', 'season-spring', 'season-summer']);
+  it('eighty-four are made, three of them of spring, three of summer and five of autumn, the next are not', () => {
+    expect(SOUND_NAMES).toHaveLength(84);
+    expect(SOUND_NAMES.filter((n) => SOUNDS[n].file).sort()).toEqual(['call-autumn', 'call-cricket', 'call-cuckoo', 'call-geese', 'call-jay', 'call-leaves', 'call-owl', 'call-spring', 'call-summer', 'season-spring', 'season-summer']);
     for (const n of Object.keys(SOUNDS) as SoundName[]) expect(SOUNDS[n].made, n).toBe(SOUND_NAMES.includes(n));
   });
 

@@ -76,8 +76,8 @@ describe('where the seasons lie', () => {
     const own = [0, 0.6, 0.8, 0], s = new Seasons(legs(), (x) => (x > 50 ? own : null));
     expect([...s.weights(60, 960)], 'its summer is as the village').toEqual([0, 0, 0.6, 0.8, 0]);
     expect([...s.weights(40, 960)]).toEqual([0, 0, 0, 0, 1]);
-    expect(FILES.map((_, n) => s.near(n, 60, 960))).toEqual([true, true]);
-    expect(FILES.map((_, n) => s.near(n, 40, 960))).toEqual([false, false]);
+    expect(FILES.map((_, n) => s.near(n, 60, 960))).toEqual([true, true, true]);
+    expect(FILES.map((_, n) => s.near(n, 40, 960))).toEqual([false, false, false]);
   });
 
   it('the village is what lies within its walls and past the last of them: along their outside it is forest still, and a parapet or a wall of another season is none', () => {
@@ -108,7 +108,31 @@ const gaps = (list: { at: number }[]): number[] => list.slice(1).map((c, i) => c
 
 describe('the calls', () => {
   it('ten minutes of a season without any: none', () => {
-    for (const n of [3, 4]) expect(calls(1, 600, only(n), { tree: true }), STRETCHES[n]).toEqual([]);
+    expect(calls(1, 600, only(4), { tree: true })).toEqual([]);
+  });
+
+  it('autumn: single calls in the quiet, never two at a time, never one twice running nor from the same side, and no leaves', () => {
+    const list = calls(1, 7200, only(3), { tree: true }), AUTUMN = CALLS.filter((c) => c.stretch === 3), LONGEST = 3.7; // s: the geese
+    expect(new Set(list.map((c) => c.name))).toEqual(new Set(['call-autumn', 'call-cricket', 'call-owl', 'call-jay', 'call-geese']));
+    for (const { name, gap } of AUTUMN) {
+      const g = gaps(list.filter((c) => c.name === name));
+      expect(Math.min(...g), name).toBeGreaterThanOrEqual(gap[0] - 2 * DT);
+      expect(g.reduce((s, v) => s + v, 0) / g.length, `${name}, on average`).toBeLessThan((gap[0] + gap[1]) / 2 + 8);
+    }
+    list.slice(1).forEach((c, i) => {
+      const last = list[i], lasts = last.name === 'call-geese' ? LONGEST : 2.1;
+      expect(c.at - last.at, `${last.name}, ${c.name}`).toBeGreaterThan(lasts + 1.5);
+      if (c.name === last.name) expect(SOUNDS[c.name].kin, `${c.name} twice`).toBe(2); // (another bird, by the engine)
+      const [a, b] = [last, c].map((q) => ({ x: q.x - 10, z: q.z - 20 }));
+      expect((a.x * b.x + a.z * b.z) / Math.hypot(a.x, a.z) / Math.hypot(b.x, b.z), 'cosine between the two').toBeLessThan(0.501);
+    });
+  });
+
+  it('the geese pass over him to the other side, and nothing else moves', () => {
+    for (const c of calls(1, 3600, only(3))) {
+      if (c.name !== 'call-geese') expect(c.to, c.name).toBeUndefined();
+      else expect([c.to!.x - 10, c.to!.z - 20]).toEqual([expect.closeTo(10 - c.x), expect.closeTo(20 - c.z)]);
+    }
   });
 
   it('in summer’s forest a bird now and then, in the village one every 6 to 12 s', () => {
@@ -250,12 +274,14 @@ describe('on the road', () => {
     const { asked, go } = await travel();
     expect(asked, 'the first files first').toEqual(['first.json', 'first.bin', 'loops.json', 'loops.bin']);
     const next = async (z: number): Promise<string[]> => { const n = asked.length; await go(0.3, z); return asked.slice(n); };
-    for (const z of [960, 680, 661]) expect(await next(z), `${z}`).toEqual([]);
+    for (const z of [960, 941]) expect(await next(z), `${z}`).toEqual([]);
+    expect(await next(939)).toEqual(['autumn.json', 'autumn.bin']);
+    expect(await next(661)).toEqual([]);
     expect(await next(659)).toEqual(['summer.json', 'summer.bin']);
     expect(await next(381)).toEqual([]);
     expect(await next(379)).toEqual(['spring.json', 'spring.bin']);
     for (const z of [...MIDDLE, 379]) expect(await next(z), `${z}`).toEqual([]);
-    expect(FILES).toEqual(['spring', 'summer']);
+    expect(FILES).toEqual(['spring', 'summer', 'autumn']);
     expect(warn).not.toHaveBeenCalled();
   });
 
@@ -276,12 +302,14 @@ describe('on the road', () => {
     await vi.waitFor(() => { frame(); expect(asked).toContain('spring.bin'); });
   });
 
-  it('spring and summer have their bed and their birds, autumn and winter nothing, and spring fades out over the border', async () => {
+  it('spring and summer have their bed and their birds, autumn single calls and no bed, winter nothing, and spring fades out over the border', async () => {
     const { audio, go, bed } = await travel();
     for (const [n, z] of MIDDLE.entries()) {
       const heard = await go(45, z);
       expect([bed(), audio.lasting['season-summer']], STRETCHES[ON[n]]).toEqual([n === 0 ? 1 : 0, n === 1 ? 1 : 0]);
-      expect([...new Set(heard.filter(isCall))], STRETCHES[ON[n]]).toEqual([['call-spring'], ['call-summer'], [], []][n]);
+      const told = [...new Set(heard.filter(isCall))];
+      if (n === 2) expect([told.includes('call-autumn'), told.includes('call-cricket'), told.includes('call-leaves')]).toEqual([true, true, false]);
+      else expect(told, STRETCHES[ON[n]]).toEqual([['call-spring'], ['call-summer'], [], []][n]);
     }
     await go(10, BORDERS[0]);
     expect(bed()).toBe(0.71);
@@ -316,7 +344,7 @@ describe('on the road', () => {
     expect(crown([at('maple', 9)], [trunk, wall]), 'the town’s wall does').toBeNull();
   });
 
-  it('the wind is whole in spring, gone in summer and winter, and 6 dB softer in autumn, in canes, in leaves and over snow; and no step at a border', () => {
+  it('the wind is whole in spring and gone in all the others, in canes, in leaves and over snow; and no step at a border', () => {
     const WINDS = ['wind-bamboo', 'wind-leaves', 'wind-snow'] as const;
     const at = (z: number, paths: LevelPath[] | undefined, more: Partial<Level> = {}): number[] => {
       const lv = level({ paths, solids: [], ...more }), p = new Places(lv, new PhysicsWorld(lv));
@@ -328,7 +356,7 @@ describe('on the road', () => {
     for (const more of [woods, { ...woods, ...snow }]) {
       const whole = at(100, undefined, more);
       expect(whole.filter((v) => v > 0).length).toBeGreaterThanOrEqual(2);
-      MIDDLE.forEach((z, n) => at(z, legs(), more).forEach((v, i) => expect(v, `${WINDS[i]} in ${STRETCHES[ON[n]]}`).toBeCloseTo(whole[i] * [1, 0, 0.5, 0][n], 9)));
+      MIDDLE.forEach((z, n) => at(z, legs(), more).forEach((v, i) => expect(v, `${WINDS[i]} in ${STRETCHES[ON[n]]}`).toBeCloseTo(whole[i] * [1, 0, 0, 0][n], 9)));
     }
     const s = new Seasons(legs());
     let last = 1;
@@ -377,7 +405,7 @@ describe('on the road', () => {
     await go(12, 960);
     expect([bed(), seasonFiles(asked)]).toEqual([0, []]);
     await go(1, 960, { x: 60 });
-    expect(seasonFiles(asked).sort()).toEqual(['spring.bin', 'spring.json', 'summer.bin', 'summer.json']);
+    expect(seasonFiles(asked).sort()).toEqual(['autumn.bin', 'autumn.json', 'spring.bin', 'spring.json', 'summer.bin', 'summer.json']);
     const heard = await go(25, 960, { x: 60 });
     expect(bed()).toBe(0.8);
     expect(new Set(heard.filter(isCall))).toEqual(new Set(['call-spring']));
@@ -496,7 +524,7 @@ describe('a call is the least of all', () => {
   const LOUD: SoundName[] = ['hit-body', 'blade-on-blade', 'land-hard', 'shuriken-wood', 'gate-shut', 'breath-burst'];
   const call = (gain = 1): Cue => cue('call-spring', -1, { gain });
   /** Spring's file is there, and `n` places are taken by loud sounds, or by calls among them. */
-  async function engine(n: number, withCall: boolean) {
+  async function engine(n: number, withCall: boolean, at = 100, first = call()) {
     fakeBrowser((k, v) => vi.stubGlobal(k, v), SOUND_NAMES, 2.5, 5);
     const lv = level(), e = new Engine(createSettings(), new Places(lv, new PhysicsWorld(lv)), 1);
     done.push(() => e.dispose());
@@ -505,8 +533,8 @@ describe('a call is the least of all', () => {
     window.dispatchEvent(new Event('click'));
     await vi.waitFor(() => expect(e.ready).toBe(true));
     const ctx = FakeContext.all[0];
-    e.frame(camera(0, 2, 100), false);
-    await vi.waitFor(() => { e.play(call()); expect(ctx.sources.filter((s) => !s.loop)).toHaveLength(1); });
+    e.frame(camera(0, 2, at), false);
+    await vi.waitFor(() => { e.play(first); expect(ctx.sources.filter((s) => !s.loop)).toHaveLength(1); });
     ctx.currentTime += 5; // (that one is over)
     const from = ctx.sources.length;
     if (withCall) e.play(call(50));
@@ -537,6 +565,18 @@ describe('a call is the least of all', () => {
     e.play(cue(name, 5, { gain, own: name === 'sneak-earth' }));
     expect(all()).toHaveLength(25);
     expect(stopped(), 'the call, which was the first of them').toEqual([0]);
+  });
+
+  it('what passes over him slides from one ear to the other while it sounds, and the next in its place stands still', async () => {
+    const { e, ctx, all } = await engine(0, false, 680, cue('call-autumn', -1, { z: 683 }));
+    e.play(cue('call-geese', -1, { x: -20, y: 16, z: 680, to: { x: 20, z: 680 } }));
+    const geese = all()[0], { calls: way } = geese.to!.to!.pan, now = ctx.currentTime;
+    expect(way.map((c) => c.how)).toEqual(['set', 'ramp']);
+    expect(Math.abs(way[0].to)).toBeGreaterThan(0.3);
+    expect(way[1].to).toBeCloseTo(-way[0].to);
+    expect(way[1].at - now).toBeCloseTo((geese.buffer as { duration: number }).duration, 1);
+    e.play(cue('call-owl', -1, { x: 20, z: 680 }));
+    expect(all()[1].to!.to!.pan.calls).toEqual([]);
   });
 
   it('one bird is not heard twice running, though each has two calls', async () => {

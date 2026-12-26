@@ -746,10 +746,10 @@ describe('public/sfx', () => {
     }
   });
 
-  it.skipIf(!made)('each season that is heard has its bed and its calls in a file of its own, not over 360 kB, and the credits name them; the others have none', () => {
+  it.skipIf(!made)('each season that is heard has its bed, if any, and its calls in a file of its own, not over 360 kB, and the credits name them; the others have none', () => {
     const cc0 = readFileSync(sfx('CREDITS.txt'), 'utf8').split('Made with OpenAI')[0].split(/[\s,]+/);
     const ROUND: Partial<Record<Season, number>> = { spring: 20.48, summer: 24.48 };
-    expect(FILES).toEqual(['spring', 'summer']);
+    expect(FILES).toEqual(['spring', 'summer', 'autumn']);
     (['spring', 'summer', 'autumn', 'winter'] as const).forEach((s) => {
       expect(existsSync(sfx(`${s}.json`)), s).toBe(FILES.includes(s));
       if (!FILES.includes(s)) return;

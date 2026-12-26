@@ -421,6 +421,12 @@ export class Engine {
     this.fought(cue.name, now);
   }
 
+  /** From where he hears it: -1 left, 1 right. */
+  private side(x: number, y: number, z: number): number {
+    const dx = x - this.px, dy = y - this.py, dz = z - this.pz, d = Math.hypot(dx, dy, dz);
+    return d > 1e-6 ? Math.min(1, Math.max(-1, (dx * this.rx + dy * this.ry + dz * this.rz) / d)) : 0;
+  }
+
   /** `nth` take of this version begins in this place. */
   private begin(free: Voice, cue: Cue, version: Version, nth: number, speed: number, from: number, begins: number, level: number, loud: number): void {
     const ctx = this.ctx!;
@@ -443,10 +449,13 @@ export class Engine {
       free.gain.gain.linearRampToValueAtTime(g, now + CUT);
     } else free.gain.gain.setValueAtTime(g, now);
     if (free.pan) {
-      const dx = cue.x - this.px, dy = cue.y - this.py, dz = cue.z - this.pz;
-      const d = Math.hypot(dx, dy, dz);
-      const side = d > 1e-6 ? (dx * this.rx + dy * this.ry + dz * this.rz) / d : 0;
-      free.pan.pan.value = Math.min(1, Math.max(-1, side)) * (cue.own ? PAN_OWN : sound.first ? PAN_FIRST : PAN);
+      const wide = cue.own ? PAN_OWN : sound.first ? PAN_FIRST : PAN, { pan } = free.pan, { to } = cue;
+      pan.cancelScheduledValues(0);
+      pan.value = this.side(cue.x, cue.y, cue.z) * wide;
+      if (to) {
+        pan.setValueAtTime(this.side(cue.x, cue.y, cue.z) * wide, begins);
+        pan.linearRampToValueAtTime(this.side(to.x, cue.y, to.z) * wide, begins + (take.buffer.duration - from) / speed);
+      }
     }
     src.start(begins > now ? begins : 0, from);
     free.src = src;

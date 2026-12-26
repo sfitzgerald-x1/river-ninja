@@ -82,8 +82,9 @@ export class Seasons {
 /** 0 to 1 as power: a sine, squared. */
 const rise = (t: number): number => Math.sin((Math.min(1, Math.max(0, t)) * Math.PI) / 2) ** 2;
 
-/** `gap`: s from one to the next; `far`: m from him over the ground; `up`: m above his feet. `crowns`: it comes from a tree that he can see near him, and where there is none it does not come. */
-interface Call { name: CallName; gap: readonly [number, number]; far?: readonly [number, number]; up: readonly [number, number]; crowns?: true }
+/** `gap`: s from one to the next; `far`: m from him over the ground; `up`: m above his feet. `crowns`: it comes from a tree that he can see near him, and where there is none it does not come.
+ *  `alone`: s from its beginning in which nothing else calls; and it is never the same twice running, nor from the same side. `crosses`: it passes over him, to the other side. */
+interface Call { name: CallName; gap: readonly [number, number]; far?: readonly [number, number]; up: readonly [number, number]; crowns?: true; alone?: number; crosses?: true }
 interface Background { bed?: BedName; softer?: number; calls: readonly Call[]; wind: number; within?: number }
 /** ALL THAT IS HEARD OF A SEASON; one can have nothing. `bed`: what lasts, `softer` by so many dB than its file is; `calls`: single sounds from places round him; both lie in the season's own file, which is fetched only
  *  if there is any of it. Of what lasts anywhere (lasting.ts) so much is left there: `wind`, in canes, in leaves and over snow;
@@ -107,7 +108,17 @@ export const BACKGROUND: Readonly<Record<Stretch, Background>> = {
     ],
     wind: 0,
   },
-  autumn: { calls: [], wind: 0.5 },
+  // (the user: "Leave out the leaves in the forest too": single calls in the quiet, and nothing else)
+  autumn: {
+    calls: [
+      { name: 'call-autumn', gap: [10, 20], far: [12, 22], up: [4, 9], alone: 5 },
+      { name: 'call-cricket', gap: [15, 25], far: [14, 20], up: [0, 1], alone: 4 },
+      { name: 'call-owl', gap: [40, 90], far: [25, 35], up: [4, 9], alone: 5 },
+      { name: 'call-jay', gap: [90, 180], far: [12, 20], up: [4, 9], alone: 5 },
+      { name: 'call-geese', gap: [180, 300], far: [16, 22], up: [14, 20], alone: 7, crosses: true },
+    ],
+    wind: 0,
+  },
   winter: { calls: [], wind: 0, within: 35 }, // (the user: "Winter's wind is too loud, best to have no sound": what is right beside him stays)
 };
 export const CALLS = STRETCHES.flatMap((s, stretch) => BACKGROUND[s].calls.map((c) => ({ ...c, stretch })));
@@ -137,6 +148,7 @@ export const farLeft = (shares: readonly number[]): number => mean(shares, wide,
 export const CLOSE = BACKGROUND.winter.within!;
 /** One bird of spring in three is answered, so soon (s), from the other side, give or take so much (radians). */
 const ANSWERS = { one: 1 / 3, after: [0.35, 0.8], aside: 0.5 } as const;
+const ASIDE = Math.PI / 3; // radians between one call and the next, at least
 const MOST = 0.5; // a season calls only where its share is over this
 const FIGHT = { pace: 0.5, gain: dB(-6) };
 const LOOKS = 1; // s until it looks round for a tree again
@@ -151,6 +163,9 @@ export class Calls {
   /** the next one of spring is the answer to the last, which came from `angle` */
   private answers = false;
   private angle = 0;
+  /** s in which nothing calls yet, because of the last one that wants to be alone; and which that was */
+  private hush = 0;
+  private last = -1;
   private readonly cue: Cue = { name: 'call-spring', x: 0, y: 0, z: 0, owner: NOBODY, own: false, gain: 1, speed: 1, after: 0 };
 
   constructor(seed: number) {
@@ -163,10 +178,11 @@ export class Calls {
     if (roof) return null;
     const { rng, left, cue } = this;
     const run = Math.min(FRAME, Math.max(0, dt)) * (fight ? FIGHT.pace : 1);
+    this.hush -= run;
     let n = -1; // (two that are due in one frame: the other comes in the next)
-    for (let i = 0; i < CALLS.length; i++) if (shares[CALLS[i].stretch] > MOST && (left[i] -= run) <= 0) n = i;
-    if (n < 0) return null;
-    const { name, stretch, gap, far, up, crowns } = CALLS[n];
+    for (let i = 0; i < CALLS.length; i++) if (shares[CALLS[i].stretch] > MOST && (left[i] -= run) <= 0 && !(i === this.last && !SOUNDS[CALLS[i].name].kin)) n = i;
+    if (n < 0 || this.hush > 0) return null;
+    const { name, stretch, gap, far, up, crowns, alone, crosses } = CALLS[n];
     const tree = crowns ? trees.crown(x, y, z, rng) : null;
     if (crowns && !tree) {
       left[n] = LOOKS; // (it comes when he is among trees again)
@@ -180,11 +196,17 @@ export class Calls {
       if (this.answers) left[n] = rng.range(ANSWERS.after[0], ANSWERS.after[1]);
       this.angle = angle;
     }
+    if (alone) {
+      this.hush = alone;
+      this.last = n;
+      this.angle = angle = this.angle + rng.range(ASIDE, 2 * Math.PI - ASIDE);
+    }
     const d = far ? rng.range(far[0], far[1]) : 0;
     cue.name = name;
     cue.x = tree ? tree.x : x + Math.sin(angle) * d;
     cue.y = (tree ? tree.y : y) + rng.range(up[0], up[1]);
     cue.z = tree ? tree.z : z + Math.cos(angle) * d;
+    cue.to = crosses && { x: 2 * x - cue.x, z: 2 * z - cue.z };
     cue.gain = shares[stretch] * (fight ? FIGHT.gain : 1);
     return cue;
   }

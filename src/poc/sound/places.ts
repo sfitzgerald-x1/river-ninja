@@ -21,7 +21,7 @@ export type Ground = 'earth' | 'wood' | 'stone' | 'snow' | 'water' | 'grass';
 type Want = Ground | 'dry' | 'growth' | 'any';
 export type PlaceKey = 'earth' | 'wood' | 'stone' | 'stone-clear' | 'snow' | 'water' | 'skim' | 'dense' | 'brush' | 'level' | 'open' | 'drop' | 'trunk' | 'wall' | 'blast' | 'river' | 'waterfall' | 'campfire' | 'height' | 'bars' | 'fort' | 'range' | 'duel' | 'cage' | 'wave' | 'shrine' | 'court' | 'stream' | 'bamboo' | 'leaves' | 'charge' | SeasonKey | KnightKey;
 /** in the middle of a season's leg, under the open sky */
-export type SeasonKey = 'spring' | 'summer' | 'village';
+export type SeasonKey = 'spring' | 'summer' | 'village' | 'autumn';
 /** where the knight comes at him over this ground */
 export type KnightKey = 'knight-earth' | 'knight-stone' | 'knight-wood';
 export interface Place {
@@ -725,6 +725,7 @@ export class PlaceFinder {
   spring = (): Place | null => this.season('spring');
   summer = (): Place | null => this.season('summer');
   village = (): Place | null => this.season('village');
+  autumn = (): Place | null => this.season('autumn');
   /** Up to a resume shrine, from 12 m to 2.5 m (or 3 m), where it is well in reach by the game's own rule; the start lies in none of its
    *  zones. The most level way. */
   shrine = (): Place | null => {
@@ -859,7 +860,7 @@ export class PlaceFinder {
   }
 }
 
-export const PLACE_KEYS: readonly PlaceKey[] = ['earth', 'wood', 'stone', 'stone-clear', 'snow', 'water', 'skim', 'dense', 'brush', 'level', 'open', 'drop', 'trunk', 'wall', 'blast', 'river', 'waterfall', 'campfire', 'height', 'bars', 'fort', 'range', 'duel', 'cage', 'wave', 'shrine', 'court', 'stream', 'bamboo', 'leaves', 'charge', 'spring', 'summer', 'village', 'knight-earth', 'knight-stone', 'knight-wood'];
+export const PLACE_KEYS: readonly PlaceKey[] = ['earth', 'wood', 'stone', 'stone-clear', 'snow', 'water', 'skim', 'dense', 'brush', 'level', 'open', 'drop', 'trunk', 'wall', 'blast', 'river', 'waterfall', 'campfire', 'height', 'bars', 'fort', 'range', 'duel', 'cage', 'wave', 'shrine', 'court', 'stream', 'bamboo', 'leaves', 'charge', 'spring', 'summer', 'village', 'autumn', 'knight-earth', 'knight-stone', 'knight-wood'];
 const WOODEN = /trunk|post|pillar|gate/;
 
 /** m from him to the mark, and the lines beside the middle one: m to the side, m up. */

@@ -347,9 +347,12 @@ SEASONS = {
     "spring": ("season-spring", {"call-spring": (1, 2, 3, 4, 5, 6, 7), "call-cuckoo": (8,)}),
     # two calls each of seven birds; then dry leaves
     "summer": ("season-summer", {"call-summer": tuple(range(1, 15)), "call-leaves": (15, 16, 17)}),
+    # two calls each of a shrike, a crow and a woodpecker; a jay; an owl; geese; a cricket
+    "autumn": (None, {"call-autumn": (1, 2, 3, 4, 5, 6), "call-jay": (7, 8), "call-owl": (9, 10), "call-geese": (11, 12), "call-cricket": (13,)}),
 }
 # dB to the ear against the steel; length (s), fade out (s) of a call
-SEASON_AIMS = {"season-spring": -34, "call-spring": -16, "call-cuckoo": -12, "season-summer": -34, "call-summer": -20, "call-leaves": -23}
+SEASON_AIMS = {"season-spring": -34, "call-spring": -16, "call-cuckoo": -12, "season-summer": -34, "call-summer": -20, "call-leaves": -23,
+              "call-autumn": -19, "call-jay": -20, "call-owl": -14, "call-geese": -12, "call-cricket": -24}
 CALL = (5.0, 0.1)
 
 
