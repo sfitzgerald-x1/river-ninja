@@ -127,7 +127,7 @@ export class HuntMarks {
 
   /** A hunter's marked arrival (`teleport` 'appear' of a phantom during a hunt): its spot, from this step. */
   appear(e: GameEvents['teleport'], hunter: boolean) {
-    if (e.phase !== 'appear' || !this.active || !hunter) return false;
+    if (e.phase !== 'appear' || !this.active || !hunter || e.portalId === 1) return false; // defensive blink: puff only, no attack
     const a = this.arrivals.find(k => k.live && k.owner === e.actorId) ?? this.arrivals.find(k => !k.live) ?? this.arrivals[0];
     a.live = true; a.owner = e.actorId; a.ended = 0; a.seen = false;
     a.x = e.to.x; a.y = e.to.y; a.z = e.to.z;

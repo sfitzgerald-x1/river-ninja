@@ -130,6 +130,12 @@ export const MAP_EDITIONS: readonly MapEdition[] = [
     news: 'Two blue knights now guard the top of the autumn watchtower alongside the ronin.',
     changed: { ids: [[2159, 2160]] },
   },
+  {
+    edition: 17,
+    news: 'White ninjas hunt in the snowy bamboo maze now.',
+    // the hunters' forest: 38 new ones (2400-2437), asleep at their posts until the player comes close
+    changed: { ids: [[2400, 2437]] },
+  },
 ];
 
 /** The editions of the level a page loads: only the journey has any beyond the first. */
