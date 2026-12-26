@@ -43,7 +43,7 @@ import { forestReeds } from './forestReeds';
 import { isCrag } from './snowCrag';
 import { gateBridge, naturalRock, outcrops, rockJoints } from './forms';
 import { moatCulvert } from './moatCulvert';
-import { tunnelMouth, tunnelRoof } from './tunnelMouth';
+import { tunnelMouths, tunnelRoof } from './tunnelMouth';
 import { escarpments } from './escarpment';
 import { moatBanks } from './moatBanks';
 import { moatShingle } from './moatShingle';
@@ -429,7 +429,7 @@ export class InkWorldRenderer implements WorldRenderer {
     }
     if(breakRock(level,floor.geometry).length) { lowerRim(level,floor.geometry); toneRock(wash); }
     const audience = audienceHall(level, terrain, floor.geometry);
-    const arch=tunnelMouth(level,wash,floor.geometry);
+    const brookMouths=tunnelMouths(level,wash,floor.geometry);
     const underpaint=courtWash(level,floor.geometry);
     for (const { mesh, tiles } of terrainBlocks(floor, 80)) {
       mesh.receiveShadow = true;
@@ -461,7 +461,7 @@ export class InkWorldRenderer implements WorldRenderer {
       f.litter(stones,true);
       f.litter(blades,true);
     },true);
-    if(arch) { this.root.add(arch.hill,arch.film); batch(arch.at,f=>f.litter(arch.kit,true)); }
+    for(const arch of brookMouths) { this.root.add(arch.hill,arch.film); batch(arch.at,f=>f.litter(arch.kit,true)); }
     const culvert=moatCulvert(level);
     if(culvert) batch(new T.Box3().setFromObject(culvert).min,f=>f.litter(culvert.geometry,true));
     // Keep the straight deck in the terrain contact pass above. Only its

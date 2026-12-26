@@ -4,7 +4,7 @@ import type { Box3, Vec3 } from '../core/math';
 import type { PhysicsWorld, WaterHit } from '../core/physics';
 import { createFooting, type Footing, type SnowOn, type Winter } from './ground';
 import { Rustle } from './rustle';
-import { SOUNDS, dB, type SoundName } from './sounds';
+import { CIRCLE, SOUNDS, dB, type SoundName } from './sounds';
 
 /** One sound to play. The listener reuses its objects: read it before the next event. */
 export interface Cue {
@@ -279,7 +279,7 @@ export function createListener(o: { level: Level; physics: Pick<PhysicsWorld, 'r
     return c;
   };
   /** One more sound of the same event. */
-  const also = (name: SoundName, pos: Vec3, owner: number, own: boolean, after = 0): void => {
+  const also = (name: SoundName, pos: Vec3, owner: number, own: boolean, after = 0, db = 0, speed = 1): void => {
     another = true;
     more.name = name;
     more.x = pos.x;
@@ -289,6 +289,8 @@ export function createListener(o: { level: Level; physics: Pick<PhysicsWorld, 'r
     more.his = isHis(owner);
     more.own = own;
     more.falls = undefined;
+    more.gain = dB(NOISE.has(name) ? db + FIGHT : db);
+    more.speed = speed;
     more.after = after;
   };
   const who = (id: number): Who => {
@@ -382,7 +384,11 @@ export function createListener(o: { level: Level; physics: Pick<PhysicsWorld, 'r
       return cue(big ? 'sword-swish-heavy' : 'sword-swish', e.pos, e.ownerId, true, 0, !big && e.air ? 1.06 : 1);
     },
     // (the spin says no `swipe`: this is its only sound in the air)
-    chargeRelease: (e) => cue('sword-swish-heavy', e.pos, e.ownerId, e.ownerId === o.playerId()),
+    chargeRelease(e) {
+      const own = e.ownerId === o.playerId();
+      if (e.fireLevel) also(CIRCLE.blasts[e.fireLevel - 1], e.pos, e.ownerId, own);
+      return cue('sword-swish-heavy', e.pos, e.ownerId, own);
+    },
     hit(e) {
       if (e.killed) {
         ended = e.targetId;
@@ -595,6 +601,7 @@ export function createListener(o: { level: Level; physics: Pick<PhysicsWorld, 'r
         return cue('berserk-start', e.pos, e.ownerId, true);
       }
       if (e.id === 'fire') {
+        if (e.circle) return null; // (nothing leaves him: `chargeRelease` has its blast)
         const charges = e.level ?? 1;
         return cue('breath-out', e.pos, e.ownerId, true, (charges - 3) * 2, 1.15 - 0.05 * charges);
       }

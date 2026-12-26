@@ -770,7 +770,7 @@ describe('public/sfx', () => {
   it.skipIf(!made)('the credits name what is made with OpenAI, and never among the CC0 recordings but for the temple’s gate; of that and of the warp they say that it is so only in part', () => {
     const text = readFileSync(new URL('../../public/sfx/CREDITS.txt', import.meta.url), 'utf8'), [cc0, rest] = text.split('Made with OpenAI'), GATE = ['garden-temple-shut/a', 'garden-temple-lift/a'], MIXED = ['phase-out/a', 'phase-in/a', ...GATE];
     const theirs = SOUND_NAMES.filter((n) => SOUNDS[n].openai).flatMap((n) => VERSIONS.slice(0, SOUNDS[n].versions).map((v) => `${n}/${v}`));
-    expect(theirs).toHaveLength(80);
+    expect(theirs).toHaveLength(86);
     for (const key of theirs) {
       if (!GATE.includes(key)) expect(cc0.split(/[\s,]+/), key).not.toContain(key);
       expect(rest.split(/[\s,]+/), key).toContain(key);

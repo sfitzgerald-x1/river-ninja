@@ -169,4 +169,46 @@ describe("Dragon's Breath charged swirl (secondary invocation)", () => {
     expect(fireView(h).charges, 'interrupted windup spends nothing').toBe(ABILITY.fire.charges);
     expect(h.events('chargeRelease')).toHaveLength(0);
   });
+
+  it('shallow water suppresses fire gathering (no HUD fireCharge / swirlFire, 0 spent on release); walking onto dry ground while holding begins gathering from level 1', () => {
+    const w = makeArena(real, AT(-20, 0), 0, []);
+    w.kit.combat.grantAbility('fire');
+    // Patch physics.waterAt so z < 2 is shallow ankle-deep water (surfaceY = 0.25 > feet y = 0, not deep enough to swim)
+    const origWater = w.sim.physics.waterAt.bind(w.sim.physics);
+    w.sim.physics.waterAt = (x, z) => (z < 2 ? ({ surfaceY: 0.25, depth: 0.25, river: {} } as ReturnType<typeof origWater>) : origWater(x, z));
+    w.settle();
+
+    // 1. Charge for 2.0 s while standing in shallow water: no fire gathers, release spends 0 charges and emits no fireLevel
+    w.step(w.input([], ['attack']));
+    let g = 0;
+    while (w.kit.combat.phase() !== 'windup' && g++ < 80) w.step(w.input(['attack']));
+    for (let k = 0; k < Math.round(2.0 / FIXED_DT); k++) {
+      w.step(w.input(['attack']));
+      expect(w.p.view().swirlFire, 'no swirlFire while in shallow water').toBeUndefined();
+      expect((w.kit.combat.hud() as { fireCharge?: unknown }).fireCharge, 'no HUD fireCharge while in shallow water').toBeUndefined();
+    }
+    w.clear();
+    w.step(w.input([], [], ['attack']));
+    expect(w.events('chargeRelease')[0]?.fireLevel).toBeUndefined();
+    expect(fireView(w).charges).toBe(ABILITY.fire.charges);
+
+    // 2. Start holding in shallow water for 1.8 s, then walk onto dry ground (z >= 2) while still holding:
+    //    gathering begins only once dry (starts at level 1, not jumping to level 3), and release spends 1 charge!
+    w.step(emptyInput(), 40);
+    w.p.pos.z = 0;
+    w.step(w.input([], ['attack']));
+    g = 0;
+    while (w.kit.combat.phase() !== 'windup' && g++ < 80) w.step(w.input(['attack']));
+    for (let k = 0; k < Math.round(1.8 / FIXED_DT); k++) w.step(w.input(['attack']));
+    expect(w.p.view().swirlFire).toBeUndefined();
+    // Step onto dry ground while still holding attack
+    w.p.pos.z = 3.0;
+    w.step(w.input(['attack']), 3);
+    expect(w.p.view().swirlFire, 'begins gathering at level 1 upon leaving water').toBe(1);
+    expect((w.kit.combat.hud() as { fireCharge?: { level: number } }).fireCharge?.level).toBe(1);
+    w.clear();
+    w.step(w.input([], [], ['attack']));
+    expect(w.events('chargeRelease')[0]?.fireLevel).toBe(1);
+    expect(fireView(w).charges).toBe(ABILITY.fire.charges - 1);
+  });
 });

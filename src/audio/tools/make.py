@@ -31,7 +31,7 @@ GARDEN_ALL = 1_477_000  # bytes (1,323 kB and 5 %: the hiding places' signs last
 GARDEN_QUIET, GARDEN_LONGEST = 0.02, 4.4  # s (a sign swells for 3 s and more)
 SILENCE = 10 ** (-50 / 20)  # the game looks for the start with the same threshold …
 MARGIN = 0.25  # s of the round before and after it in the file of a loop: decoders may put silence first, and the game loops from inside it (engine.ts, LOOP_FROM)
-LOOPS_ALL = 1_700_000  # bytes
+LOOPS_ALL = 1_780_000  # bytes (his circle's fire: 159 kB)
 SEASON_BITRATE = "48k"
 SEASON_ALL = 360_000  # bytes, each of their files: they are fetched on the way
 SEASON_ROUND = {"spring": 20.48, "summer": 24.48}  # s of its bed, exactly
@@ -259,6 +259,9 @@ GIVEN = {
     "gate-open": ("b", -9, 1.5, 0.3),
     "berserk-start": ("a", -14, 0.75, 0.15),
     "breath-burst": ("x", -5, 0.9, 0.25),
+    "circle-blast": ("a", -8, 0.6, 0.015),
+    "circle-blast-2": ("a", -6, 0.75, 0.015),
+    "circle-blast-3": ("a", -4, 0.9, 0.015),
     "shrine": ("b", -14, 1.65, 0.4),
     "cry-player": ("b", -14, 0.65, 0.1),
     "cry-king": ("a", -6, 1.45, 0.2),
@@ -366,6 +369,9 @@ LOOPS = {
     "breath-charge": ("c", -20),
     "breath-charge-2": ("a", -17),
     "breath-charge-3": ("a", -14),
+    "circle-charge": ("a", -21),
+    "circle-charge-2": ("a", -16.5),
+    "circle-charge-3": ("a", -12),
     "stream": ("b", -29),
     "river": ("b", -29),
     "waterfall-near": ("b", -24),
