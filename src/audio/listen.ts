@@ -101,6 +101,9 @@ const ROAR: Partial<Record<Who, SoundName>> = { berserker: 'berserker-roar', hea
 /** dB on top of the player's own, for everybody else's warp: as loud to the ear as a warning. A white ninja's begins in the moment he appears, and 6 dB under it the user heard
  *  no warp at all (25 December). They share no place: a warning is steel, over 2 kHz, a warp is wood and air, under it. */
 export const WARPS = 14;
+/** A knight's landing (m he fell). By himself he walks off no ledge, and nothing throws him up: he falls only in his leaps on summer's tower in the temple
+ *  garden, 1.2 m onto a higher platform and some 4.7 m onto a lower one. From the first to the second it gets `HARDER` dB louder, and is under every warning even then. */
+const FELL = 0.5, LOW = 1.2, HIGH = 4.7, HARDER = 5;
 const STRUCK = 0.08; // s from the frame in which a knight's blade is seen to come down to its thud: it cuts for 0.12 s
 const RAISED = 8; // knights with the blade over the head at a time
 /** What an enemy's swing sounds of: the weapon in his hand. A new class must be sorted here. */
@@ -149,6 +152,8 @@ const LIFT = 0.2; // m: he is drawn between two steps of the simulation, so a st
  *  `x`, `z`: where; the player's steps do not ask for it. */
 export interface FootDown {
   landing: boolean;
+  /** m he fell, with `landing`. */
+  drop?: number;
   x?: number;
   z?: number;
 }
@@ -557,8 +562,8 @@ export function createListener(o: { level: Level; physics: Pick<PhysicsWorld, 'r
       return null;
     },
     stamp(id, foot) {
-      // (a landing is silent: the renderer reports one of everybody who is put into the world, too, and does not say which it is)
-      if (foot.landing || id === o.playerId() || who(id) !== 'heavy') return null;
+      // (the renderer reports a landing of everybody who is put into the world, too: he has not fallen)
+      if ((foot.landing && !((foot.drop ?? 0) >= FELL)) || id === o.playerId() || who(id) !== 'heavy') return null;
       const him = o.seen?.(id);
       if (!him) return null;
       const { pos } = boot;
@@ -567,7 +572,9 @@ export function createListener(o: { level: Level; physics: Pick<PhysicsWorld, 'r
       pos.y = him.pos.y;
       pos.z = foot.z ?? him.pos.z;
       boot.surface = surfaceAt(pos.x, pos.y, pos.z);
-      return hears.footstep(boot);
+      const step = hears.footstep(boot);
+      if (step && foot.landing) step.gain *= dB(FIGHT + HARDER * Math.min(1, Math.max(0, ((foot.drop ?? 0) - LOW) / (HIGH - LOW)))); // (it is a fight's noise, as a step is not)
+      return step;
     },
     brush(me) {
       if (!rustle.step(me.pos)) return null;

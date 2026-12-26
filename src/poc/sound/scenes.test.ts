@@ -435,6 +435,9 @@ const NEEDS: Record<string, (l: Seen[]) => void> = {
     expect(what(l, 'foe sound')).toEqual(['berserker-roar']);
   },
   // He walks up, announces his thrust and strikes, all heard, and the player is out of its line; the swing is heard out.
+  'lands-earth': (l) => expect(what(l, 'foe sound'), 'two falls, and nothing as he is put on the stage').toEqual(['heavy-step-earth', 'heavy-step-earth']),
+  'lands-stone': (l) => expect(what(l, 'foe sound'), 'two falls, and nothing as he is put on the stage').toEqual(['heavy-step-stone', 'heavy-step-stone']),
+  'lands-wood': (l) => expect(what(l, 'foe sound'), 'two falls, and nothing as he is put on the stage').toEqual(['heavy-step-wood', 'heavy-step-wood']),
   'voice-knight': (l) => {
     roars('heavy-roar')(l);
     swung('thrust')(l);
@@ -576,7 +579,7 @@ describe('the scenes of the sound page', () => {
     expect(under.new ?? []).toEqual([]);
     expect(under.kept ?? []).toEqual([]);
     expect(under.waits ?? []).toEqual([]);
-    expect(under.game ?? []).toEqual(['bar-lift', 'gate', 'shrine', 'berserk', 'cry-king', 'phase-step', 'phase-still', 'breath-held', 'stream', 'river', 'waterfall', 'campfire', 'wind-bamboo', 'wind-leaves', 'wind-snow', 'foe-long', 'foe-short', 'foe-white', 'foe-above', 'foe-heavy', 'voice-knight', 'voice-berserker', 'knight-earth', 'knight-stone', 'knight-wood', 'bow', 'fan', 'lights', 'wave', 'breath', 'sneak', 'sneak-wood', 'sneak-stone', 'sneak-snow', 'brush-sneak', 'fire-ring', 'fire-rain', 'brush', 'jump', 'fall', 'roll', 'star-wood', 'star-stone', 'strike', 'charged', 'swing', 'charged-air', 'earth', 'wood', 'stone', 'snow', 'dense', 'water', 'skim', 'steel']);
+    expect(under.game ?? []).toEqual(['bar-lift', 'gate', 'shrine', 'berserk', 'cry-king', 'phase-step', 'phase-still', 'breath-held', 'stream', 'river', 'waterfall', 'campfire', 'wind-bamboo', 'wind-leaves', 'wind-snow', 'foe-long', 'foe-short', 'foe-white', 'foe-above', 'foe-heavy', 'lands-earth', 'lands-stone', 'lands-wood', 'voice-knight', 'voice-berserker', 'knight-earth', 'knight-stone', 'knight-wood', 'bow', 'fan', 'lights', 'wave', 'breath', 'sneak', 'sneak-wood', 'sneak-stone', 'sneak-snow', 'brush-sneak', 'fire-ring', 'fire-rain', 'brush', 'jump', 'fall', 'roll', 'star-wood', 'star-stone', 'strike', 'charged', 'swing', 'charged-air', 'earth', 'wood', 'stone', 'snow', 'dense', 'water', 'skim', 'steel']);
     expect(under.next ?? []).toEqual(['rain', 'storm']);
     const there = new Set(SCENES.filter((s) => s.part !== 'next').flatMap((s) => s.sounds));
     for (const n of Object.keys(SOUNDS) as (keyof typeof SOUNDS)[]) expect(there.has(n), n).toBe(SOUNDS[n].made);
@@ -589,7 +592,7 @@ describe('the scenes of the sound page', () => {
   it('five rounds where an enemy strikes, shoots or casts and for three of his powers and places, three for the berserker who comes at him, the knight’s three ways and four others, one for the rest', () => {
     const of = (n: number) => SCENES.filter((s) => (s.rounds ?? 1) === n).map((s) => s.id).sort();
     expect(of(5)).toEqual([...Object.keys(BLOW).filter((id) => !id.startsWith('voice-')), 'breath', 'phase-step', 'shrine'].sort());
-    expect(of(3)).toEqual(['bar-lift', 'berserk', 'cry-king', 'gate', 'knight-earth', 'knight-stone', 'knight-wood', 'voice-berserker']);
+    expect(of(3)).toEqual(['bar-lift', 'berserk', 'cry-king', 'gate', 'knight-earth', 'knight-stone', 'knight-wood', 'lands-earth', 'lands-stone', 'lands-wood', 'voice-berserker']);
     expect(of(5).length + of(3).length + of(1).length).toBe(SCENES.length);
   });
 
@@ -601,6 +604,17 @@ describe('the scenes of the sound page', () => {
     expect(sounds('bow')).toEqual(['bow-draw', 'bow-release', 'arrow-pass']);
     expect(sounds('lights')).toEqual(['cast-light', 'light-throw']);
     expect(sounds('fan')).toEqual(['cast-charge', 'fireball']);
+  });
+
+  it('who falls in a scene stands freely where he is put: pushed aside there, he would be drawn, and heard, taking a step', () => {
+    const falls = SCENES.filter((s) => s.drops);
+    expect(falls).toHaveLength(3);
+    for (const scene of falls) {
+      expect(stage.reset(scene), scene.id).toBe(true);
+      const foe = stage.sim.actors.find((a) => a.id === scene.cast!.id)!, put = { ...foe.pos };
+      for (let k = 0; k < 10; k++) stage.step();
+      expect(flat(put, foe.pos), `${scene.id}: m he is pushed`).toBeLessThan(0.01);
+    }
   });
 
   it('on no path of the level does it rustle: not in the middle, nor half a metre inside either edge', () => {

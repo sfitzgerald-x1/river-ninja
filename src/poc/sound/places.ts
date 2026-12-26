@@ -18,7 +18,7 @@ import { Fire } from '../../mechanics/sorcerer/spells';
 export type Ground = 'earth' | 'wood' | 'stone' | 'snow' | 'water' | 'grass';
 /** What a way must be under his feet: `dry` = anything but water, `growth` = bare earth or grass, thick or not. */
 type Want = Ground | 'dry' | 'growth' | 'any';
-export type PlaceKey = 'earth' | 'wood' | 'stone' | 'snow' | 'water' | 'skim' | 'dense' | 'brush' | 'level' | 'open' | 'drop' | 'trunk' | 'wall' | 'blast' | 'river' | 'waterfall' | 'campfire' | 'height' | 'bars' | 'fort' | 'range' | 'duel' | 'cage' | 'wave' | 'shrine' | 'court' | 'stream' | 'bamboo' | 'leaves' | 'charge' | KnightKey;
+export type PlaceKey = 'earth' | 'wood' | 'stone' | 'stone-clear' | 'snow' | 'water' | 'skim' | 'dense' | 'brush' | 'level' | 'open' | 'drop' | 'trunk' | 'wall' | 'blast' | 'river' | 'waterfall' | 'campfire' | 'height' | 'bars' | 'fort' | 'range' | 'duel' | 'cage' | 'wave' | 'shrine' | 'court' | 'stream' | 'bamboo' | 'leaves' | 'charge' | KnightKey;
 /** where the knight comes at him over this ground */
 export type KnightKey = 'knight-earth' | 'knight-stone' | 'knight-wood';
 export interface Place {
@@ -208,6 +208,8 @@ export class PlaceFinder {
 
   earth = (): Place | null => this.lane(this.straights('earth', () => true, 14, 26, 1), 'earth');
   stone = (): Place | null => this.lane([...this.straights('stone', () => true, 14, 26, 1), ...this.tops('stone', 14, 26)], 'stone');
+  /** without the thousand gates: their posts would hide whoever stands before him */
+  stoneClear = (): Place | null => this.lane([...this.straights('stone', () => true, 8, 26, 1), ...this.tops('stone', 8, 26)].filter((c) => !c.where.includes('thousand-gates')), 'stone');
   /** 14 m of boards; only if the level has none, 11 m, which still takes six steps and more. */
   wood = (): Place | null => {
     const planks = this.planks();
@@ -829,6 +831,7 @@ export class PlaceFinder {
       case 'level': return this.flat();
       case 'knight-earth': return this.approach('earth', [this.levels('earth')]);
       // (not through the thousand gates: a post of theirs would stand before the camera and hide him)
+      case 'stone-clear': return this.stoneClear();
       case 'knight-stone': return this.approach('stone', [this.levels('stone').filter((c) => !c.where.includes('thousand-gates')), this.tops('stone', 8.5, 18)]);
       case 'knight-wood': return this.knightWood();
       default: return this[key]();
@@ -836,7 +839,7 @@ export class PlaceFinder {
   }
 }
 
-export const PLACE_KEYS: readonly PlaceKey[] = ['earth', 'wood', 'stone', 'snow', 'water', 'skim', 'dense', 'brush', 'level', 'open', 'drop', 'trunk', 'wall', 'blast', 'river', 'waterfall', 'campfire', 'height', 'bars', 'fort', 'range', 'duel', 'cage', 'wave', 'shrine', 'court', 'stream', 'bamboo', 'leaves', 'charge', 'knight-earth', 'knight-stone', 'knight-wood'];
+export const PLACE_KEYS: readonly PlaceKey[] = ['earth', 'wood', 'stone', 'stone-clear', 'snow', 'water', 'skim', 'dense', 'brush', 'level', 'open', 'drop', 'trunk', 'wall', 'blast', 'river', 'waterfall', 'campfire', 'height', 'bars', 'fort', 'range', 'duel', 'cage', 'wave', 'shrine', 'court', 'stream', 'bamboo', 'leaves', 'charge', 'knight-earth', 'knight-stone', 'knight-wood'];
 const WOODEN = /trunk|post|pillar|gate/;
 
 /** m from him to the mark, and the lines beside the middle one: m to the side, m up. */
