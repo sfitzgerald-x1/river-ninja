@@ -32,6 +32,7 @@ export type PostStretchJob = (level: Level, parts: { ctx: JourneyCtx; legs: LegS
 import { chainArc } from '../shrines';
 import { ASCENT } from './layout';
 import { closeRoninLedge } from '../roninLedge';
+import { openRiverTunnel } from '../riverTunnel';
 import { addWaystationVillage } from '../journey/waystationVillage';
 
 export const JOURNEY_NAME = 'The Journey (preview)';
@@ -221,6 +222,8 @@ export function buildJourney(seed = 1, o: { arenas?: readonly string[] } = {}): 
   addWaystationVillage(level, P?.legs ?? []);
   // THE SUMMER VILLAGE's WAY OUT, barred until the village is cleared: one record more in `barredGates`, nothing else
   if (SUMMER_TOWN_ON.on) villageExit(level);
+  // THE BROOK OF THE SUMMER WOOD COMES OUT OF THE VALLEY SIDE (`riverTunnel.ts`): the last step of all, so no wood, path or number moves
+  openRiverTunnel(level);
   return level;
 }
 
