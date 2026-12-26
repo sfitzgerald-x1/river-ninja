@@ -73,13 +73,20 @@ describe('a zone that only gives back', () => {
   });
 });
 
-it('every battle on the level answers as it did before (seed 1)', () => {
-  // (THE OLD ANSWER, exactly: the same level with both marks taken off. Nothing else in this check asks for them)
+it('all battles are clean; stripping the marks adds only deep water beside yard 501 (seed 1)', () => {
   const L = buildJourney(1), before: Level = { ...L, solids: L.solids.map(({ slideTop: _, ...s }) => s), zones: L.zones.map(({ returnOnly: _, ...z }) => z) };
-  // (today the den's alone, 271; whoever places another has it asked here by itself)
-  expect(L.battles?.map((b) => b.groupId)).toContain(271);
+  const ids = L.battles!.map((b) => b.groupId);
+  expect(ids).toContain(271);
   expect(L.solids.some((s) => s.slideTop) && L.zones.some((z) => z.returnOnly), 'the level has both marks').toBe(true);
-  console.log('BATTLES', L.battles!.map((b) => b.groupId).join(' '), '| problems', battleProblems(L).length, '| warnings', battleWarnings(L).length);
-  expect(battleProblems(L)).toEqual(battleProblems(before));
-  expect(battleWarnings(L)).toEqual(battleWarnings(before));
+  const problems = battleProblems(L), warnings = battleWarnings(L);
+  console.log('BATTLES', ids.join(' '), '| problems', problems.length, '| warnings', warnings.length);
+  expect(problems, `live battles ${ids}`).toEqual([]);
+  expect(warnings, `live battles ${ids}`).toEqual([]);
+  // Stripping returnOnly turns the hillside return beside the yard into simulated deep water.
+  const yard = L.battles!.find((b) => b.yard);
+  if (yard) expect(yard.groupId).toBe(501);
+  expect(battleProblems(before)).toEqual(yard
+    ? [...problems, expect.stringMatching(/^Battle 501: water deeper than 0\.9 m /)]
+    : problems);
+  expect(battleWarnings(before)).toEqual(warnings);
 }, 3_600_000);

@@ -420,6 +420,9 @@ export class GroundPlanner {
   /** Route legs (a cell and a direction, both ways) excluded from this planner's searches until a time: a leg the body
    *  could not walk although the grid said it could (the King's stall). Dropped when a dynamic solid changes. */
   private excluded: { i: number; j: number; d: number; until: number }[] = [];
+  /** GROUND THAT IS NOT HIS (beyond the edge of the battle he fights in): no leg leads onto a place of which this says yes, nor over one, so the way goes round it.
+   *  null: nothing is asked. Set by the one whose planner this is, anew for each query. */
+  off: ((x: number, z: number, y: number) => boolean) | null = null;
   /** Exclude the leg from `a`'s cell to `b`'s (adjacent cells) until `until` (s); at most GRID.maxExcluded, the oldest
    *  dropped. Returns false when the two points are not on adjacent cells. Open searches are dropped (their graph moved).
    *  (By cell, not by floor: with two floors the leg is shut on both. Only the King excludes legs, and he has one.) */
@@ -1537,6 +1540,8 @@ export class GroundPlanner {
             }
             // an excluded leg is refused on EVERY edge, the start's first move included (apart from the geometry cache)
             if (this.isExcluded(i, j, d)) continue;
+            // (its middle too: a slanting leg may cut a corner of that ground)
+            if (this.off && (this.off(nc.x, nc.z, nc.y) || this.off((at.x + nc.x) / 2, (at.z + nc.z) / 2, nc.y))) continue;
             if (!this.edgeKnown(k === start ? null : i, j, d, fl, nf) && !this.spend(GRID.edgeWork)) return suspend(k, f);
             if (!this.passable(at, nc, k === start ? null : i, j, d, fl, nf)) {
               if (!slope || at === slope || !this.step(slope, nc) || !this.passable(slope, nc, null, j, d, fl, nf)) continue;

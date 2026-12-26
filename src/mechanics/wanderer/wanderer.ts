@@ -32,6 +32,7 @@ import { shotBookFor } from '../archer/shots';
 import { admitId, BoundsMemo, clearContact, contactAllowed, GONE_BOX, hazardFor, isBurnTick, isProduction, noteContact, purgeStale, releaseId, riverSegmentsBuffer, riverSegmentsNear, SlashEchoes, supportedAt, waterAtNear, type RiverSegments } from '../bandit/common';
 import { GroundPlanner, isPartial, PENDING } from '../bandit/groundPath';
 import { JUMP_CLEARANCE, squadFor, Steering, type Squad, type SteerResult } from '../enemies';
+import { drillOrder } from '../enemies/drillYard';
 import { keepOnSide } from '../enemies/edge';
 import { navFor, supportAt } from '../enemies/nav';
 import { battleOf, closedGround, edgeBetween, heldGround, inArena, nearestInArena, onGround as inBoxes, standsBy, struckStandingBy, wrongSide } from '../shared/battle';
@@ -147,6 +148,10 @@ export class WandererActor implements EnemyActor {
   private readonly post: Vec3;
   private readonly postYaw: number;
   private readonly patrol: Vec3[] | null;
+  /** Training pose at his post while unaware (`EnemySpawn.rest === 'drill'`). */
+  private readonly drills: boolean;
+  /** Sim clock observed on both awake and sleep paths so a far sleeper stays in step. */
+  private drillTime = 0;
   private patrolIdx = 0;
   private patrolPause = 0;
   private squad: Squad | null = null;
@@ -368,6 +373,7 @@ export class WandererActor implements EnemyActor {
     this.ground = spawn.ground?.length ? spawn.ground.map((b) => ({ min: { ...b.min }, max: { ...b.max } })) : null;
     this.yaw = this.wantYaw = this.postYaw = spawn.yaw;
     this.patrol = spawn.patrol && spawn.patrol.length > 1 ? spawn.patrol.map((p) => ({ ...p })) : null;
+    this.drills = spawn.rest === 'drill';
     this.rng = new Rng((Math.imul(spawn.id, 2654435761) ^ 0x1a1d0) >>> 0);
     this.variance = classVariance(spawn.id);
     this.echoes = new SlashEchoes(spawn.id, 2, this);
@@ -512,6 +518,7 @@ export class WandererActor implements EnemyActor {
   }
   private readonly groundOut: { y: number; solid: Solid | null } = { y: 0, solid: null };
   canSleep(ctx?: SimContext): boolean {
+    if (this.drills && ctx) this.drillTime = ctx.time;
     const sleeps = this.sleepNow(ctx);
     if (ctx) this.lastLook.asked(ctx.time, sleeps !== false, ctx.player?.alive() ? ctx.player.pos : null);
     return sleeps;
@@ -644,6 +651,12 @@ export class WandererActor implements EnemyActor {
     });
     const noise = stealthOf(p).noiseRadius * W.hearingMul;
     this.heard = noise > 0 && dist3(p.pos, this.pos) <= noise && !edgeBetween(ctx, this, p);
+    const yard = drillOrder(this);
+    if (yard && (yard.last || yard.close) && !isPhased(p) && !stealthOf(p).untargetable && !edgeBetween(ctx, this, p)) {
+      if (this.aware !== 'alert') this.becomeAlert(ctx, 'group', p.pos);
+      this.know(p.pos, ctx.time);
+      this.sinceSeen = 0;
+    }
     if (sight.seen) {
       this.seen = true;
       this.meter = Math.min(1, this.meter + detectionRate(sight, p, NINJA) * dt);
@@ -956,6 +969,7 @@ export class WandererActor implements EnemyActor {
 
   // ---------------------------------------------------------------- update
   update(ctx: SimContext): void {
+    if (this.drills) this.drillTime = ctx.time;
     if (!this.dead && this.inActs(ctx)) this.watchMates(ctx);
     if (this.entrance) {
       this.runEntrance(ctx);
@@ -1172,9 +1186,13 @@ export class WandererActor implements EnemyActor {
     return near === undefined ? 0 : near + TURN.clear;
   }
   /** No place near the player: on light feet outside it, his eyes on him. */
-  private holdOff(ctx: SimContext, at: Vec3, d: number): void {
+  private holdOff(ctx: SimContext, at: Vec3, d: number, close = false): void {
     this.waiting = true;
     this.mine()?.releaseMelee(this.id);
+    if (close && d > W.foot.ringMax) {
+      this.go(ctx, at, W.chaseSpeed, W.foot.ringMin + (W.foot.ringMax - W.foot.ringMin) * 0.5);
+      return;
+    }
     const far = Math.max(this.offAt(ctx), W.foot.ringMax) + 2;
     if (d > far) this.go(ctx, at, d > far + 4 ? W.chaseSpeed : W.guardSpeed, far - 1);
     else this.lightFeet(ctx, at, d);
@@ -1609,14 +1627,15 @@ export class WandererActor implements EnemyActor {
     const holdForDraw = (): boolean => mayHold && (asked.lane !== undefined ? asked.lane : (asked.lane = this.laneTo(ctx, at))) !== null;
     const stood = !!this.perch && distXZ(this.perch, at) <= AI.perchMove && Math.abs(this.perch.y - at.y) <= AI.perchMove;
     if (!stood) this.perch = { ...at };
-    if (this.tooHigh(ctx, at)) {
+    const drill = drillOrder(this);
+    if (this.tooHigh(ctx, at) && !drill?.last) {
       this.unreachable = stood ? this.unreachable + ctx.dt : 0;
       this.standOff(ctx, at, d);
       return;
     }
-    if (!this.mayClose) {
+    if (!this.mayClose && !drill?.last) {
       if (!stood) this.unreachable = 0;
-      this.holdOff(ctx, at, d);
+      this.holdOff(ctx, at, d, !!drill?.close);
       return;
     }
     if (this.squad?.turn && this.decideIn <= 0 && !refused && level && this.seen && d < W.draw.maxRange && this.notForGood(ctx, at)) return;
@@ -1624,11 +1643,11 @@ export class WandererActor implements EnemyActor {
     // his next attack is not due, or he waits for the player to have him in sight: on guard, on light feet
     // (or he is close, and the player looks elsewhere: he works round into his sight instead of cutting him in the back)
     const unseen = d <= W.draw.minRange && !this.wholeInView(ctx, this.fresh);
-    if (level && d < W.draw.maxRange && ((!this.answer && (this.decideIn > 0 || holdForDraw())) || unseen)) {
+    if ((!drill?.last || d <= W.cut.stand + 0.3) && level && d < W.draw.maxRange && ((!this.answer && (this.decideIn > 0 || holdForDraw())) || unseen)) {
       this.lightFeet(ctx, at, d);
       return;
     }
-    const walking = (d > W.cut.stand + 0.3 || !level) && !holdForDraw();
+    const walking = (d > W.cut.stand + 0.3 || !level) && (!holdForDraw() || !!drill?.last);
     if (walking) this.go(ctx, at, d > W.draw.maxRange ? W.chaseSpeed : W.guardSpeed, level ? W.cut.stand : 0.3);
     // OUT OF REACH: he wants to come closer and gets nowhere, while the player stays where he is
     if (walking && this.grounded && this.prog && ctx.time - this.prog.t >= AI.stuckAfter && stood) this.unreachable += ctx.dt;
@@ -3412,6 +3431,9 @@ export class WandererActor implements EnemyActor {
     const e = this.entrance;
     const t01 = this.action !== 'none' && this.actionLen > 0 ? clamp(this.actionT / this.actionLen, 0, 1) : 0;
     const phase = tell ? 'startup' : this.striking() ? 'active' : !this.shielded() && (this.action === 'spent' || this.action === 'cutRecover') ? 'recovery' : null;
+    const drill = this.drills && this.anim === 'idle' && this.aware === 'unaware' && !this.patrol && this.action === 'none'
+      && (this.grounded || !this.placed) && distXZ(this.pos, this.post) <= 0.4 && Math.abs(this.pos.y - this.post.y) <= 1.2
+      && Math.abs(angleDiff(this.yaw, this.postYaw)) < 0.08;
     return {
       id: this.id,
       kind: 'ninja',
@@ -3420,8 +3442,8 @@ export class WandererActor implements EnemyActor {
       pos: { ...this.pos },
       vel: { ...this.vel },
       yaw: this.yaw,
-      anim: this.anim,
-      animTime: this.animTime,
+      anim: drill ? 'drill' : this.anim,
+      animTime: drill ? this.drillTime : this.animTime,
       animProgress: this.dead ? clamp(this.deadTime / NINJA.corpseTime, 0, 1) : e ? clamp((e.t - e.walkDur) / (e.totalDur - e.walkDur), 0, 1) : this.flourish > 0 && this.action === 'none' ? 1 - this.flourish / AI.alertFlourish : t01,
       comboIndex: 0,
       charge: 0,

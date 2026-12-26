@@ -61,6 +61,8 @@ export const TURN = {
   nearKeep: 1.5,
   /** (nearFirst) m within which a far holder who is coming nearer keeps his place: he is there in half a second. */
   nearOnWay: 8,
+  /** (thereFirst) after so many turns of the blades' lane running that went to one who stands there, the next goes by the old order (owed, then waiting). */
+  thereTurns: 2,
   /** (farShare) s the caster may be let begin and not do so (a rule of his class refuses him) before the others of the far lane have the next turn after all. */
   farShareFor: 0.5,
   /** (acts) m from him where a red without a place holds off. */
@@ -158,6 +160,10 @@ export class SharedTurn {
   private readonly places = new Map<number, Place>();
   /** (nearFirst) a place held from beyond `within` and not yet served gives way to one who asks from within it. */
   private near = false;
+  /** (thereFirst) of those who ask the blades' lane, one who holds a pressing place within reach goes before one who does not. */
+  private there = false;
+  /** (thereFirst) how many turns of the blades' lane running have gone to one who stood there. */
+  private thereRun = 0;
   /** (nearFirst) who gave his place up to a nearer one, and when. */
   private readonly ousted = new Map<number, number>();
   private stepAt = -Infinity;
@@ -233,6 +239,21 @@ export class SharedTurn {
   nearFirst(on: boolean): void {
     this.near = on;
     if (!on) this.ousted.clear();
+  }
+  /** WHO STANDS THERE GOES FIRST (the drill yard's runner; the Lead, 26 Dec): the blades' lane has one queue for the cut of a man at arm's length and for
+   *  the star of one who throws from the ring, and the queue is by waiting. With eight throwers who have waited since the alarm, twelve of thirteen turns
+   *  went to stars from 10 to 12 m while bandits stood 1.4 m from him, asked every step and were never let (the Enemies coder's `lens8`, the yard's well,
+   *  facing east). On: of those who ask the blades' lane, one who HOLDS A PRESSING PLACE FROM WITHIN THE LIMIT'S `within`, and has not been told to back away,
+   *  goes before one who does not, the owed included. A PREFERENCE, NOT A PROMISE, AND THE OTHERS KEEP A SHARE: after `TURN.thereTurns` such turns running
+   *  the next goes by the old order (the owed, then the longest waiter, whoever stands where) until one who does not stand there has had it. Nobody attacks more often for this, no warning is shorter and the lanes' second is kept: only WHO is
+   *  next changes. An opening's first turn, the far lane and its sides are not touched. Off (every battle but the yard's): nothing changes, step for step. */
+  thereFirst(on: boolean): void {
+    this.there = on;
+    this.thereRun = 0;
+  }
+  private isThere(id: number, now: number): boolean {
+    const p = this.places.get(id), P = this.limit(now);
+    return !!p && !!P && Number.isNaN(p.leaving) && p.dist <= P.within + EPS;
   }
   /** (two lanes) A TIDE'S BOWS AND THE POSTED TAKE TURNS (the battle's runner, as an act with tides opens, and with nobody as it closes or the battle starts over;
    *  the captain, 26 Dec: of spring's 94 far warnings 90 were the walk's nine posted archers', and a tide's bow got one shot in twenty). `ids`: the far lane's members
@@ -581,6 +602,7 @@ export class SharedTurn {
   begin(id: number, now: number, latest: number): void {
     this.step(now);
     const lane = this.laneOf(id), w = this.waiters.get(id);
+    if (this.there && lane === this.blades) this.thereRun = this.isThere(id, now) ? this.thereRun + 1 : 0;
     if (lane.holder && lane.holder.id !== id) this.stats.clashes++;
     lane.holder = { id, due: w && w.asked === now ? now + w.warning : now, latest };
     lane.next = null;
@@ -757,6 +779,9 @@ export class SharedTurn {
     const longest = this.early(now)?.longest ?? false;
     let bestExpired = false;
     let bestSide = false;
+    // (thereFirst) the blades' lane only, and not when the others' share is due
+    const prefer = this.there && lane === this.blades && this.thereRun < TURN.thereTurns;
+    let bestThere = false;
     for (const [id, w] of this.waiters) {
       if (w.asked < before - EPS || now - w.asked > 2 * FIXED_DT + EPS) continue;
       if (this.far && this.laneOf(id) !== lane) continue;
@@ -765,12 +790,14 @@ export class SharedTurn {
       const expired = (!!this.far && id === this.far.caster && this.far.letAt !== null && now - this.far.letAt > TURN.farShareFor + EPS) || this.tideLapsed(id, now);
       const side = this.far?.lane === lane && this.sideFirst(id, now) === true;
       const longer: number = longest && best ? w.warning - best.warning : 0;
+      const there = prefer && this.isThere(id, now);
       const earlier: boolean = !best || (expired !== bestExpired ? !expired : Math.abs(longer) > EPS ? longer > 0 : side !== bestSide ? side
-        : w.owed !== best.owed ? w.owed : Math.abs(w.since - best.since) > EPS ? w.since < best.since : id < next!);
+        : there !== bestThere ? there : w.owed !== best.owed ? w.owed : Math.abs(w.since - best.since) > EPS ? w.since < best.since : id < next!);
       if (earlier) {
         best = w;
         bestExpired = expired;
         bestSide = side;
+        bestThere = there;
         next = id;
       }
     }

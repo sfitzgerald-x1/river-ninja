@@ -37,11 +37,12 @@ import { isOpenRail } from '../../core/physics';
 import type { Actor, AnimState, Awareness, CharacterView, EnemySpawn, HitInfo, Level, ProjectileLike, SimContext } from '../../core/contract';
 import { ACTIVATION, BODY_SIZE, FIXED_DT, MAX_WALK_SLOPE_DEG } from '../../core/contract';
 import type { Vec3 } from '../../core/math';
-import { clamp, dampAngle, dist3, distXZ, forwardFromYaw, Rng, wrapAngle, yawOf, type Box3 } from '../../core/math';
+import { angleDiff, clamp, dampAngle, dist3, distXZ, forwardFromYaw, Rng, wrapAngle, yawOf, type Box3 } from '../../core/math';
 import { bodyBox, type Body, type PhysicsWorld } from '../../core/physics';
 import { groundTop, hazardAt, JUMP_CLEARANCE, NinjaActor, Squad, squadFor, Steering, type SquadMember, type SteerResult } from '../enemies';
 import { GroundNear, type GroundAsked } from '../enemies/steer';
 import { keepOnSide } from '../enemies/edge';
+import { drillOrder } from '../enemies/drillYard';
 import { fanHold, fanRun, tideFan } from '../enemies/tideFan';
 import { emptyTideRepoStats, findTideSpot, TIDE_REPO } from './tideReposition';
 import { groundTopY, type GroundTop } from '../enemies/steer';
@@ -470,6 +471,8 @@ export function isBusyHands(ctx: SimContext, p: Actor): boolean {
   return AIR_ANIMS.has(anim) && p.pos.y - ctx.physics.groundHeight(p.pos.x, p.pos.z, p.pos.y + 0.1).y >= ARCHER_AI.climbDrop;
 }
 
+const DRILL_NO_SHOT_SEC = 1.0;
+const DRILL_SPOT_SEP = 3.5;
 const R = BODY_SIZE.ninja.radius;
 const H = BODY_SIZE.ninja.height;
 /** The footprint trunkUnder samples (x, z pairs): groundTop's own (the centre and the four corners at one body radius). */
@@ -711,6 +714,10 @@ export class ArcherActor implements EnemyActor, PressureArcher {
   private returning = false;
   private flourish = 0;
   private sitting = false;
+  /** TRAINING AT HER POST (EnemySpawn.rest 'drill'): a pose on the sim's clock; no arrow loosed and no warning opened. */
+  private drills = false;
+  /** Seconds standing in a drill-yard battle without a clear shot (replan threshold = DRILL_NO_SHOT_SEC). */
+  private drillNoShotT = 0;
   private standT = 0;
   private shoutIn: number | null = null;
   private alertReason: AlertReason = 'sight';
@@ -933,6 +940,7 @@ export class ArcherActor implements EnemyActor, PressureArcher {
     }
     this.rests = spawn.rest === 'sit' && !this.route;
     this.sitting = this.rests && !this.returning;
+    this.drills = spawn.rest === 'drill' && !this.route;
     this.rng = new Rng((Math.imul(spawn.id, 2654435761) ^ 0x5a17) >>> 0);
     this.steer = new Steering(this.rng.chance(0.5) ? 1 : -1);
     this.variance = classVariance(spawn.id);
@@ -1253,7 +1261,9 @@ export class ArcherActor implements EnemyActor, PressureArcher {
     if (ctx.time < this.distractUntil) return false;
     // A-SLEEP.1: any other living body close enough to push it by separation keeps it awake (shared/rest)
     if (bodyNearby(ctx, this)) return false;
-    return groupAtRest(this, this.squad, ctx);
+    const rest = groupAtRest(this, this.squad, ctx);
+    if (rest && this.drilling()) { this.anim = 'drill'; this.animTime = ctx.time; }
+    return rest;
   }
   /**
    * A LOOKOUT ASLEEP: beyond ACTIVATION.full she neither sees (watchRange) nor hears him, and all her update does is run her
@@ -2703,6 +2713,50 @@ export class ArcherActor implements EnemyActor, PressureArcher {
    * middle, little travel, high ground; a path passing within retreatWithin of the player is refused.
    * Cost: ≤ 3 × 12 + 2 = 38 candidates, each ≤ 27 path samples (5 ground probes + 1 box query) and one sight ray.
    */
+  /** Find a clear-LOS yard spot for a drill-yard archer (near or far), keeping >= DRILL_SPOT_SEP from other bows and their goals. */
+  private drillSpot(ctx: SimContext, P: Vec3): Vec3 | null {
+    const taken: Vec3[] = [];
+    if (this.squad) {
+      for (const m of this.squad.members.values()) {
+        if (m === this || !m.alive()) continue;
+        if (m instanceof ArcherActor) {
+          taken.push(m.pos);
+          if (m.goal) taken.push(m.goal);
+        }
+      }
+    }
+    const farEnough = (pt: Vec3) => taken.every((q) => distXZ(pt, q) >= DRILL_SPOT_SEP);
+    const local = this.planBand(ctx, P) ?? this.planBand(ctx, P, ARCHER_AI.farRadii);
+    if (local && farEnough(local)) return local;
+
+    // Straight walkLen rays failed (e.g. behind stone under a wall-walk): probe yard rings around P for nearest clear-LOS floor spot.
+    const phys = ctx.physics;
+    const pChest = { x: P.x, y: P.y + 1.2, z: P.z };
+    let best: Vec3 | null = null;
+    let bestD = Infinity;
+    for (const r of [10, 14, 18, 24, 30, 36]) {
+      for (let i = 0; i < 12; i++) {
+        const ang = (i / 12) * Math.PI * 2;
+        const x = P.x + Math.sin(ang) * r;
+        const z = P.z + Math.cos(ang) * r;
+        const g = groundTop(phys, x, z, this.pos.y + 2.5);
+        if (!g || g.trunk || Math.abs(g.y - this.pos.y) > 4.0) continue;
+        const cand = { x, y: g.y, z };
+        if (this.actGroundBat && !inArena(phys, this, x, z, g.y)) continue;
+        if (!farEnough(cand)) continue;
+        const dMe = distXZ(this.pos, cand);
+        if (dMe >= bestD) continue;
+        if (hazardAt(phys, cand)) continue;
+        if (!phys.isFree(bodyBox({ pos: cand, radius: R, height: H }))) continue;
+        const from = { x, y: g.y + 1.3, z };
+        if (!phys.lineOfSight(from, pChest, isOpenRail)) continue;
+        best = cand;
+        bestD = dMe;
+      }
+    }
+    return best ?? local;
+  }
+
   private planBand(ctx: SimContext, P: Vec3, radii: readonly number[] = ARCHER_AI.ringRadii): Vec3 | null {
     this.searches++;
     this.lastPlanStep = Math.round(ctx.time / FIXED_DT);
@@ -3032,6 +3086,33 @@ export class ArcherActor implements EnemyActor, PressureArcher {
             return;
           }
         }
+      }
+    }
+
+    // DRILL YARD ORDERS (Lead d1ff1f07 / 7e35cd34): undefined outside the drill yard's battle (0 effect anywhere else).
+    const drill = drillOrder(this);
+    if (!drill || hasShotHere) this.drillNoShotT = 0;
+    else this.drillNoShotT += ctx.dt;
+    if (drill) {
+      if (drill.last && d > 11.2) {
+        // Last three alive: close in to 9–12 m even with a clear line (still asks the far lane before drawing above).
+        this.role = 'reposition';
+        this.moveTo(ctx, P, speed, 10.5, false);
+        this.wantYaw = facing;
+        return;
+      }
+      if (!hasShotHere && (drill.close || this.drillNoShotT >= DRILL_NO_SHOT_SEC)) {
+        // No shot from where she stands (near or far): replan for a place with a clear line (3.5 m apart from other bows).
+        if (this.nextPlan <= 0 && takePlanTicket(ctx)) {
+          this.goal = this.drillSpot(ctx, P) ?? P;
+          this.nextPlan = ARCHER_AI.replan;
+        }
+        const to = this.goal ?? P;
+        this.role = 'reposition';
+        const st = this.moveTo(ctx, to, speed, to === P ? 10.5 : ARCHER_AI.arrive, false);
+        if (st === 'blocked' || st === 'arrived') this.nextPlan = 0;
+        this.wantYaw = facing;
+        return;
       }
     }
 
@@ -4387,15 +4468,22 @@ export class ArcherActor implements EnemyActor, PressureArcher {
     if (speed > NINJA.investigateSpeed + 0.5) return 'run';
     if (speed > 0.3) return 'walk';
     if (this.aware === 'suspicious' || this.aware === 'searching') return 'suspicious';
-    return 'idle';
+    return this.drilling() ? 'drill' : 'idle';
+  }
+  /** She trains only unaware, at her post and facing postYaw: never on her way home or while turning. */
+  private drilling(): boolean {
+    return this.drills && this.aware === 'unaware' && !this.returning && distXZ(this.pos, this.post) <= 0.4 && Math.abs(angleDiff(this.yaw, this.postYaw)) < 0.2;
   }
 
   private updateAnim(dt: number): void {
     const a = this.currentAnim();
+    const now = this.lastCtx?.time ?? 0;
     if (a !== this.anim) {
       this.anim = a;
-      this.animTime = 0;
-    } else this.animTime += dt;
+      this.animTime = a === 'drill' ? now : 0;
+    } else {
+      this.animTime = a === 'drill' ? now : this.animTime + dt;
+    }
   }
 
   view(): CharacterView {

@@ -947,7 +947,13 @@ export function squadFor(world: PhysicsWorld, groupId: number): Squad {
   if (!s) {
     const sq = (s = new Squad(groupId));
     const battle = battleOf(world.level, groupId);
-    if (battle) sq.turn = new SharedTurn(battle);
+    if (battle) {
+      sq.turn = new SharedTurn(battle);
+      if (battle.yard) {
+        sq.turn.nearFirst(true);
+        sq.turn.thereFirst(true);
+      }
+    }
     const g = groups;
     groups.set(groupId, sq);
     sq.onEmpty = () => {

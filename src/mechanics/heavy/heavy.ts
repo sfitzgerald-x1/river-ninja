@@ -38,8 +38,9 @@ import { deliverHit, Health, isThrownHit, makeHit, NO_HIT, poiseOf, scaledHp, ty
 import { classVariance, isBossActor, isEnemyActor, type AlertReason, type EnemyActor, type EnemyDeps } from '../shared/enemy';
 import { fireField } from '../shared/fire';
 import { clearPath, facingWedge, HitOnce, hostileTo, swipePlaneNormal, targetsInCapsule, targetsInWedge, type Wedge } from '../shared/hitbox';
+import { drillOrder } from '../enemies/drillYard';
 import { applyGravity, arriveOnCap, isUnstandableTop, offTrunkTop, onCapAt, placeOnGround } from '../shared/kinematics';
-import { BACKSTAB_DAMAGE, canHear, canSee, detectionRate, inPicture, isBackstabHit, isPhased, isUnawareForAssassination, type Sighting, walkerSpeed } from '../shared/perception';
+import { BACKSTAB_DAMAGE, canHear, canSee, detectionRate, inPicture, isBackstabHit, isPhased, isUnawareForAssassination, stealthOf, type Sighting, walkerSpeed } from '../shared/perception';
 import { applySeparation, passesThroughBodies } from '../shared/separation';
 import { planCovers, RunLedger, RUN_LEDGER_STATS } from '../boss/shared/runledger';
 import { yawToward } from '../shared/targeting';
@@ -435,6 +436,9 @@ export class HeavyActor implements EnemyActor {
   private readonly variance: { speed: number; cooldown: number };
   private readonly post: Vec3;
   private readonly postYaw: number;
+  private readonly drills: boolean;
+  private drillTime = 0; // picture only: even a skipped update observes this step's sim clock
+  private order: ReturnType<typeof drillOrder>;
   // ESCORT (a living, engaged boss in its squad / fort): hold footwork, token rest, fire discipline (HEAVY.escort)
   private escortBoss: Actor | null = null;
   private groupBossId: number | null = null; // the boss of its own group (once seen), for the stand-down / reset events
@@ -609,6 +613,7 @@ export class HeavyActor implements EnemyActor {
     this.pos = { ...spawn.pos };
     this.post = { ...spawn.pos };
     this.yaw = this.wantYaw = this.postYaw = spawn.yaw;
+    this.drills = spawn.rest === 'drill';
     this.rng = new Rng((Math.imul(spawn.id, 3266489917) ^ 0x51a3) >>> 0);
     this.steer = new Steering(this.rng.chance(0.5) ? 1 : -1, { radius: HEAVY.radius, height: HEAVY.height, jumps: false });
     this.variance = classVariance(spawn.id);
@@ -1378,6 +1383,7 @@ export class HeavyActor implements EnemyActor {
 
   // ---------------------------------------------------------------- update
   update(ctx: SimContext): void {
+    if (this.drills) this.drillTime = ctx.time;
     if (this.entrance) return this.runEntrance(ctx, this.entrance);
     if (!ctx.level.battles || this.retired || this.inert || !this.bound(ctx)) return this.step(ctx);
     const from = { ...this.pos };
@@ -2103,6 +2109,10 @@ export class HeavyActor implements EnemyActor {
       eyeHeight: H - 0.15,
     });
     this.heard = canHear(this.pos, p) && !this.edge(ctx, p); // (canSee asks it itself)
+    // The yard relays a position, not sight or permission to cut.
+    const order = drillOrder(this);
+    this.order = order && (order.last || order.close) && !isPhased(p) && !stealthOf(p).untargetable && !this.edge(ctx, p) ? order : undefined;
+    if (this.order && (!s.seen || this.aware !== 'alert')) this.becomeAlert(ctx, 'group', p.pos);
     if (!s.seen && !this.heard) this.footworkPerception(); // (every tick: a footwork on a target he lost is cancelled)
     if (s.seen) {
       this.seen = true;
@@ -2336,7 +2346,16 @@ export class HeavyActor implements EnemyActor {
     if (this.escortBoss && this.escort(ctx, p, this.escortBoss, want)) return;
     // the anti-spam shove fires as soon as it is free to act (and the squad admits it)
     if (this.shoveUntil >= ctx.time && dxz <= RIPOSTE_START && this.startAttack(ctx, 'shove', p)) return;
-    if (!this.mayClose) return this.holdOff(ctx, p, dxz, off, want);
+    // V2's 3.6 m/s is his fastest walk (ordinary travel is 3.2). Close
+    // even while turning. Once in band, the usual ring and owed cut apply.
+    if (this.order && dxz > 9.5) {
+      this.cancelFootwork(false);
+      this.releaseMelee();
+      this.fightPace = true;
+      this.moveTo(ctx, this.leashed(tp), 8);
+      return;
+    }
+    if (!this.mayClose && !this.order?.last) return this.holdOff(ctx, p, dxz, off, want);
     if (this.sightStep && this.stepIntoView(ctx, p)) return;
     const pick = this.cooldown <= 0 && this.grounded && !this.fw ? this.choose(ctx, p, dxz, off) : null;
     // HEAVY v2 footwork (neutral only): the pivot re-faces a flanker; the closing step takes him into range when
@@ -4534,6 +4553,9 @@ export class HeavyActor implements EnemyActor {
   }
 
   view(): CharacterView {
+    // View only: a shout after his update still ends practice on this step.
+    const drill = this.drills && this.anim === 'idle' && this.aware === 'unaware' && this.grounded
+      && distXZ(this.pos, this.post) <= 0.4 && Math.abs(angleDiff(this.yaw, this.postYaw)) < 0.2;
     return {
       id: this.id,
       kind: 'ninja',
@@ -4545,8 +4567,8 @@ export class HeavyActor implements EnemyActor {
           ? { x: this.lungeVel.x, y: this.vel.y, z: this.lungeVel.z }
           : { ...this.vel },
       yaw: this.yaw,
-      anim: this.anim,
-      animTime: this.animTime,
+      anim: drill ? 'drill' : this.anim,
+      animTime: drill ? this.drillTime : this.animTime,
       animProgress: this.dead ? clamp(this.deadTime / NINJA.corpseTime, 0, 1) : this.progress(),
       comboIndex: 0,
       charge: 0,
@@ -4681,12 +4703,14 @@ export class HeavyActor implements EnemyActor {
    * context. A corpse ticks until it has expired. An inert duplicate or a retired heavy: true (it never acts).
    */
   canSleep(ctx?: SimContext): boolean {
+    if (this.drills && ctx) this.drillTime = ctx.time;
     const sleeps = this.sleepNow(ctx);
     if (ctx) this.lastLook.asked(ctx.time, sleeps !== false, ctx.player?.alive() ? ctx.player.pos : null);
     return sleeps;
   }
   /** Not asked (Actor.sleepsOn): he notes where the player is, as his question would. */
   sleepsOn(ctx: SimContext): boolean {
+    if (this.drills) this.drillTime = ctx.time;
     if (!this.inert && !this.retired && !(this.dead ? this.grounded && this.corpseExpired() : this.atRest())) return false;
     this.lastLook.asked(ctx.time, true, ctx.player?.alive() ? ctx.player.pos : null);
     return true;
