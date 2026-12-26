@@ -38,7 +38,7 @@ export const WATCH_V2_FIGHT = {
   /** stair-foot ward ring BarredGate id (lifted once sorceress #2158 falls) */
   gateId: 25,
   /** Watch foot shrine inside the ring, NE wall beside flight 1's mouth (unused id 95) */
-  shrine: { id: 95, name: 'Watch foot shrine', at: [115.5, 521.5] as P2, faces: [104.4, 523.8] as P2 },
+  shrine: { id: 95, name: 'Watch foot shrine', at: [116.0, 520.0] as P2, faces: [104.4, 523.8] as P2 },
   /** solids and decor share these numbers, no number twice */
   firstId: -4900,
   lastId: -4999,

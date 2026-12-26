@@ -30,8 +30,8 @@ describe('Watch-foot Sorceress #2158 combined landing (Version C + Ring #25 + Sh
     expect(s.pos.z).toBeCloseTo(490, 1);
     const sh = lv.checkpoints.find((c) => c.id === 95)!;
     expect(sh.shrine).toBe(true);
-    expect(sh.pos.x).toBeCloseTo(115.5, 1);
-    expect(sh.pos.z).toBeCloseTo(521.5, 1);
+    expect(sh.pos.x).toBeCloseTo(116.0, 1);
+    expect(sh.pos.z).toBeCloseTo(520.0, 1);
     const gate = lv.barredGates!.find((g) => g.id === 25)!;
     expect(gate.look).toBe('peonyWard');
     expect(gate.openFrom).toBe(95);
