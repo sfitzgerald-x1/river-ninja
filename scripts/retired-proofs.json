@@ -98,5 +98,12 @@
       "src/world/journey/palace/gardenEdge.test.ts",
       "src/world/journey/palace/gardenParts.test.ts"
     ]
+  },
+  "src/mechanics/phantom/courtrest.test.ts": {
+    "reason": "Every row of it played in the old garden's white court (group 507), which the Garden of the Four Seasons replaced. The two white courts that are left keep their own rows.",
+    "successors": [
+      "src/mechanics/phantom/courtcorners.test.ts",
+      "src/mechanics/phantom/postreturn.test.ts"
+    ]
   }
 }
