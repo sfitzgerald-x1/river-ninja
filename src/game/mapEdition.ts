@@ -154,6 +154,13 @@ export const MAP_EDITIONS: readonly MapEdition[] = [
     // the rooms' 28 (3500-3515, 3518-3529, groups 541-545); the outer court's guards before the sanmon are gone
     changed: { groups: [500, 518, 541, 542, 543, 544, 545] },
   },
+  {
+    edition: 21,
+    news: 'One straight tunnel leads from the drill yard to the garden now.',
+    // gone: the hall and the lane behind the yard with their seven (3009-3013, 3020, 3021) and gates 3, 5 and 13; the yard's gate 2 stands opposite its entrance.
+    // Whoever was saved in there comes to at his shrine
+    changed: { groups: [503, 504, 508, 521], rebuilt: [box3(-42, 70, 818, 36, 110, 833), box3(-42, 70, 833, -27, 110, 854)] },
+  },
 ];
 
 /** The editions of the level a page loads: only the journey has any beyond the first. */

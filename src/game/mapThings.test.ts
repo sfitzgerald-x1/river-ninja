@@ -19,6 +19,7 @@ type Moves = Record<string, { to: [number, number, number]; why: string }>;
 const MOVES: Moves = {
   'find 704': { to: [-55.1, 67.4, 671.2], why: 'the fourth shuriken moved from the snowy lookout to the lantern stone beyond D5; old runs keep it' },
   'gate 5': { to: [-30, 84, 832.8], why: "the hall comes before the lane: gate 5 now closes its south landing (way out to the Arrow Walk)" },
+  'gate 2': { to: [32, 84, 822.8], why: "the drill yard's way out stands opposite its entrance now, before the tunnel to the garden" },
   'gate 4': { to: [0, 84.3, 895.5], why: "the temple court is now the four-seasons garden: gate 4 closes its north exit into the forecourt" },
 };
 /** Gatekeepers who may stay dead for a run that continues though their gate is new to it, and why. */
