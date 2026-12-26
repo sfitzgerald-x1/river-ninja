@@ -430,6 +430,8 @@ export class LieutenantActor extends BanditActor implements SquadLeader {
     const ux = (at.x - this.pos.x) / Math.max(l, 1e-6);
     const uz = (at.z - this.pos.z) / Math.max(l, 1e-6);
     let y = (this.walkY = this.pos.y);
+    // (he would halt beyond the open act's arena: he does not get there)
+    if (far > 0 && this.leavesArena(ctx, this.pos.x + ux * far, this.pos.z + uz * far)) return false;
     for (let i = 1; i <= n; i++) {
       // (every 6 cm, a stride of his legs in one step: on a short bank the whole grade is there for no more than two of them)
       for (let q = 1; q <= 4; q++) {
@@ -583,7 +585,7 @@ export class LieutenantActor extends BanditActor implements SquadLeader {
       const z = t.at.z + (this.pos.z - t.at.z) * k;
       const q = { x, y: groundTopY(ctx.physics, x, z, this.pos.y + MOVE.stepHeight + 0.05), z };
       // (a wall between him and that place: he has to go round it first)
-      if (ctx.physics.lineOfSight({ x: this.pos.x, y: this.pos.y + 1, z: this.pos.z }, { x, y: q.y + 1, z }) && this.touchesHung(ctx, t, false, q)) return 'strike';
+      if (!this.leavesArena(ctx, x, z, q.y) && ctx.physics.lineOfSight({ x: this.pos.x, y: this.pos.y + 1, z: this.pos.z }, { x, y: q.y + 1, z }) && this.touchesHung(ctx, t, false, q)) return 'strike';
     }
     if (t.at.y - this.pos.y <= BANDIT_AI.swingDy || !this.hangsLow(ctx, t) || this.wayTo(t.at) === 'way' || !this.menAlive()) return null;
     // (too high for him; or he stands right there, and something is between them)
@@ -604,7 +606,10 @@ export class LieutenantActor extends BanditActor implements SquadLeader {
       let men = 0;
       for (const m of this.squad!.members.values()) if ((m as unknown) !== this && m instanceof BanditActor && m.alive()) men += (m.pos.x - this.pos.x) * bz - (m.pos.z - this.pos.z) * bx;
       const s = men > 0 ? -1 : 1;
-      this.moveTo(ctx, { x: this.pos.x + (bx + bz * s) * 1.5, y: this.pos.y, z: this.pos.z + (bz - bx * s) * 1.5 }, BANDIT.walkSpeed, 0.2);
+      const to = (side: number): Vec3 => ({ x: this.pos.x + (bx + bz * side) * 1.5, y: this.pos.y, z: this.pos.z + (bz - bx * side) * 1.5 });
+      const q = to(s);
+      // (not over the arena's line: then to their side)
+      this.moveTo(ctx, this.leavesArena(ctx, q.x, q.z) ? to(-s) : q, BANDIT.walkSpeed, 0.2);
     }
     this.wantYaw = yawToward(this.pos, at);
   }
@@ -641,7 +646,7 @@ export class LieutenantActor extends BanditActor implements SquadLeader {
         if (y < p.y + H.floorLow) continue;
         const q = standable(ctx.physics, x, z, y, R, this.stand);
         // (standable looks a little higher than it is asked: that would be another floor)
-        if (q && Math.abs(q.y - y) < 0.01 && !this.barred(x, z)) return q;
+        if (q && Math.abs(q.y - y) < 0.01 && !this.barred(x, z) && !this.leavesArena(ctx, x, z, q.y)) return q;
       }
     return null;
   }
@@ -702,6 +707,13 @@ export class LieutenantActor extends BanditActor implements SquadLeader {
     this.belowT = 0;
     this.balk = null;
     this.vain = false;
+  }
+  /** Beyond the arena there is no perch and no guard: he runs back in. */
+  protected override turnsBack(ctx: SimContext): void {
+    this.siege = null;
+    this.starWalk = false;
+    this.leap = null;
+    this.lower(ctx);
   }
   /** Guard up toward the perch, men behind him: nothing begins until the player has landed. */
   private holdPerch(ctx: SimContext, at: Readonly<Vec3>): void {
@@ -1406,7 +1418,7 @@ export class LieutenantActor extends BanditActor implements SquadLeader {
     const b = foe.bounds();
     if (d > L.step + L.radius + (b.max.x - b.min.x) / 2 - 0.3) return false;
     const q = this.reapFrom(at, d);
-    return distXZ(q, this.pos) < 1e-3 || this.supported(ctx, this.pos, q.x, q.z);
+    return distXZ(q, this.pos) < 1e-3 || (!this.leavesArena(ctx, q.x, q.z) && this.supported(ctx, this.pos, q.x, q.z));
   }
   /** Where the reaping swing's step takes him. */
   private reapFrom(at: Readonly<Vec3>, d: number): Vec3 {
