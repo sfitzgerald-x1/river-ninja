@@ -241,7 +241,7 @@ async function build(): Promise<void> {
   const show = new SceneStage(level);
   const { sim, player } = show;
   let drawn: readonly CharacterView[] = [];
-  audio = createAudio({ seen: (id) => drawn.find((v) => v.id === id), quiet: () => !SCENES[current]?.sounds.some((n) => n.endsWith('-roar')), events: sim.events, level, physics: sim.physics, playerId: () => player.id, hides: (p) => hides(sim, p), overWater: () => (player.view().motorAnim ?? player.view().anim) === 'waterSkim', snowOn: (x, y, z) => world.snowOnSurface?.(x, y, z) ?? false, season: () => (SCENES[current]?.sounds.some((n) => n.startsWith('season-')) ? null : NO_SEASON), all: true });
+  audio = createAudio({ seen: (id) => drawn.find((v) => v.id === id), quiet: () => !SCENES[current]?.sounds.some((n) => n.endsWith('-roar')), events: sim.events, level, physics: sim.physics, playerId: () => player.id, hides: (p) => hides(sim, p), overWater: () => (player.view().motorAnim ?? player.view().anim) === 'waterSkim', snowOn: (x, y, z) => world.snowOnSurface?.(x, y, z) ?? false, season: () => (SCENES[current]?.sounds.some((n) => /^(season|call)-/.test(n)) ? null : NO_SEASON), all: true });
   audio.settings.onChange(showSettings);
   showSettings();
   void showLoudness();

@@ -24,7 +24,7 @@ const trees = (kind: Level['decor'][number]['kind'], n: number, x = 0, z = 0): L
 const fire = (x: number, more: Partial<FireZoneView> = {}): FireZoneView => ({ id: 1, pos: v3(x, 0, 0), radius: 1, age: 1, duration: 4, faction: 'enemy', ...more });
 
 it('every lasting sound of the table is asked for once and has its glide', () => {
-  expect(new Set(LASTING).size).toBe(17);
+  expect(new Set(LASTING).size).toBe(18);
   expect(Object.keys(GLIDE).sort()).toEqual([...LASTING].sort());
   for (const n of LASTING) expect(SOUNDS[n], n).toBeDefined();
   expect(Object.keys(places(plain()).loud).sort()).toEqual([...LASTING].sort());

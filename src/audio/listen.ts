@@ -17,6 +17,8 @@ export interface Cue {
   his?: boolean;
   /** At the player's own body: no distance loss, hardly any pan. */
   own: boolean;
+  /** It moves to there while it sounds (no nearer and no farther to the ear, but from one side to the other). */
+  to?: { x: number; z: number };
   /** Factor, not dB. */
   gain: number;
   speed: number;

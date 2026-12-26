@@ -6,7 +6,7 @@ import { DRAWN_AS_STONE, createFooting } from '../../audio/ground';
 import { LASTING, Places } from '../../audio/lasting';
 import { LISTENED, SLAM_IN_RAGE, WAVE_WARNS, createListener, type Listened } from '../../audio/listen';
 import { Rustle } from '../../audio/rustle';
-import { CALLS, SEASONS, Seasons } from '../../audio/seasons';
+import { CALLS, STRETCHES, Seasons } from '../../audio/seasons';
 import { hides } from './hides';
 import { memberIds } from '../../core/barredGates';
 import { FIXED_DT, type Action, type GameEvents, type HudView, type SolidMaterial } from '../../core/contract';
@@ -229,12 +229,12 @@ const strolls = (l: Seen[]): void => {
 /** He is in this season alone, under the open sky, long enough for two of its calls at least. */
 const lives = (n: number) => (l: Seen[]): void => {
   strolls(l);
-  const s = new Seasons(stage.level.paths);
+  const s = new Seasons(stage.level.paths, undefined, stage.level.solids);
   for (const p of [seen.start, seen.end]) {
-    expect([...s.weights(p.x, p.z)]).toEqual(SEASONS.map((_, i) => (i === n ? 1 : 0)));
+    expect([...s.weights(p.x, p.z)]).toEqual(STRETCHES.map((_, i) => (i === n ? 1 : 0)));
     expect(stage.sim.physics.lineOfSight({ ...p, y: p.y + 1.5 }, { ...p, y: p.y + 13.5 }), 'no roof over him').toBe(true);
   }
-  expect(stage.seconds, 's').toBeGreaterThanOrEqual(CALLS.find((c) => c.season === n)!.gap[1] + 1);
+  expect(stage.seconds, 's').toBeGreaterThanOrEqual(CALLS.find((c) => c.stretch === n)!.gap[1] + 1);
 };
 /** The weather goes with his view to the sound, in this scene only; he stands on dry land under the open sky. */
 const pours = (weather: Heard['weather']) => (l: Seen[]): void => {
@@ -538,6 +538,9 @@ const NEEDS: Record<string, (l: Seen[]) => void> = {
     }
   },
   spring: lives(0),
+  summer: lives(1),
+  village: lives(2),
+  autumn: lives(3),
   rain: pours('rain'),
   storm: pours('storm'),
 };
@@ -568,10 +571,12 @@ it('the old Shogun announces the slam that costs two hearts for a shorter time t
 });
 
 describe('the scenes of the sound page', () => {
-  it('the journey’s seasons change where its legs do', () => {
-    const { borders } = new Seasons(stage.level.paths);
+  it('the journey’s seasons change where its legs do, and summer’s forest ends at the village’s gate, not beside its walls', () => {
+    const s = new Seasons(stage.level.paths, undefined, stage.level.solids), { borders } = s;
     expect(borders).toHaveLength(3);
     [-46, 246, 526].forEach((z, n) => expect(Math.abs(borders[n] - z), `border ${n + 1}: ${borders[n]}`).toBeLessThanOrEqual(15));
+    for (const [x, z] of [[-29, 20], [-44, 93], [-62, 107], [-58, 130]]) expect(s.weights(x, z)[1], `the road through the wood, ${x}, ${z}`).toBeGreaterThan(0.98);
+    for (const [x, z] of [[-35, 138], [-22, 110], [11, 87], [36, 124], [-28, 153], [-20, 204], [-20, 215]]) expect(s.weights(x, z)[2], `within, or on the way to the castle, ${x}, ${z}`).toBe(1);
   });
 
   it('the one on the stage stands in the level’s list, so that a heavy’s swing is heard as a heavy one; an empty stage has an empty list', () => {
@@ -588,7 +593,7 @@ describe('the scenes of the sound page', () => {
     expect(under.new ?? []).toEqual([]);
     expect(under.kept ?? []).toEqual([]);
     expect(under.waits ?? []).toEqual([]);
-    expect(under.game ?? []).toEqual(['bar-lift', 'gate', 'shrine', 'berserk', 'cry-king', 'phase-step', 'phase-still', 'breath-held', 'stream', 'river', 'waterfall', 'campfire', 'wind-bamboo', 'wind-leaves', 'spring', 'foe-long', 'foe-short', 'foe-white', 'foe-above', 'foe-heavy', 'lands-earth', 'lands-stone', 'lands-wood', 'voice-knight', 'voice-berserker', 'knight-earth', 'knight-stone', 'knight-wood', 'bow', 'fan', 'lights', 'wave', 'breath', 'sneak', 'sneak-wood', 'sneak-stone', 'sneak-snow', 'brush-sneak', 'fire-ring', 'fire-rain', 'brush', 'jump', 'fall', 'roll', 'star-wood', 'star-stone', 'strike', 'charged', 'swing', 'charged-air', 'earth', 'wood', 'stone', 'snow', 'dense', 'water', 'skim', 'steel']);
+    expect(under.game ?? []).toEqual(['bar-lift', 'gate', 'shrine', 'berserk', 'cry-king', 'phase-step', 'phase-still', 'breath-held', 'stream', 'river', 'waterfall', 'campfire', 'wind-bamboo', 'wind-leaves', 'spring', 'summer', 'village', 'autumn', 'foe-long', 'foe-short', 'foe-white', 'foe-above', 'foe-heavy', 'lands-earth', 'lands-stone', 'lands-wood', 'voice-knight', 'voice-berserker', 'knight-earth', 'knight-stone', 'knight-wood', 'bow', 'fan', 'lights', 'wave', 'breath', 'sneak', 'sneak-wood', 'sneak-stone', 'sneak-snow', 'brush-sneak', 'fire-ring', 'fire-rain', 'brush', 'jump', 'fall', 'roll', 'star-wood', 'star-stone', 'strike', 'charged', 'swing', 'charged-air', 'earth', 'wood', 'stone', 'snow', 'dense', 'water', 'skim', 'steel']);
     expect(under.next ?? []).toEqual(['rain', 'storm']);
     const there = new Set(SCENES.filter((s) => s.part !== 'next').flatMap((s) => s.sounds));
     for (const n of Object.keys(SOUNDS) as (keyof typeof SOUNDS)[]) if (!n.startsWith('call-') && n !== 'wind-snow') expect(there.has(n), n).toBe(SOUNDS[n].made); // (a season's calls come by chance, in its scene as in the game; the snow lies in winter, which is silent)
@@ -745,7 +750,8 @@ describe('the scenes of the sound page', () => {
         expect(struck.length, 'his blows').toBeGreaterThanOrEqual(rounds);
         expect(new Set(struck.map((e) => e.round)).size, 'one in every round').toBe(rounds);
       }
-      if (scene.part !== 'next' && !UNASKED.has(scene.id)) for (const n of scene.sounds) if (!OF_HIS_FEET.has(n)) expect(heard, 'the sound engine hears it').toContain(n);
+      // (a season's calls come by chance, and from no event: seasons.test.ts)
+      if (scene.part !== 'next' && !UNASKED.has(scene.id)) for (const n of scene.sounds) if (!OF_HIS_FEET.has(n) && !n.startsWith('call-')) expect(heard, 'the sound engine hears it').toContain(n);
       // A and B are compared on the same picture: after another scene in between, the same events on the same steps
       const other = SCENES[(n + 1) % SCENES.length];
       if (stage.placeOf(other)) play(other);

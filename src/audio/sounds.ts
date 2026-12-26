@@ -10,10 +10,10 @@ export type LastingName =
   | BedName;
 
 /** What lasts of a season. */
-export type BedName = 'season-spring';
+export type BedName = 'season-spring' | 'season-summer';
 
 /** The single sounds of a season, from places round him. */
-export type CallName = 'call-spring' | 'call-cuckoo';
+export type CallName = 'call-spring' | 'call-cuckoo' | 'call-summer' | 'call-leaves' | 'call-autumn' | 'call-jay' | 'call-owl' | 'call-geese' | 'call-cricket';
 
 export type SoundName =
   | 'step-earth'
@@ -90,6 +90,8 @@ export interface Sound {
   /** Its files are in public/sfx. Without them nothing plays, but `heard` lists it as silent. */
   made: boolean;
   versions: 1 | 2 | 3 | 4;
+  /** So many takes in a row are of one kind (two calls of one bird): it is not heard twice running. */
+  kin?: number;
   /** It lies in the file of this season, which is fetched only when he comes near it. Without it: in `first`, or in `loops` if it lasts. */
   file?: Season;
   /** Made with OpenAI's sound generation: not under CC0 (public/sfx/CREDITS.txt). */
@@ -230,6 +232,14 @@ export const SOUNDS: Record<SoundName, Sound> = {
   // (`reach`: the farthest place of each, and the camera may hang some metres behind him)
   'call-spring': { says: 'A bird in spring', made: true, file: 'spring', versions: 1, takes: 7, level: BLADE - 16, reach: 30, game: true, vary: 0, least: true },
   'call-cuckoo': { says: 'A cuckoo, far off', made: true, file: 'spring', versions: 1, takes: 1, level: BLADE - 12, reach: 50, game: true, vary: 0, least: true },
+  'season-summer': { says: 'Cicadas', made: true, file: 'summer', versions: 1, takes: 1, level: BLADE - 34, reach: 0, game: true, vary: 0 },
+  'call-summer': { says: 'A bird in summer', made: true, file: 'summer', versions: 1, takes: 14, kin: 2, level: BLADE - 20, reach: 30, game: true, vary: 0, least: true },
+  'call-leaves': { says: 'Leaves stir in a tree', made: true, file: 'summer', versions: 1, takes: 3, level: BLADE - 23, reach: 30, game: true, vary: 0, least: true },
+  'call-autumn': { says: 'A bird in autumn', made: true, file: 'autumn', versions: 1, takes: 6, kin: 2, level: BLADE - 19, reach: 30, game: true, vary: 0, least: true },
+  'call-jay': { says: 'A jay', made: true, file: 'autumn', versions: 1, takes: 2, level: BLADE - 20, reach: 30, game: true, vary: 0, least: true },
+  'call-owl': { says: 'An owl, far off', made: true, file: 'autumn', versions: 1, takes: 2, level: BLADE - 14, reach: 50, game: true, vary: 0, least: true },
+  'call-geese': { says: 'Wild geese pass over', made: true, file: 'autumn', versions: 1, takes: 2, level: BLADE - 12, reach: 50, game: true, vary: 0, least: true },
+  'call-cricket': { says: 'A cricket, far off', made: true, file: 'autumn', versions: 1, takes: 1, level: BLADE - 24, reach: 30, game: true, vary: 0, least: true },
 };
 
 /** Those with files. */

@@ -28,8 +28,10 @@ SILENCE = 10 ** (-50 / 20)  # the game looks for the start with the same thresho
 MARGIN = 0.25  # s of the round before and after it in the file of a loop: decoders may put silence first, and the game loops from inside it (engine.ts, LOOP_FROM)
 LOOPS_ALL = 1_700_000  # bytes
 SEASON_BITRATE = "48k"
-SEASON_ALL = 220_000  # bytes, each of their files: they are fetched on the way
-SEASON_ROUND = 20.48  # s of a season's bed, exactly: whole MP3 frames
+SEASON_ALL = 360_000  # bytes, each of their files: they are fetched on the way
+SEASON_ROUND = {"spring": 20.48, "summer": 24.48}  # s of its bed, exactly
+# A bed that is all shrill noise is blurred at that rate; there is next to nothing over 11 kHz in it, so it has fewer samples and more bits for each. sound: samples per s, bits per s
+FINE = {"season-summer": ("24000", "64k")}
 SOFT = 10 ** (-36 / 20)  # … or with this much of the peak, if that is less
 
 # folder: title, author, address, what else there is to say of the licence
@@ -343,9 +345,14 @@ LOOPS = {
 # for every recording in it: <n>-<k>.txt. season: its bed, if it has one; sound -> the numbers of its takes
 SEASONS = {
     "spring": ("season-spring", {"call-spring": (1, 2, 3, 4, 5, 6, 7), "call-cuckoo": (8,)}),
+    # two calls each of seven birds; then dry leaves
+    "summer": ("season-summer", {"call-summer": tuple(range(1, 15)), "call-leaves": (15, 16, 17)}),
+    # two calls each of a shrike, a crow and a woodpecker; a jay; an owl; geese; a cricket
+    "autumn": (None, {"call-autumn": (1, 2, 3, 4, 5, 6), "call-jay": (7, 8), "call-owl": (9, 10), "call-geese": (11, 12), "call-cricket": (13,)}),
 }
 # dB to the ear against the steel; length (s), fade out (s) of a call
-SEASON_AIMS = {"season-spring": -34, "call-spring": -16, "call-cuckoo": -12}
+SEASON_AIMS = {"season-spring": -34, "call-spring": -16, "call-cuckoo": -12, "season-summer": -34, "call-summer": -20, "call-leaves": -23,
+              "call-autumn": -19, "call-jay": -20, "call-owl": -14, "call-geese": -12, "call-cricket": -24}
 CALL = (5.0, 0.1)
 
 
@@ -414,9 +421,10 @@ def finish(x, level, length, fade, loud):
 
 def encode(x, folder, rate=BITRATE):
     path = folder / "take.mp3"
+    fine = FINE.get(KEY.split("/")[0], (str(SR), rate))
     # into a file, not a pipe: only then can ffmpeg write the header that tells decoders of the encoder's delay
     ffmpeg(
-        ["-y", "-f", "f32le", "-ar", str(SR), "-ac", "1", "-i", "-", "-map_metadata", "-1", "-id3v2_version", "0", "-c:a", "libmp3lame", "-b:a", rate, str(path)],
+        ["-y", "-f", "f32le", "-ar", str(SR), "-ac", "1", "-i", "-", "-map_metadata", "-1", "-id3v2_version", "0", "-c:a", "libmp3lame", "-ar", fine[0], "-b:a", fine[1], str(path)],
         x.astype("<f4").tobytes(),
     )
     return path.read_bytes(), decode(path)
@@ -613,8 +621,8 @@ def main():
             if bed:
                 KEY = f"{bed}/a"
                 x = decode(find(at, "bed"))
-                if len(x) != sec(SEASON_ROUND):
-                    wrong.append(f"{KEY}: {len(x)} samples, its round has to have {sec(SEASON_ROUND)}")
+                if len(x) != sec(SEASON_ROUND[season]):
+                    wrong.append(f"{KEY}: {len(x)} samples, its round has to have {sec(SEASON_ROUND[season])}")
                 data = lasting(x, SEASON_AIMS[bed], Path(tmp), SEASON_BITRATE)
                 table[KEY] = [[0, len(data), round(len(x) / SR, 5)]]
             for sound, takes in calls.items():
