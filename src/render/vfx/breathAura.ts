@@ -1,5 +1,6 @@
+import type { LowFire } from './lowFire';
 import * as T from 'three';
-import type { CharacterView, GroundSampler, HudView, ProjectileView } from '../../core/contract';
+import type { CharacterView, GameEvents, GroundSampler, HudView, ProjectileView } from '../../core/contract';
 import type { Vec3 } from '../../core/math';
 
 // Fire gathered at the raised palm, clear of the scarf.
@@ -41,6 +42,13 @@ export class BreathAura {
   private readonly floor = new Float32Array(16);
   private readonly guard = { value: 0 };
   private turn = 0;
+
+  private waveAge = Infinity;
+  private waveRadius = 0;
+  private waveDuration = 0;
+  private readonly waveOrigin = new T.Vector3();
+  private innerRadius = 0;
+  private readonly rimY = new Float32Array(96 * 3);
 
   constructor(scene: T.Scene, private readonly mobile: boolean) {
     // Three rings, held ball or pressure burst, and up to three flying balls with wakes.
@@ -102,6 +110,7 @@ export class BreathAura {
   }
 
   clear(): void {
+    this.waveAge = Infinity;
     this.guard.value = this.level = this.vertices = this.count = this.time = this.flow = this.exitAge = this.pull = 0;
     this.flight = -1;
     this.mesh.visible = false;
@@ -302,6 +311,166 @@ export class BreathAura {
           this.quad(k-2, k-1, k+1, k+2);
         }
       }
+    }
+  }
+
+  releaseWave(e: GameEvents['chargeRelease']) {
+    if (!e.fireLevel || !e.fireRadius || !e.fireDuration || e.groundY === undefined) return;
+    this.waveOrigin.set(e.pos.x, e.groundY, e.pos.z);
+    this.waveRadius = e.fireRadius;
+    this.innerRadius = e.radius;
+    this.waveDuration = e.fireDuration;
+    this.waveAge = 0;
+  }
+
+  // Appended after projectiles, in the held fireball's existing draw and buffer budget.
+  swordFire(
+    dt: number,
+    player: CharacterView | undefined,
+    blade?: { grip: Vec3; tip: Vec3 },
+    sample?: GroundSampler,
+    fire?: LowFire,
+  ) {
+    if (!player || player.hp <= 0) return;
+    const level = player.swirlFire;
+    // 18 spans x 4 triangles plus 36 flames and 5 sparks x 2 = 154, the phone palm burst budget.
+    const n = this.mobile ? 18 : 96;
+    if (!level && this.waveAge === Infinity) return;
+    this.inverse.copy(this.mesh.quaternion).invert();
+    if (this.waveAge !== Infinity) {
+      this.waveAge += dt;
+      if (this.waveAge >= this.waveDuration + 1.25) this.waveAge = Infinity;
+      else if (this.vertices + (n + 1) * 3 + (this.mobile ? 164 : n) <= this.positions.count) this.wave(n, dt, sample, fire);
+    }
+    if (!level || this.vertices + 160 > this.positions.count) return;
+    const count = (this.mobile ? 4 : 7) + 3 * level;
+    for (let i = 0; i < count; i++) {
+      const t = (this.time * 1.9 + i * 0.618) % 1,
+        a = i * 2.4 + this.time * 3;
+      const h = (0.13 + 0.085 * level) * Math.sin(t * Math.PI);
+      if (blade) {
+        const f = 0.1 + 0.9 * ((i / count + 0.52 * this.time) % 1);
+        this.target.copy(blade.grip).lerp(this.axis.copy(blade.tip), f);
+        this.lick(this.target.x, this.target.y, this.target.z, h, a, i % 3 === 0);
+      }
+      const r = 0.42 + 0.075 * level + 0.11 * Math.sin(a * 3);
+      const x = player.pos.x + r * Math.sin(a),
+        z = player.pos.z + r * Math.cos(a);
+      this.lick(x, player.pos.y + 0.04, z, h, a, i % 3 === 1);
+    }
+  }
+
+  private lick(x: number, y: number, z: number, h: number, a: number, spark: boolean, width = 0.096) {
+    const k = this.vertices,
+      w = spark ? 0.027 : width;
+    if (spark) {
+      y += h * 1.65;
+      h = 0.055;
+    }
+    this.local(this.target.set(x, y, z));
+    const p = this.center,
+      dx = w * Math.cos(a),
+      dz = w * Math.sin(a);
+    this.point(p.x - dx, p.y, p.z - dz, 1, 0.09, 0.002, 0.72);
+    this.point(p.x + dx, p.y, p.z + dz, 1, 0.24, 0.008, 0.9);
+    this.point(p.x + dz, p.y + h * 0.44, p.z - dx, 1, 0.88, 0.3, 1);
+    this.point(p.x + dz * 2, p.y + h, p.z - dx * 2, 1, 0.19, 0.01, 0.16);
+    this.quad(k, k + 1, k + 2, k + 3);
+  }
+
+  private wave(n: number, dt: number, sample?: GroundSampler, fire?: LowFire) {
+    const t = this.waveAge,
+      u = Math.min(1, t / 0.25),
+      r = this.waveRadius * u;
+    const heat = Math.min(1, Math.max(0, (this.waveDuration - t) / 0.32));
+    const ash = Math.min(1, (this.waveDuration + 1.25 - t) / 1.25);
+    const width = (this.waveRadius - this.innerRadius) * u;
+    const p = this.waveOrigin;
+    let previous = NaN;
+    for (let i = 0; i <= n; i++) {
+      const j = i % n,
+        a = (2 * Math.PI * j) / n,
+        x = Math.sin(a),
+        z = Math.cos(a);
+      const drag = 0.5 + 0.5 * Math.sin(j * 17.7),
+        curl = 0.5 + 0.5 * Math.sin(5 * a + 14 * t + drag * 4);
+      // Three irregular tracks across the extended reach. Sample as they travel, then keep
+      // the scorched patches fixed to the floor even if the player moves or climbs away.
+      const radius = r - 0.12 * drag * u;
+      const w = width * (0.92 + 0.16 * drag),
+        mid = w * (0.29 + 0.39 * (0.5 + 0.5 * Math.sin(3.7 * j)));
+      const wx = p.x + x * radius,
+        wz = p.z + z * radius;
+      const k = this.vertices;
+      let y = NaN;
+      for (let band = 2; band >= 0; band--) {
+        const slot = j + band * n,
+          d = band === 0 ? 0 : band === 1 ? mid : w;
+        const fx = wx - x * d,
+          fz = wz - z * d;
+        if (t - dt < 0.25 && i < n) this.rimY[slot] = sample?.(fx, fz, p.y).y ?? p.y;
+        const floor = this.rimY[slot];
+        const safe = Number.isFinite(floor) && Math.abs(floor - p.y) < 1.7;
+        y = safe ? floor : p.y;
+        this.local(this.target.set(fx, y + 0.046, fz));
+        const b = this.center,
+          patch = 0.5 + 0.5 * Math.sin(j * 33.4 + band * 4 + 3 * drag);
+        const ember = heat * (band === 1 ? 0.68 : 0.19) * (0.46 + 0.54 * patch);
+        this.point(
+          b.x,
+          b.y,
+          b.z,
+          0.021 + ember,
+          0.01 + 0.21 * ember,
+          0.006,
+          safe ? ash * (0.18 + 0.72 * patch) * (band === 2 ? 0.46 : 1) : 0,
+        );
+        if (fire && !this.mobile && safe && heat && i < n && (band === 0 || (j + band) % 2 === 0)) {
+          const size = (0.59 + 0.61 * patch) * Math.min(1, u * 2) * heat;
+          const h = (0.61 + 0.51 * curl + 0.28 * drag) * (band === 0 ? 1 : 0.82) * size;
+          fire.add(fx, y - 0.015, fz, slot, (0.85 + 0.39 * drag) * size, h, 0.21 * x + 0.13 * z);
+        }
+      }
+      if (Math.abs(previous - y) < 0.7) {
+        this.quad(k - 3, k - 2, k, k + 1);
+        this.quad(k - 2, k - 1, k + 1, k + 2);
+      }
+      previous = y;
+    }
+    // On phones paint two staggered rows of individual tongues without another draw.
+    if (heat && this.mobile)
+      for (let j = 0; j < 2 * n; j++) {
+        const band = j % 2,
+          col = j >> 1,
+          a = (2 * Math.PI * (col + 0.42 * band)) / n;
+        const y = this.rimY[col + band * n];
+        if (!Number.isFinite(y) || Math.abs(y - p.y) > 1.7) continue;
+        const f = 0.5 + 0.5 * Math.sin(j * 21.7 + t * 15),
+          d = r - width * (0.08 + 0.54 * band);
+        const size = heat * Math.min(1, 2 * u);
+        this.lick(
+          p.x + Math.sin(a) * d,
+          y + 0.05,
+          p.z + Math.cos(a) * d,
+          size * (0.52 + 0.83 * f),
+          -0.7 * a,
+          false,
+          size * (0.37 + 0.26 * f),
+        );
+      }
+    for (let i = 0; heat && i < n / 4; i++) {
+      const j = 4 * i,
+        a = (2 * Math.PI * j) / n,
+        f = (2 * t + i * 0.618) % 1;
+      if (Math.abs(this.rimY[j] - p.y) < 1.7)
+        this.lick(
+          p.x + Math.sin(a) * (r - 0.3 + f),
+          this.rimY[j] + f * heat * 0.74,
+          p.z + Math.cos(a) * (r - 0.3 + f),
+          0.06,
+          a,
+          true,
+        );
     }
   }
 

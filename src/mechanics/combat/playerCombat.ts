@@ -98,6 +98,18 @@ export const SWING_RECOIL = 0.25;
  * REWARD.finisher.openers). Never a light hit, incl. the light combo's third.
  */
 export const FINISHER_OPENERS = REWARD.finisher.openers as Readonly<Record<string, number>>;
+/** Dragon's Breath secondary invocation on charged circle attack (Captain 1290043f): expanding ground fire ring on spin
+ *  release, scaled by the held fireball's 3 charge levels (5 / 6.5 / 8 m; 0.6 / 0.75 / 0.9 s; linear 0 -> radius over
+ *  SWIRL_FIRE_EXPAND s, then short lingering ground burn). */
+export const SWIRL_FIRE = [
+  { level: 1 as const, radius: 5.0, duration: 0.6, damage: 16, poise: 22, knockback: 11, lift: 0.25 },
+  { level: 2 as const, radius: 6.5, duration: 0.75, damage: 24, poise: 34, knockback: 13, lift: 0.25 },
+  { level: 3 as const, radius: 8.0, duration: 0.9, damage: 34, poise: 48, knockback: 15, lift: 0.25 },
+] as const;
+const SWIRL_FIRE_EXPAND = 0.25;
+const SWIRL_FIRE_FLOOR_BAND = 1.2;
+const SWIRL_FIRE_BURN_DAMAGE = 4;
+const SWIRL_FIRE_BURN_INTERVAL = 0.3;
 /** C: straight-run rear approach prompt & kept-press thresholds (2.2–APPROACH_RANGE m; Captain db80fd5d). */
 const APPROACH_MIN_SPEED = MOVE.runSpeed * 0.6;
 const APPROACH_KEEP_SPEED = MOVE.runSpeed * 0.45;
@@ -249,6 +261,24 @@ interface WindupAction {
   /** Touch single-button hold (`chargeAttack`): release before full strikes heavy/launcher, at full strikes spin; cancel drops with no blow. */
   touch?: { heavyKind: 'heavy' | 'launcher'; chain: boolean };
 }
+interface SwirlFireWave {
+  pos: Vec3;
+  level: 1 | 2 | 3;
+  radius: number;
+  duration: number;
+  damage: number;
+  poise: number;
+  knockback: number;
+  lift: number;
+  shadow: boolean;
+  t: number;
+  /** Victims that already received the wave's main fire blast. */
+  hit: HitOnce;
+  /** Shared with the launching SpinAction so anyone inside blade reach is pushed once, never twice. */
+  pushed: Set<number>;
+  /** Last lingering ground-burn tick time per victim id. */
+  burnAt: Map<number, number>;
+}
 interface SpinAction {
   kind: 'spin';
   t: number;
@@ -261,6 +291,7 @@ interface SpinAction {
   loose: boolean;
   /** Metres of its step commanded so far. */
   done: number;
+  fireWave?: SwirlFireWave;
 }
 interface PlungeAction {
   kind: 'plunge';
@@ -666,6 +697,8 @@ export class PlayerCombat implements PlayerCombatModule {
    *  time (ABILITY.fire.levelTimes), never past the charges owned; the charges are spent and the bolt leaves on release
    *  (at the earliest `startup` after the press). */
   private casting: { t: number; dir: Vec3; target: Actor | null; shadow?: boolean; holding: boolean; held: number; level: 1 | 2 | 3 } | null = null;
+  /** Active Dragon's Breath charged-swirl ground fire waves (0.6–0.9 s each; cleared only on respawn). */
+  private readonly swirlWaves: SwirlFireWave[] = [];
   /** A9: the last committed Phase step's clock (the motor's stepLockout, mirrored for the cue and the press). */
   private lastStepAt = -Infinity;
   /** A9 (the demo-video bug): R / F pressed while busy (a swing, a throw, a dodge, a landing) are BUFFERED like the
@@ -826,7 +859,7 @@ export class PlayerCombat implements PlayerCombatModule {
       // A10 (proposed HudView.streak): the kill streak — count, tier and the best this run
       streak: { count: this.streak.count, tier: this.streak.tier, best: this.streak.best },
       // A9 (proposed HudView field): Fire's charge while R is held (the attack rate is CharacterView's: attackRate())
-      ...(this.casting?.holding ? { fireCharge: this.fireChargeView() } : {}),
+      ...(this.casting?.holding ? { fireCharge: this.fireChargeView() } : this.swirlFireChargeView() ? { fireCharge: this.swirlFireChargeView()! } : {}),
     } as CombatHud & { affordances: ControlCue[] };
   }
 
@@ -892,6 +925,7 @@ export class PlayerCombat implements PlayerCombatModule {
     this.phasePending = null;
     // the still Phase ends on damage, a hazard return, death (moving, dodging and parkour do not end it)
     if ((reason === 'hurt' || reason === 'hazard' || reason === 'dead' || reason === 'respawn') && this.ab.stillLeft > 0) this.ab.endStill();
+    if (reason === 'respawn') this.swirlWaves.length = 0;
     if (reason === 'dead' || reason === 'respawn') {
       this.ab.vanishLeft = 0;
       this.ab.endBerserk(); // (cut short by death / respawn: its cooldown starts now)
@@ -1152,6 +1186,7 @@ export class PlayerCombat implements PlayerCombatModule {
       this.chargeStageNow = undefined;
     }
     const pogo = this.strike(ctx, self, motor);
+    this.stepSwirlWaves(ctx, self);
     this.drive = this.swipeDrive(ctx, self, motor); // after the strike: contact brakes the lunge on the same tick
     // C4: while a throw is possible keep the auto-target pick fresh (sticky); otherwise it waits
     const ltl = this.lockLive(ctx);
@@ -2761,14 +2796,76 @@ export class PlayerCombat implements PlayerCombatModule {
     this.chargeStageNow = undefined;
   }
 
+  /** Current Dragon's Breath level (1..3) during sword-charge wind-up, or null when unavailable / no charges / in water. */
+  swirlFireLevel(motor?: MotorView): 1 | 2 | 3 | null {
+    const a = this.action;
+    if (a?.kind !== 'windup') return null;
+    if (!this.ab.unlocked('fire') || this.ab.fireCharges < 1 - EPS) return null;
+    const m = motor ?? this.motorNow;
+    if (m && m.mode === 'swim') return null;
+    return this.fireLevel(a.t);
+  }
+
+  /** HudView.fireCharge while holding a sword charge with Dragon's Breath ready (same levels & progress as held Fireball). */
+  private swirlFireChargeView(): { level: 1 | 2 | 3; progress: number; holding: boolean } | null {
+    const a = this.action;
+    if (a?.kind !== 'windup') return null;
+    const level = this.swirlFireLevel();
+    if (!level) return null;
+    const T = ABILITY.fire.levelTimes;
+    const max = Math.max(1, Math.min(3, Math.floor(this.ab.fireCharges + EPS)));
+    const from = level === 1 ? 0 : T[level - 2];
+    const to = level === 3 ? Infinity : T[level - 1];
+    const progress = level >= max ? 1 : clamp((a.t - from) / (to - from), 0, 1);
+    return { level, progress, holding: true };
+  }
+
   private startSpin(ctx: SimContext, self: PlayerActor, motor: MotorView, chargeOverride?: number): void {
     this.lastAttackAt = this.clock;
     const charge = chargeOverride ?? chargeFor(this.holdT);
     const lt = this.lock.target;
     const yaw = lt && (lt.alive() || this.lockUnseen) ? yawToward(motor.pos, this.lockAimPos(lt)) : (this.releaseYaw ?? ctx.input.cameraYaw);
-    this.action = { kind: 'spin', t: 0, first: true, charge, yaw, once: new HitOnce(), ground0: motor.grounded, loose: false, done: 0 };
+    // Dragon's Breath secondary invocation: charged circle spends held-fireball charges and releases an expanding ground
+    // fire ring beyond the blade (only when unlocked, >= 1 charge, and not standing in water).
+    const level = this.swirlFireLevel(motor);
+    const w0 = ctx.physics.waterAt(motor.pos.x, motor.pos.z);
+    const inWater = motor.mode === 'swim' || (!!w0 && w0.surfaceY > motor.pos.y + 0.05);
+    let fireWave: SwirlFireWave | undefined;
+    if (level && !inWater) {
+      let shadow = false;
+      if (this.ab.stillLeft > 0) {
+        this.ab.endStill();
+        shadow = true;
+      }
+      this.ab.spendFire(level);
+      const spec = SWIRL_FIRE[level - 1];
+      fireWave = {
+        pos: { x: motor.pos.x, y: motor.pos.y, z: motor.pos.z },
+        level,
+        radius: spec.radius,
+        duration: spec.duration,
+        damage: spec.damage,
+        poise: spec.poise,
+        knockback: spec.knockback,
+        lift: spec.lift,
+        shadow,
+        t: 0,
+        hit: new HitOnce(),
+        pushed: new Set<number>(),
+        burnAt: new Map<number, number>(),
+      };
+      this.swirlWaves.push(fireWave);
+      ctx.events.emit('abilityUsed', { ownerId: self.id, id: 'fire', pos: motor.center(), dir: forwardFromYaw(yaw), level } as never);
+    }
+    this.action = { kind: 'spin', t: 0, first: true, charge, yaw, once: new HitOnce(), ground0: motor.grounded, loose: false, done: 0, ...(fireWave ? { fireWave } : {}) };
     this.chargeArmed = false;
-    ctx.events.emit('chargeRelease', { ownerId: self.id, pos: motor.center(), radius: spinFor(charge).radius, charge });
+    ctx.events.emit('chargeRelease', {
+      ownerId: self.id,
+      pos: motor.center(),
+      radius: spinFor(charge).radius,
+      charge,
+      ...(fireWave ? { fireLevel: fireWave.level, fireRadius: fireWave.radius, fireDuration: fireWave.duration, groundY: fireWave.pos.y } : {}),
+    });
   }
 
   /** Emit `assassinate`, deliver the killing blow, then hold the ROOTED strike pose for COMBAT.assassinTime. */
@@ -3188,11 +3285,76 @@ export class PlayerCombat implements PlayerCombatModule {
       const band = { yMin: c.y - COMBAT.spin.halfHeight, yMax: c.y + COMBAT.spin.halfHeight };
       for (const t of targetsInSphere(ctx, c, sp.radius, hostile, band)) {
         if (!a.once.first(t.id)) continue;
-        this.deliver(ctx, t, makeHit(self, t, { kind: 'spin', damage: sp.damage, knockback: COMBAT.spin.knockback, heavy: sp.heavy, poiseDamage: sp.poise, from: motor.pos }));
+        const fw = a.fireWave;
+        const wt = fw ? ctx.physics.waterAt(t.pos.x, t.pos.z) : null;
+        const fireWillPush = !!fw && !fw.pushed.has(t.id)
+          && Math.abs(t.pos.y - fw.pos.y) <= SWIRL_FIRE_FLOOR_BAND
+          && (!wt || wt.surfaceY <= t.pos.y + 0.05)
+          && ctx.physics.lineOfSight({ x: fw.pos.x, y: fw.pos.y + 0.5, z: fw.pos.z }, { x: t.pos.x, y: t.pos.y + 0.5, z: t.pos.z });
+        const kb = fireWillPush || (!!fw && fw.pushed.has(t.id)) ? 0 : COMBAT.spin.knockback;
+        if (!fireWillPush && fw && kb > 0) fw.pushed.add(t.id);
+        this.deliver(ctx, t, makeHit(self, t, { kind: 'spin', damage: sp.damage, knockback: kb, heavy: sp.heavy, poiseDamage: sp.poise, from: motor.pos }));
       }
       this.cutShurikens(ctx, self, c, (p, r) => p.y + r >= band.yMin && p.y - r <= band.yMax && Math.hypot(p.x - c.x, p.y - c.y, p.z - c.z) <= sp.radius + r);
     }
     return false;
+  }
+
+  /** Advance active Dragon's Breath charged-swirl ground fire rings: linear 0 -> radius expansion over SWIRL_FIRE_EXPAND,
+   *  followed by short lingering ground burn until wave.duration. Stops at walls, stays on the same floor band, never
+   *  burns in water or hurts the player, and never double-pushes anyone already pushed by the spin blade. */
+  private stepSwirlWaves(ctx: SimContext, self: PlayerActor): void {
+    if (this.swirlWaves.length === 0) return;
+    const hostile = hostileTo(self.faction);
+    for (let i = this.swirlWaves.length - 1; i >= 0; i--) {
+      const w = this.swirlWaves[i];
+      w.t += ctx.dt;
+      const frac = Math.min(1, w.t / SWIRL_FIRE_EXPAND);
+      const rNow = w.radius * frac;
+      const originSight = { x: w.pos.x, y: w.pos.y + 0.5, z: w.pos.z };
+      const mul = w.shadow ? ABILITY.phase.strikeDamageMul : 1;
+      for (const t of ctx.actors) {
+        if (!hostile(t) || !t.alive() || hitCrossesEdge(ctx, t, self.id)) continue;
+        if (Math.abs(t.pos.y - w.pos.y) > SWIRL_FIRE_FLOOR_BAND) continue;
+        const wt = ctx.physics.waterAt(t.pos.x, t.pos.z);
+        if (wt && wt.surfaceY > t.pos.y + 0.05) continue;
+        const tb = t.bounds();
+        const bodyR = Math.max(tb.max.x - tb.min.x, tb.max.z - tb.min.z) * 0.5;
+        const dFlat = Math.hypot(t.pos.x - w.pos.x, t.pos.z - w.pos.z);
+        if (dFlat > rNow + bodyR) continue;
+        if (!ctx.physics.lineOfSight(originSight, { x: t.pos.x, y: t.pos.y + 0.5, z: t.pos.z })) continue;
+        if (w.hit.first(t.id)) {
+          const alreadyPushed = w.pushed.has(t.id);
+          const kb = alreadyPushed ? 0 : Math.max(COMBAT.spin.knockback, w.knockback);
+          const lift = alreadyPushed ? 0 : w.lift;
+          if (!alreadyPushed) w.pushed.add(t.id);
+          deliverHit(ctx, t, {
+            ...makeHit(self, t, {
+              kind: 'fire',
+              damage: w.damage * mul,
+              poiseDamage: w.poise,
+              knockback: kb,
+              from: w.pos,
+              lift,
+              heavy: w.shadow && ABILITY.phase.strikeHeavy,
+            }),
+            thrown: true,
+            splash: true,
+            level: w.level,
+          } as HitInfo);
+          w.burnAt.set(t.id, w.t);
+        } else if (w.t > SWIRL_FIRE_EXPAND && w.t - (w.burnAt.get(t.id) ?? 0) >= SWIRL_FIRE_BURN_INTERVAL - EPS && Math.hypot((t as { vel?: Vec3 }).vel?.x ?? 0, (t as { vel?: Vec3 }).vel?.z ?? 0) < 1.5) {
+          w.burnAt.set(t.id, w.t);
+          deliverHit(ctx, t, {
+            ...makeHit(self, t, { kind: 'fire', damage: SWIRL_FIRE_BURN_DAMAGE, poiseDamage: 0, knockback: 0, from: w.pos, lift: 0, heavy: false }),
+            thrown: true,
+            splash: true,
+            level: w.level,
+          } as HitInfo);
+        }
+      }
+      if (w.t >= w.duration - EPS) this.swirlWaves.splice(i, 1);
+    }
   }
 
   /** The swipe's hit wedge at the current chest position. */
@@ -4123,7 +4285,7 @@ export class PlayerCombat implements PlayerCombatModule {
           // deliberate climbing / wall runs from the ground stay blocked while charging, but a FALLING player may still
           // make an emergency ledge grab (the mode change then interrupts the charge: interrupt('parkour'))
           allowParkour: motor.mode === 'air' && motor.vel.y < 0,
-          anim: { anim: 'chargeWindup', time: a.t, progress: this.chargeNow, charge: this.chargeNow },
+          anim: { anim: 'chargeWindup', time: a.t, progress: this.chargeNow, charge: this.chargeNow, ...(this.swirlFireLevel(motor) ? { swirlFire: this.swirlFireLevel(motor)! } : {}) },
           ...(this.drive ? { setVelXZ: this.drive } : {}),
         };
       case 'spin': {
