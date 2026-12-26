@@ -127,48 +127,50 @@ describe('everybody who hides in a barred court rises with the player in it', ()
   });
 });
 
-describe('the garden (gate 4): its three in sight killed, its two whites still in hiding', () => {
-  const garden = BUILT.barredGates!.find((g) => g.id === 4)!;
-  /** The foot of the gorge stair, east of the court: the whites stay down with him there. */
-  const STAIR = { x: 47, y: 68 + LIFT, z: 838 };
-  /** The garden's south wall-walk. It lies over the court's footprint and the whites' leash. */
-  const WALK = { x: 0, y: 70.5 + LIFT, z: 834.8 };
+// (these two were the old garden's, gate 4, until the Garden of the Four Seasons took its place, 26 Dec: the drill yard has the same company, three in sight and two in hiding)
+describe('the drill yard (gates 2 and 13): its three in sight killed, its two whites still in hiding', () => {
+  const YARD_GATES = [2, 13], yard = BUILT.barredGates!.find((g) => g.id === 2)!;
+  /** The steps before the sanmon, south of the court: the whites stay down with him there. */
+  const STEPS = { x: 28, y: 67.1 + LIFT, z: 784 };
+  /** The yard's south wall-walk (W1). It lies over the court's footprint and the whites' leash. */
+  const WALK = { x: 10, y: 70.5 + LIFT, z: 789.25 };
   const come = (to: Vec3) => {
-    const r = start(memberIds(BUILT, garden), [1, 2, 3, 11, 12, 13]); // (the way he came is open)
+    const r = start(memberIds(BUILT, yard), [1, 3, 11, 12]); // (the way he came is open)
     const at = { x: to.x, y: r.sim.physics.groundHeight(to.x, to.z, to.y + 1).y + 0.01, z: to.z };
     expect(Math.abs(at.y - to.y), `the ground at ${show(to)}`).toBeLessThan(1.2);
     r.run(0.5);
     r.run(0.5, at);
-    const ids = [...memberIds(BUILT, garden)], whites = ids.filter((id) => hides(r.by(id))), seen = ids.filter((id) => !whites.includes(id));
+    const ids = [...memberIds(BUILT, yard)], whites = ids.filter((id) => hides(r.by(id))), seen = ids.filter((id) => !whites.includes(id));
     expect([seen.length, whites.length]).toEqual([3, 2]);
     return { ...r, at, whites: whites.map(r.by), seen };
   };
 
   it('from outside the court: the number in the step in which the third falls, no mark, the gate not reached; both rise once he is in the court', T, () => {
-    const r = come(STAIR);
-    expect(over(r.at, garden.court)).toBe(false);
+    const r = come(STEPS);
+    expect(over(r.at, yard.court)).toBe(false);
     for (const [i, id] of r.seen.entries()) {
       expect(r.keepers.view([]), `${i} of the three dead`).toBeNull();
       r.kill(id);
       r.run(FIXED_DT, r.at);
     }
     const v = r.keepers.view([]);
-    // (4 is the garden's only gate since the audience hall stands before the lane)
-    expect(v).toMatchObject({ gateId: 4, says: { kind: 'all', left: 2, court: 'the garden' }, living: [], open: false });
+    // (its two gates wait for the same five: the line is the nearer one's)
+    expect(YARD_GATES).toContain(v?.gateId);
+    expect(v).toMatchObject({ says: { kind: 'all', left: 2, court: 'the drill yard' }, living: [], open: false });
     r.run(3, r.at);
-    expect([r.keepers.view([])?.gateId, r.whites.map(hides), r.keepers.reachedIds()]).toEqual([4, [true, true], []]);
-    const c = garden.court, mid = { x: (c.min.x + c.max.x) / 2, y: 0, z: (c.min.z + c.max.z) / 2 };
+    expect([r.keepers.view([])?.gateId, r.whites.map(hides), r.keepers.reachedIds()]).toEqual([v?.gateId, [true, true], []]);
+    const c = yard.court, mid = { x: (c.min.x + c.max.x) / 2, y: 0, z: (c.min.z + c.max.z) / 2 };
     const inside = least(standing(r.sim.physics, c), (p) => flat(p, mid)), t0 = r.sim.time;
     r.run(FIXED_DT, inside);
     expect(r.keepers.view([])).toBeNull();
     r.run(RISE_S, inside, () => r.whites.every(rose));
-    console.log(`[ambush] the garden, three killed from ${show(r.at)}: both whites up ${(r.sim.time - t0).toFixed(2)} s after he is at ${show(inside)}`);
+    console.log(`[ambush] the drill yard, three killed from ${show(r.at)}: both whites up ${(r.sim.time - t0).toFixed(2)} s after he is at ${show(inside)}`);
     expect(r.whites.map(rose)).toEqual([true, true]);
   });
 
   it('from the wall-walk over its south side he is in the court already: both rise in that very step, so there is no number to tell', T, () => {
     const r = come(WALK);
-    expect(over(r.at, garden.court)).toBe(true);
+    expect(over(r.at, yard.court)).toBe(true);
     for (const id of r.seen) {
       expect(r.whites.map(hides)).toEqual([true, true]);
       r.kill(id);

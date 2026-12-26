@@ -72,7 +72,7 @@ const SILENT: readonly { id: number; groups: readonly number[]; gone?: true }[] 
   { id: 115, groups: [342] },
   { id: 124, groups: [3] },
   { id: 125, groups: [3] },
-  { id: 3014, groups: [521] },
+  { id: 3014, groups: [521], gone: true }, // (with the garden of the four seasons: the old pagoda and its archer are no more)
   { id: 2209, groups: [442, 445], gone: true },
 ];
 const isSilent = (k: string) => SILENT.some((s) => s.groups.some((g) => k === `${s.id}→${g}`));
