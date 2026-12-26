@@ -75,7 +75,7 @@ export class DrillYard {
       setGathering(ctx.physics, a.id, true);
       turn.hold(a.id, Infinity);
     }
-    // The knight waits for half the reds still standing at the alarm, at most twelve seconds.
+    // The knight waits for half the reds still standing at the alarm, at least eight seconds (whoever fells them fast keeps his time) and at most twelve.
     for (const { leader, ranks } of this.drill.blocks) {
       const way = this.waiting.get(leader);
       if (way?.actor.view().ninjaClass !== 'heavy') continue;
@@ -95,7 +95,7 @@ export class DrillYard {
         if (guard) {
           let lost = 0;
           for (const red of guard) if (fallen.has(red)) lost++;
-          if (ctx.time < at - 1e-9 && lost * 2 < guard.length) continue;
+          if (ctx.time < (lost * 2 < guard.length ? at : at - 4) - 1e-9) continue;
         } else if (!last && (ctx.time < at - 1e-9 || ways <= 0)) continue;
       }
       this.waiting.delete(id);
