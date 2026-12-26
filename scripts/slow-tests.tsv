@@ -99,7 +99,6 @@ src/mechanics/player/insideNet.test.ts	157	src/core/gates.ts src/core/physics.ts
 src/mechanics/player/longJumpAudit.test.ts	185	src/mechanics/player/jumpkit.ts src/world/ascent/arena3.ts src/world/ascent/arena4.ts src/world/ascent/build.ts src/world/ascent/journey.ts src/world/ascent/roninRoof.ts src/world/journey/palace/gates.ts	pr	arena-jump-audit
 src/mechanics/player/slideTop.test.ts	30	src/mechanics/phantom/appear.ts src/mechanics/player/ src/mechanics/player/jumpkit.ts src/mechanics/player/kickkit.ts src/mechanics/shared/kinematics.ts src/mechanics/shared/tuning.ts	nightly
 src/mechanics/player/slotLine.test.ts	45	src/mechanics/player/slotReach.ts src/world/ascent/journey.ts src/world/journey/leg3.body.ts src/world/journey/leg3.ts	pr	leg3-slot-line
-src/mechanics/player/slotLine4.test.ts	30	src/mechanics/player/slotReach.ts src/world/ascent/journey.ts src/world/journey/leg4.body.ts src/world/journey/leg4.ts src/world/stretch.ts src/world/stretchRecord.ts	pr	leg4-slot-line
 src/mechanics/player/unstuck.test.ts	23	src/core/gates.ts src/mechanics/player/ src/mechanics/player/stairFootFixture.data.ts src/world/stretch.ts src/world/stretchRecord.ts	nightly
 src/mechanics/player/v53.test.ts	21	src/mechanics/player/ src/mechanics/player/motor.ts src/mechanics/player/waterRuns.ts src/mechanics/shared/testing/stubs.ts src/mechanics/shared/tuning.ts	nightly
 src/mechanics/player/v9.test.ts	32	src/mechanics/player/ src/mechanics/player/fixtures/valleyBankEast.ts src/mechanics/player/fixtures/valleyBankFar.ts src/mechanics/player/fixtures/valleyBankNorth.ts src/mechanics/player/fixtures/valleyCliffBand.ts src/mechanics/player/fixtures/valleyKeepRear.ts src/mechanics/player/slidekit.ts src/mechanics/shared/damage.ts src/mechanics/shared/testing/frozenLevel.ts src/mechanics/shared/tuning.ts	nightly
@@ -252,6 +251,7 @@ src/world/journey/journeyProofs.test.ts	88	src/world/airReach.ts src/world/ascen
 src/world/journey/journeySearch.test.ts	600	src/core/gates.ts src/core/physics.ts src/mechanics/player/motor.ts src/mechanics/player/player.ts src/world/ascent/closure.ts src/world/ascent/journey.ts src/world/realTries.testkit.ts src/world/relief.ts	nightly
 src/world/journey/journeySeeds.test.ts	472	src/game/runSave.ts src/world/ascent/journey.ts src/world/journey/forestLoop.ts src/world/journey/validate.ts src/world/landforms.ts src/world/terrain.ts	nightly
 src/world/journey/journeyWalk.test.ts	40	src/game/debugStart.ts src/game/resume.ts src/world/ascent/journey.ts src/world/ascent/route.ts src/world/journey/compose.ts src/world/journey/palace/shrines.ts src/world/newValley.ts src/world/stoneBridge.ts	pr	journey-live-walk
+src/world/journey/kingWall.test.ts	65	src/world/journey/toriiSolid.ts	nightly
 src/world/journey/knightPosts.test.ts	30	src/world/journey/leg3.ts src/world/journey/gatesFork.ts src/world/journey/gateTops.ts src/world/realTries.testkit.ts	nightly
 src/world/journey/leapFace.test.ts	90	src/world/journey/leg2.ts	pr	leap-face
 src/world/journey/leg1Ambush.test.ts	46	src/world/journey/leg1Ambush.ts src/world/journey/validate.ts	nightly
@@ -317,6 +317,8 @@ src/world/journey/summerSide.test.ts	78	src/world/journey/leg4.ts src/world/jour
 src/world/journey/summerTown.test.ts	430	src/world/ascent/journey.ts src/world/fallsHill.ts src/world/journey/apply.ts src/world/journey/leg4.ts src/world/journey/summerFights.ts src/world/journey/summerRoad.ts src/world/journey/summerTown.ts src/world/ringGround.ts	nightly
 src/world/journey/summerUnder.test.ts	71	src/mechanics/player/motor.ts src/world/journey/summerFights.ts src/world/journey/summerRoad.ts src/world/journey/summerTown.ts src/world/journey/summerWood.ts	nightly
 src/world/journey/summerWood.test.ts	116	src/world/journey/summerFights.ts src/world/journey/summerRoad.ts src/world/journey/summerTown.ts src/world/journey/summerWood.ts	nightly
+src/world/journey/toriiGates.test.ts	125	src/world/journey/toriiSolid.ts	nightly
+src/world/journey/toriiSolid.test.ts	66	src/world/journey/toriiSolid.ts	nightly
 src/world/journey/validate.test.ts	36	src/world/journey/leg2.ts src/world/journey/validate.ts	pr	journey-validation
 src/world/journey/villageExit.test.ts	110	src/core/barredGates.ts src/world/journey/summerFights.ts src/world/journey/summerRoad.ts src/world/journey/summerTown.ts	pr	village-exit
 src/world/journey/yardGrove.test.ts	147	src/world/journey/gatekeepers.ts src/world/journey/stables.ts src/world/journey/yardGrove.ts src/world/newValley.ts src/world/stretch.ts src/world/stretchRecord.ts	nightly

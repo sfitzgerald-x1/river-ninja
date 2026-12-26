@@ -1710,6 +1710,8 @@ export function stairWedgeProblems(level: Level): string[] {
     const low = Math.min(...run.map((q) => q.box.max.y));
     for (const s of level.solids) {
       if (s.tag === 'temple-step' || s.box.max.y < low + 1) continue;
+      // Round torii posts (shape === 'cylinder') deflect a sliding body smoothly around their curved surface back onto the treads (0/395 stuck in bodySurvey; flat-box posts are still caught).
+      if (s.shape === 'cylinder' && s.tag === 'torii-post') continue;
       const b = s.box;
       // beside the run: overlapping its length (± 1 m), within its outer metre or 0.6 m outside an edge
       const [a0, a1, A0, A1] = alongZ ? [b.min.z, b.max.z, R.z0, R.z1] : [b.min.x, b.max.x, R.x0, R.x1];

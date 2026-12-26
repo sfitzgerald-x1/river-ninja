@@ -180,6 +180,12 @@ describe("the arenas' records on the stretched journey (Sol on #481)", () => {
       },
     },
   };
+  // KNOWN, AND LEFT (the captain, 2026-12-26: only seed 1 is played). On these seeds the touch search gets past the King's shut seal in ONE place, over the top of the wall by his
+  // court, which sheds him, and up the cliff behind it. On seed 1 it finds no way, and there the real player is played at that very wall: kingWall.test.ts, 0 of 3,840. The search
+  // is not on main, so this row cannot look for other ways by itself; it holds the place: any change to the solids round it, or round the seal, asks for the search again.
+  const KNOWN_TOUCH: Record<number, { past: number; over: string; at: [number, number]; r: number; near: string }> = {
+    2: { past: 1, over: '(23.5, 16.3, -69.5) king-wall, up to (25.5, 21.0, -65.5)', at: [24, -71], r: 25, near: 'b83a29ca3ad3d9ed:88' },
+  };
   /** FNV-1a over the whole list, in its own order (z, x, y) */
   const print = (ways: OrderPoint[]) => {
     let h1 = 0x811c9dc5, h2 = 0x01000193;
@@ -194,16 +200,16 @@ describe("the arenas' records on the stretched journey (Sol on #481)", () => {
   // THIS COMES OUT, WITH THE OPTION, WHEN THE NEWER SEARCH IS ON MAIN.
   const TOUCHED: Record<number, { past: number; run: string; near: string; r?: number }[]> = {
     1: [
-      { past: 1, run: 'cee0f40e, moat and campfire on, 55ae844f (seed 1: 21,272 places, 385 tops touched, 0 past the seal; the control gets past)', near: '6c089fddbb7739c8:93' /* #816 TOR_NO_CRAWL: rock #35 can no longer be crawled up, 0 places added, 0 past seal 1 */ },
-      { past: 3, r: 60, run: 'cee0f40e on 7536113b (seed 1: 99,299 places, 1,156 tops touched, 0 past seal 3; standControl pastAll=58,483); Movement Audit with Watch standing on 5700bfb15 (0/20,000 west/east, 20.13 m / 24.68 m margin) & 570e98f8 (0/24,861 + 0/5,000 waterfall cleft, 3.99 m margin)', near: '6683e0935b5bdcc8:348' },
+      { past: 1, run: 'cee0f40e, moat and campfire on, 55ae844f (seed 1: 21,272 places, 385 tops touched, 0 past the seal; the control gets past); again with the solid torii, the search of cee0f40e on this level, 2026-12-26 (seed 1: 24,944 places, 391 tops touched, 0 past the seal; the control, the King’s seal lowered to 3 m, gets past); on seed 1 the real player over the Ronin’s torii 0 of 4,100, before the King’s shut seal 0 of 1,920 (toriiGates.test.ts)', near: '5590d1d1ef69bad6:99' /* #816 TOR_NO_CRAWL: rock #35 can no longer be crawled up, 0 places added, 0 past seal 1 */ },
+      { past: 3, r: 60, run: 'cee0f40e on 7536113b (seed 1: 99,299 places, 1,156 tops touched, 0 past seal 3; standControl pastAll=58,483); Movement Audit with Watch standing on 5700bfb15 (0/20,000 west/east, 20.13 m / 24.68 m margin) & 570e98f8 (0/24,861 + 0/5,000 waterfall cleft, 3.99 m margin); again with the solid torii, the search of cee0f40e on this level, 2026-12-26 (seed 1: 99,390 places, 1,038 tops touched, 0 past the seal; the control, the King’s seal lowered to 3 m, gets past); on seed 1 the real player over the Ronin’s torii 0 of 4,100, before the King’s shut seal 0 of 1,920 (toriiGates.test.ts)', near: 'be0d43b1e599175:349' },
     ],
     2: [
-      { past: 1, run: 'cee0f40e, moat and campfire on, 55ae844f (seed 2: 21,436 places, 371 tops touched, 0 past the seal; the control gets past)', near: 'e1d46f3c7c5511d0:96' },
-      { past: 3, r: 60, run: 'cee0f40e on 7536113b (seed 2: 99,402 places, 1,139 tops touched, 0 past seal 3; standControl pastAll=58,490); Movement Audit with Watch standing on 5700bfb15 & 570e98f8', near: '7fecbb16418b8f7d:344' },
+      { past: 1, run: 'cee0f40e, moat and campfire on, 55ae844f (seed 2: 21,436 places, 371 tops touched, 0 past the seal; the control gets past); again with the solid torii, the search of cee0f40e on this level, 2026-12-26 (seed 2: 62,533 places, 850 tops touched, past the seal in one place, over the King’s wall by his court (KNOWN_TOUCH); the control, the King’s seal lowered to 3 m, gets past); on seed 1 the real player over the Ronin’s torii 0 of 4,100, before the King’s shut seal 0 of 1,920 (toriiGates.test.ts)', near: '9bd4ffc8a9ef4b30:102' },
+      { past: 3, r: 60, run: 'cee0f40e on 7536113b (seed 2: 99,402 places, 1,139 tops touched, 0 past seal 3; standControl pastAll=58,490); Movement Audit with Watch standing on 5700bfb15 & 570e98f8; again with the solid torii, the search of cee0f40e on this level, 2026-12-26 (seed 2: 99,490 places, 1,021 tops touched, 0 past the seal; the control, the King’s seal lowered to 3 m, gets past); on seed 1 the real player over the Ronin’s torii 0 of 4,100, before the King’s shut seal 0 of 1,920 (toriiGates.test.ts)', near: '574f8d051095c120:345' },
     ],
     3: [
-      { past: 1, run: 'cee0f40e, moat and campfire on, 55ae844f (seed 3: 21,267 places, 374 tops touched, 0 past the seal; the control gets past)', near: '8df96582efeccda:92' },
-      { past: 3, r: 60, run: 'cee0f40e on 7536113b (seed 3: 99,376 places, 1,141 tops touched, 0 past seal 3; standControl pastAll=58,500); Movement Audit with Watch standing on 5700bfb15 & 570e98f8', near: '1258cc889eb1fa46:348' },
+      { past: 1, run: 'cee0f40e, moat and campfire on, 55ae844f (seed 3: 21,267 places, 374 tops touched, 0 past the seal; the control gets past); again with the solid torii, the search of cee0f40e on this level, 2026-12-26 (seed 3: 24,929 places, 380 tops touched, 0 past the seal; the control, the King’s seal lowered to 3 m, gets past); on seed 1 the real player over the Ronin’s torii 0 of 4,100, before the King’s shut seal 0 of 1,920 (toriiGates.test.ts)', near: '4d2a15a017f4f300:98' },
+      { past: 3, r: 60, run: 'cee0f40e on 7536113b (seed 3: 99,376 places, 1,141 tops touched, 0 past seal 3; standControl pastAll=58,500); Movement Audit with Watch standing on 5700bfb15 & 570e98f8; again with the solid torii, the search of cee0f40e on this level, 2026-12-26 (seed 3: 99,466 places, 1,023 tops touched, 0 past the seal; the control, the King’s seal lowered to 3 m, gets past); on seed 1 the real player over the Ronin’s torii 0 of 4,100, before the King’s shut seal 0 of 1,920 (toriiGates.test.ts)', near: '42077fcc2d75408b:349' },
     ],
   };
   /** every solid within `r` m (plan) of the seal: its box, its shape and what a player can do on it; no ids, they change with other pieces */
@@ -216,6 +222,8 @@ describe("the arenas' records on the stretched journey (Sol on #481)", () => {
     for (const c of list.join('|')) h = ((h ^ BigInt(c.charCodeAt(0))) * 0x100000001b3n) & 0xffffffffffffffffn;
     return `${h.toString(16)}:${list.length}`;
   };
+  /** the same print for the solids within `r` m of a place */
+  const nearPlace = (l: Level, [x, z]: [number, number], r: number): string => nearSeal({ ...l, forts: [{ id: -1, seal: [{ min: { x, y: 0, z }, max: { x, y: 0, z } }] }] as unknown as Level['forts'] }, -1, r);
   /** takes the seals judged without those tops out of the default search's findings, once each has been judged */
   const withoutTouched = (seed: number, l: Level, o: ReturnType<typeof ascentOrder>): ReturnType<typeof ascentOrder> => {
     const ks = TOUCHED[seed];
@@ -224,6 +232,8 @@ describe("the arenas' records on the stretched journey (Sol on #481)", () => {
       const r = K.r ?? 30;
       expect(nearSeal(l, K.past, r), `seed ${seed}: the solids within ${r} m of seal ${K.past} have changed: run the touch search (${K.run}) on this level again, and enter the new fingerprint only if it finds nothing past the seal`).toBe(K.near);
     }
+    const W = KNOWN_TOUCH[seed];
+    if (W) expect(nearPlace(l, W.at, W.r), `seed ${seed}: the solids round the known way past seal ${W.past}, ${W.over}, have changed: run the touch search on this level again`).toBe(W.near);
     const was = CLOSURE_OPTS.slideTops;
     let strict: ReturnType<typeof ascentOrder>;
     CLOSURE_OPTS.slideTops = 'none';
