@@ -411,6 +411,90 @@ describe('lock-on', () => {
     expect(w.directives.at(-1)!.faceYaw).toBeUndefined();
   });
 
+  it('un-agro white ninja (class phantom) is never given away by Q lock, reticle, lockOn cue, auto-aim, melee auto-target, or 5 m approach prompt until alert — real hits & <= 2.2 m rear assassination still work, and falling back asleep releases the lock', () => {
+    const aimLevel = (w: ReturnType<typeof makeArena>, pressed: Action[] = [], held: Action[] = []) => {
+      const inp = w.input(held, pressed);
+      inp.aimDir = { x: 0, y: 0, z: 1 };
+      inp.cameraPos = { x: w.p.pos.x, y: w.p.pos.y + 1.5, z: w.p.pos.z - 3 };
+      return inp;
+    };
+    const w = makeArena((o) => createPlayer(o), AT(-20, -2.5), 0, [dummy(80, AT(-20, 4), { awareness: 'unaware', yaw: 0, hp: 30 })]);
+    const ph = w.ds[0];
+    const ownView = ph.view.bind(ph);
+    let inAmbush = true;
+    let huntAsleep = false;
+    let curAw: 'unaware' | 'suspicious' | 'alert' = 'unaware';
+    ph.view = () => ({ ...ownView(), ninjaClass: 'phantom' });
+    ph.awareness = () => curAw;
+    Object.assign(ph, {
+      inAmbush: () => inAmbush,
+      hunter: true,
+      huntRole: () => (huntAsleep ? 'asleep' : 'attack'),
+      notice: () => {},
+      openToApproach: () => ph.alive() && curAw !== 'alert',
+    });
+
+    w.settle();
+    w.step(aimLevel(w, ['lock']));
+    expect(w.kit.combat.lock.target).toBeNull();
+    expect(w.kit.combat.hud().throwTarget).toBeNull();
+    expect(w.kit.combat.hud().fireTarget).toBeUndefined();
+    expect(w.kit.combat.hud().affordances).not.toContain('lockOn');
+    expect(w.kit.combat.autoAim.target).toBeNull();
+
+    let earlyPrompt = false;
+    let closePrompt = false;
+    for (let k = 0; k < 60; k++) {
+      w.step(aimLevel(w, [], ['forward']));
+      const d = Math.hypot(ph.pos.x - w.p.pos.x, ph.pos.z - w.p.pos.z);
+      if (d > COMBAT.assassinBehindRange + 0.15 && w.kit.combat.hud().prompt === 'Assassinate') earlyPrompt = true;
+      if (d <= COMBAT.assassinBehindRange && w.kit.combat.hud().prompt === 'Assassinate') {
+        closePrompt = true;
+        break;
+      }
+    }
+    expect(earlyPrompt, 'no prompt further off than 2.2 m').toBe(false);
+    expect(closePrompt, 'close-range assassination still works if spotted by eye').toBe(true);
+
+    const s2 = makeArena((o) => createPlayer(o), AT(-20, -2.5), 0, [dummy(81, AT(-20, 2.5), { awareness: 'unaware', yaw: 0, hp: 30 })]);
+    const ph2 = s2.ds[0];
+    const v2 = ph2.view.bind(ph2);
+    ph2.view = () => ({ ...v2(), ninjaClass: 'phantom' });
+    s2.settle();
+    expect(s2.kit.combat.hud().throwTarget).toBeNull();
+    s2.step(aimLevel(s2, ['throw']));
+    s2.step(aimLevel(s2), 35);
+    expect(ph2.log.length, 'direct shuriken still hits physically').toBeGreaterThan(0);
+
+    const m = makeArena((o) => createPlayer(o), AT(-20, 0), 0, [dummy(82, AT(-20, -1.8), { awareness: 'unaware', yaw: 0, hp: 30 })]);
+    const ph3 = m.ds[0];
+    const v3 = ph3.view.bind(ph3);
+    ph3.view = () => ({ ...v3(), ninjaClass: 'phantom' });
+    m.settle();
+    m.step(m.input([], ['attack']));
+    m.step(emptyInput(), 12);
+    expect(m.events('assassinate')).toHaveLength(0);
+    expect(ph3.log.length, 'rear unaware phantom was not auto-targeted by forward swing').toBe(0);
+
+    inAmbush = false;
+    curAw = 'alert';
+    w.p.pos.x = -20;
+    w.p.pos.z = -2.5;
+    w.p.vel.x = 0;
+    w.p.vel.z = 0;
+    w.step(aimLevel(w), 4);
+    expect(w.kit.combat.hud().throwTarget).not.toBeNull();
+    expect(w.kit.combat.hud().affordances).toContain('lockOn');
+    w.step(aimLevel(w, ['lock']));
+    expect(w.kit.combat.lock.target?.id).toBe(80);
+    huntAsleep = true;
+    curAw = 'unaware';
+    w.step(aimLevel(w), 2);
+    expect(w.kit.combat.lock.target).toBeNull();
+    expect(w.kit.combat.hud().throwTarget).toBeNull();
+    expect(w.kit.combat.hud().affordances).not.toContain('lockOn');
+  });
+
   it('drops after lockLoseSight without line of sight; Q toggles off; survives hurt, drops on death', () => {
     const w = arena(AT(-42.5, 64), 0, [dummy(50, AT(-42.5, 74))]);
     w.settle();

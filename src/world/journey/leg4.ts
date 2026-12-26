@@ -39,7 +39,7 @@ import type { JourneyCtx, LegStructures } from './types';
 import type { PostStretchJob } from '../ascent/journey';
 import { AUTUMN_PATH_MAPLES_ON, autumnPathMaplesAfterStretch } from './autumnPathMaples';
 import { bossExitsAfterStretch } from './bossExits';
-import { forestHuntAfterStretch } from './forestHunt';
+import { appendForestHunters, forestHuntAfterStretch } from './forestHunt';
 import { MOURNERS, mournersAfterStretch } from './mourners';
 import { addPostStretch } from './postStretch';
 import { newValleyAfterStretch } from '../newValley';
@@ -744,6 +744,7 @@ export function journeyLeg4(ctx: JourneyCtx): LegStructures {
   if (RONIN_WAY_WOODS_ON.on) addPostStretch(P.out, roninWayWoodsAfterStretch);
   // SOLID POSTS & BEAMS FOR ANY TORII THAT LOST ITS COLLIDERS (toriiSolid.ts): pond stair's 3 torii + full-height ronin torii
   if (TORII_SOLID_ON.on) addPostStretch(P.out, toriiSolidAfterStretch);
+  addPostStretch(P.out, appendForestHunters); // after every other spawn, including the Watch
   return P.out;
 }
 

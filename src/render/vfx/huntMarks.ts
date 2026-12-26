@@ -127,7 +127,7 @@ export class HuntMarks {
 
   /** A hunter's marked arrival (`teleport` 'appear' of a phantom during a hunt): its spot, from this step. */
   appear(e: GameEvents['teleport'], hunter: boolean) {
-    if (e.phase !== 'appear' || !this.active || !hunter) return false;
+    if (e.phase !== 'appear' || !this.active || !hunter || e.portalId === 1) return false; // defensive blink: puff only, no attack
     const a = this.arrivals.find(k => k.live && k.owner === e.actorId) ?? this.arrivals.find(k => !k.live) ?? this.arrivals[0];
     a.live = true; a.owner = e.actorId; a.ended = 0; a.seen = false;
     a.x = e.to.x; a.y = e.to.y; a.z = e.to.z;
@@ -186,7 +186,7 @@ export class HuntMarks {
       if (!a.live || silent(a.owner)) continue;
       c.save(); c.lineJoin = 'round';
       if (player && eye) this.behind(c, project, player, eye, a.x, a.y, a.z);
-      // its spot: a small ink ring with a red heart
+      // Ink at the exit, never a red impact area.
       this.ringPath(c, a.ring, project);
       c.restore();
     }
@@ -220,24 +220,18 @@ export class HuntMarks {
       out[i * 3] = px; out[i * 3 + 1] = (Number.isFinite(g) ? g! : y) + LIFT; out[i * 3 + 2] = pz;
     }
   }
-  /** Fill (translucent) and ink-rim a ground ring, segment by segment wherever both ends are in front of the camera. */
+  /** Dry brush: a broken hairline with a heavier leading arc, no wash. */
   private ringPath(c: CanvasRenderingContext2D, ring: Float64Array, project: ScreenProjector) {
-    const width = 1.6, inkWidth = 3.4, fillAlpha = 0.3, red = P.enemyRed;
-    // the fill: the polygon of its visible points (only when the whole ring is in front)
-    let all = true;
-    for (let i = 0; i < RING && all; i++) all = this.at(ring, i, project, 0);
-    if (all) {
+    c.strokeStyle = P.ink;
+    for (let pass = 0; pass < 2; pass++) {
       c.beginPath();
-      for (let i = 0; i < RING; i++) { this.at(ring, i, project, 0); if (i) c.lineTo(this.qx[0], this.qy[0]); else c.moveTo(this.qx[0], this.qy[0]); }
-      c.closePath(); c.globalAlpha = fillAlpha; c.fillStyle = red; c.fill();
+      const end = Math.floor(RING * (pass ? 0.32 : 0.91));
+      for (let i = 0; i < end; i++) {
+        if (!this.at(ring, i, project, 0) || !this.at(ring, i + 1, project, 1)) continue;
+        c.moveTo(this.qx[0], this.qy[0]); c.lineTo(this.qx[1], this.qy[1]);
+      }
+      c.globalAlpha = pass ? 0.58 : 0.68; c.lineWidth = pass ? 3 : 1.4; c.stroke();
     }
-    c.beginPath();
-    for (let i = 0; i < RING; i++) {
-      if (!this.at(ring, i, project, 0) || !this.at(ring, (i + 1) % RING, project, 1)) continue;
-      c.moveTo(this.qx[0], this.qy[0]); c.lineTo(this.qx[1], this.qy[1]);
-    }
-    c.globalAlpha = 0.85; c.strokeStyle = P.ink; c.lineWidth = inkWidth; c.stroke();
-    c.globalAlpha = 0.95; c.strokeStyle = red; c.lineWidth = width; c.stroke();
   }
   /** Project ground point `i` of `buf` into corner `k`; false when it is behind the camera. */
   private at(buf: Float64Array, i: number, project: ScreenProjector, k: number) {

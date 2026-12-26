@@ -354,7 +354,7 @@ class ActorInk {
       this.bossStroke = this.coats[1].uniforms.lineWeight = new StrokeWeight();
       this.bossCoverage = this.coats[1].uniforms.fade = new StrokeWeight();
     }
-    if (kind !== 'player' && !this.rig.sorcerer && !this.rig.peony) this.weapon = new WeaponTip();
+    if (!this.rig.sorcerer && !this.rig.peony) this.weapon = new WeaponTip();
     if (variant === 'berserker' || variant === 'banditKing') this.cleavers = new CleaverTips();
     if (variant === 'shogun' && armoured) this.waist = new WaistPanels(g, joints);
     this.costumeLine = new T.Mesh(g, this.coats[1]);
@@ -1263,7 +1263,7 @@ export class InkCharacterRenderer implements CharacterRenderer {
       // fixed clock falls just short of 0.5 s. Only reset on a fresh tell.
       if (v.anim !== 'attack' && v.anim !== 'recover' && !(v.anim === 'windup' && v.comboIndex === 1))
         actor.empressCut = undefined;
-      if (actor.weapon?.sample(v, actor.rig, actor.root, time, actor.empressCut))
+      if ((v.kind !== 'player' || v.anim === 'chargeWindup') && actor.weapon?.sample(v, actor.rig, actor.root, time, actor.empressCut))
         this.weaponTips.set(v.id, actor.weapon);
       else this.weaponTips.delete(v.id);
       if (actor.cleavers && actor.root.visible && !v.hidden && v.hp > 0 &&

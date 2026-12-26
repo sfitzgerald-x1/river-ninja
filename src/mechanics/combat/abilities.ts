@@ -58,8 +58,8 @@ export class AbilityState {
     this.phaseBank = 0;
   }
 
-  /** Advance every clock by `dt` (sim seconds). */
-  tick(dt: number): void {
+  /** Advance every clock by `dt` (sim seconds); `stillDrainMul` scales Phase invisibility drain (2 while moving by input). */
+  tick(dt: number, stillDrainMul = 1): void {
     // BERSERK: the cooldown starts when the effect ENDS (lead's ruling: a 35 s cycle — 5 s on, 30 s recharging)
     if (this.berserkLeft > 0) {
       const left = this.berserkLeft;
@@ -81,11 +81,12 @@ export class AbilityState {
     let refillDt = dt;
     if (this.stillLeft > 0) {
       const left = this.stillLeft;
-      if (left <= dt + EPS) {
+      const drain = dt * stillDrainMul;
+      if (left <= drain + EPS) {
         this.endStill(); // the refill starts at the invisibility's END …
-        refillDt = Math.max(0, dt - left); // … and runs only for the part of this step after it
+        refillDt = Math.max(0, dt - left / stillDrainMul); // … and runs only for the part of this step after it
       } else {
-        this.stillLeft = left - dt;
+        this.stillLeft = left - drain;
         refillDt = 0;
       }
     }
