@@ -58,7 +58,7 @@ export const MAZE_POSTS: readonly EnemySpawn[] = [
 
 /** One battle per room (`room: true`), covering each room's exact floor (and alcove / exit hall per Lead). */
 export function mazeBattles(): Battle[] {
-  const twoBlades = { far: [] as number[], sep: 0.5, blades: 2 };
+  const twoBlades = { far: [] as number[], sep: 0.5, blades: 2 as const };
   return [
     { groupId: MAZE_GROUPS.guard, room: true, gap: 0.5, lanes: { ...twoBlades }, ground: [box3(36, 65, 753, 61, 74, 770), box3(54, 65, 770, 61, 74, 777)] },
     { groupId: MAZE_GROUPS.stores, room: true, gap: 0.5, lanes: { ...twoBlades }, ground: [box3(36, 65, 771, 53, 73, 786), box3(53, 65, 778, 61, 73, 786)] },
