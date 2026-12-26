@@ -15,7 +15,6 @@ import { buildJourney } from '../../ascent/journey';
 import { STRETCH_OF } from '../../stretch';
 import { longForm } from '../mode';
 import { fortGraph, palaceLift } from './graph';
-import { hallIsFirst } from './hallIsFirst';
 import { PALACE_BY } from './kit';
 import { SAKURA_MAZE, SAKURA_MAZE_ON } from '../sakuraMaze';
 import { mainWay, PALACE_STAGES, WEST_WAY } from './palace';
@@ -73,17 +72,18 @@ describe("the palace's shrines", () => {
     it(`seed ${seed}: ids and order — every built id kept, the four 22 to 25, in route order before the Temple walk shrine`, T, () => {
       const L = journey(seed);
       // (the exits, `Checkpoint.bossExit`, have fixed ids of their own: journey/bossExits.ts)
+      const active = NEW.filter((n) => L.checkpoints.some((c) => c.shrine && c.name === n));
       const built = L.checkpoints.filter((c) => c.bossExit === undefined && !NEW.includes(c.name ?? ''));
-      // (13 was the Waystation shrine's: it is gone, its number unused; the Fort shrine behind the sakura maze's gate has a number of its own: the old one
-      // leads back before the maze, `Level.retiredShrines`)
+      // (13 was the Waystation shrine's: it is gone, its number unused; 21 Temple walk & 24 Terrace retired by the four-seasons garden;
+      // the Fort shrine behind the sakura maze's gate has a number of its own: the old one leads back before the maze, `Level.retiredShrines`)
       const fort = SAKURA_MAZE_ON.on ? SAKURA_MAZE.shrineIds.fort : 3;
-      expect(built.map((c) => c.id)).toEqual(built.map((_, i) => (i === 2 ? fort : i + 1 === 8 ? 94 : i + 1 < 13 ? i + 1 : i + 2)));
-      expect(built.filter((c) => c.shrine).map((c) => [c.id, c.name])).toEqual([[1, 'Sakura shrine'], [fort, 'Fort shrine'], [94, 'Village gate shrine'], [10, 'Spur shrine'], [15, 'Gorge shrine'], [18, village(L)], [21, 'Temple walk shrine']]);
-      expect(NEW.map((n) => at(L, n).id)).toEqual([22, 23, 24, 25]);
-      expect(shrinesOf(L).slice(-6).map((c) => c.name)).toEqual([village(L), ...NEW, 'Temple walk shrine']);
-      NEW.forEach((n, i) => expect(previousShrinePos(L, at(L, n).id)).toEqual(at(L, i ? NEW[i - 1] : village(L)).pos));
+      expect(built.filter((c) => c.shrine).map((c) => [c.id, c.name])).toEqual([[1, 'Sakura shrine'], [fort, 'Fort shrine'], [94, 'Village gate shrine'], [10, 'Spur shrine'], [15, 'Gorge shrine'], [18, village(L)]]);
+      expect(active.map((n) => at(L, n).id)).toEqual([22, 23, 25]);
+      expect((L.retiredShrines ?? []).filter((r) => r.id === 21 || r.id === 24).map((r): [number, number | null] => [r.id, r.to]).sort((a, b) => a[0] - b[0])).toEqual([[21, 25], [24, 23]]);
+      expect(shrinesOf(L).slice(-4).map((c) => c.name)).toEqual([village(L), ...active]);
+      active.forEach((n, i) => expect(previousShrinePos(L, at(L, n).id)).toEqual(at(L, i ? active[i - 1] : village(L)).pos));
       const rec = (STRETCH_OF.get(L)?.replaced ?? []).filter((r) => r.kind === 'checkpoint' && r.by === PALACE_BY);
-      expect(rec.map((r) => [r.id, r.added])).toEqual([22, 23, 24, 25].map((id) => [id, true]));
+      expect(rec.map((r) => [r.id, r.added])).toEqual([22, 23, 25].map((id) => [id, true]));
       const n = [L.checkpoints.length, L.decor.length];
       placeShrines(L); // (twice places nothing more)
       expect([L.checkpoints.length, L.decor.length]).toEqual(n);
@@ -185,8 +185,8 @@ describe("the palace's shrines", () => {
       // the spaces open to him along the gated ways with that gate still shut, by the graph's own links (the two parkour climbs pass
       // the later gates by design: the terrace face to the TERRACE, the slot gorge to his court)
       // (with the hall before the lane the drawbridge leads to the stair, and so to the TERRACE)
-      const LEADS: Record<string, string[]> = { SANMON: ['G-SANMON', 'W1-DOOR', 'POSTERN'], 'GARDEN GATE': ['G3'], TERRACE: [hallIsFirst(L) ? 'G5' : 'G-H'], FORECOURT: ['G6'] };
-      for (const s of PALACE_SHRINES) {
+      const LEADS: Record<string, string[]> = { SANMON: ['G-SANMON', 'W1-DOOR', 'POSTERN'], 'GARDEN GATE': ['G3'], FORECOURT: ['G-COURT'] };
+      for (const s of PALACE_SHRINES.filter((q) => q.key in LEADS)) {
         /** where he can be with these gates shut */
         const before = (gates: string[]) => {
           const shut = new Set(gates), open = new Set(['K0']);
@@ -226,11 +226,7 @@ describe("the palace's shrines", () => {
           expect(byDoor, "armed through W1's open door").toBeGreaterThan(100);
         }
       }
-      // … nor the TERRACE from the garden, at the foot of the terrace face: he runs up to it and along it without a jump
-      const foot = walk(L, [[-21, 888], [-23.5, 888], [-23.5, 891], [-23.5, 883]]);
-      console.log(`PALACE SHRINES seed ${seed} the terrace face's foot: armed ${foot.armed.map((a) => `${a.name} at (${a.x.toFixed(2)}, ${a.z.toFixed(2)})`).join(', ') || 'none'}; ${foot.failure ?? 'walked'}`);
-      expect(foot.failure).toBeNull();
-      expect(foot.armed).toEqual([]);
+      // (retired TERRACE shrine 24 is no longer placed with the four-seasons garden on)
     });
   }
 
@@ -329,32 +325,15 @@ describe("the palace's shrines", () => {
   // THE FORECOURT's ZONE takes the shrine without the distance and sight tests, so its ground is judged by itself, on the same 25 cm grid
   for (const seed of SEEDS)
     it(`seed ${seed}: the west gap's zone holds only forecourt floor past the stair, no standing place of the stairwell or beyond the walls; and he who lights the shrine there, over 4 m off, resumes at the same spot as everyone else`, T, () => {
-      const L = journey(seed), ph = new PhysicsWorld(L), c = at(L, 'Forecourt shrine'), S = WEST.s4;
+      // With the four-seasons garden on, the old west-gap S4 stairwell is gone (b9ce0639d): Forecourt shrine 25 stands on open ground
+      // straight past gate 4 with no off-radius activation zone, armed by normal reach, and resumes at its own point.
+      const L = journey(seed), ph = new PhysicsWorld(L), c = at(L, 'Forecourt shrine');
       ph.setDynamicSolids(shutGates(L));
-      expect(c.activateZones?.length).toBe(1);
-      const b = c.activateZones![0], C = fortGraph(L).spaces.find((q) => q.id === 'K8')!;
-      const inside = (p: { x: number; y: number; z: number }) => p.x >= b.min.x && p.x <= b.max.x && p.y >= b.min.y && p.y <= b.max.y && p.z >= b.min.z && p.z <= b.max.z;
-      const bad: string[] = [];
-      let floor = 0, others = 0;
-      // every standing place for 3 m round the zone, at every height, on its grid and on its very edges
-      const xs = [b.min.x, b.max.x], zs = [b.min.z, b.max.z];
-      for (let x = S.x0; x <= b.max.x + 3; x += 0.25) xs.push(x);
-      for (let z = b.min.z - 3; z <= b.max.z + 3; z += 0.25) zs.push(z);
-      for (const x of xs) for (const z of zs) for (const y of stands(ph, L, x, z)) {
-        const stair = x <= S.x1 && z >= S.z0 && z <= S.z1, court = (C.parts ?? [C.box]).some((q) => x >= q.min.x && x <= q.max.x && z >= q.min.z && z <= q.max.z);
-        if (!inside({ x, y, z })) { others++; continue; }
-        if (stair || !court || Math.abs(y - c.pos.y) > 0.2) bad.push(`(${x}, ${y.toFixed(2)}, ${z})`);
-        else floor++;
-      }
-      console.log(`PALACE SHRINES seed ${seed} the west gap's zone x ${b.min.x}…${b.max.x}, z ${b.min.z}…${b.max.z}: ${floor} standing places on the forecourt's floor, ${bad.length} elsewhere (${others} round it outside)`);
-      expect(floor).toBeGreaterThan(20);
-      expect(bad).toEqual([]);
-      const w = walk(L, [[-25, 911.6], [-22, 911.6], [-20.9, 912.5], [-20.9, 918]], 80);
+      expect(c.activateZones ?? []).toEqual([]);
+      const w = walk(L, [[0, 902], [0, 913], [0, 920]], 80);
       expect(w.failure).toBeNull();
       expect(w.armed.map((a) => a.name)).toEqual(['Forecourt shrine']);
-      const lit = w.armed[0], pt = resumePoint(L, c.id, { pos: { x: 0, y: 0, z: 0 }, yaw: 0 });
-      console.log(`PALACE SHRINES seed ${seed} lit from the zone at (${lit.x.toFixed(2)}, ${lit.z.toFixed(2)}), ${Math.hypot(lit.x - c.pos.x, lit.z - c.pos.z).toFixed(2)} m off`);
-      expect(Math.hypot(lit.x - c.pos.x, lit.z - c.pos.z)).toBeGreaterThan(SHRINE_RADIUS);
+      const pt = resumePoint(L, c.id, { pos: { x: 0, y: 0, z: 0 }, yaw: 0 });
       const pose = resolveResumePose(ph, pt, null, L.spawns.player, previousShrinePos(L, c.id));
       expect([pose.source, pose.pos.x, pose.pos.z]).toEqual(['point', c.pos.x, c.pos.z]);
     });
