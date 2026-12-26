@@ -200,7 +200,115 @@ describe('the palace’s white courts: no safe corner', () => {
     console.log(`[yard] ${out.join(' · ')}`);
   });
 
-  // (TWO ROWS ON 514 ARE RETIRED, 26 Dec: he stood at (−8.3, 909.1), which lies in the garden's stair wall now. The four corners of its court are held by the row above; a new spot on the patio follows)
+  // The garden (530) replaced the old W4 approach. Seed 54's stand at (−8.3, 909.1) is in its stair wall now.
+  // Use the clear paving 10 m north. Assert actual footing: another wall must not silently skip the regression.
+  const westStand = (x = -8.3, z = 919.1): Vec3 => {
+    const g = ph.groundHeight(x, z, 79 + UP), spot = { x, y: g.y + 0.01, z };
+    expect(g.y - UP, `floor at ${x}, ${z}`).toBeCloseTo(78, 1);
+    expect(bodyFree({ physics: ph, actors: [], level: L } as B, spot, []), `stand at ${x}, ${z}`).toBe(true);
+    return spot;
+  };
+  // The original stand denied a portal for four facings. The new floor need not, so keep all eight real searches
+  // and isolate the no-portal case for the hit and its zero-close control. Post, approach and leap remain real.
+  const denyPortal = (h: B) => {
+    const search = h.placeSearch.bind(h);
+    h.placeSearch = (...args: B[]) => ({ ...search(...args), chosen: null });
+  };
+  it('group 514, west of the broken torii, 150 s, eight facings: struck within 40 s, gate shut; after an unanswered hit it must have time to close', T, () => {
+    const all = L.spawns.enemies.filter((e) => e.groupId === 514), gate = L.barredGates!.find((g) => g.groups.includes(514))!, spot = westStand();
+    const fight = (f: number, close: number, seconds: number, struck = false) => {
+      COURT_RETURN.close = close;
+      const yaw = (f * Math.PI) / 4, w = setupReal([all[f % all.length]], { x: 0, y: 78.01 + UP, z: 922 }, L, yaw) as B, h = w.phantoms[0], cam = new ThirdPersonCamera(), gates = new BarredGates(w.sim, { warn: () => undefined });
+      Object.assign(w.player.health, { max: 999, hp: 999 });
+      const step = (snap = false) => {
+        const i = scriptedInput([], [], [], yaw);
+        cam.yaw = yaw;
+        if (snap) cam.snap(w.player.pos, yaw);
+        cam.follow(w.player.pos, FIXED_DT, w.sim.physics);
+        Object.assign(i, { cameraPos: { ...cam.position }, cameraPitch: cam.pitch, aimDir: cam.forward() });
+        w.step(i);
+        gates.step();
+      };
+      step(true);
+      h.notice(w.ctx(), { ...w.player.pos }, 'group');
+      for (let k = 0; k < 600 && !(h.alive() && !h.view().untargetable); k++) step();
+      Object.assign(w.player.pos, spot);
+      if (struck) denyPortal(h);
+      step(true);
+      h.notice(w.ctx(), { ...w.player.pos }, 'group');
+      // (`struck`: as in the bench's fight, what sends it away is a hit of his that it cannot answer, not its time in his line)
+      if (struck) deliverHit(w.ctx(), h, makeHit(w.player, h, { kind: 'shuriken', damage: 1, knockback: 0 }));
+      const t0 = w.sim.time;
+      let last = t0, longest = 0, hits = 0, returns = 0, was = false, open = false, left = Infinity;
+      w.sim.events.on('hit', (e: B) => e.targetId === w.player.id && (hits++, (last = w.sim.time)));
+      for (let k = 0; k < seconds * 60; k++) {
+        Object.assign(w.player.pos, { x: spot.x, z: spot.z });
+        step();
+        if (was && !h.withdrawn()) returns++;
+        was = h.withdrawn();
+        if (was) left = Math.min(left, w.sim.time - t0);
+        longest = Math.max(longest, w.sim.time - last);
+        open ||= gates.isOpen(gate.id);
+      }
+      return { hits, returns, longest, open, left };
+    };
+    const now = [0, 1, 2, 3, 4, 5, 6, 7].map((f) => fight(f, 4, 150)), off = fight(0, 0, 42, true), hit = [0, 1, 2].map((f) => fight(f, 4, 42, true));
+    console.log(`[seed 54] sent away by a hit: ${hit.map((r) => `gone after ${r.left.toFixed(2)} s, ${r.hits} cuts, longest without one ${r.longest.toFixed(1)} s`).join(' · ')}`);
+    for (const r of hit) expect([r.left < 0.9, r.hits > 0, r.longest <= 40, r.open]).toEqual([true, true, true, false]);
+    console.log(`[seed 54] 4 s to close: ${now.map((r, f) => `${f * 45}° ${r.hits} cuts, ${r.returns} returns, longest without one ${r.longest.toFixed(1)} s`).join(' · ')} | 0 s, 0°: ${off.hits} cuts, ${off.returns} returns`);
+    for (const r of now) expect([r.hits > 0, r.longest <= 40, r.open]).toEqual([true, true, false]);
+    expect(off.returns, 'the control must actually return').toBeGreaterThan(0);
+    expect(off.hits, 'the control').toBe(0);
+  });
+
+  // Seed 54 translated north with the stand (camera at 1.8966; the last
+  // white in the air 3 m from him, sent away by his hit), and a few steps round it. On 4fdbe02a it came back out of his sight, left its
+  // place for a strike on foot that exists from another side of him, and was sent away in mid-run, 14.5 m short of him, every 32 s for
+  // ever: its clock looked for that strike only straight ahead. What lets it leave its place must also give it the time.
+  it('group 514, the last white sent away by a hit near the west stand: each return on foot ends in a strike, none is sent away in mid-run', T, () => {
+    const all = L.spawns.enemies.filter((e) => e.groupId === 514), rows: string[] = [];
+    let short = 0, returns = 0, worst = 0;
+    const spots: Vec3[] = [];
+    for (const dx of [-0.6, -0.3, 0, 0.3, 0.6]) for (const dz of [-0.3, 0, 0.3, 0.6]) spots.push(westStand(-8.3025 + dx, 919.0578 + dz));
+    for (const spot of spots) for (const e of all) {
+      const { x, z } = spot;
+      const yaw = 1.8966, w = setupReal([e], { x: 0, y: 78.01 + UP, z: 922 }, L, yaw) as B, h = w.phantoms[0], cam = new ThirdPersonCamera();
+      Object.assign(w.player.health, { max: 999, hp: 999 });
+      let put = false;
+      const step = (snap = false) => {
+        const i = scriptedInput([], [], [], yaw);
+        cam.yaw = yaw;
+        if (put) Object.assign(w.player.pos, spot);
+        if (snap) cam.snap(w.player.pos, yaw);
+        cam.follow(w.player.pos, FIXED_DT, w.sim.physics);
+        Object.assign(i, { cameraPos: { ...cam.position }, cameraPitch: cam.pitch, aimDir: cam.forward() });
+        w.step(i);
+      };
+      step(true);
+      h.notice(w.ctx(), { ...w.player.pos }, 'group');
+      for (let k = 0; k < 900 && !(h.alive() && h.seq === 'none' && h.awareness() === 'alert'); k++) step();
+      put = true;
+      denyPortal(h);
+      Object.assign(h.pos, { x: x + 2.83, y: 79.134 + UP, z: z - 0.957 });
+      step(true);
+      deliverHit(w.ctx(), h, makeHit(w.player, h, { kind: 'shuriken', damage: 1, knockback: 0 }));
+      const t0 = w.sim.time;
+      let tell = -1, was = false, foot = -1;
+      w.sim.events.on('enemyTelegraph', () => tell < 0 && (tell = w.sim.time - t0));
+      for (let k = 0; k < 42 * 60 && tell < 0; k++) {
+        step();
+        const away = h.withdrawn();
+        if (was && !away) (returns++, (foot = w.sim.time - t0)); // (its portal opens)
+        if (!was && away && foot >= 0) (short++, rows.push(`#${h.id}, he at (${x.toFixed(2)}, ${z.toFixed(2)}): gone again ${(w.sim.time - t0 - foot).toFixed(2)} s after it came back, ${Math.hypot(h.pos.x - x, h.pos.z - z).toFixed(1)} m short`), (foot = -1));
+        was = away;
+      }
+      if (tell < 0) rows.push(`#${h.id}, he at (${x.toFixed(2)}, ${z.toFixed(2)}): no strike in 42 s`);
+      else worst = Math.max(worst, tell);
+    }
+    console.log(`[seed 54] west stand and round it: ${returns} returns on foot, ${short} sent away in mid-run, the first strike at most ${worst.toFixed(1)} s after the hit; ${rows.length} wrong: ${rows.slice(0, 6).join(' · ')}`);
+    expect(rows).toEqual([]);
+    expect(returns).toBeGreaterThanOrEqual(all.length * spots.length);
+  });
 
   it('he stands on the wall-walk W1 (the box that takes it in): every arrival, the rise included, is on a floor or a deck — never a rail, a merlon or a slide-off top — and inside the box; he is struck there', T, () => {
     const grown: Record<number, { z?: number; x?: number }> = { 502: { z: 788.6 } };
