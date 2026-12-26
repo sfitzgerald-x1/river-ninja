@@ -55,6 +55,7 @@ import { watchV2FightAfterStretch } from './watchV2Fight';
 import { WATCH_V2_ON } from './watchV2On';
 import { watchV2WoodsAfterStretch } from './watchV2Woods';
 import { RONIN_WAY_WOODS_ON, roninWayWoodsAfterStretch } from './roninWayWoods';
+import { TORII_SOLID_ON, toriiSolidAfterStretch } from './toriiSolid';
 import { Heightfield } from '../../core/terrain';
 
 type XZ = [number, number];
@@ -741,6 +742,8 @@ export function journeyLeg4(ctx: JourneyCtx): LegStructures {
   if (WATCH_V2_ON.on) addPostStretch(P.out, watchV2FightAfterStretch);
   // THE PLATEAU WOOD ABOVE THE SWITCHBACKS AND THE TREE LINE TO THE BROKEN BRIDGE (leg 3, roninWayWoods.ts): negative ids of its own
   if (RONIN_WAY_WOODS_ON.on) addPostStretch(P.out, roninWayWoodsAfterStretch);
+  // SOLID POSTS & BEAMS FOR ANY TORII THAT LOST ITS COLLIDERS (toriiSolid.ts): pond stair's 3 torii + full-height ronin torii
+  if (TORII_SOLID_ON.on) addPostStretch(P.out, toriiSolidAfterStretch);
   return P.out;
 }
 
