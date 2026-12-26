@@ -150,3 +150,28 @@ describe('closeQuarters: the switch can be read', () => {
     expect(t.closeQuarters).toBe(false);
   });
 });
+
+describe('NEAR BEFORE FAR in the pagoda: close quarters and an act with tides at once (the Lead, c63f0456)', () => {
+  // 1 holds at 7 m and is never served: past `within`, but not "clearly not there" (within + clear + closeFarBy), so the ring's own rule leaves him alone. 2 asks from 2 m, from 1 s on
+  const HOLD = 7, CLOSE = 2, ASKS = 1;
+  const play = (near: boolean, dist: (id: number, now: number) => number, secs = 6) => run(one, true, secs, [1, 2], dist, (t) => t.nearFirst(near));
+  const still = (id: number, now: number) => (id === 1 ? HOLD : now < ASKS - 1e-9 ? Infinity : CLOSE);
+
+  it('a holder at 7 m whom nobody has served gives way in the very step one asks from 2 m; without the rule he keeps his place', () => {
+    expect(HOLD).toBeLessThan(one.pressing!.within + TURN.clear + TURN.closeFarBy);
+    const on = play(true, still), off = play(false, still);
+    expect([on.first.get(1), off.first.get(1)]).toEqual([0, 0]);
+    expect(on.first.get(2)).toBeCloseTo(ASKS, 6);
+    expect(on.most).toBe(1);
+    expect(off.first.get(2) ?? Infinity).toBeGreaterThan(ASKS + 1);
+  });
+
+  it('and the two do not swap back sooner than TURN.nearKeep, though they change places in the next step', () => {
+    const turned = (id: number, now: number) => (now < ASKS + DT - 1e-9 ? still(id, now) : id === 1 ? CLOSE : HOLD);
+    const r = play(true, turned), at = r.log.map((has) => (has.has(1) ? 1 : has.has(2) ? 2 : 0));
+    const swaps = at.flatMap((id, i) => (i > 0 && id !== at[i - 1] ? [i * DT] : []));
+    expect(swaps[0]).toBeCloseTo(ASKS, 6);
+    expect(swaps.length).toBeGreaterThan(1);
+    for (let i = 1; i < swaps.length; i++) expect(swaps[i] - swaps[i - 1]).toBeGreaterThanOrEqual(TURN.nearKeep - 1e-6);
+  });
+});

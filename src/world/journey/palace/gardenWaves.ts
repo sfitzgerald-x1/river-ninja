@@ -182,37 +182,52 @@ export function summerCrowd(level: Level): SiegeCrowd | null {
   };
 }
 
-/** AUTUMN: HER WAVE, AND WHO COMES OUT FROM BEHIND IT (the user, 24 Dec: the Sorceress comes from behind the gate, rises and casts a wave of leaves, and her fighters "pour out from behind" it; the table is the Mechanics Lead's). `reds` and
- *  `whites` wait behind the gate from the start; `next`, the second white, and the four of `second` come one after the other by the fallen reds (`whitesAt`), whether or not the one before them still stands: all six may be up. `second`: six reds in two groups through the same gate, BY THE FALLEN as in spring (`redsAt`: the first three as three of the first six are down, the next three as all six are), or both as the pagoda's four archers
- *  are down; and three more, the third group, as nine of those twelve are, by the fallen alone (the Mechanics Lead ca4b2e20: twelve were the garden's smallest company, and nobody reached twelve attacks; if the bench finds the season too long or too hard, they go back first); and six of the fallen once more, in threes, as twelve and as fifteen are (new people: whoever falls stays down). SHE STANDS BY until `ladyAt` reds are down (the Mechanics Lead f5522c92: the bench's players won twelve of twelve in 37 s), and only then her wisps rise, the first three and one for each of the first wave who falls after that. Her wisps are the only refill (the game's `GardenWisps`). All but the four archers are fodder */
+/** AUTUMN: HER WAVE, AND WHO COMES OUT FROM BEHIND IT (the user, 24 Dec: the Sorceress comes from behind the gate, rises and casts a wave of leaves, and her fighters "pour out from behind" it), IN SEVEN TIDES (the user, 25 Dec: "for all of
+ *  the seasons, there should be recurring tides of ninja enemies"; the rule and the table: the Mechanics Lead's garden-tides.md). `reds`: 21 of them, three to a tide, in the tides' order; `whites` and `bows`: the fourths, in turn. SHE STANDS BY
+ *  until `ladyAt` reds are down (the user's "the ninth"), and only then her three wisps rise. All but the pagoda's four archers are fodder; her wisps are the game's `GardenWisps` */
 export const AUTUMN_IDS = {
-  reds: [3108, 3109, ...run(3256, 4)], whites: [3106], next: 3107,
-  second: { reds: [run(3260, 3), run(3263, 3), run(3330, 3), run(3333, 3), run(3336, 3)], redsAt: [3, 6, 9, 12, 15], whites: run(3266, 4), whitesAt: [1, 3, 5, 7, 8] },
+  reds: [3108, 3109, ...run(3256, 4), ...run(3260, 6), ...run(3330, 9)], whites: [3106, 3107, 3266, 3267], bows: run(3339, 3),
+  /** ONE WHITE MORE, of no tide (the forty of 26 Dec: the ordinary player won 20 of 20; the Mechanics Lead 7dd44c10): out of the gate at so many fallen reds, and `after` s later, so that the Lady, whose ninth it is, has shown herself first */
+  extra: { id: 3268, at: 9, after: 1 },
   /** at so many fallen reds the Lady, who stands by until then, joins */
   ladyAt: 9,
 } as const;
+/** THE SEVEN, each out of another place than the one before. `from`: its own; `or`: its other, if he stands too near to its own or could see them come into being there (`Battle.acts[].tides.or`). The first two come with the entrance, from two
+ *  sides: out of the gate behind her wave, and from the shore. The third comes out of the gate again: over the bridge it takes five seconds more, and she would stand by for longer than the captain's 20 s. THE ARCHERS always from the shore, where the lawn lies open before them. MEASURED from 24 places the bench's player really stood in, on the drawn picture (26 Dec): behind the
+ *  shore's two maples all four are hidden from 24, behind the two pines beyond the bridge from 24, and 3 s later from 20 and 22 of 22; over the outer wall, the first idea, the maples' crowns hide whoever climbs down */
+export const AUTUMN_TIDES: readonly { reds: readonly number[]; fourth: number; from: string; or?: string }[] = ([
+  ['autumn-door'], ['autumn-shore'], ['autumn-door', 'autumn-bridge'], ['autumn-shore', 'autumn-door'], ['autumn-bridge', 'autumn-door'], ['autumn-shore', 'autumn-door'], ['autumn-bridge', 'autumn-door'],
+] as const).map(([from, or], k) => ({ reds: AUTUMN_IDS.reds.slice(3 * k, 3 * k + 3), fourth: (k % 2 ? AUTUMN_IDS.bows : AUTUMN_IDS.whites)[k >> 1], from, ...(or ? { or } : {}) }));
 /** AUTUMN's GHOSTS RISE IN AUTUMN (the captain, 25 Dec): on the lawn before the pagoda, under its maples, out of the fallen leaves; not by the pond, not on winter's snow, not in the pagoda. The first three as her entrance is over, the
  *  fourth is a place more. All within 10 m of the lawn's middle, at least 2 m from every trunk and 8 m from each other, so that they come from several sides. (The pond's shore keeps the plan's `wispsRise` for winter's hides) */
 export const AUTUMN_RISE: readonly P2[] = [[17.2, 853.8], [21.6, 845.6], [11.4, 847.6], [25.4, 855.4]];
 /** ... AND NOWHERE ELSE (the Mechanics Lead c700e691): the lawn east of the pagoda, the strip before it, the maple wood in the west. One with no place here in his picture waits. Clear of the balcony, of the lake (from z 863) and of winter's ground
  *  (in the west from about z 855) */
 export const AUTUMN_GHOST_AREAS: readonly { x0: number; z0: number; x1: number; z1: number }[] = [{ x0: 10.5, z0: 833, x1: 28, z1: 858 }, { x0: -10.5, z0: 833, x1: 10.5, z1: 840.5 }, { x0: -28, z0: 833, x1: -10.5, z1: 850 }];
-/** beside the gate's middle line: where each stands in the room, in which of the two rows it has place for (`back`: m behind the middle), where he passes the opening, and [beside, before the face] where he stops, clear of the maple to the
+/** beside the gate's middle line: where each of the first tide stands in the room (`back`: m behind its middle), where he passes the opening, and [beside, before the face] where he stops, clear of the maple to the
  *  east. The two in the middle of the front row run first: they are seen in the first crack */
 const AUTUMN_ROOM: readonly { u: number; back: number; through: number; to: P2 }[] = [
   { u: -0.55, back: -0.5, through: -0.55, to: [-1.2, 5.2] }, { u: 0.55, back: -0.5, through: 0.55, to: [1.2, 5.2] }, { u: -1.65, back: -0.5, through: -1.5, to: [-3, 4.4] }, { u: 1.65, back: -0.5, through: 1.5, to: [2.3, 2.6] },
-  { u: -0.55, back: 0.5, through: -0.55, to: [-4.6, 3.2] }, { u: 0.55, back: 0.5, through: 0.55, to: [4.6, 1.4] }, { u: -1.65, back: 0.5, through: -1.5, to: [-6, 2.2] },
 ];
-export interface AutumnCrowd { row: { id: number; u: number; back: number; through: number; to: P2; after: number }[]; reds: number[]; whites: number[]; next: number; second: { reds: number[][]; /** at how many fallen each of these groups comes: the first two of the first wave's `reds`, or as the pagoda's archers are down; the third of all twelve before it */ redsAt: number[]; whites: number[]; /** at how many fallen of all the reds `next` and each of these whites comes */ whitesAt: number[] }; /** ... and she joins */ ladyAt: number; hides: CrowdHide[]; maxAlive: number }
+export interface AutumnCrowd { /** the first tide's way out of the gate, in the entrance */ row: { id: number; u: number; back: number; through: number; to: P2; after: number }[]; reds: number[]; whites: number[]; bows: number[]; tides: { of: number[][]; from: string[]; or: (string | null)[]; opening: number; entrance: true; lastManSec: number; afterMains: true }; /** the white who comes by himself */ extra: { id: number; at: number; after: number }; /** at how many fallen reds she joins */ ladyAt: number; hides: CrowdHide[]; maxAlive: number }
 /** Autumn's crowd on the finished level, or null if the garden is not built. */
 export function autumnCrowd(level: Level): AutumnCrowd | null {
   if (!level.solids.some((s) => s.tag === doorTag(3))) return null;
-  const y = P.floor + palaceLift(level), D = doorPlaces().find((q) => q.group === 3)!, I = AUTUMN_IDS, ids = [...I.reds, ...I.whites];
+  const y = P.floor + palaceLift(level), D = doorPlaces().find((q) => q.group === 3)!, I = AUTUMN_IDS, ph = new PhysicsWorld(level), first = AUTUMN_TIDES[0];
+  const ground = (x: number, z: number): Vec3 => ({ x, y: ph.groundHeight(x, z, y + 2).y, z });
+  const behind = (near: number, far: number, ...trunks: P2[]): NonNullable<CrowdHide['cover']> => ({ trunks: trunks.map(([x, z]) => ({ x, z })), behind: [near, far] });
   return {
-    row: ids.map((id, i) => ({ id, ...AUTUMN_ROOM[i], after: i < 2 ? 0 : i < 4 ? 0.3 : i < 6 ? 0.6 : 1.2 })), reds: [...I.reds], whites: [...I.whites], next: I.next,
-    second: { reds: I.second.reds.map((g) => [...g]), redsAt: [...I.second.redsAt], whites: [...I.second.whites], whitesAt: [...I.second.whitesAt] }, ladyAt: I.ladyAt,
-    hides: [{ id: 'autumn-door', at: { x: D.mid, y, z: (D.inside.z0 + D.inside.z1) / 2 }, exit: { x: D.mid, y, z: D.face + 4 }, maxAtOnce: 3, sign: 'door' }],
-    // (sixteen at once with her wisps, four of them at most: the runner does not count those, the game brings them)
-    maxAlive: 12,
+    row: [...first.reds, first.fourth].map((id, i) => ({ id, ...AUTUMN_ROOM[i], after: i < 2 ? 0 : 0.3 })), reds: [...I.reds], whites: [...I.whites], bows: [...I.bows],
+    // (`afterMains`, the captain, 26 Dec: once the Lady is down each tide shows its sign as soon as the one before is out. A tide's last two or three fell in one step, and the sign and the way in left 4 to 5 s with nobody at him)
+    tides: { of: AUTUMN_TIDES.map((t) => [...t.reds, t.fourth]), from: AUTUMN_TIDES.map((t) => t.from), or: AUTUMN_TIDES.map((t) => t.or ?? null), opening: 2, entrance: true, lastManSec: 3, afterMains: true }, extra: { ...I.extra }, ladyAt: I.ladyAt,
+    hides: [
+      { id: 'autumn-door', at: { x: D.mid, y, z: (D.inside.z0 + D.inside.z1) / 2 }, exit: { x: D.mid, y, z: D.face + 4 }, maxAtOnce: 4, sign: 'door' },
+      // (out from behind the two maples on the lake's shore, opposite the gate: two behind each, in his line)
+      { id: 'autumn-shore', at: ground(12.9, 864), exit: ground(13, 861), maxAtOnce: 4, sign: 'wood', cover: behind(0.8, 1.7, [10.9, 862.6], [14.8, 863.2]) },
+      // (behind the two pines beyond the red bridge, whose crest is too low to hide anybody; round the first of them on its far side, for they are led in straight lines, and over the bridge in the open)
+      { id: 'autumn-bridge', at: ground(12.3, 891.5), exit: ground(5, 861), maxAtOnce: 4, sign: 'bridge', cover: behind(0.9, 1.8, [9.2, 889.6], [13, 892.5]), by: [ground(7.5, 892.5), ground(5, 885.5), ground(5, 873)] },
+    ],
+    // (the opening's two tides, the Lady and the pagoda's four. Her wisps are not in it, the runner does not count them: THREE rise once she is free and no more, for nobody of the tides calls one by his fall. So sixteen at most)
+    maxAlive: 13,
   };
 }

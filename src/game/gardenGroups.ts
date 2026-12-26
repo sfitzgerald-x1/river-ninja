@@ -558,8 +558,11 @@ export function createGardenGroupsBattle(opts: GardenGroupsOptions): GardenGroup
     return [...stage.entrances[act].map((e) => e.id), ...(tides?.entrance ? tides.of.slice(0, tides.opening ?? 1).flat() : []), ...company]; // (an opening that comes with the entrance's film stands in no company)
   };
   const dueIn = (act: Season): number[] => [...new Set([...openersOf(act), ...laterOf(act), ...(acts[act - 1].refill?.ids ?? [])])];
-  /** (the drawing asks for a kind of figure, not for a man, and after its opening no season brings more than four of a kind at once) */
-  const fewOfEach = (ids: readonly number[]): number[] => ids.filter((id, i) => ids.slice(0, i).filter((q) => stage.classOf(q) === stage.classOf(id)).length < NEXT_OF_A_KIND);
+  /** With halfFirst the gate four can arrive on the very tick the lake wall four start their sign: three blades each. */
+  const fewOfEach = (ids: readonly number[], halfFirst: boolean): number[] => ids.filter((id, i) => {
+    const kind = stage.classOf(id), limit = halfFirst && kind === 'blade' ? 6 : NEXT_OF_A_KIND;
+    return ids.slice(0, i).filter((q) => stage.classOf(q) === kind).length < limit;
+  });
   let next: readonly GardenNext[] = [], nextFor = '';
   /** Changes nothing and decides nothing: the drawing builds these figures ahead of time, one a picture. The same list until somebody has come. */
   const asNext = (id: number): GardenNext => {
@@ -578,7 +581,7 @@ export function createGardenGroupsBattle(opts: GardenGroupsOptions): GardenGroup
     if (!near) return (next = []); // (nor after the fourth season)
     const now = (wonSeasons + 1) as Season, out = (ids: readonly number[]): number[] => ids.filter((id) => !brought.has(id) && !inSim(id));
     // (the next season's people only once this one's opening has come in whole: until then these are enough)
-    const first = out(openersOf(now)), later = fewOfEach(out(dueIn(now).filter((id) => !openersOf(now).includes(id))));
+    const first = out(openersOf(now)), later = fewOfEach(out(dueIn(now).filter((id) => !openersOf(now).includes(id))), !!acts[now - 1].tides?.halfFirst);
     const ids = !fighting ? first : [...first, ...later, ...(first.length || now === SEASONS.length ? [] : out(openersOf((now + 1) as Season)))];
     return (next = ids.map(asNext));
   }
@@ -728,8 +731,9 @@ export function createGardenGroupsBattle(opts: GardenGroupsOptions): GardenGroup
    * before a bridge fight can hold him and after moving him onto the strip. */
   function defend(l: Lead, he: Actor): boolean {
     const { id, pos } = l.man;
-    if (he.pos.y < l.path[l.path.length - 1].y - 0.1 || distXZ(pos, he.pos) > 6
-      || !onGround(stage.grounds[crossing.get(id)!], pos.x, pos.z, battle!.strip)) return false;
+    if (distXZ(pos, he.pos) > 6 || !onGround(stage.grounds[crossing.get(id)!], pos.x, pos.z, battle!.strip)) return false;
+    const above = sim.physics.groundHeight(he.pos.x, he.pos.z, Infinity, deck).solid;
+    if (above?.tag?.startsWith('garden-bridge') && he.pos.y < above.box.min.y) return false; // under a plank or rail, not beside it on the low bank
     leads.delete(id);
     fighting.delete(id);
     ledTides.get(id)!(id, true);

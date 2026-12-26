@@ -92,8 +92,11 @@ describe('the four groups of the garden', () => {
     // (the user, 25 Dec: "recurring tides of ninja enemies", each three with "a fourth member that is either a white ninja or an archer": the same people who came in the wood's threes and in their return)
     expect(siege, 'eight tides of four, and the sorcerer').toEqual({ blade: 24, archer: 4, phantom: 4, sorcerer: 1 });
     expect(B.acts![1].later!.every((l) => l.when.kind === 'engagedOn' && l.when.id === 3110), 'he comes as the knight is engaged').toBe(true);
-    // (behind her wave, the Mechanics Lead's table; with her wisps, four at most, they are sixteen, the most who may live at once; the second white comes as the first has fallen)
-    expect(count(3)).toEqual({ sorceress: 1, phantom: 1, blade: 6, archer: 4 });
+    // (she and the pagoda's four; everybody else comes in tides, the first two with the entrance: the user, 25 Dec)
+    expect(count(3)).toEqual({ sorceress: 1, archer: 4 });
+    const tides: Record<string, number> = {};
+    for (const id of B.acts![2].tides!.of.flat()) tides[classOfGroups(id)!] = (tides[classOfGroups(id)!] ?? 0) + 1;
+    expect(tides, 'seven tides of four').toEqual({ blade: 21, phantom: 4, archer: 3 });
     expect(count(4), 'the two blades alone; the wraith and all the others come later (winterWaves.test.ts)').toEqual({ wanderer: 2 });
     const ids = B.acts!.flatMap((a, i) => [...(a.keeper === undefined ? [] : [a.keeper]), ...a.company!, ...B.waves![i].ids, ...(a.tides?.of ?? []).flat(), ...(a.later ?? []).flatMap((q) => q.ids)]);
     expect(new Set(ids).size).toBe(ids.length);
@@ -110,7 +113,7 @@ describe('the four groups of the garden', () => {
     }
     expect(of([...SPRING_IDS.reds, ...SPRING_IDS.whites, ...SPRING_IDS.bows, 3132, 3149])).toEqual(['spring']);
     expect(of([...SIEGE_IDS.back.reds, ...SIEGE_IDS.back.whites, ...SIEGE_IDS.back.bows, 3105])).toEqual(['summer']);
-    expect(of([...AUTUMN_IDS.second.reds.flat(), ...AUTUMN_IDS.second.whites, AUTUMN_IDS.next])).toEqual(['autumn']);
+    expect(of([...AUTUMN_IDS.reds, ...AUTUMN_IDS.whites, ...AUTUMN_IDS.bows])).toEqual(['autumn']);
     expect([1, 60, 3020, 3044].map(seasonOfGroups)).toEqual([undefined, undefined, undefined, undefined]);
   });
 
@@ -383,26 +386,49 @@ describe('the four groups of the garden', () => {
     expect(four.filter((c) => shot(c.guardBox!, -17, 844)).map((c) => c.id), 'at the maple wood').toEqual([3085, 3114]);
   });
 
-  it('autumn’s act: six reds and a white behind the gate as it opens; fifteen more reds through it in threes by the fallen, the first six also as the pagoda’s archers are down; five more whites by the fallen reds; she stands by until nine reds are down; it ends when she and every blade are down; and the pagoda is ordinary ground', () => {
-    const A = B.acts![2], cls = (id: number) => S.classOf(id), bows: number[] = [...C[3].posted], reds = A.company!.filter((id) => cls(id) === 'blade');
-    expect([A.keeper, A.mains, A.maxAlive, A.refill, B.waves![2].ids]).toEqual([3084, [3084], 12, undefined, []]);
-    expect([A.ends, A.leaves], 'every blade counts, the archers at their posts break off').toEqual(['all', bows]);
-    // (three as three of the first six are down, three more as all six are; the archers' fall calls whoever has not come)
-    expect(A.later!.slice(0, 2)).toEqual([[3260, 3], [3263, 6]].map(([a, count]) => ({ ids: [a, a + 1, a + 2], from: ['autumn-door'], when: { kind: 'fallenCount', ids: reds, count, orAll: { ids: bows, afterSec: 0 } } })));
-    // (the third group: nine of all twelve, and the archers' fall doesn't call it. New people, reds, of autumn, who come out of the gate that opens for them, three at a time)
-    // (and six of the fallen once more, as twelve and as fifteen are)
-    const more = [3260, 3261, 3262, 3263, 3264, 3265, 3330, 3331, 3332, 3333, 3334, 3335, 3336, 3337, 3338], all = [...reds, ...more];
-    expect(A.later!.slice(2, 5)).toEqual([[3330, 9], [3333, 12], [3336, 15]].map(([a, count], i) => ({ ids: [a, a + 1, a + 2], from: ['autumn-door'], when: { kind: 'fallenCount', ids: all.slice(0, 12 + 3 * i), count } })));
-    expect([all.length, all.map(cls).filter((c) => c !== 'blade')]).toEqual([21, []]);
-    expect(S.hides.find((h) => h.id === 'autumn-door')).toMatchObject({ sign: 'door', maxAtOnce: 3 });
-    // (the whites by the fallen reds, whether or not the one before still stands; all six may be up, within the twelve)
-    expect(A.later!.slice(5)).toEqual([[3107, 1], [3266, 3], [3267, 5], [3268, 7], [3269, 8]].map(([id, count]) => ({ ids: [id], from: ['autumn-door'], when: { kind: 'fallenCount', ids: all, count } })));
-    expect([A.whitesUp, [3106, 3107, 3266, 3267, 3268, 3269].map(cls)]).toEqual([6, Array(6).fill('phantom')]);
+  it('autumn’s act: seven tides of three reds and a fourth, a white and an archer in turn, the first two with the entrance from two sides, each out of another place than the one before; she stands by until nine reds are down; it ends when she and every blade are down; and the pagoda is ordinary ground', () => {
+    const A = B.acts![2], D = A.tides!, cls = (id: number) => S.classOf(id), bows: number[] = [...C[3].posted], reds = D.of.flatMap((ids) => ids.slice(0, 3)), at = (id: string) => B.hides!.find((h) => h.id === id)!;
+    expect([A.keeper, A.mains, A.maxAlive, A.refill, B.waves![2].ids]).toEqual([3084, [3084], 13, undefined, []]);
+    // (one white of no tide, a second after the red whose fall frees the Lady: he never comes in the same breath as she)
+    expect(A.later).toEqual([{ ids: [3268], from: ['autumn-door'], after: 1, when: { kind: 'fallenCount', ids: reds, count: AUTUMN_IDS.ladyAt } }]);
+    expect([cls(3268), D.of.flat().includes(3268), A.whitesUp]).toEqual(['phantom', false, 5]);
+    expect([A.ends, A.leaves], 'every blade counts, the archers break off').toEqual(['all', [...bows, ...AUTUMN_IDS.bows]]);
+    // (nobody of a tide stands in the company too: the chain would wait for people it never brought)
+    expect(A.company!.filter((id) => D.of.flat().includes(id))).toEqual([]);
+    expect(D.of.map((ids) => ids.map(cls))).toEqual([0, 1, 2, 3, 4, 5, 6].map((k) => ['blade', 'blade', 'blade', k % 2 ? 'archer' : 'phantom']));
+    expect([new Set(D.of.flat()).size, reds.length, D.opening, D.entrance, D.lastManSec, (D as { afterMains?: boolean }).afterMains]).toEqual([28, 21, 2, true, 3, true]);
+    // (each tide's own place and its other: never the one before's, and nobody's two are the same)
+    expect(D.from).toEqual(['autumn-door', 'autumn-shore', 'autumn-door', 'autumn-shore', 'autumn-bridge', 'autumn-shore', 'autumn-bridge']);
+    expect(D.or).toEqual([null, null, 'autumn-bridge', 'autumn-door', 'autumn-door', 'autumn-door', 'autumn-door']);
+    D.of.forEach((ids, k) => cls(ids[3]) === 'archer' && expect(D.from[k], `the archer of tide ${k + 1}`).toBe('autumn-shore'));
+    expect([at('autumn-door').sign, at('autumn-shore').sign, at('autumn-bridge').sign]).toEqual(['door', 'wood', 'bridge']);
+    // (whoever comes into being behind a trunk needs the trunk: each of them stands on the built level, two for four people; and every exit is on autumn's ground)
+    for (const id of ['autumn-shore', 'autumn-bridge']) {
+      const { trunks } = at(id).cover!;
+      expect(trunks.length).toBe(2);
+      for (const q of trunks) expect(L.solids.some(({ box: b, tag }) => !!tag?.startsWith('garden-tree') && b.min.x < q.x && b.max.x > q.x && b.min.z < q.z && b.max.z > q.z), `${id}: a trunk at ${q.x}, ${q.z}`).toBe(true);
+    }
+    // (they are led in straight lines, four abreast by 0.85 m: from behind the pines, as he sees them from three places on the lawn, round the trunks to the bridge, and over it, nobody runs into one. A square body, 0.35 m from its middle to its corners, as he is round)
+    const pines = at('autumn-bridge');
+    for (const [cx, cz] of [[15, 839], [-6, 840], [27, 850]]) pines.cover!.trunks.forEach((q, i) => pines.cover!.behind.forEach((m, j) => {
+      const d = Math.hypot(q.x - cx, q.z - cz), lane = (2 * i + j - 1.5) * 0.85, way = [{ x: q.x + ((q.x - cx) / d) * m, y: pines.at.y, z: q.z + ((q.z - cz) / d) * m }, ...[...pines.by!, pines.exit].map((p) => ({ ...p, x: p.x + lane }))];
+      for (let k = 1; k < way.length; k++) for (let s = 0; s <= 1; s += 0.01) {
+        const [a, b] = [way[k - 1], way[k]], p = { x: a.x + (b.x - a.x) * s, y: Math.max(a.y, b.y), z: a.z + (b.z - a.z) * s };
+        expect(inside(p, 0.25, 1.75, (q) => !q.tag?.startsWith('garden-tree')), `from (${cx}, ${cz}): the ${2 * i + j + 1}. of the four, leg ${k}`).toEqual([]);
+      }
+    }));
+    for (const id of new Set(D.from)) expect([at(id).maxAtOnce, onGround(A.ground!, at(id).exit.x, at(id).exit.z)], id).toEqual([4, true]);
+    // (from the third on, whoever comes out of the gate does so four abreast, 1.6 m apart as the game sets them: the room, the opening and the ground before it have space for all four)
+    const gate = at('autumn-door');
+    for (const s of [0, 0.25, 0.5, 0.75, 1]) for (const u of [-2.4, -0.8, 0.8, 2.4]) {
+      const q = { x: gate.at.x + (gate.exit.x - gate.at.x) * s + u, y: gate.at.y, z: gate.at.z + (gate.exit.z - gate.at.z) * s };
+      expect(inside(q, 0.35, 1.75, (b) => S.doors[3].leaves.some((l) => l.min.x === b.box.min.x && l.min.z === b.box.min.z)), `out of the gate at ${s}, ${u} m beside its middle`).toEqual([]);
+    }
     // (SHE STANDS BY until nine reds are down; no other act has a leader who does)
-    expect(B.acts!.map((a) => (a as { leaderHold?: unknown }).leaderHold)).toEqual([undefined, undefined, { id: 3084, fallen: all, count: 9 }, undefined]);
-    // they wait in the room behind its leaves, a body's width apart, the two in the middle first
-    const row = S.arrivals[3].filter((c) => !bows.includes(c.id));
-    expect(row.map((c) => c.fodder)).toEqual(Array(7).fill(true));
+    expect(B.acts!.map((a) => (a as { leaderHold?: unknown }).leaderHold)).toEqual([undefined, undefined, { id: 3084, fallen: reds, count: 9 }, undefined]);
+    // the first tide waits in the room behind the gate's leaves, a body's width apart, the two in the middle first
+    const row = S.returns[3]!;
+    expect(row.map((c) => [c.id, c.fodder])).toEqual(D.of[0].map((id) => [id, true]));
     for (const a of row) for (const b of row) if (a.id < b.id) expect(Math.hypot(a.from.x - b.from.x, a.from.z - b.from.z), `${a.id} and ${b.id}`).toBeGreaterThan(0.95);
     expect(row.filter((c) => c.after === 0).map((c) => Math.abs(c.from.x - S.doors[3].out.x) < 0.6)).toEqual([true, true]);
     // THE PAGODA: no passage and no closed part any more; inside and on its balcony he is on autumn's ground

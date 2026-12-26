@@ -76,8 +76,8 @@ export class TideChain {
     const late = this.order && half && head < half.from ? halfFirst?.late : undefined;
     // Finish the signed sand tide, then give the lake its first sign. Once all
     // mains fall, only space and the preceding sign can hold the chain up.
-    const rush = halfFirst && this.halfAt !== undefined &&
-      (!this.order || this.next <= this.order.first || this.mains.every(id => fallen.has(id)));
+    const canRush = halfFirst ? this.halfAt !== undefined : this.spec.afterMains && this.mains.length > 0;
+    const rush = canRush && ((halfFirst && (!this.order || this.next <= this.order.first)) || this.mains.every(id => fallen.has(id)));
     if (this.next >= opening && !rush) {
       const first = this.next === opening ? 0 : this.next - 1;
       let survivor: number | undefined;
@@ -95,7 +95,7 @@ export class TideChain {
     if (!signed) {
       this.due = true;
       // A wall four are admitted as their sign starts. They still own its full time.
-      if ((halfFirst && now < this.readyAt - 1e-9) || (rush && room < 4)) return;
+      if (((halfFirst || rush) && now < this.readyAt - 1e-9) || (rush && room < 4)) return;
       for (let i = this.next; i < end; i++) {
         const k = this.index(i), choice = choose(k, late);
         if (!choice) return;
