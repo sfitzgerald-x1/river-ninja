@@ -20,6 +20,7 @@ import { hallIsFirst } from './hallIsFirst';
 import { INNER_MAZE_ON } from './innerMaze';
 import { gateStands, LADDER } from './kit';
 import { COURT_GATE, courtStands } from './templeCourt';
+import { tunnelStands } from './yardTunnel';
 
 type Axis = 'x' | 'z';
 
@@ -68,6 +69,8 @@ export const PALACE_GATES: PalaceGateSpec[] = [
 const HALL_WAY_OUT: PalaceGateSpec = { id: 5, gate: 'G-H', look: 'doors', way: '-z', thick: 0.5, set: 0 };
 /** The gates of THIS level: with the hall before the lane, gate 5 stands elsewhere and W4's door (14) is walled up. */
 export function palaceGates(level: Level): readonly PalaceGateSpec[] {
+  // (the tunnel leads from gate 2 straight into the garden: the doors of the lane, the hall and the south walk, 3, 5 and 13, are gone)
+  if (tunnelStands(level)) return PALACE_GATES.filter((q) => !['G3', 'G-H', 'W2-DOOR'].includes(q.gate)).map((q) => (q.id === COURT_GRILLE.id ? COURT_GRILLE : q));
   const list = !hallIsFirst(level) ? PALACE_GATES : PALACE_GATES.filter((q) => q.gate !== 'W4-DOOR').map((q) => (q.id === HALL_WAY_OUT.id ? HALL_WAY_OUT : q));
   // (with the temple's court, number 4 is its grille; the gates of what the court shuts off have no link in the graph and fall away by themselves)
   return courtStands(level) ? list.map((q) => (q.id === COURT_GRILLE.id ? COURT_GRILLE : q)) : list;

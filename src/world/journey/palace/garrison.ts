@@ -12,6 +12,7 @@ import { fortGraph } from './graph';
 import { HALL_FIRST, hallIsFirst } from './hallIsFirst';
 import { PALACE_BY } from './kit';
 import { COURT_POSTS, courtStands } from './templeCourt';
+import { tunnelStands } from './yardTunnel';
 
 const N = 0, E = Math.PI / 2, S = Math.PI, W = -Math.PI / 2;
 
@@ -119,8 +120,13 @@ export function garrisonOf(level: Level): readonly GarrisonPost[] {
   // they stood), and nobody in a space the graph does not have (what the court shuts off)
   const open = new Set(fortGraph(level).spaces.map((s) => s.id));
   // (19.5 m from the shrine at the head of that stair: they see 16 m, and 3 m round a shrine is a rest)
-  const reds: Readonly<Record<number, [number, number, number]>> = { 3033: [-8.5, 78, 930.5], 3034: [8.5, 78, 930.5] };
-  return [...posts.filter((p) => open.has(p.space) && p.space !== 'K5').map((p) => (reds[p.id] ? { ...p, at: reds[p.id] } : p)), ...COURT_POSTS];
+  const moved: Readonly<Record<number, [number, number, number]>> = {
+    3033: [-8.5, 78, 930.5], 3034: [8.5, 78, 930.5],
+    // WITH THE TUNNEL: two of the south walk's archers stood where its mouth is now; they take the next free gaps at either end of the row
+    ...(tunnelStands(level) ? { 3405: [8.25, 70.5, 819.6], 3406: [44.25, 70.5, 819.6] } : {}),
+  };
+  // (the tunnel shuts the lane, its gallery and the hall in the graph: 3009 to 3013, 3020 and 3021 fall away with their spaces)
+  return [...posts.filter((p) => open.has(p.space) && p.space !== 'K5').map((p) => (moved[p.id] ? { ...p, at: moved[p.id] } : p)), ...COURT_POSTS];
 }
 function postsOfHall(level: Level): readonly GarrisonPost[] {
   if (!hallIsFirst(level)) return GARRISON;

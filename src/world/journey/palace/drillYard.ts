@@ -9,6 +9,7 @@ import type { Level, Solid } from '../../../core/contract';
 import { box3 } from '../../../core/math';
 import { INNER_MAZE_ON } from './innerMaze';
 import { LADDER, PalaceBuilder } from './kit';
+import { TUNNEL_OUTER, YARD_TUNNEL, YARD_TUNNEL_ON } from './yardTunnel';
 
 export const DRILL_YARD = {
   /** the yard's floor (the terrain coder levels it to 68: until then the ground as it is, 67.0 … 68.4) */
@@ -58,8 +59,8 @@ export function closeW1Bowl(level: Level): void {
 const bowlEnd = () => DRILL_YARD.w1.z0 + DRILL_YARD.w1Door.treads * DRILL_YARD.w1Door.tread;
 /** the top of its `k`-th tread from the door: equal risers from the sill to the deck */
 const treadTop = (k: number) => DRILL_YARD.w1Door.landing + ((LADDER.deck - DRILL_YARD.w1Door.landing) * k) / (DRILL_YARD.w1Door.treads + 1);
-/** `lowLanding` false: the landing before W1's door at the deck's own height (a comparison build) */
-export function buildDrillYard(level: Level, lowLanding = true): Solid[] {
+/** `lowLanding` false: the landing before W1's door at the deck's own height (a comparison build). `tunnel`: gate 2 opens into the tunnel to the garden */
+export function buildDrillYard(level: Level, lowLanding = true, tunnel = YARD_TUNNEL_ON.on): Solid[] {
   const D = DRILL_YARD;
   const b = new PalaceBuilder(level);
   const W = LADDER.barrier, S = LADDER.barrierSpine, deck = LADDER.deck;
@@ -124,19 +125,28 @@ export function buildDrillYard(level: Level, lowLanding = true): Solid[] {
   const L = LADDER.barrierLane, lane = L;
   while (wx > D.lane.x0 && !ends(b, wx - 1, D.lane.z0, D.lane.z1, lane)) wx -= 1;
   b.block(wx, D.lane.z0, D.gd.x0, D.lane.z1, lane, 'stone', 'court-wall');
-  b.block(D.gd.x1, D.lane.z0, D.lane.spineFrom, D.lane.z1, L, 'stone', 'court-wall');
-  b.block(D.lane.spineFrom, D.lane.z0, E.x0, D.lane.z1, S, 'stone', 'court-wall');
-  // G-D's GATEHOUSE: a closed tower to 84 over its passage, 83 at its thin east jamb (open; its portcullis is I-2's)
   const G = D.gd;
-  // (its thick west jamb and the lintel over the passage: too wide for a coping)
-  b.block(G.x0, G.z0, G.passage[0], G.z1, LADDER.thickGd, 'stone', 'gatehouse');
-  // (its east jamb carries W2's DOOR: a 2 m opening at the deck's height, z 819 … 821, onto the passage — open; barred in I-2)
-  const dz = G.w2Door;
-  b.block(G.passage[1], G.z0, G.x1, dz[0], L, 'stone', 'gatehouse');
-  b.block(G.passage[1], dz[1], G.x1, G.z1, L, 'stone', 'gatehouse');
-  b.block(G.passage[1], dz[0], G.x1, dz[1], deck, 'stone', 'door-sill'); // (the door's sill: W2's deck carried through)
-  b.slab(G.passage[1], G.doorHead, dz[0], G.x1, L, dz[1], 'stone', 'lintel');
-  b.slab(G.passage[0], G.head, G.z0, G.passage[1], LADDER.thickGd, G.z1, 'stone', 'lintel');
+  if (tunnel) {
+    // THE TUNNEL TO THE GARDEN (`yardTunnel.ts`): the old gatehouse is plain wall, and the lane's wall opens at gate 2, under its lintel. (The tunnel's own
+    // side walls stand between the opening and the wall's ends)
+    b.block(G.x0, G.z0, G.x1, G.z1, L, 'stone', 'court-wall');
+    b.block(G.x1, D.lane.z0, TUNNEL_OUTER.x0, D.lane.z1, L, 'stone', 'court-wall');
+    b.block(TUNNEL_OUTER.x1, D.lane.z0, E.x0, D.lane.z1, S, 'stone', 'court-wall');
+    b.slab(YARD_TUNNEL.x0, YARD_TUNNEL.head, YARD_TUNNEL.gateZ0, YARD_TUNNEL.x1, S, YARD_TUNNEL.gateZ1, 'stone', 'lintel');
+  } else {
+    b.block(D.gd.x1, D.lane.z0, D.lane.spineFrom, D.lane.z1, L, 'stone', 'court-wall');
+    b.block(D.lane.spineFrom, D.lane.z0, E.x0, D.lane.z1, S, 'stone', 'court-wall');
+    // G-D's GATEHOUSE: a closed tower to 84 over its passage, 83 at its thin east jamb (open; its portcullis is I-2's)
+    // (its thick west jamb and the lintel over the passage: too wide for a coping)
+    b.block(G.x0, G.z0, G.passage[0], G.z1, LADDER.thickGd, 'stone', 'gatehouse');
+    // (its east jamb carries W2's DOOR: a 2 m opening at the deck's height, z 819 … 821, onto the passage — open; barred in I-2)
+    const dz = G.w2Door;
+    b.block(G.passage[1], G.z0, G.x1, dz[0], L, 'stone', 'gatehouse');
+    b.block(G.passage[1], dz[1], G.x1, G.z1, L, 'stone', 'gatehouse');
+    b.block(G.passage[1], dz[0], G.x1, dz[1], deck, 'stone', 'door-sill'); // (the door's sill: W2's deck carried through)
+    b.slab(G.passage[1], G.doorHead, dz[0], G.x1, L, dz[1], 'stone', 'lintel');
+    b.slab(G.passage[0], G.head, G.z0, G.passage[1], LADDER.thickGd, G.z1, 'stone', 'lintel');
+  }
 
   // W1, THE GATE GALLERY (70.5): west of the sanmon (its rubble ramp at x −37, its stair at x 6) and east of it (stair x 50)
   const w1 = D.w1;
@@ -158,11 +168,13 @@ export function buildDrillYard(level: Level, lowLanding = true): Solid[] {
   for (const [x0, x1] of [w1.west, w1.east]) for (const s of b.merlons(true, x0, x1, w1.z1 - 0.4, w1.z1, deck, heads)) s.slideTop = true;
   // W2, THE YARD's NORTH RAMPART (70.5) from G-D's east face: its rubble ramp at x −28 and its stair at x 52
   const w2 = D.w2;
-  b.block(w2.x0, w2.z0, w2.x1, w2.z1, deck, 'stone', 'walk-deck');
+  // (the tunnel's mouth cuts it in two, deck and merlons alike)
+  const mouth: [number, number][] = tunnel ? [[TUNNEL_OUTER.x0, TUNNEL_OUTER.x1]] : [];
+  for (const [x0, x1] of tunnel ? [[w2.x0, TUNNEL_OUTER.x0], [TUNNEL_OUTER.x1, w2.x1]] : [[w2.x0, w2.x1]]) b.block(x0, w2.z0, x1, w2.z1, deck, 'stone', 'walk-deck');
   b.stair('+z', w2.z0 - 5.3, w2.z0, w2.ramp - 1.25, w2.ramp + 1.25, deck, 'rubble');
   b.stair('+z', w2.z0 - 4.2, w2.z0, w2.stair - 1.25, w2.stair + 1.25, deck, 'walk-stair');
   // (0.8 m, not 1.2: the drill yard's archers stand up there, and over 1.2 m two of the eight had a line to the middle of the yard)
-  b.merlons(true, w2.x0, w2.x1, w2.z0, w2.z0 + 0.4, deck, [[w2.ramp - 1.25, w2.ramp + 1.25], [w2.stair - 1.25, w2.stair + 1.25]], 2.5, 1.5, 0.8);
+  b.merlons(true, w2.x0, w2.x1, w2.z0, w2.z0 + 0.4, deck, [[w2.ramp - 1.25, w2.ramp + 1.25], [w2.stair - 1.25, w2.stair + 1.25], ...mouth], 2.5, 1.5, 0.8);
 
   // THE STABLE FRONT: pitched roof in 4 stepped courses (1.375 m each <= SLIDE_TOP_MAX_WIDTH, falling +x toward the yard with slideTop) over the covered passage; footprint and 5 posts stay.
   const St = D.stable;
