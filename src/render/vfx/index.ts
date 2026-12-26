@@ -21,7 +21,7 @@ import { fireDeck } from './fireDeck';
 import { FireRain } from './fireRain';
 import { RainMarks } from './rainMarks';
 import { FireCages } from './fireCage';
-import { CUT_MARK_STAMPS, CutMarks } from './cutMarks';
+import { CutMarks } from './cutMarks';
 import { HuntMarks } from './huntMarks';
 import { remember } from './recent';
 import { clearWhites, noteBodies, noteWhite, silent, WHITE_AMBUSH } from './whiteAmbush';
@@ -254,12 +254,11 @@ export class InkVfx implements VfxSystem {
   private ribbons?: Batch;
   private stamps?: Batch;
   private decals?: Batch;
-  /** Its own floor batch (a feint's three wedges would crowd every other floor mark out of `decals`); hidden, so no
-   *  draw call, while no mark is up. */
+  /** Wisp arrivals and charge paths only; sword hit areas aren't projected. */
   private cutDecals?: Batch;
   /** The Hollow Ronin's marked cuts ('cutWedge' ground tells). */
   readonly cutMarks = new CutMarks();
-  /** The wisps' tells: where one will rise, and a charge's path and planted cut (drawn in the cut-mark batch). */
+  /** The wisps' tells: where one will rise, and a charge's path. */
   readonly wispTells = new WispTells();
   /** The hunt's ground warnings drawn over the canes (the 2D overlay): see huntMarks.ts. */
   readonly huntMarks = new HuntMarks();
@@ -555,7 +554,7 @@ export class InkVfx implements VfxSystem {
     this.stamps = new Batch(scene, this.flecks.length + 6 * this.strokes.length + WARNING_STAMPS + this.flashSlots, 'stamps');
     this.ribbons = new Batch(scene, 8 * this.strokes.length, 'ribbons', this.stamps, this.flashWindows);
     this.decals = new Batch(scene, 3 * this.strokes.length, 'decals', this.stamps);
-    this.cutDecals = new Batch(scene, CUT_MARK_STAMPS + WISP_STAMPS, 'decals', this.stamps); this.cutDecals.mesh.name = 'Ink cut marks';
+    this.cutDecals = new Batch(scene, WISP_STAMPS, 'decals', this.stamps); this.cutDecals.mesh.name = 'Ink cut marks';
     this.drops = new Batch(scene, this.flecks.length, 'drops', this.stamps, this.flashWindows);
     this.encounters = new Encounters(camera, this.stamps, this.ribbons, this.decals);
     this.rain = new FireRain(camera, this.stamps, this.decals);
@@ -1679,7 +1678,7 @@ export class InkVfx implements VfxSystem {
           }
           return;
         }
-        // A hunter's marked arrival during a hunt: its spot and its cut drawn over the canes; its vanish withdraws it.
+        // A hunter's marked arrival during a hunt: its spot drawn over the canes; its vanish withdraws it.
         if (e.phase === 'appear') this.huntMarks.appear(e, (this.actor(e.actorId)?.ninjaClass ?? 'phantom') === 'phantom');
         else this.huntMarks.withdraw(e.actorId);
         // An echo he summoned (`summonedBy`) that is struck and vanishes in the same tick dissolves in a burst of ink.
@@ -2623,7 +2622,8 @@ export class InkVfx implements VfxSystem {
         }
         const draw = s.power && kind === 'archer';
         const size = draw ? 2.07 : s.color === gold ? 1.92 : 1.36;
-        const cap = kind === 'phantom' ? Math.max(0, 0.37 * this.depth(s.pos) / this.portalZoom) : Infinity;
+        // Keep the same star, a little broader against the white maze now that it warns alone.
+        const cap = kind === 'phantom' ? Math.max(0, (tk === 'leap' ? 0.43 : 0.37) * this.depth(s.pos) / this.portalZoom) : Infinity;
         const near = draw ? 1 - farness(this.depth(s.pos)) : 1; if (near <= 0) break; // (at a distance: `bowSigns`)
         this.glint(s.pos, near * Math.min(cap, size * (0.59 + t * t + Math.sin(15 * t) * 0.08)), s.color);
         if (draw) this.billboard(s.pos, Stamp.Brush, near * size * (0.5 + t), 0.054, -0.19, paper, 0.92);
@@ -3259,7 +3259,7 @@ export class InkVfx implements VfxSystem {
       if (age <= METEOR_IMPACT) m.drawImpact(age, this.camera, this.stamps);
       if (m.endSeen) m.active = false; // (its end's own frame was drawn; the next is not)
     }
-    if (this.cutDecals) this.cutMarks.draw(time, this.cutDecals, this.casterDown);
+    this.cutMarks.update(time, this.casterDown);
     if (this.cutDecals) this.wispTells.draw(time, this.cutDecals, this.casterDown);
     if (this.decals) this.gateNudge.draw(time, this.views, this.decals);
     if (!this.ended) this.peonySpells.draw(this.stamps, this.camera, this.scene, views, projectiles, time);
@@ -3524,7 +3524,7 @@ export class InkVfx implements VfxSystem {
       if (player && this.hiding.active) this.hiding.edge(c, w, h, this.camera, _time, this.offscreen, player);
     }
     // The hunt's ground warnings, over the canes (and over every scene pass and post: this overlay is drawn last).
-    if (this.huntMarks.active) this.huntMarks.draw(c, project, this.actorFn, this.player, this.camera?.position, this.views); // (he draws in front of a mark beyond him)
+    if (this.huntMarks.active) this.huntMarks.draw(c, project, this.player, this.camera?.position); // (he draws in front of a mark beyond him)
     // A hunt arrival's screen cue (its eye in frame, its edge arrow off it) for its WHOLE warning (0.8 s): its portal's
     // stroke draws it for the portal's 0.5 s; after that, while the arrival is live, it is drawn here.
     if (this.huntMarks.active && this.camera) { this.cueCtx = c; this.cueW = w; this.cueH = h; this.huntMarks.eachArrival(this.arrivalCueFn); }
