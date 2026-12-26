@@ -4667,7 +4667,10 @@ export class HeavyActor implements EnemyActor {
       aim: null,
       targetId: this.aware === 'alert' && !this.dead ? this.playerId : null,
       ...(this.entrance ? { untargetable: true } : null),
-      ...(this.action === 'windup' && this.attack ? { telegraph: this.attack.telegraphKind } : {}),
+      ...(this.action === 'windup' && this.attack ? {
+        telegraph: this.attack.telegraphKind,
+        ...(this.squad?.turn?.beganUnseen(this.id) ? { signHidden: true } : {}),
+      } : {}),
       // commit cue: its wind-ups are never interrupted by light hits
       telegraphCommitted: !this.dead && this.action === 'windup',
       // HEAVY-GUARD (contract #241): his front's level, its half-angle, a broken guard

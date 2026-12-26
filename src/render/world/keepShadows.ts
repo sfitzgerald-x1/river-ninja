@@ -14,7 +14,7 @@ export function keepShadows(parts:Solid[],floor:number) {
     index.push(n,n+1,n+2,n,n+2,n+3);
   }
   for(const {box:{min:a,max:b},tag} of parts) {
-    if(a.y>floor+.01 || b.y<=floor || !['maze-table','maze-crate','maze-pillar','maze-rack','maze-shelf'].includes(tag!))continue;
+    if(a.y>floor+.01 || b.y<=floor || !['maze-table','maze-crate','maze-pillar','maze-rack','maze-shelf','maze-tower'].includes(tag!))continue;
     mark((a.x+b.x)/2,(a.z+b.z)/2,(b.x-a.x)/2+.98,(b.z-a.z)/2+.87,.86);
   }
   const fixed=ink.length/12, limit=16;

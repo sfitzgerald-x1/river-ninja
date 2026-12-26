@@ -14,7 +14,7 @@ import { YARD_DOORSTEP } from './drillYardBattle';
 import { FORECOURT } from './forecourt';
 import { GARDEN_PLAN } from './gardenPlan';
 import { fortGraph } from './graph';
-import { INNER_MAZE_ON } from './innerMaze';
+import { INNER_MAZE, INNER_MAZE_ON } from './innerMaze';
 import { LADDER, PALACE_BY, PalaceBuilder } from './kit';
 import { COURT_HEAD_SHRINE, ENTRANCE_SHRINE, courtStands } from './templeCourt';
 import { WEST } from './westWing';
@@ -53,7 +53,7 @@ export const PALACE_SHRINES: readonly PalaceShrine[] = [
     ],
     // ITS QUIET: the way in through the sanmon, as far out as the enemies' circle reached (15 m), and the doorstep up to the edge of the yard's battle. That circle ran
     // 13 m into the battle's ground, and there no archer ever drew (the Enemies coder, 2026-12-26). High enough for his jumps
-    quiet: [box3(D.sanmon.x0, fl - 6, INNER_MAZE_ON.on ? D.sanmon.z0 : 782, D.sanmon.x1, fl + 5, D.sanmon.z1), box3(YARD_DOORSTEP.x0, fl - 1, D.sanmon.z1, YARD_DOORSTEP.x1, fl + 5, YARD_DOORSTEP.z1)],
+    quiet: [box3(D.sanmon.x0, fl - 6, INNER_MAZE_ON.on ? INNER_MAZE.fightTo : 782, D.sanmon.x1, fl + 5, D.sanmon.z1), box3(YARD_DOORSTEP.x0, fl - 1, D.sanmon.z1, YARD_DOORSTEP.x1, fl + 5, YARD_DOORSTEP.z1)],
   },
   {
     id: 23, key: 'GARDEN GATE', name: 'Garden gate shrine', x: 30, z: 845, toward: [14, 874], lantern: [1.1, 0.5],

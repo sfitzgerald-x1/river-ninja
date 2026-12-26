@@ -5143,6 +5143,8 @@ export class BanditActor implements EnemyActor, HoldMember {
       targetId: this.aware === 'alert' && !this.dead ? this.playerId : null,
       ...(this.left ? { presence: 0 } : {}),
       ...(this.action === 'windup' ? { telegraph: 'slash' as const, ...(this.committedSwing() ? { telegraphCommitted: true } : {}) } : {}),
+      // (begun from outside the player's picture: the mark hangs at his place, also where he stands inside the frame behind something)
+      ...(this.action === 'windup' && this.squad?.turn?.beganUnseen(this.id) ? { signHidden: true } : {}),
       ...(phase ? { attackPhase: phase } : {}),
       ...(starEvade ? { starEvade } : {}),
       // K-FINISH (CharacterView.finishable / wounded: contract addition pending, typed through a cast until it lands)

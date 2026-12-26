@@ -14,6 +14,8 @@ import { MOVED, NEAR, RECORDING, apart, names, placeToday, rostersOf, rowOf, wri
 
 /** Ids given to another enemy on purpose, and why. */
 const SWAPS: Record<number, string> = {
+  // (edition 19: the calmer drill yard, its groups far apart; group 501 is in that edition's `changed`, so all of them stand again for a run that continues)
+  ...Object.fromEntries([...Array.from({ length: 5 }, (_, i) => 3400 + i), ...Array.from({ length: 15 }, (_, i) => 3416 + i)].map((id) => [id, 'stands in a new place in the calmer drill yard'])),
   2212: "the old forecourt's red (group 264) stands in the palace's first squad (group 500): both groups are in edition 2's `changed`, so he stands again for a run that continues",
   2010: "the bend's second man (group 203) stands at the brook bridge with the village squad (group 202): both groups are in the summer edition's `changed`, so he stands again for a run that continues",
   3020: "the hall's heavy moved 10.8 m to (-31, 80, 843) to face the new door from the drill yard: named in edition 7's `changed`, so he stands again for a run that continues",

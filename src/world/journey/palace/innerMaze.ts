@@ -38,6 +38,9 @@ export const INNER_MAZE = {
   mouth: { x0: 22, x1: 30, z0: 752, z1: 754, y: 63 },
   /** the outer walls' outer faces, and their top with its coping */
   outer: { x0: -29, x1: 62, z0: 752, z1: 787.8, top: 80.5, coping: 0.3, foot: 61.5 },
+  /** the last room's fight goes on up to here in the sanmon's passage, where the yard's shrine begins to be quiet: pressed against gate 1's shut bar he stands at z 787.9,
+   *  and with the ground ending at the wall (787.8) the knights lost him there and his blows were turned */
+  fightTo: 788.4,
   /** the ground under the old stair to W1's door: levelled only after the drill yard is built (it counts its steps off this ground) */
   waits: { x0: 12, x1: 24, z0: 784, z1: 786 },
   /** the one roof's top, and the south wall's with its coping */

@@ -25,7 +25,7 @@ const show = (p: Vec3) => `(${p.x.toFixed(1)}, ${p.y.toFixed(1)}, ${p.z.toFixed(
 
 /** Each palace barred court with a shrine to come back to (the garden's gate 4 is run by gardenGroups.ts and tested in game/gardenGroups.test.ts; old alleys gate 6 is gone). */
 const COURTS: { gate: number; name: string; shrine: string; first: number[]; whites: number[]; on?: [number, number][]; from?: [number, number] }[] = [
-  // (all 36 stand in the open, none hidden; he strikes from inside the yard: the doorstep with the shrine is outside the battle)
+  // (all 23 stand in the open, none hidden; he strikes from inside the yard: the doorstep with the shrine is outside the battle)
   { gate: 2, name: 'the drill yard', shrine: 'SANMON', first: [501], whites: [], from: [27, 803] },
   // (its whites rise within 14 m of (0, 928): he has to walk on toward the doors, which is his way)
   { gate: 8, name: 'the forecourt', shrine: 'FORECOURT', first: [513], whites: [514], on: [[0, 913], [0, 919]] },

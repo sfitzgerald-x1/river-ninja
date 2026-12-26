@@ -2750,7 +2750,7 @@ export class BerserkerActor implements EnemyActor {
       finishable: this.finishable(),
       wounded: this.alive() && this.health.hp <= this.health.max * B.finishHpFrac,
       ...(this.left ? { presence: 0 } : {}),
-      ...(tell ? { telegraph: this.tellKind(), ...(committed ? { telegraphCommitted: true } : {}) } : {}),
+      ...(tell ? { telegraph: this.tellKind(), ...(committed ? { telegraphCommitted: true } : {}), ...(this.mine()?.turn?.beganUnseen(this.id) ? { signHidden: true } : {}) } : {}),
       ...(phase ? { attackPhase: phase } : {}),
       // (asked again here: a hit after this step's update may have broken the wind-up off)
       ...(this.rushAim && this.aiming() ? { rushAim: { ...this.rushAim } } : {}),

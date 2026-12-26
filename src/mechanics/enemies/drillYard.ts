@@ -13,7 +13,7 @@ const orders = new WeakMap<Actor, DrillOrder>();
  * a bow with a clear line who is not among the last three can shoot from there. Neither is a licence to attack out of turn. */
 export const drillOrder = (actor: Actor): DrillOrder | undefined => orders.get(actor);
 
-interface Way { actor: Actor; at: number }
+interface Way { actor: Actor; at: number; guard?: readonly number[] }
 type Drill = NonNullable<Battle['yard']>;
 
 export class DrillYard {
@@ -63,11 +63,24 @@ export class DrillYard {
     const later = (a: Actor) => !first.has(this.block.get(a.id)!);
     const p = ctx.player!.pos;
     const queue = [...left].sort((a, b) => Number(this.hit.has(b.id)) - Number(this.hit.has(a.id)) || Number(later(a)) - Number(later(b)) || distXZ(a.pos, p) - distXZ(b.pos, p) || a.id - b.id);
+    // The first member in the distance-sorted queue ranks his whole block, once, at the alarm.
+    const rank = new Map<number, number>();
     for (const a of queue) {
       if (turn.holds(a.id)) { this.sent.add(a); continue; }
-      this.waiting.set(a.id, { actor: a, at: ctx.time + (later(a) ? this.drill.raiseSec : 0) });
+      const block = this.block.get(a.id)!;
+      if (!first.has(block) && !rank.has(block)) rank.set(block, rank.size + 1);
+      // A distant blade of the first block raises once too, even at a sight alarm. Bows can fire from their posts.
+      const distant = first.has(block) && !turn.spec.lanes?.far.includes(a.id) && distXZ(a.pos, p) > 12;
+      this.waiting.set(a.id, { actor: a, at: ctx.time + (rank.get(block) ?? (distant ? 1 : 0)) * this.drill.raiseSec });
       setGathering(ctx.physics, a.id, true);
       turn.hold(a.id, Infinity);
+    }
+    // The knight waits for half the reds still standing at the alarm, at least eight seconds (whoever fells them fast keeps his time) and at most twelve.
+    for (const { leader, ranks } of this.drill.blocks) {
+      const way = this.waiting.get(leader);
+      if (way?.actor.view().ninjaClass !== 'heavy') continue;
+      way.guard = ranks.filter(id => left.some(a => a.id === id));
+      way.at = ctx.time + 12;
     }
     this.spotted.clear();
   }
@@ -75,10 +88,16 @@ export class DrillYard {
     const p = ctx.player! as Actor & { heal?(n: number): number };
     const last = left.length <= 3;
     let ways = this.drill.waysPerStep || Infinity;
-    for (const [id, { actor, at }] of this.waiting) {
+    for (const [id, { actor, at, guard }] of this.waiting) {
       const down = fallen.has(id);
-      // The player's blow always frees its own target, even in the middle of the raised-weapons beat.
-      if (!down && !last && !this.hit.has(id) && actor.hp() >= actor.maxHp() && (ctx.time < at - 1e-9 || ways <= 0)) continue;
+      // A blow always frees its target. The knight's own signal bypasses the normal dispatch queue.
+      if (!down && !this.hit.has(id) && actor.hp() >= actor.maxHp()) {
+        if (guard) {
+          let lost = 0;
+          for (const red of guard) if (fallen.has(red)) lost++;
+          if (ctx.time < (lost * 2 < guard.length ? at : at - 4) - 1e-9) continue;
+        } else if (!last && (ctx.time < at - 1e-9 || ways <= 0)) continue;
+      }
       this.waiting.delete(id);
       setGathering(ctx.physics, id, false);
       turn.hold(id, ctx.time);
