@@ -125,7 +125,7 @@ it.each(['wood', 'wall'] as const)('%s reveals one pair at a time, never through
   expect(count(1)).toBe(8);
   if (kind === 'wall') {
     expect(centres).toHaveLength(4); // no flock
-    expect(centres[1] - centres[0]).toBeGreaterThanOrEqual(38);
+    expect(Math.abs(centres[1] - centres[0])).toBeCloseTo(39);
   }
   expect(count(1, false)).toBe(0);
   expect(count(3)).toBe(0);
