@@ -1,9 +1,9 @@
 import { MathUtils, MeshDepthMaterial, Quaternion, Vector3, Vector4, type BufferGeometry, type Material, type Matrix4, type Object3D, type PerspectiveCamera, type Sphere } from 'three';
 import type { CharacterView } from '../../core/contract';
-import { bodySight } from '../ink/sight';
+import { bodySight, screenDoor } from '../ink/sight';
 import { nibPass } from '../ink/nib';
 import { caneFlex } from './bamboo';
-import { guardRadius, playerView } from './looseCover';
+import { guardFringe, playerView } from './looseCover';
 import type { Stem } from './stems';
 import { forestReach, Range } from './range';
 
@@ -16,21 +16,19 @@ export const BRUSH = { start: 21, end: 30, far: 96 } as const;
 // Centred thresholds keep the two endpoints fully solid / fully absent.
 // A card takes exactly the screen samples that its detailed crown gives up.
 const shaderMain = /void main\s*\(\s*\)\s*\{/;
-const screenDoor = `
-  float groveThreshold() {
-    const mat4 ranks = mat4(0.,12.,3.,15., 8.,4.,11.,7., 2.,14.,1.,13., 10.,6.,9.,5.);
-    ivec2 pixel = ivec2(gl_FragCoord.xy) & 3;
-    return (ranks[pixel.x][pixel.y]+.5)/16.;
-  }`;
 
-// Broadleaf and conifer canopies can open locally. A slender cane cannot:
-// a single protected patch would leave a detached section of the shaft.
+// Only the lens and a live strike have separate whole-stalk clearance.
+// All layers share the player's projected disk and screen-door sample.
 export const treeSight = screenDoor + bodySight + `
   uniform vec4 groveChest;
   uniform float groveFringe;
   #if defined(INK_SAKURA) || (defined(INK_TREE_DOOR) && defined(WELDED))
     uniform vec4 cherryScreen;
   #endif
+  float caneDisk(vec3 ray) {
+    vec3 target=groveChest.xyz-cameraPosition;
+    return beforePlayer(ray,target) ? 1.-roundOpening(ray,target,groveFringe) : 1.;
+  }
   float treeCoverage(vec3 ray) {
     if(!beforePlayer(ray,groveChest.xyz-cameraPosition)) return 1.;
     float d2=dot(ray,ray);
@@ -53,23 +51,7 @@ export const treeSight = screenDoor + bodySight + `
     #endif
     if(d2<4.) return 0.;
     vec3 target=groveChest.xyz-cameraPosition;
-    float reach2=dot(target,target);
-    if(d2>max(5.76,reach2+4.)) return 1.;
-    float depth=dot(ray,target);
-    if(depth<=0. || reach2<.001) return 1.;
-    float offset2=max(0.,reach2-depth*depth/d2);
-    if(offset2>2.4*2.4) return 1.;
-    // Project the bent leaf onto a capsule around the runner. Unlike a
-    // fixed-width tunnel, it cannot grow wider as the camera approaches it.
-    float along=dot(target.xz,ray.xz)/max(.001,dot(ray.xz,ray.xz));
-    float h=clamp(along*ray.y-target.y,-.74,.46);
-    vec3 aim=target+vec3(0.,h,0.);
-    float k=dot(aim,ray)/d2;
-    float gap=length(aim-k*ray);
-    float stop=1.-smoothstep(0.,.24,(1.-k)*sqrt(d2));
-    float body=1.-smoothstep(.30,.39,gap);
-    float edge=1.-smoothstep(1.55,2.4,sqrt(offset2)+2.4*(1.-groveFringe));
-    return 1.-max(body,edge)*stop;
+    return 1.-roundOpening(ray,target,groveFringe);
   }`;
 
 // Blades and heavies publish a tell then the swing pose, but no attackPhase.
@@ -99,8 +81,7 @@ function screensRig(rig:Vector4,x:number,z:number,radius:number,bottom:number,to
   return (x-t*rig.x)**2+(z-t*rig.z)**2 <= (radius+hi*r)**2;
 }
 
-// Evaluate the bent centre at sightline height once per stalk. Keep the
-// player corridor slightly wider than the two independent strike corridors.
+// Evaluate the bent centre at strike height once per stalk.
 function opening(eye:Vector3,target:Vector4,m:Matrix4['elements'],width:number) {
   const dx=target.x-eye.x,dz=target.z-eye.z,d2=dx*dx+dz*dz;
   if(d2<.001) return 0;
@@ -234,9 +215,8 @@ export class CaneScreens {
     if(!chest || !chest.w) return;
     const canes=this.canes;
     canes.pick(eye);
-    // Keep lens and body openings ahead of strike-only slots so a full
-    // list of attackers' canes can never crowd the player out.
-    let protectedCount=0;
+    // Only lens and striker clearances use whole stalks. The player's
+    // circle is per fragment, so no number of canes can exhaust its slots.
     for(const atLens of lensFirst) stalk: for(let i=0;i<canes.count;i++) {
       const {shaft,crown,snow}=canes.nearby[i], m=shaft.elements;
       const x=m[12]-eye.x,z=m[14]-eye.z;
@@ -248,8 +228,7 @@ export class CaneScreens {
       const dy=Math.max(0,m[13]-eye.y,eye.y-m[13]-Math.max(m[5],3.725));
       const lens=range2+dy*dy<4;
       if(lens!==atLens) continue;
-      const body=lens ? 1 : this.cut(eye,chest,m,c,snow,.36);
-      let cut=body;
+      let cut=lens ? 1 : 0;
       // A saturated guard list suppresses strikes, never the player's view.
       for(let j=0;n>=0 && j<2;j++) {
         const s=this.strikes.value[j];
@@ -258,7 +237,7 @@ export class CaneScreens {
       if(!cut) continue;
       // Protect an ambush against a strike opening, never against the
       // player's own sightline. A striker must not widen its feather either.
-      for(let j=0;cut>body && j<n;j++) {
+      for(let j=0;!lens && j<n;j++) {
         const rig=this.rigs[j];
         // Enclose the full bent sleeve and the independently raked sprays,
         // including the lowest snow-loaded blades. Either veto holds both.
@@ -268,20 +247,10 @@ export class CaneScreens {
           (c && screensRig(rig,c[12]+5.5*c[4]-eye.x,c[14]+5.5*c[6]-eye.z,
           2.1*Math.hypot(c[0],c[2])+3*Math.hypot(c[4],c[6]),c[13]+3*c[5]-eye.y,c[13]+8.5*c[5]-eye.y) &&
           this.sprayCovers(rig,eye,c,snow))) {
-          if(!body) continue stalk;
-          cut=body;
+          continue stalk;
         }
       }
-      const end=this.openCount.value;
-      if(!body && end===openings) continue;
-      const k=body ? protectedCount++ : end;
-      if(end<openings) {
-        if(k<end) {
-          this.roots.value[end].copy(this.roots.value[k]);
-          this.tips.value[end].copy(this.tips.value[k]);
-        }
-        this.openCount.value++;
-      }
+      const k=this.openCount.value++;
       // One trigger for the entire shaft and its tips. Applying lens
       // distance per pixel would leave the top of a nearby cane floating.
       cut*=strength;
@@ -289,7 +258,7 @@ export class CaneScreens {
       const tip=this.tips.value[k];
       if(c) tip.set(c[12],c[13],c[14],1-cut);
       else tip.set(0,0,0,1);
-      if(protectedCount===openings) return;
+      if(this.openCount.value===openings) return;
     }
   }
 }
@@ -429,23 +398,7 @@ export class FoliageFade {
       edge=1-MathUtils.smoothstep(d,-1.7,-1)+MathUtils.smoothstep(d,40,45);
       this.cherryScreen.value.set(clearing.center.x-eye.x,clearing.center.z-eye.z,clearing.radius,1-edge);
     } else this.cherryScreen.value.w=0;
-    for(let i=0;edge && i<actors.length;i++) {
-      const a=actors[i];
-      if(a.kind==='player' || a.hp<=0 || a.presence===0 || a.awareness==='alert') continue;
-      const range=(a.pos.x-p.x)**2+(a.pos.z-p.z)**2;
-      if(range>=42**2) continue;
-      const x=a.pos.x-eye.x,y=a.pos.y+a.height*.5-eye.y,z=a.pos.z-eye.z;
-      const r=guardRadius(a), d2=x*x+y*y+z*z;
-      const along=(x*dx+y*dy+z*dz)/Math.max(.001,reach);
-      if(along<=-r) continue;
-      // Distance from chest to the tangent ray: reach * sin(angle to
-      // centre minus the sphere's angular radius). Inside it only the
-      // mandatory two metres and projected player silhouette stay open.
-      const side2=Math.max(0,d2-along*along);
-      const gap=d2<=r*r ? 0 : reach*(Math.sqrt(side2*(d2-r*r))-along*r)/d2;
-      edge=Math.min(edge,Math.max(gap/2.4,MathUtils.smoothstep(range,40**2,42**2)));
-    }
-    this.fringe.value=edge;
+    this.fringe.value=guardFringe(eye,actors,dx,dy,dz,edge);
   }
   // cameraPosition in the depth pass is the light, not the viewer.
   private readonly brushEye = { value: new Vector3() };
@@ -465,12 +418,12 @@ export class FoliageFade {
     material.defines = { ...material.defines, INK_FOLIAGE_FADE: 1 };
     if (card) material.defines.INK_HORIZON_CARD = 1;
     if (brush) material.defines.INK_BRUSH_LOD = 1;
-    // Never bisect trunks or canes, or cut the low pressure brush.
+    // Only high leaves and twigs get the additional near-lens veil.
     const flags=material.defines;
     const fork=flags.GARDEN_FORK;
     const veil=flags.INK_TREE_DOOR && !flags.WELDED && !flags.INK_CANE_TIPS &&
       (fork || material.alphaTest>0 || flags.INK_CROWN_END);
-    const inkPass=veil ? nibPass(material) : undefined;
+    const inkPass=flags.INK_TREE_DOOR ? nibPass(material) : undefined;
     material.onBeforeCompile = (shader, renderer) => {
       compile.call(material, shader, renderer);
       shader.uniforms.groveFar = { value: far };
@@ -551,12 +504,13 @@ export class FoliageFade {
         shader.fragmentShader='varying float vForkHeight;\n'+shader.fragmentShader;
       }
       if(inkPass) {
-        shader.uniforms.groveLens2=this.lensRadius2;
+        if(veil) shader.uniforms.groveLens2=this.lensRadius2;
         shader.uniforms.groveInkPass=inkPass;
-        // The post reads the foremost pigment tap even on the far side of
-        // a gap. Ease its existing nib pressure, not the colour or depth.
+        // Bayer holes aren't silhouettes. Lift the post's foremost tap by
+        // the first missing sample, without changing ordinary canvas alpha.
         shader.fragmentShader='uniform float groveLens2; uniform bool groveInkPass;\n'+
-          shader.fragmentShader.replace('#include <tonemapping_fragment>',`if(groveInkPass) gl_FragColor.a*=1.-lensCut*(1.-canopyCoverage);
+          shader.fragmentShader.replace('#include <colorspace_fragment>',`if(groveInkPass) gl_FragColor.a*=1.-smoothstep(0.,.5/16.,groveStrength*(1.-canopyCoverage));
+            ${veil?'if(groveInkPass) gl_FragColor.a*=1.-lensCut*(1.-canopyCoverage);':''}
             $&`);
       }
       shader.fragmentShader = 'flat varying vec2 vGroveBand;\n' + (tree ? 'uniform float groveStrength;\n'+treeSight : screenDoor) + (cherry ? 'flat varying float vCherryCoverage;' : '') + (cane ? 'flat varying float vCaneCoverage;' : '') + '\n' + shader.fragmentShader.replace(shaderMain, `$&
@@ -568,8 +522,7 @@ export class FoliageFade {
           #else
             vec3 groveRay=-vViewPosition*mat3(viewMatrix);
           #endif
-          // Ease only the trigger. At full strength every original Bayer
-          // comparison, including the guard veto, is unchanged.
+          // Ease the trigger, not the radius.
           float openingStrength=groveStrength;
           ${veil ? `float lensD2=dot(groveRay,groveRay);
           float lensCut=groveChest.w>0. && lensD2<groveLens2 ? 1.-smoothstep(.5625*groveLens2,groveLens2,lensD2) : 0.;${fork ? `
@@ -580,15 +533,20 @@ export class FoliageFade {
           // its trunk. Keep the authored coverage separate from LOD.
           ${cherry ? `if(vCherryCoverage<threshold && beforePlayer(groveRay,groveChest.xyz-cameraPosition)) discard;` : ''}
           #ifdef WELDED
-            if (groveChest.w>0. && abs(finish-6.5)<1. && (finish>6.5 ?
-              vCaneCoverage<groveThreshold() && beforePlayer(groveRay,groveChest.xyz-cameraPosition) :
-              treeCoverage(p-cameraPosition)<threshold)) discard;
-          #elif defined(INK_CANE_TIPS)
-            if (groveChest.w>0. && vCaneCoverage<groveThreshold() && beforePlayer(groveRay,groveChest.xyz-cameraPosition)) discard;
+            float canopyCoverage=1.;
+            if(groveChest.w>0. && abs(finish-6.5)<1.) {
+              if(finish>6.5 && vCaneCoverage<groveThreshold() && beforePlayer(groveRay,groveChest.xyz-cameraPosition)) discard;
+              if(openingStrength>0.) canopyCoverage=finish>6.5 ? caneDisk(groveRay) : treeCoverage(p-cameraPosition);
+            }
           #else
-            float canopyCoverage=groveChest.w>0. && openingStrength>0. ? treeCoverage(-vViewPosition*mat3(viewMatrix)) : 1.;
-            if (canopyCoverage<threshold) discard;
+            #ifdef INK_CANE_TIPS
+              if(groveChest.w>0. && vCaneCoverage<groveThreshold() && beforePlayer(groveRay,groveChest.xyz-cameraPosition)) discard;
+              float canopyCoverage=groveChest.w>0. && openingStrength>0. ? caneDisk(groveRay) : 1.;
+            #else
+              float canopyCoverage=groveChest.w>0. && openingStrength>0. ? treeCoverage(-vViewPosition*mat3(viewMatrix)) : 1.;
+            #endif
           #endif
+          if (canopyCoverage<threshold) discard;
         #endif
         #ifdef INK_HORIZON_CARD
           float rank = groveThreshold();

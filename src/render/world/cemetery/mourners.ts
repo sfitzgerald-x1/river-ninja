@@ -257,7 +257,8 @@ export function mourners(level:Level,ground:Heightfield,field:T.Texture){
   };
   const objects=new T.Mesh(g,wash);objects.name='Hollow and memorials';objects.receiveShadow=true;
   root.add(objects,pools,lights);
-  return {root,tree,body,set strength(value:T.IUniform<number>) { elder.strength=value; },setBattles(list:readonly BattleView[]) {
+  return {root,tree,body,set strength(value:T.IUniform<number>) { elder.strength=value; },
+    set fringe(value:T.IUniform<number>) { elder.fringe=value; },setBattles(list:readonly BattleView[]) {
     if(group===undefined)return;
     let risen=0;
     for(const b of list) if(b.groupId===group) {
