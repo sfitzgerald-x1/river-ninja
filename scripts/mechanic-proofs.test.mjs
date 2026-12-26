@@ -538,14 +538,14 @@ test('the policy pins the same-tick save regression and the full palace gate con
   assert.ok(gate.some((name) => name.includes('the control: a bar')));
 });
 
-test('Palace long mode replaces only its seven search placeholders and nightly adds the four Shogun diagnostics', () => {
+test('Palace long mode replaces only its six search placeholders and nightly adds the four Shogun diagnostics', () => {
   const contract = JSON.parse(readFileSync(new URL('./proof-cases.json', import.meta.url), 'utf8'));
   const walk = 'src/world/journey/palace/fullWalk.test.ts';
   const shogun = 'src/world/journey/palace/shogunFight.test.ts';
   const baseline = fileCasePolicies(contract);
   const long = fileCasePolicies(contract, { longSearch: true });
   const nightly = fileCasePolicies(contract, { shogunDiagnostics: true });
-  assert.equal(Object.keys(baseline[walk].optional).length, 7);
+  assert.equal(Object.keys(baseline[walk].optional).length, 6);
   assert.equal(Object.keys(baseline[shogun].optional).length, 4);
   assert.deepEqual(long[walk].required, [...baseline[walk].required, ...contract.longSearch[walk]]);
   assert.deepEqual(long[shogun], baseline[shogun]);
