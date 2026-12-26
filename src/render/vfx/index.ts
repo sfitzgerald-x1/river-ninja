@@ -3537,7 +3537,8 @@ export class InkVfx implements VfxSystem {
       c.save(); c.translate(p.x, p.y - 16); c.scale(scale, scale);
       c.globalAlpha = unit((s.life - s.age) * 4); mark(c, !!s.power); c.restore();
     }
-    if (this.exposedAt !== undefined) {
+    // The Hollow Ronin's opening has no caption: the ring on the floor shows it (the user: "idk if the hollow ronin needs the ugly strike now cue").
+    if (this.exposedAt !== undefined && this.boss !== 'hollowRonin') {
       const a = this.actor(this.bossActor);
       if (a?.exposed && a.hp > 0 && this.camera) {
         // The portal has usually already closed. Follow the live boss instead,
