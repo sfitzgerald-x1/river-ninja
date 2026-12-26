@@ -603,6 +603,17 @@ describe("the garden's four seasons in the game (seed 1)", () => {
     expect([p.living(LATER), garden.shutterDown, garden.doorState(1)]).toEqual([[], false, false]);
   }, T);
 
+  it('hidingSign: whoever gathers in the wood is announced with his place and his seconds; a door has its own event, another battle is not ours', () => {
+    const p = page(), { garden, sim } = p, seen: unknown[] = [];
+    sim.events.on('hidingSign', (e) => seen.push(e));
+    const at = { x: 1, y: 2, z: 3 }, exit = { x: 4, y: 2, z: 5 };
+    const say = (groupId: number, hideId: string, sign: 'wood' | 'ice' | 'door') => garden.onStep({ hideSigns: [{ groupId, hideId, sign, at, exit, ids: [901, 902, 903, 904], forSec: 3 }], arrivals: [], entrance: [], waves: [], reset: [], won: [] }, sim.context(emptyInput(), FIXED_DT));
+    say(G, 'wood-1', 'wood');
+    say(G, 'ice-2', 'ice');
+    say(G + 1, 'wood-1', 'wood');
+    expect(seen).toEqual([{ hideId: 'wood-1', sign: 'wood', at, exit, seconds: 3, count: 4 }, { hideId: 'ice-2', sign: 'ice', at, exit, seconds: 3, count: 4 }]);
+  }, T);
+
   it('gardenDoor sound event: silent on load/won/reset, emits open/closing/shut with leaf midpoint & seconds, and open during closing cancels shut', () => {
     const p = page(), { garden, stage } = p;
     const seen: { group: number; state: string; pos: { x: number; y: number; z: number }; seconds?: number }[] = [];
