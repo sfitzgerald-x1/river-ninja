@@ -135,7 +135,7 @@ function same(way: Way, name: string, o: { met?: boolean; sleepers?: number } = 
   expect(awake.slept.size, 'nobody sleeps without activation').toBe(0);
   expect(on.events, name).toEqual(awake.events);
   expect([...on.noticed], name).toEqual([...awake.noticed]);
-  expect(on.slept.size, `${name}: how many slept`).toBeGreaterThanOrEqual(o.sleepers ?? 15);
+  expect(on.slept.size, `${name}: how many slept`).toBeGreaterThanOrEqual(o.sleepers ?? spawns.length - 2);
   expect(on.nearest.d, `${name}: ${on.nearest.id} slept nearer to him than ACTIVATION.full`).toBeGreaterThan(NEAR);
   if (o.met) expect(on.noticed.size, `${name}: somebody notices him`).toBeGreaterThan(0);
   return { off: awake, on };
