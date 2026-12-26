@@ -21,16 +21,17 @@ import { applySaveToLevel, type RunSave } from './runSave';
 const T = { timeout: 300_000 };
 
 // Build once with the garden switches on and restore them immediately in finally.
-const OLD_BUILT: Level = buildJourney(1);
-const GARDEN_BUILT: Level = (() => {
+// (the old map with the switches off, the garden's with them on, whichever way the game ships)
+const built = (on: boolean): Level => {
   const prev = [TEMPLE_COURT_GROUND_ON.on, TEMPLE_COURT_ON.on];
-  TEMPLE_COURT_GROUND_ON.on = TEMPLE_COURT_ON.on = true;
+  TEMPLE_COURT_GROUND_ON.on = TEMPLE_COURT_ON.on = on;
   try {
     return buildJourney(1);
   } finally {
     [TEMPLE_COURT_GROUND_ON.on, TEMPLE_COURT_ON.on] = prev;
   }
-})();
+};
+const OLD_BUILT: Level = built(false), GARDEN_BUILT: Level = built(true);
 
 const OLD_COURT_GROUPS = [502, 507, 514, 517];
 const OLD_COURT_FOES = OLD_BUILT.spawns.enemies.filter((e) => OLD_COURT_GROUPS.includes(e.groupId)).map((e) => e.id);
