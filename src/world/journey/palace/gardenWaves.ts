@@ -11,7 +11,11 @@ import { palaceLift } from './graph';
 /** One of the crowd: `post`, his feet where he stands from the start or runs to; `from`: behind the door, for those who come later. */
 export interface CrowdMember { id: number; class: 'bandit' | 'archer' | 'blade'; post: Vec3; yaw: number; from?: Vec3; by?: Vec3[] }
 /** Where somebody comes from who is not there yet: `at` he appears, unseen, and leaves by `exit`; `sign`: what is seen there before (3 s, the runner's). */
-export interface CrowdHide { id: string; at: Vec3; exit: Vec3; maxAtOnce: number; sign: 'bamboo' | 'wood' | 'sand' | 'ice' | 'bridge' | 'wall' | 'door' }
+export interface CrowdHide { id: string; at: Vec3; exit: Vec3; maxAtOnce: number; sign: 'bamboo' | 'wood' | 'sand' | 'ice' | 'bridge' | 'wall' | 'door'; /** from `at` to `exit`, over these */ by?: Vec3[]; /** (tideForm) */ apart?: number; pairs?: true; /** as `Battle.hides` */ cover?: { trunks: { x: number; z: number }[]; behind: [number, number] } }
+/** HOW A TIDE STANDS as it comes out of a hiding place: for each of its `n`, [m beside the middle, m behind the front], along the way out. Side by side, or two behind two: the first and the last at the back, for they fan
+ *  out to the outer sides, and so nobody crosses another's way. */
+export const tideForm = ({ apart = 1.6, pairs }: Pick<CrowdHide, 'apart' | 'pairs'>, n = 4): [number, number][] =>
+  Array.from({ length: n }, (_, k) => (pairs ? [(k < n / 2 ? -0.5 : 0.5) * apart, k === 0 || k === n - 1 ? 1.2 : 0] : [(k - (n - 1) / 2) * apart, 0]));
 /** `crowd`: the eighteen of the walk, nine bows and nine bandits (`bandits`). `refill`: who comes back, once, as the Butcher falls: each for one of the first crowd (`for`), to his post, out of the door. `mains`: the Butcher, and the
  *  lieutenant, who comes as he falls. `reds`: at how many fallen of the crowd the first and the second three of them come */
 /** ... `storm`: the three reds who burst out of the gate with the first three bandits, over and above all other reds. `company`: everybody of the first crowd and they, in the order they are called: whoever is behind the first fifteen comes as there is room.
