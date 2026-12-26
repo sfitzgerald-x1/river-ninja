@@ -8,6 +8,7 @@
 import type { Actor, CharacterView, HitInfo, HitResult, SimContext } from '../../core/contract';
 import type { Box3, Vec3 } from '../../core/math';
 import { NO_HIT } from '../shared/damage';
+import { stir } from '../shared/rest';
 import { DENSE_FULL_DEPTH, denseDepth } from '../shared/growth';
 import { HUNT, HUNT_LULL, HUNT_PAUSE, HUNT_PUNISH, HUNT_QUIET, HUNT_TRUCE, HuntGround, hears, huntsOf, inDisk, inQuiet, membershipFor, paceOfPlayer, type Hunt } from './hunt';
 import { BODY_SIZE } from '../../core/contract';
@@ -550,6 +551,7 @@ export class HuntController {
   step(ctx: SimContext): void {
     if (this.stepAt === ctx.time || this.done) return;
     this.stepAt = ctx.time;
+    stir(ctx); // (it runs inside the first hunter's canSleep, and may send others home or place them)
     this.stats.steps++;
     // (HOLD WHILE PUNISHED) the clock and the strikers his NEXT swings / throws are judged against: his update runs
     // before this controller's step, so a swing or throw emitted during the next step happens at this time + that dt

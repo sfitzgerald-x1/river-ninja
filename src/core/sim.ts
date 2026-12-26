@@ -69,7 +69,7 @@ export class Sim {
    *  through `ctx.spawnActor` join and actors whose `gone()` is true leave (in place: `actors` keeps its identity). */
   step(input: InputState = emptyInput(), dt: number): SimContext {
     const ctx = this.context(input, dt);
-    if (this.activation) this.updateActivated(ctx);
+    if (this.activation) this.updateActivated(ctx, (ctx.stirs = { n: 0 }));
     else for (const a of this.actors) a.update(ctx);
     this.stepCount++;
     this.settleActors();
@@ -84,7 +84,7 @@ export class Sim {
    *  beyond dormant (waking with one fixed step's dt, no catch-up). Eligibility is evaluated every step, before the
    *  update, so an actor that stops being able to sleep runs at full rate from that same step. A dormant one whose class
    *  takes part (Actor.sleepsOn) is not asked while nothing can have changed his answer (sleepers.ts). */
-  private updateActivated(ctx: SimContext): void {
+  private updateActivated(ctx: SimContext, stirs: { n: number }): void {
     const pl = this.player;
     const end = this.time + ctx.dt; // every update this step simulates up to here
     const sleepers = (this.sleepers ??= new Sleepers(this.level, this.physics, this.events)); // (a test may turn activation on after the fact)
@@ -104,7 +104,9 @@ export class Sim {
       if (!sleepy || pl === null) {
         this.dormant.delete(a);
         this.lastUpdate.set(a, end);
+        stirs.n++;
         a.update(ctx);
+        stirs.n++;
         continue;
       }
       const d = Math.hypot(a.pos.x - pl.pos.x, a.pos.z - pl.pos.z);
@@ -118,12 +120,16 @@ export class Sim {
         // waking: one fixed step, no catch-up on the time it slept
         this.dormant.delete(a);
         this.lastUpdate.set(a, end);
+        stirs.n++;
         a.update(ctx);
+        stirs.n++;
         continue;
       }
       if (d <= ACTIVATION.full || ACTIVATION.thinEvery <= 1) {
         this.lastUpdate.set(a, end);
+        stirs.n++;
         a.update(ctx);
+        stirs.n++;
         continue;
       }
       if ((this.stepCount + a.id) % ACTIVATION.thinEvery !== 0) continue;
@@ -133,8 +139,11 @@ export class Sim {
       const tc = this.thinCtx ?? (this.thinCtx = { ...ctx });
       Object.assign(tc, ctx);
       tc.dt = thinDt;
+      stirs.n++;
       a.update(tc);
+      stirs.n++;
     }
+    stirs.n++; // (what comes after the loop may move anybody)
   }
 
   private settleActors(): void {
