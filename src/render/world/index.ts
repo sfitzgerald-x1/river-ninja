@@ -757,8 +757,7 @@ export class InkWorldRenderer implements WorldRenderer {
       for(const mesh of this.village.meshes) if(mesh.instanceColor) mesh.material=tintedInstances ??= instanceWash();
       this.root.add(...this.village.meshes,...this.village.lights);
     }
-    const sites=this.village?.smoke.length?level.decor.concat(this.village.smoke):level.decor;
-    this.hearth = campfires(sites,field,camp,toll?.camp);
+    this.hearth = campfires(level.decor,field,camp,toll?.camp);
     if (this.hearth) this.root.add(this.hearth.mesh,this.hearth.lamp);
     const hall = shogunCourt(level);
     if (hall) {
