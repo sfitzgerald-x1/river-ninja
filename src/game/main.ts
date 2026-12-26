@@ -339,6 +339,7 @@ sim.events.on('hit', (e) => {
 // At the run's end: free the mouse (share link clickable), stop pointer-lock capture clicks, retire the touch layer, and
 // let a fresh tap / click anywhere on the view restart (the DOM share link sits outside the canvas, so it never restarts).
 let runEnded = false;
+let fullClear = false;
 // A restart needs a FRESH press made after a short guard (the killing blow's own click / a press latched before the
 // guard ends must not restart): listeners are attached only once the guard has passed, so only new events count.
 const RESTART_GUARD_MS = 400;
@@ -349,6 +350,7 @@ const endClock = new EndClock();
 sim.events.on('runEnd', ({ result }) => {
   if (result.completed) store.finish(); // a completed run is over (only if this tab still owns it): the next visit starts fresh
   runEnded = true;
+  fullClear = result.completed && result.bosses === 4 && !!hud?.drawsRun;
   world.endRun?.(result.completed);
   input.dispose(); // stop capturing keys (Tab focuses the share link again); restart has its own listeners below
   input.pointerLock = false;
@@ -360,7 +362,7 @@ sim.events.on('runEnd', ({ result }) => {
     window.addEventListener('keydown', (e) => {
       if (RESTART_KEYS.has(e.code) && !e.repeat) playAgain();
     });
-  }, RESTART_GUARD_MS);
+  }, fullClear ? 0 : RESTART_GUARD_MS); // victory takes the first press in capture until the finished frame
 });
 cam.snap(player.pos, level.spawns.playerYaw);
 
@@ -1218,7 +1220,7 @@ const hooks: LoopHooks = {
     const showMenuCue = !paused && !runEnded && !awaitingStart && !touch.active && !run.falling && bossBarHold <= 0 && !openingCinematic;
     menu.frame({ cue: showMenuCue, paused, runEnded, canStartNew: store.active, touch: touch.active, width: stage.width, height: stage.height, secrets: hv.secrets });
     // a practice start (any ?at= / ?skip=) is not a real run: no share link
-    links.frame({ runEnded, shareVisible: endClock.shareVisible, shareUrl: PRACTICE ? undefined : hv.run.shareUrl });
+    links.frame({ runEnded, shareVisible: fullClear || endClock.shareVisible, shareUrl: PRACTICE ? undefined : hv.run.shareUrl });
 
     // (behind the boot veil, no scene draw until the parallel compile above has finished: see SCENE_COMPILE_CAP_MS)
     if (sceneCompiled || !awaitingStart) {

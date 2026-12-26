@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { clearTime, results, shortDate } from './run';
+import { victoryLayout } from './victory';
 import type { RunResult, RunView } from '../core/contract';
 
 /** A canvas recording each fillText with its screen position (translate / scale tracked through save / restore). */
@@ -33,8 +34,10 @@ const SIZES = [[1280, 720, false], [390, 844, true]] as const;
 /** Every board row cell — rank, time, kills, deaths — and the "this run" label, at its real font size. */
 const rowCells = (texts: { s: string; px: number }[]) =>
   texts.filter(t => /^\d+(:\d\d\.\d)?$/.test(t.s) || t.s === 'this run');
-/** The top of the Play again pill (style.css: bottom 16% + 3.4em at 15px, ~40 px tall). */
-const pillTop = (h: number) => h * 0.84 - (51 + 40);
+function aboveButtons(texts: { y: number; px: number }[], w: number, h: number, run: RunView, touch: boolean) {
+  const { controls } = victoryLayout(w, h, run, touch);
+  for (const t of texts) expect(t.y + t.px / 2, `${w}×${h}`).toBeLessThan(controls);
+}
 
 describe('the local leaderboard on the victory screen', () => {
   it('formats a clear time as m:ss.s and a date short', () => {
@@ -51,8 +54,7 @@ describe('the local leaderboard on the victory screen', () => {
       expect(s).toContain('Your clears'); expect(s).toContain('New best');
       for (const cell of ['1', '23:05.4', '61', '0', 'Dec 20']) expect(s).toContain(cell);
       expect(s).not.toContain('this run');
-      const hint = texts.find(t => t.s.includes('lay again'))!;
-      for (const t of texts) if (t !== hint) expect(t.y).toBeLessThan(pillTop(h));
+      aboveButtons(texts, w, h, victory(mine, [mine], 1), touch);
       expect(texts.find(t => t.s === '23:05.4')!.style).not.toBe(texts.find(t => t.s === 'Time')!.style); // its row in red
     }
   });
@@ -69,20 +71,20 @@ describe('the local leaderboard on the victory screen', () => {
       expect(rowY('23:40.2')).toBeLessThan(rowY(clearTime(others[3].time)));
       const red = texts.find(t => t.s === '23:40.2')!.style;
       expect(texts.find(t => t.s === clearTime(others[0].time))!.style).not.toBe(red);
-      for (const t of texts) if (!t.s.includes('lay again')) expect(t.y).toBeLessThan(pillTop(h));
+      aboveButtons(texts, w, h, victory(mine, board, 4), touch);
     }
   });
 
-  it('an unranked run: the full board, then "this run" beneath it — still above the Play again pill', () => {
+  it('an unranked run: the best five, then "this run" beneath it — still above the Play again pill', () => {
     for (const [w, h, touch] of SIZES) {
       const mine = entry(1950.73, 63, 3, 0), { c, texts } = paper();
       results(c, w, h, victory(mine, others, null), Infinity, 0, touch);
       const s = texts.map(t => t.s);
       expect(s).toContain('this run'); expect(s).toContain('32:30.7');
-      for (let i = 1; i <= 10; i++) expect(s).toContain(String(i));
-      const last = texts.find(t => t.s === clearTime(others[9].time))!.y;
+      expect(s.filter(t => /^\d+:\d\d\.\d$/.test(t))).toEqual([...others.slice(0, 5), mine].map(t => clearTime(t.time)));
+      const last = texts.find(t => t.s === clearTime(others[4].time))!.y;
       expect(texts.find(t => t.s === '32:30.7')!.y).toBeGreaterThan(last);
-      for (const t of texts) if (!t.s.includes('lay again')) expect(t.y).toBeLessThan(pillTop(h));
+      aboveButtons(texts, w, h, victory(mine, others, null), touch);
     }
   });
 
@@ -97,7 +99,7 @@ describe('the local leaderboard on the victory screen', () => {
         const rows = texts.filter(t => /^\d+:\d\d\.\d$/.test(t.s));
         expect(rows.length).toBeGreaterThanOrEqual(1); // at the least, this run's own line
         for (const t of rowCells(texts)) expect(t.px, `${w}×${h} ${t.s}`).toBeGreaterThanOrEqual(10);
-        for (const t of texts) if (!t.s.includes('lay again')) expect(t.y, `${w}×${h} ${t.s}`).toBeLessThan(pillTop(h));
+        aboveButtons(texts, w, h, victory(mine, [...board], rank), w < 460);
         // This run is always on screen: in its row, or on its own line.
         expect(texts.some(t => t.s === clearTime(mine.time))).toBe(true);
       }
@@ -136,14 +138,14 @@ describe('the local leaderboard on the victory screen', () => {
     expect(s).toContain('To be continued'); expect(s).not.toContain('Your clears');
   });
 
-  it('the restart hint reads with the Play again button; a victory with no board (practice) has no board', () => {
+  it('the DOM owns the single Play again action; a victory with no board (practice) has no board', () => {
     const { c, texts } = paper();
     results(c, 1280, 720, { state: 'won', time: 900, kills: 30, bosses: 4, deaths: 0, rank: undefined,
       result: { time: 900, kills: 30, bosses: 4, deaths: 0, completed: true, at: day } } as RunView, Infinity, 0, false);
     const s = texts.map(t => t.s);
-    expect(s.some(t => t.includes('Play again'))).toBe(true);
+    expect(s.some(t => t.includes('Play again'))).toBe(false);
     expect(s).not.toContain('Your clears');
     const tap = paper(); results(tap.c, 390, 844, victory(entry(900, 30, 0, 0), [entry(900, 30, 0, 0)], 1), Infinity, 0, true);
-    expect(tap.texts.map(t => t.s)).toContain('Tap to play again');
+    expect(tap.texts.map(t => t.s)).not.toContain('Tap to play again');
   });
 });

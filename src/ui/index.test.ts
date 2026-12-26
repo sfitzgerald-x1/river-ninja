@@ -52,7 +52,7 @@ it('owns the run-end screen even when the legacy death flag is set, then resets 
   expect(draw(0.7)).toEqual(['Fallen', '01:13.750', '17 kills   ·   2/4 bosses defeated', expect.stringContaining('Play again')]);
   const result = { time: 99, kills: 28, bosses: 4, completed: true, at: 123, deaths: 0 };
   view.run = { ...result, result, rank: null, state: 'won' };
-  expect(draw()).toEqual(['Victory', '01:39.000', '28 kills   ·   4/4 bosses defeated', 'No deaths', expect.stringContaining('Play again')]);
+  expect(draw()).toEqual(['Victory', '01:39.000', '28 kills   ·   4/4 bosses defeated', 'No deaths']);
   bus.emit('runStart', { at: 0 });
   view.dead = false; view.run = { state: 'running', time: 0, kills: 0, bosses: 0 };
   const labels = draw(); expect(labels).toContain('00:00'); expect(labels).not.toContain('NEW ABILITY');
@@ -134,7 +134,7 @@ it('masks only the feinting target until one exit remains, even when locks chang
   bus.emit('runStart', { at: 0 }); bus.emit('lockOn', { targetId: 2 }); expect(visible()).toBe(true);
 });
 
-it.each(['dead', 'won'] as const)('switches desktop hints to touch even on a hybrid and retains tap on %s results', state => {
+it.each(['dead', 'won'] as const)('switches desktop hints to touch even on a hybrid and hides desktop keys on %s results', state => {
   const hud = new InkHud(), bus = new EventBus<GameEvents>(); hud.attach(bus);
   const view: HudView & { touchControls?: boolean } = {
     hp: 4, maxHp: 5, shuriken: 4, shurikenMax: 5, charge: 0, boss: null, hidden: false, lockOn: null,
@@ -170,7 +170,11 @@ it.each(['dead', 'won'] as const)('switches desktop hints to touch even on a hyb
   expect(text.join('|')).not.toMatch(/click|mouse|space|shift|tab|\b[XRFEQZ]\b/i);
   // Results receive a fresh view without the now-disposed touch controls.
   delete view.touchControls;
-  expect(draw({ ...view, paused: false, run: { state, kills: 8, bosses: 2, time: 47 } }, 2)).toContain('Tap to play again');
+  const end = draw({ ...view, paused: false, run: { state, kills: 8, bosses: state === 'won' ? 4 : 2, time: 47 } }, 2);
+  if (state === 'won') {
+    expect(end).toContain('Victory');
+    expect(end).not.toMatch(/play again/i); // one real HTML button instead
+  } else expect(end).toContain('Tap to play again');
   expect(text.join('|')).not.toMatch(/click|space/i);
   hud.dispose();
 });
