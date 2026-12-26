@@ -718,13 +718,18 @@ ${garden.soil}
         vec3 shadow=shadowTint();
         float level=clamp(.67+light*.56-(1.-shadow.g)*.73,0.,1.);
         #ifdef TERRAIN
+          // The seasonal grass passes run after the ink. Keep their dye off
+          // painted ground, using the coverage of each print, not the road.
+          float floorPrint=0.;
           vec3 paperInk=loadInk(p*.155,col,col*vec3(.52,.60,.74),level,(1.-facing)*slope);
           #ifdef DEN_MAPLE
             vec3 litter=p-denRoot;
             if(dot(litter,litter)<289.) {
               vec4 print=texture2D(denCarpet,.5+litter.xz/34.);
               float dry=1.-smoothstep(.12,.68,abs(litter.y));
-              paperInk=mix(paperInk,print.rgb*(.62+.54*level+.32*grain),print.a*dry);
+              float leaves=print.a*dry;
+              floorPrint=max(floorPrint,leaves);
+              paperInk=mix(paperInk,print.rgb*(.62+.54*level+.32*grain),leaves);
             }
           #endif
           #ifdef CHERRY_FALL
@@ -732,7 +737,9 @@ ${garden.soil}
             if(dot(fallen,fallen)<225.) {
               vec4 blossom=texture2D(cherryCarpet,.5+fallen.xz/30.);
               float floorPetals=1.-smoothstep(.16,.64,abs(fallen.y));
-              paperInk=mix(paperInk,blossom.rgb*(.53+.58*level+.32*grain),blossom.a*floorPetals);
+              float petals=blossom.a*floorPetals;
+              floorPrint=max(floorPrint,petals);
+              paperInk=mix(paperInk,blossom.rgb*(.53+.58*level+.32*grain),petals);
             }
           #endif
           #ifdef GLADE
@@ -1296,7 +1303,9 @@ ${garden.stone}
             stoneInk*=.96+.33*grain+.16*(fine.g-.5)+.24*pool-.18*marks;
             stoneInk*=1.-.54*(1.-smoothstep(.004,.034+aa,joint))*(1.-aa*4.);
             stoneInk*=.45+.55*ground.r;
-            paperInk=mix(paperInk,stoneInk*(.62+.55*level),smoothstep(-.15,.11,margin));
+            float paving=smoothstep(-.15,.11,margin);
+            floorPrint=max(floorPrint,paving);
+            paperInk=mix(paperInk,stoneInk*(.62+.55*level),paving);
           }
         #endif
         #ifdef FROST
@@ -1592,8 +1601,8 @@ ${garden.slate}
         ${morning()?`#if defined(TERRAIN) && defined(WALKING_PATHS) && !defined(PAST_SPRING)
         float dawn=bower(p)*smoothstep(.61,.84,N.y);
         if(dawn>0.){
-          float path=smoothstep(.03,.5,texture2D(pathMap,(p.xz-bounds.xy)/bounds.zw).r);
-          float green=dawn*(1.-path);
+          float path=smoothstep(.03,.5,max(track.r,track.g));
+          float green=dawn*(1.-path)*(1.-floorPrint);
           float flank=sin(.92*p.x-.54*p.z+.74*pool+.7*gust(p));
           float gaps=smoothstep(.28,.64,.35*flank+.25*cos(.9*p.z+.74*p.x+grain)+.35*pool+.34*grain);
             vec3 moss=mix(vec3(.046,.117,.009),vec3(.354,.537,.025),clamp(grain*.44+.54*gaps+.34*pool-.18,0.,1.));
@@ -1607,10 +1616,10 @@ ${garden.slate}
         if(reedLight){
           float fieldLight=smoothstep(.56,.98,shadow.g);
           float levelGround=smoothstep(.65,.91,N.y);
-          // Broad growth broken by the finer grain, never across the road.
+          // A road can cross a larger paved court, or miss it altogether.
           float tuft=smoothstep(-.25,.32,pool*.8+grain*.51+fine.r*.5-.25);
           vec3 grassDye=mix(vec3(.043,.102,.008),vec3(.226,.397,.029),tuft);
-          col=mix(col,grassDye*(.94+grain*.49)*ground.r,.92*daylight.y*levelGround*(1.-mask));
+          col=mix(col,grassDye*(.94+grain*.49)*ground.r,.92*daylight.y*levelGround*(1.-mask)*(1.-floorPrint));
           // Turn only light received through the gate into liquid gold.
           float amber=daylight.z*levelGround;
           col*=1.+amber*mix(vec3(.23,.079,-.077),vec3(1.,.25,-.54),fieldLight);
