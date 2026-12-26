@@ -1590,7 +1590,7 @@ export class SorceressActor implements EnemyActor, PressureArcher {
     }
     return false;
   }
-  private warpPlace(ctx: SimContext, P: Vec3, hider: boolean): Vec3 | null {
+  private warpPlace(ctx: SimContext, P: Vec3, hider: boolean, off = this.keepOff()): Vec3 | null {
     const G = this.ground!;
     // (she arrives in the air and roused, however she stood)
     G.afoot = G.homeward = false;
@@ -1604,7 +1604,7 @@ export class SorceressActor implements EnemyActor, PressureArcher {
       inside: (x, z) => this.insideEdge(ctx, x, z),
       rng: this.rng,
       hider,
-      minFromPlayer: this.keepOff(),
+      minFromPlayer: off,
     });
   }
   /** Is x / z well inside her own boxes (true: she has none), and as far on her side of every battle's edge? */
@@ -1656,6 +1656,7 @@ export class SorceressActor implements EnemyActor, PressureArcher {
     if (!there) return;
     this.slip = null;
     this.ward.raise(); // (after every warp)
+    if (this.stage === 'down') return this.arrive(ctx); // (no way down was free: this warp was it)
     this.dartAt = Math.max(this.dartAt, ctx.time);
     if (s.hider) {
       // (the pause is for one who has not struck her)
@@ -1726,7 +1727,7 @@ export class SorceressActor implements EnemyActor, PressureArcher {
         for (let s = 0.1; s < way.len && free; s += 0.1) free = this.fits(ctx, way.at(s));
         if (free) return way;
       }
-    console.error(`[sorceress] ${this.id}: no free way from her place down to her ground (she appears there instead)`);
+    console.error(`[sorceress] ${this.id}: no free way from her place down to her ground (she warps there instead)`);
     return null;
   }
   private fits(ctx: SimContext, pos: Vec3): boolean {
@@ -1757,12 +1758,24 @@ export class SorceressActor implements EnemyActor, PressureArcher {
     this.turn(ctx.dt);
     this.vel = { x: (this.pos.x - was.x) / ctx.dt, y: (this.pos.y - was.y) / ctx.dt, z: (this.pos.z - was.z) / ctx.dt };
     if (this.wayT < T - 1e-9) return;
-    if (!W) {
-      const to = { x: this.home.x, y: this.home.y + SORCERER.height, z: this.home.z };
-      ctx.events.emit('teleport', { actorId: this.id, phase: 'vanish', from: { ...this.pos }, to: { ...to }, duration: 0 });
-      ctx.events.emit('teleport', { actorId: this.id, phase: 'appear', from: { ...this.pos }, to: { ...to }, duration: 0 });
-      this.pos = to;
+    if (!W) return this.warpDown(ctx);
+    this.arrive(ctx);
+  }
+  /** NO WAY DOWN IS FREE (shut shutters): her ordinary warp takes her, its sign and its place too: in his picture, on her ground, never within SORCERESS.down.clear of him.
+   *  Is there no such place, she stays up here and asks again. Has she to stand by meanwhile, she is back at her post, as if nobody had called her. */
+  private warpDown(ctx: SimContext): void {
+    if (this.keeps) {
+      this.stage = 'perch';
+      return;
     }
+    const p = ctx.player;
+    if (!p?.alive() || ctx.time < this.slipAt) return;
+    const off = Math.max(this.keepOff(), SORCERESS.down.clear), to = this.warpPlace(ctx, p.pos, false, off);
+    if (to && distXZ(to, p.pos) >= SORCERESS.down.clear) this.beginSlip(ctx, to, false);
+    else this.slipAt = ctx.time + SORCERESS.owed.retry;
+  }
+  /** She is down: from here she fights on her ground. */
+  private arrive(ctx: SimContext): void {
     this.stage = 'ground';
     this.way = null;
     this.vel = { x: 0, y: 0, z: 0 };

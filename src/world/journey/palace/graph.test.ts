@@ -52,13 +52,14 @@ describe('fortGraph (I-1 (G))', () => {
         for (let i = 1; i < way.length; i++) expect(linked(way[i - 1], way[i], kinds), `${name}: ${way[i - 1]} → ${way[i]}`).toBe(true);
       const seen = new Set(['K0']), q = ['K0'];
       while (q.length) { const s = q.pop()!; for (const l of g.links) for (const [x, y] of [[l.a, l.b], [l.b, l.a]]) if (x === s && !seen.has(y)) { seen.add(y); q.push(y); } }
-      expect(g.spaces.filter((s) => !seen.has(s.id)).map((s) => s.id)).toEqual([]);
+      // (the east ward: its brook door is walled up, he only gets in and out by a jump over the water yard's wall: gates.test.ts (11))
+      expect(g.spaces.filter((s) => !seen.has(s.id)).map((s) => s.id)).toEqual(['EW']);
       // HIS HALL: entered only by his doors' gate
       expect(g.links.filter((l) => l.a === 'BOSS' || l.b === 'BOSS').map((l) => `${l.a}–${l.b} ${l.kind} ${l.barred?.gate}`)).toEqual(['K8–BOSS gate G8']);
       // THE BARRED GATES (I-2's records): with the garden on, G-COURT replaces G5/G6 (drawbridge & alleys shut by withCourt; G-H is the hall's way out)
       const wantGates = courtStands(L)
-        ? ['G-COURT', 'G-D', 'G-H', 'G-SANMON', 'G3', 'G8', 'POSTERN', 'W1-DOOR', 'W2-DOOR']
-        : ['G-D', 'G-H', 'G-SANMON', 'G3', 'G5', 'G6', 'G8', 'POSTERN', 'W1-DOOR', 'W2-DOOR', ...(hallIsFirst(L) ? [] : ['W4-DOOR'])];
+        ? ['G-COURT', 'G-D', 'G-H', 'G-SANMON', 'G3', 'G8', 'W1-DOOR', 'W2-DOOR']
+        : ['G-D', 'G-H', 'G-SANMON', 'G3', 'G5', 'G6', 'G8', 'W1-DOOR', 'W2-DOOR', ...(hallIsFirst(L) ? [] : ['W4-DOOR'])];
       expect(g.links.filter((l) => l.barred).map((l) => l.barred!.gate).sort()).toEqual(wantGates);
     });
   it("today's layout has no palace", T, () => {

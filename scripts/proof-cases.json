@@ -518,12 +518,11 @@
       "the palace, from the gate box to inside the Shogun’s doors > the way itself: nobody posted and every gate lifted, the real player walks it end to end",
       "the palace, from the gate box to inside the Shogun’s doors > no row of this file waits for a piece: only what went with the west wing is missing",
       "the palace, from the gate box to inside the Shogun’s doors > the garden on foot: through the grounds of all four seasons, over its bridges, and out by the temple’s gate",
-      "the palace, from the gate box to inside the Shogun’s doors > the pieces agree: 25 enemies, and every gate is still shut 2 s after the start",
+      "the palace, from the gate box to inside the Shogun’s doors > the pieces agree: 23 enemies, and every gate is still shut 2 s after the start",
       "the palace, from the gate box to inside the Shogun’s doors > the first gate alone: he clears the gate box, the portcullis lifts, and he walks into the drill yard",
       "the palace, from the gate box to inside the Shogun’s doors > G-D (the drill yard): the first squad's last member dies while he stands at the gate, and he waits there",
       "the palace, from the gate box to inside the Shogun’s doors > the Shogun's doors (the forecourt): the first squad's last member dies while he stands at the gate, and he waits there",
       "the palace, from the gate box to inside the Shogun’s doors > every opening the palace map gives these courts has a place in the list",
-      "the palace, from the gate box to inside the Shogun’s doors > a side way out, the postern's threshold: he is not held there, and walking back into the court raises the whites with their full warning",
       "the palace, from the gate box to inside the Shogun’s doors > the next squad rises: the last red of G-D (the drill yard) dies while he stands on the sanmon's passage",
       "the palace, from the gate box to inside the Shogun’s doors > the next squad rises: the last red of G-D (the drill yard) dies while he stands on W1's walk, west",
       "the palace, from the gate box to inside the Shogun’s doors > the next squad rises: the last red of G-D (the drill yard) dies while he stands on W1's rubble ramp",
@@ -1071,7 +1070,7 @@
       "no gate opens with its whites alive, wherever he stands and they follow > gate 2: 60 s on every kind of place over or under its floor"
     ],
     "src/world/journey/palace/gatePress.test.ts": [
-      "every barred gate holds the real player > the palace has its nine",
+      "every barred gate holds the real player > the palace has its eight",
       "every barred gate holds the real player > gate 8: tries from both sides, none beyond it, none in it, none held",
       "every barred gate holds the real player > gate 1: tries from both sides, none beyond it, none in it, none held",
       "every barred gate holds the real player > gate 2: tries from both sides, none beyond it, none in it, none held",
@@ -1079,7 +1078,6 @@
       "every barred gate holds the real player > gate 4: tries from both sides, none beyond it, none in it, none held",
       "every barred gate holds the real player > gate 5: tries from both sides, none beyond it, none in it, none held",
       "every barred gate holds the real player > gate 11: tries from both sides, none beyond it, none in it, none held",
-      "every barred gate holds the real player > gate 12: tries from both sides, none beyond it, none in it, none held",
       "every barred gate holds the real player > gate 13: tries from both sides, none beyond it, none in it, none held",
       "every barred gate holds the real player > the control: a bar 0.8 m narrower than its opening lets him through, at every gate and either edge"
     ],

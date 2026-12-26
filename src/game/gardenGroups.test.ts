@@ -1453,6 +1453,22 @@ describe("the garden's four seasons in the game (seed 1)", () => {
     expect([theirs.alive(), stuck.alive(), his.alive()], 'cut, for whoever still holds it').toEqual([false, true, false]);
   }, T);
 
+  it('the Lady struck in the one step between his foot on the seal’s ground and the beginning, her shutters shut: she comes down beside nobody and is back at her post', () => {
+    const p = page(), id = C[3].keepers[0], she = (): Actor => p.enemy(id)!, post = { ...she().pos };
+    const stage = (): string => (she() as unknown as { debug(): { stage: string } }).debug().stage, moved = (): number => Math.hypot(she().pos.x - post.x, she().pos.y - post.y, she().pos.z - post.z);
+    p.step();
+    // (the corner of that ground nearest to where she fights: 2.5 m)
+    p.go({ x: 22, y: p.sim.physics.groundHeight(22, 856, P.floor + palaceLift(p.level) + 1).y, z: 856 });
+    p.strike(id, 5);
+    expect([p.state(), stage()], 'struck before it begins, she is called down').toEqual(['waiting', 'down']);
+    let far = 0;
+    for (let n = 0; n < 12 / FIXED_DT; n++) {
+      p.step();
+      far = Math.max(far, moved());
+    }
+    expect([p.state(), standsBy(p.sim.physics, { id }), far < 0.01, stage()]).toEqual(['fighting', true, true, 'perch']);
+  }, T);
+
   it('autumn starts over: her ghosts are gone and rise anew, and the pagoda’s lamps, out with its archers, are lit again', () => {
     const p = page(emptySave({ gardenSeasons: 2 })), { sim, garden } = p, ghosts = (): number => sim.actors.filter((a) => isWisp(a) && a.hp() > 0).length;
     const lawn: Vec3 = { x: 15.5, y: sim.physics.groundHeight(15.5, 851, P.floor + palaceLift(p.level) + 1).y, z: 851 };

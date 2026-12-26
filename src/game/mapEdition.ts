@@ -114,6 +114,13 @@ export const MAP_EDITIONS: readonly MapEdition[] = [
   },
   {
     edition: 14,
+    news: "The small door by the brook in the palace's drill yard is walled up now.",
+    // the brook door (gate 12) and the two reds behind it (3048, 3049) are gone, on the user's word
+    // (no `rebuilt` area: a stored pose only counts right by its shrine, and none stands near that door)
+    changed: { groups: [520] },
+  },
+  {
+    edition: 15,
     news: 'A sorceress guards the foot of the stone watchtower now, and her ward shuts its stair until she falls.',
     // Watch meadow battle 246 (sorceress #2158; camp reds 2140-2143 & top sorcerer 2157 retired)
     changed: { groups: [246], ids: [[2140, 2143], [2157, 2158]] },
