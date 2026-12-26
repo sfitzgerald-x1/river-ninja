@@ -41,6 +41,9 @@ import { SUMMER_WOOD } from './summerWood';
 import { GRAVEYARD } from './mournersOn';
 import { WATCH_CRAGS_ON } from '../watchCrags';
 import { WATCH_V2_ON } from './watchV2On';
+import { GARDEN_GROUPS_ON } from './palace/gardenGroups';
+import { TEMPLE_COURT_ON } from './palace/templeCourt';
+import { TEMPLE_COURT_GROUND_ON } from '../palaceGround';
 
 const T = 1_800_000;
 // (by hand once more: saves use these numbers)
@@ -56,7 +59,7 @@ const EDITIONS: readonly MapEdition[] = [...MAP_EDITIONS.filter((e) => e.edition
 
 function build(): Level {
   const on = [CAMPFIRE_ON, CAMPFIRE_GROUND_ON, CAMPFIRE_FIGHT_ON];
-  const off: { on: boolean }[] = [FALLS_HILL_ON, RING_GROUND_ON, SUMMER_TOWN_ON, SUMMER_SIDE_ON, SUMMER_WOOD_ON, SUMMER_KEEPERS as { on: boolean }, SUMMER_WOOD.quiet as { on: boolean }, GRAVEYARD, WATCH_V2_ON, WATCH_CRAGS_ON];
+  const off: { on: boolean }[] = [FALLS_HILL_ON, RING_GROUND_ON, SUMMER_TOWN_ON, SUMMER_SIDE_ON, SUMMER_WOOD_ON, SUMMER_KEEPERS as { on: boolean }, SUMMER_WOOD.quiet as { on: boolean }, GRAVEYARD, WATCH_V2_ON, WATCH_CRAGS_ON, GARDEN_GROUPS_ON, TEMPLE_COURT_ON, TEMPLE_COURT_GROUND_ON];
   const wasOn = on.map((s) => s.on), wasOff = off.map((s) => s.on);
   for (const s of on) s.on = true;
   for (const s of off) s.on = false;

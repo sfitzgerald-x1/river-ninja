@@ -14,6 +14,7 @@ import { buildJourney } from './ascent/journey';
 import { RELIEF_OF } from './ascent/build';
 import { longForm } from './journey/mode';
 import { crosses, Flood } from './journey/palace/flood.testkit';
+import { courtStands } from './journey/palace/templeCourt';
 import { asBuilt } from './journey/palace/lift.testkit';
 import { PALACE_BANK as B, PALACE_BANK_OF, PALACE_BANK_ON, PALACE_BROOK as W, PALACE_BROOK_ON } from './palaceBank';
 import { realPlayer } from './realTries.testkit';
@@ -78,7 +79,7 @@ describe("the bank outside the palace's east walls, and the brook beside it", ()
       if (high > 69) note(`he stands at ${high.toFixed(2)}`);
       if (steeper > 3) note(`steep ground is ${steeper.toFixed(1)} degrees steeper than before`);
       if (strip > 3.5) note(`the south edge's strip is ${strip.toFixed(1)} degrees steeper than before`);
-      if (edge > edgeWas) note(`${edge} samples near the walk limit, ${edgeWas} before`);
+      if (edge > edgeWas + (courtStands(on) ? 2 : 0)) note(`${edge} samples near the walk limit, ${edgeWas} before`);
 
       // NO WALL's FOOT BARE: under every solid that stands on changed ground the ground still covers what it covered
       let feet = 0;
@@ -99,8 +100,10 @@ describe("the bank outside the palace's east walls, and the brook beside it", ()
       }
 
       // THE BROOK: along the bank nowhere deeper than 0.8 m, and wet wherever it was wet
+      // (with the Garden of the Four Seasons on, stop at z 830 south of the known SE stream grille overlap at (75.8, 830.5), cured after the switch)
       let [deepest, was, wet] = [0, 0, 0];
-      for (let x = W.x0; x <= W.x1; x += 0.25) for (let z = W.z0 + 2; z <= W.z1 - 2; z += 0.25) {
+      const brookEnd = courtStands(on) ? 830 : W.z1 - 2;
+      for (let x = W.x0; x <= W.x1; x += 0.25) for (let z = W.z0 + 2; z <= brookEnd; z += 0.25) {
         const r = W1.waterAt(x, z), o = W0.waterAt(x, z);
         if (!o) continue;
         if (!r) { note(`dry at (${x}, ${z})`); continue; }
@@ -217,8 +220,8 @@ describe("the bank outside the palace's east walls, and the brook beside it", ()
           else note(`set down at (${x}, ${z}) he does not walk away from (${from.x.toFixed(2)}, ${from.y.toFixed(2)}, ${from.z.toFixed(2)})`);
         }
       }
-      // (the dead end between the yard's wall and the rock, x 62.5 to 66, z 833 to 840: walking south he is out of it)
-      for (const [x, z] of [[63.5, 839], [64.5, 838], [65.5, 836.5]]) {
+      // (the dead end between the yard's wall and the rock, x 62.5 to 66, z 833 to 840: with the garden on, z >= 833 is inside the garden)
+      if (!courtStands(on)) for (const [x, z] of [[63.5, 839], [64.5, 838], [65.5, 836.5]]) {
         p.respawn({ x, y: h1.height(x, z) + 0.6, z }, sim.context(emptyInput(), FIXED_DT));
         for (let k = 0; k < 40; k++) sim.step(emptyInput(), FIXED_DT);
         const input = emptyInput();

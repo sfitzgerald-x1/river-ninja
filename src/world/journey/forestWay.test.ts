@@ -111,7 +111,11 @@ describe("the lit way through the bamboo valley", () => {
       // the lanterns
       const lines = L.paths!.filter((p) => p.id.startsWith('forest-trail-') || p.id === 'village-road');
       const lamps = L.decor.filter((d) => d.tag === 'forest-lantern-lit');
-      expect(lamps.length).toBe(FOREST_DESIGN.lanterns.filter((l) => l.lit).length);
+      expect(lamps.length).toBe(FOREST_DESIGN.lanterns.filter((l) => l.lit && !l.gone).length);
+      // (the glade: one lantern where three stood together, the one beside the lit way on)
+      const glade = lamps.filter((d) => Math.hypot(d.pos.x + 48.8, d.pos.z - 618) < 6);
+      expect(glade.length, 'one lantern in the glade').toBe(1);
+      expect(Math.hypot(glade[0].pos.x + 49.32, glade[0].pos.z - 620.66), 'it is the one by the way on (the build moves it clear of the trail)').toBeLessThan(2.5);
       for (const d of lamps) {
         for (const p of lines) for (let i = 0; i + 1 < p.points.length; i++) if (segDist(d.pos.x, d.pos.z, p.points[i], p.points[i + 1]) < p.width / 2 + 0.3) problems.push(`a lantern on ${p.id} at ${at(d.pos.x, d.pos.z)}`);
         if (Math.abs(d.pos.y - phys.groundHeight(d.pos.x, d.pos.z).y) > 0.05 || phys.waterAt(d.pos.x, d.pos.z) || hf.slopeDeg(d.pos.x, d.pos.z) > 30) problems.push(`a lantern off its ground at ${at(d.pos.x, d.pos.z)}`);

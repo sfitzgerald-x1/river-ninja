@@ -9,6 +9,7 @@ import { buildJourney } from '../../ascent/journey';
 import { GUARD_BOXES } from './garrison';
 import { HALL_FIRST } from './hallIsFirst';
 import { asBuilt } from './lift.testkit';
+import { TEMPLE_COURT_ON } from './templeCourt';
 
 const T = { timeout: 1_800_000 };
 const CELL = 0.25, STEP = 0.5, MAX_GAP = 4;
@@ -55,7 +56,8 @@ describe('guard boxes', () => {
   it('hold their posts with room for the body, and stop a guard only in openings of at most 4 m', T, () => {
     const L = asBuilt(() => buildJourney(1)), ph = new PhysicsWorld(L);
     const boxed = L.spawns.enemies.filter((e) => e.guardBox && (e.groupId ?? 0) >= 500);
-    expect(boxed.map((e) => e.id).sort()).toEqual([3021, 3031, 3032, 3047]); // (reds only: a boxed heavy could be burned from the doorway for nothing)
+    expect(boxed.map((e) => e.id).sort()).toEqual(TEMPLE_COURT_ON.on ? [3021] : [3021, 3031, 3032, 3047]); // (the Garden of the Four Seasons stands where 3031, 3032 and 3047 were)
+    // // (reds only: a boxed heavy could be burned from the doorway for nothing)
     expect(boxed.every((e) => (e.class ?? 'blade') === 'blade')).toBe(true);
     const [hx0, hz0, hx1, hz1] = HALL_FIRST.hall; // (3021 keeps to the audience hall's floor: hallFirst.test.ts)
     for (const e of boxed) {

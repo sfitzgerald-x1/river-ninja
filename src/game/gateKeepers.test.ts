@@ -118,6 +118,22 @@ describe('the gatekeepers’ line and marks', () => {
     expect(r.line()).toBeNull();
   });
 
+  it('keepers with a `courtName`: the line speaks as at a court, every one who lives is marked, nothing in the moment before it lifts, then that it is open', () => {
+    const r = rig(null, makeLevel(3, { ...GATE, courtName: 'the village' }));
+    const says = () => r.keepers.view([])?.says ?? null;
+    r.at(0, 40);
+    expect([says(), r.line()]).toEqual([{ kind: 'all', left: 3, court: 'the village' }, '0/3 [101,102,103]']);
+    r.kill(102);
+    r.run();
+    expect([says(), r.line()]).toEqual([{ kind: 'all', left: 2, court: 'the village' }, '1/3 [101,103]']);
+    r.kill(101);
+    r.kill(103);
+    r.run();
+    expect([says(), r.shut()]).toEqual([null, true]);
+    r.run(LIFT_CLEAR_S + 0.1);
+    expect([r.line(), r.shut()]).toEqual(['3/3 open []', false]);
+  });
+
   it('`only`: a keeper\u2019s own men share his group but are neither counted nor marked, also after a reload and after a death', () => {
     // 101 and 102 are the keepers; 103 follows one of them
     const yard = () => {

@@ -103,6 +103,8 @@ export const RONIN_WAY_WOODS = {
     ] as readonly { x: number; z: number; r: number }[],
     /** Keep squad K3's fight ground around (36, 414.1) completely clear of solid trunks. */
     k3KeepOut: { x0: 27.5, z0: 406.0, x1: 44.5, z1: 422.5 } as Rect,
+    /** No trunk here: it stood right in the line from the road to the sentry at the first switchback (2107), who is to be seen 20 to 40 m before him. */
+    sentryView: { x0: 5.2, z0: 401.0, x1: 6.7, z1: 402.5 } as Rect,
     roadClear: 2.55,
     space: 3.5,
     oldTree: 2.8,
@@ -428,6 +430,7 @@ export const roninWayWoodsAfterStretch: PostStretchJob = (level, _parts, stretch
   }
 
   let lowerSolids = 0, lowerSlope = 0;
+  const hiding = new Set<number>();
   for (const pt of lowerSpots) {
     if (lowerSolids >= LO.mostSolids && lowerSlope >= LO.mostSlope) break;
     const { x, z } = pt;
@@ -484,6 +487,7 @@ export const roninWayWoodsAfterStretch: PostStretchJob = (level, _parts, stretch
         seed,
         tag: 'gates-wood',
       });
+      if (inRect(LO.sentryView, x, z)) hiding.add(id);
       lowerSolids++;
     } else {
       if (lowerSlope >= LO.mostSlope) continue;
@@ -522,6 +526,12 @@ export const roninWayWoodsAfterStretch: PostStretchJob = (level, _parts, stretch
         tag: warm ? 'shrub' : 'sasa',
       });
     }
+  }
+
+  // (taken out only now, with every die cast: so no other tree of this wood moves for it)
+  if (hiding.size) {
+    level.solids = level.solids.filter((q) => !hiding.has(q.id));
+    level.decor = level.decor.filter((d) => !hiding.has(d.id));
   }
 
   // --- 4. OLD DARK STONE LANTERNS ALONG THE SWITCHBACK APPROACH ---

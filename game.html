@@ -95,8 +95,8 @@
               return shrines[save.shrine] || 'spring';
             } catch (_) { return 'spring'; }
           }
-          // `gardenOn` mirrors TEMPLE_COURT_ON.on (checked by loadingScenes.test.ts): stays false until the Shogun's garden is switched on.
-          var gardenOn = false;
+          // `gardenOn` mirrors TEMPLE_COURT_ON.on (checked by loadingScenes.test.ts): true: the Shogun's garden is on.
+          var gardenOn = true;
           var scenes = { spring: 'sakura', summer: 'ridge', autumn: 'maple', winter: 'bamboo', palace: gardenOn ? 'garden' : 'winter' };
           var scene = scenes[bootSeason()];
           var still = document.getElementById('boot-still');

@@ -7,7 +7,7 @@ import type { Actor, EnemySpawn, InputState, Level, ProjectileView, SimContext }
 import { FIXED_DT } from '../core/contract';
 import { GateController } from '../core/gates';
 import { emptyInput } from '../core/input';
-import { boxCenter, forwardFromYaw, yawOf, type Box3, type Vec3 } from '../core/math';
+import { boxCenter, forwardFromYaw, Rng, yawOf, type Box3, type Vec3 } from '../core/math';
 import { Sim } from '../core/sim';
 import { forgetSquads, prepareNav, squadFor, isNinja, NinjaActor } from '../mechanics/enemies';
 import { isArcher } from '../mechanics/archer';
@@ -41,7 +41,8 @@ import { openingFromPlan } from './gardenOpening';
 import { GARDEN_SEAL_XZ, gardenResumePose, type GardenSeason } from './gardenSeasonSave';
 import mainText from './main.ts?raw';
 import { components } from './registry';
-import { dropInFlightProjectiles, resolveResumePose, resumePlayer } from './resume';
+import { driveRoute } from '../poc/world/routeDriver';
+import { dropInFlightProjectiles, previousShrinePos, resolveResumePose, resumePlayer, resumePoint } from './resume';
 import { SAVE_VERSION, applySaveToLevel, fortGroups, parseSave, serializeSave, type RunSave } from './runSave';
 import { pointOf, resetWorld } from './worldReset';
 
@@ -68,8 +69,8 @@ const emptySave = (more: Partial<RunSave> = {}): RunSave => ({
   v: SAVE_VERSION, ...KEY, shrine: 23, shrines: [23], pose: null, time: 900, kills: 30, deaths: 0, bosses: 0, beaten: [], rung: [], abilities: [], killed: [], counted: [], spent: [], savedAt: 0, ...more,
 });
 
-it('ships switched off', () => {
-  expect(GARDEN_GROUPS_ON.on).toBe(false);
+it('ships switched on', () => {
+  expect(GARDEN_GROUPS_ON.on).toBe(true);
 });
 it('main.ts: the battle is placed and its doors are out before the Sim takes the solids in, and the battle itself is made after the save', () => {
   const at = (what: string): number => { expect(mainText.split(what).length, what).toBe(2); return mainText.indexOf(what); };
@@ -1240,6 +1241,55 @@ describe("the garden's four seasons in the game (seed 1)", () => {
     const time = p.sim.time;
     p.step();
     expect(p.sim.time, 'the fight goes on').toBeGreaterThan(time);
+  }, T);
+
+  // SHRINE 23 IS A REST AFTER A DEATH IN THE FIRST SEASON TOO (with a season won he wakes on the seal instead: `gardenResumePose`). Before the garden has begun: `templeCourtRest.test.ts`
+  it('a rest at shrine 23 after a death in the middle of spring: he stands 10 s and strolls 10 s within 3 m of it, 20 of 20 nobody notices, and spring begins anew when he steps on the mark', () => {
+    const p = page(), c = p.level.checkpoints.find((q) => q.id === 23)!, bad: string[] = [], rng = new Rng(0x5e17);
+    const at = resolveResumePose(p.sim.physics, resumePoint(p.level, 23, { pos: c.pos, yaw: 0 }), null, c.pos, previousShrinePos(p.level, 23));
+    expect([at.source, Math.hypot(at.pos.x - c.pos.x, at.pos.z - c.pos.z) < 0.6]).toEqual(['point', true]);
+    let far = 0, awake = 0, warnings = 0;
+    p.sim.events.on('enemyTelegraph', () => void warnings++);
+    const foes = () => p.sim.actors.filter((a) => a.faction === 'enemy' && a.hp() > 0);
+    /** the whole game's step, for the driver */
+    const world = Object.assign(Object.create(p.sim) as typeof p.sim, { step: (given: InputState | undefined, dt: number): SimContext => {
+      const i = given ?? emptyInput();
+      p.garden.stepEntrance(i, dt);
+      const out = p.sim.step(i, dt);
+      p.battles.step(p.sim.context(i, dt));
+      p.barred.step();
+      return out as unknown as SimContext;
+    } });
+    for (let n = 0; n < 20; n++) {
+      p.go(p.foot);
+      p.until(() => p.garden.entrance.active, 1, `run ${n}: spring opens`);
+      p.until(() => { p.garden.entrance.requestSkip(); return !p.garden.entrance.active; }, 8, `run ${n}: its opening is over`);
+      p.fell([...WALK, ...STORM]);
+      for (let k = Math.round((2 + (n % 5) * 2) / FIXED_DT); k > 0; k--) p.step();
+      awake = Math.max(awake, foes().filter((a) => a.awareness() !== 'unaware').length);
+      p.die(at.pos);
+      const t0 = p.sim.time, w0 = warnings, hp = p.player.hp();
+      const look = (doing: string): boolean => {
+        const who = foes().filter((a) => a.awareness() !== 'unaware').map((a) => `${a.id} ${a.awareness()}`), what = [who.join(', '), warnings > w0 && 'a warning', p.player.hp() < hp && 'hurt', p.garden.entrance.active && 'spring has opened'].filter(Boolean);
+        if (what.length) bad.push(`run ${n}, ${doing} ${(p.sim.time - t0).toFixed(1)} s in at (${p.player.pos.x.toFixed(1)}, ${p.player.pos.z.toFixed(1)}): ${what.join('; ')}`);
+        return what.length > 0;
+      };
+      let seen = false;
+      while (!seen && p.sim.time - t0 < 10) { p.step(); seen = look('standing'); }
+      while (!seen && p.sim.time - t0 < 20) {
+        const a = rng.next() * 2 * Math.PI, r = 3 * Math.sqrt(rng.next()), q = { x: c.pos.x + r * Math.sin(a), z: c.pos.z + r * Math.cos(a) };
+        // (only ground of the shrine's own height that he can walk straight to)
+        if (q.z < P.terrace.floor.z0 + 0.5 || Math.abs(p.sim.physics.groundHeight(q.x, q.z, c.pos.y + 0.6).y - c.pos.y) > 0.3 || p.sim.physics.raycast({ ...c.pos, y: c.pos.y + 0.6 }, { x: q.x, y: c.pos.y + 0.6, z: q.z })) { p.step(); seen = look('waiting'); continue; }
+        driveRoute(world, p.player, [{ x: p.player.pos.x, z: p.player.pos.z }, q], { legTimeout: 1.5, arrive: 0.4, onStep: () => { far = Math.max(far, Math.hypot(p.player.pos.x - c.pos.x, p.player.pos.z - c.pos.z)); return look('strolling') ? 'noticed' : null; } });
+        seen = bad.some((b) => b.startsWith(`run ${n},`));
+      }
+    }
+    console.log(`SHRINE 23 after a death in spring: ${20 - bad.length} of 20 quiet; up to ${awake} awake before he died; he strolled up to ${far.toFixed(1)} m${bad.length ? ` | ${bad.slice(0, 4).join(' | ')}` : ''}`);
+    expect(bad).toEqual([]);
+    expect(awake, 'somebody was fighting him when he died').toBeGreaterThan(3);
+    expect(far, 'm he strolled from the shrine').toBeGreaterThan(2);
+    p.go(p.foot);
+    p.until(() => p.garden.entrance.active, 1, 'spring begins anew');
   }, T);
 
   it('a battle that starts over without a death puts him back too', () => {

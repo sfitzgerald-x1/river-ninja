@@ -24,15 +24,17 @@ describe('the closed strip outside the west walls', () => {
       expect(Z.length).toBe(HILLSIDE.strips.length);
       expect(RETURN_ZONE_TAGS).toContain(HILLSIDE.tag); // (so a fall into it counts as a way off a slide-off top)
       for (const z of Z) expect((STRETCH_OF.get(L)!.replaced ?? []).some((r) => r.kind === 'zone' && r.id === z.id && r.added)).toBe(true);
-      // NOTHING ELSE CARRIES THE MARK, and every marked zone is deep water: whoever looks ahead passes over a marked zone of any kind (`PhysicsWorld.inZone`),
-      // so a killing zone marked by mistake would be walked into (Sol on #572)
+      // EVERY marked zone is deep water and belongs to a known return-zone tag (the west strip or the garden's pockets: whoever looks ahead
+      // passes over a marked zone of any kind (`PhysicsWorld.inZone`), so a killing zone marked by mistake would be walked into — Sol on #572)
       const marked = L.zones.filter((z) => z.returnOnly);
-      expect(marked.map((z) => `${z.id} ${z.kind}`).sort()).toEqual(Z.map((z) => `${z.id} deepWater`).sort());
+      expect(marked.map((z) => `${z.id} ${z.kind}`)).toEqual(marked.map((z) => `${z.id} deepWater`));
+      expect(marked.filter((z) => !RETURN_ZONE_TAGS.includes(z.tag ?? '')).map((z) => `${z.id} ${z.tag}`)).toEqual([]);
+      for (const z of Z) expect(marked.some((m) => m.id === z.id)).toBe(true);
       const kept: string[] = [], bare: string[] = [];
       let n = 0;
-      // (the first court with only gate 1 open; the garden with gates 1 to 3 open)
+      // (the first court with only gate 1 open; the garden with gates 1 to 3 open; loop over the built Z boxes, which templeCourt.ts clips where winter's sand garden begins at z 853)
       for (const [name, from, open] of [['the drill yard', { x: -32, y: 68, z: 806 }, [1]], ['the garden', { x: -15, y: 68, z: 858 }, [1, 2, 3]]] as const)
-        for (const [x1, z0, z1] of HILLSIDE.strips) for (let z = z0 + 0.6; z < z1 - 0.4; z += 2) for (let x = x1 - 0.4; x > x1 - 34; x -= 2) {
+        for (const zone of Z) for (let z = zone.box.min.z + 0.6; z < zone.box.max.z - 0.4; z += 2) for (let x = zone.box.max.x - 0.4; x > zone.box.max.x - 34; x -= 2) {
           const g = ph.terrainHeight(x, z);
           if (ph.terrain.normal(x, z).y <= 0.65) continue; // (steep rock: nobody stands there)
           if (g > HILLSIDE.y1 - 0.5) { if (g < 80) bare.push(`(${x.toFixed(1)}, ${g.toFixed(1)}, ${z.toFixed(1)})`); continue; }

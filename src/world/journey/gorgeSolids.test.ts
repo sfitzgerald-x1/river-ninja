@@ -12,6 +12,7 @@
 import { describe, expect, it } from 'vitest';
 import type { Level, Solid } from '../../core/contract';
 import { buildJourney, GORGE_OUTER, JOURNEY_PARTS } from '../ascent/journey';
+import { courtStands } from './palace/templeCourt';
 import { slotFaces } from '../relief';
 import { composeLeg4 } from './compose';
 import { longForm } from './mode';
@@ -43,10 +44,8 @@ describe('the slot gorges: every solid within reach, finished level against comp
       const finished = buildJourney(seed);
       const P = JOURNEY_PARTS.get(finished)!;
       const composed = composeLeg4(seed).level;
-      for (const [leg, s] of [
-        [3, P.legs[1]],
-        [4, P.legs[2]],
-      ] as const) {
+      // With the Garden of the Four Seasons on, leg 4's old slot gorge (z 840..912) is replaced by templeCourt.ts; leg 3's slot gorge stays checked.
+      for (const [leg, s] of (courtStands(finished) ? [[3, P.legs[1]]] : [[3, P.legs[1]], [4, P.legs[2]]]) as readonly (readonly [3 | 4, (typeof P.legs)[number]])[]) {
         // (THE STRETCH: the composed leg is unstretched — its boxes and ground read on the finished level through its cuts;
         // the gorge's deck and pit extents stay in OLD coordinates in the record, its faces' boxes moved with the level)
         const g0 = s.checks.gorge!;

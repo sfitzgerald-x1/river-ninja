@@ -291,7 +291,7 @@ export class GateKeepers {
     if (!g) return null;
     if (!('def' in g)) return { gateId: -g.fortId, says: { kind: 'boss', name: g.name }, total: 1, fallen: 0, living: [], open: false };
     const held = this.living(g);
-    if (!g.def.keepers && !g.open && !held.length) return null; // (the moment before it lifts, or before it has counted)
+    if ((!g.def.keepers || g.def.courtName) && !g.open && !held.length) return null; // (the moment before it lifts, or before it has counted)
     // THE NUMBER IS THE GATE'S OWN, those still in hiding included ("2 left" with one in sight): the user wants to be told that all of
     // them must fall, and it says that somebody is left, not where. Only the mark gives a place away, so only the mark waits.
     const sought = (a: Actor): boolean => this.astray(g, a) || (bodily(a) && (hiding(a) ? this.overdue(g, a) : held.length === 1));
@@ -305,6 +305,6 @@ export class GateKeepers {
       return { id: a.id, pos: { x: at.x, y: at.y + (v?.height ?? a.bounds().max.y - a.bounds().min.y), z: at.z } };
     });
     const court = g.def.courtName;
-    return { gateId: g.def.id, ...(g.def.keepers ? {} : { says: { kind: 'all' as const, left: held.length, ...(court ? { court } : {}) } }), total: g.ids.size, fallen: holds ? Math.min(g.ids.size - held.length, g.ids.size - 1) : g.ids.size - held.length, living, open: g.open };
+    return { gateId: g.def.id, ...(g.def.keepers && !court ? {} : { says: { kind: 'all' as const, left: held.length, ...(court ? { court } : {}) } }), total: g.ids.size, fallen: holds ? Math.min(g.ids.size - held.length, g.ids.size - 1) : g.ids.size - held.length, living, open: g.open };
   }
 }

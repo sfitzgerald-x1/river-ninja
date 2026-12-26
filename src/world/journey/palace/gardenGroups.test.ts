@@ -53,8 +53,10 @@ const name = (g: number, c: GardenCome) => `group ${g}, ${c.id} (${c.class})`;
 const all = (g: 1 | 2 | 3 | 4) => [...S.entrances[g], ...S.arrivals[g]];
 
 describe('the four groups of the garden', () => {
-  it('are switched off, and only their keepers are there from the start', () => {
-    expect(GARDEN_GROUPS_ON.on).toBe(false);
+  it('are switched on, every season has its people, and only their keepers are there from the start', () => {
+    // (the game brings the groups in on the finished level when this is on, as `beforeAll` does here)
+    expect(GARDEN_GROUPS_ON.on).toBe(true);
+    expect(GROUPS.filter((g) => !all(g).length), 'a season without anybody').toEqual([]);
     const mine = L.spawns.enemies.filter((e) => e.groupId === GARDEN_GROUP);
     expect(mine.map((e) => [e.id, e.class])).toEqual([[3081, 'berserker'], [3110, 'heavy'], [3084, 'sorceress'], [3080, 'wanderer']]);
     const posted = COURT_POSTS.map((p) => p.id), others = before.filter((id) => !posted.includes(id));
