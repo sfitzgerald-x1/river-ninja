@@ -5392,7 +5392,8 @@ export class PhantomActor implements EnemyActor, Hunter {
     if (distXZ(this.pos, this.post) > 0.4 || wrapAngle(dampAngle(this.yaw, this.postYaw, NINJA.turnRate, FIXED_DT)) !== this.yaw) return false;
     // (one of a battle with a ground of its own has mates, and rests with them until it begins)
     const c = this.squad!.lastContext as SimContext | null;
-    if (c && battleOf(c.level, this.groupId)?.ground) return !this.battleStirred;
+    // An all-white room already knows its floor; no blade seeds lastContext before the first rest check.
+    if (this.room || (c && battleOf(c.level, this.groupId)?.ground)) return !this.battleStirred;
     for (const m of this.squad!.members.values()) if ((m as unknown) !== this && m.alive()) return false;
     return true;
   }
@@ -5429,6 +5430,11 @@ export class PhantomActor implements EnemyActor, Hunter {
     this.watchBattle(ctx);
     const sleeps = this.hunter ? this.huntHold(ctx) : this.sleepNow(ctx);
     if (sleeps) this.sleptStep(ctx);
+    // Skip even thin ticks for a still room post. Beyond them let Sim cache dormant sleepers as usual.
+    if (this.room && sleeps && ctx?.player) {
+      const d = distXZ(this.pos, ctx.player.pos);
+      if (d > ACTIVATION.full && d <= ACTIVATION.dormant) return 'hold';
+    }
     return sleeps;
   }
   /** Not asked (Actor.sleepsOn). A hunter's question drives its hunt: it is asked on every step. */

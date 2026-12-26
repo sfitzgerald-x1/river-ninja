@@ -73,6 +73,60 @@ function build(enemies: EnemySpawn[], he: Vec3, battles?: Battle[], runner = fal
 }
 type Fight = ReturnType<typeof build>;
 
+it('storeroom rest: all six sleep at 100 m and notice him on the full-rate step through door 1', async () => {
+  const { buildJourney } = await import('../../world/ascent/journey');
+  const { components } = await import('../../game/registry');
+  const { Sim } = await import('../../core/sim');
+  const { isPhantom } = await import('./phantom');
+  const world = buildJourney(1), enemies = world.spawns.enemies.filter(e => e.groupId === 542);
+  const floor = enemies[0].pos.y, far = at(40, floor + 20, 677);
+  function walk(activation: boolean) {
+    // Room 1 is clear and its exit open. Keep the actual walls, posts, player and battle runner.
+    const level: Level = { ...world, spawns: { ...world.spawns, enemies, player: { ...far }, playerYaw: 0 }, battles: world.battles!.filter(b => b.groupId === 542) };
+    const sim = new Sim(level, { activation }), runner = new Battles(level);
+    const player = components.createPlayer(sim, level);
+    components.spawnSome(sim, level, enemies);
+    const guards = sim.actors.filter(isPhantom);
+    expect(guards.map(a => a.id)).toEqual([3506, 3507, 3508, 3509, 3510, 3511]);
+    const input = emptyInput();
+    const step = () => { sim.step(input, FIXED_DT); runner.step(sim.context(input, FIXED_DT)); };
+    let updates = 0;
+    for (const a of guards) {
+      const update = a.update.bind(a);
+      a.update = ctx => { updates++; update(ctx); };
+    }
+    for (let i = 0; i < 660; i++) {
+      if (i === 60) updates = 0; // one second to place and settle
+      Object.assign(player.pos, far);
+      Object.assign(player.vel, at(0, 0, 0));
+      step();
+    }
+    const farUpdates = updates, resting = guards.filter(a => a.atRest()).length;
+    expect(Math.min(...guards.map(a => distXZ(a.pos, player.pos)))).toBeGreaterThanOrEqual(100);
+    Object.assign(player.pos, at(40, floor + 0.02, 766));
+    Object.assign(player.vel, at(0, 0, 0));
+    input.down.forward = true;
+    input.move.y = 0.5;
+    let entered = 0, noticed = 0, alarm = 0;
+    for (let i = 1; i <= 240 && !alarm; i++) {
+      step();
+      if (!entered && player.pos.z >= 771) entered = i;
+      if (!noticed && guards.some(a => a.awareness() !== 'unaware')) noticed = i;
+      if (runner.roomAlarm(542)) alarm = i;
+    }
+    return { farUpdates, resting, steps: { entered, noticed, alarm } };
+  }
+  const full = walk(false), live = walk(true);
+  line('storeroom rest', `100m 10s: ${live.resting}/6 resting; updates ${full.farUpdates}→${live.farUpdates}; door 1 step ${live.steps.entered}; first notice ${full.steps.noticed}→${live.steps.noticed}, alarm ${full.steps.alarm}→${live.steps.alarm}`);
+  expect(full.farUpdates).toBe(6 * 600);
+  expect(full.steps.entered).toBeGreaterThan(0);
+  expect(full.steps.noticed).toBeGreaterThanOrEqual(full.steps.entered);
+  expect(full.steps.alarm).toBeGreaterThanOrEqual(full.steps.noticed);
+  expect(live.steps).toEqual(full.steps);
+  expect(live.resting).toBe(6);
+  expect(live.farUpdates).toBe(0);
+}, 120_000);
+
 function stores(gap = GAP, lanes?: Battle['lanes']) {
   const floor = [box3(-6, 0, 0, 6, 0, 10), box3(-6, 0, 10, 1, 0, 18)];
   const crates = [box3(-5, 0, 5, -4, 0.85, 7), box3(2, 0, 1, 4, 0.75, 2), box3(-1, 0, 14, 0, 0.9, 15)];
