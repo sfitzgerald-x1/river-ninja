@@ -1315,9 +1315,15 @@ export interface Battle {
     /** TIDES (the user, 25 Dec: "recurring tides of ninja enemies"; "they should instantly fan out"; "a fourth member that is either a white ninja or an archer").
      *  Fours of fodder that come one after the other in a chain. `of[k]`: tide k's members (three blades and a fourth), who come whole or not at all out of the hiding place `from[k]` (Battle.hides).
      *  The first `opening` tides (absent = 1) come as the act opens. Tide k + 1 shows its sign when one of tide k is left, and comes out when the last has fallen and the sign is over; or after
-     *  `lastManSec` (absent = 10) in which that last one has neither opened a warning nor been hit. From tide `half.from` (zero-based) on they wait until all of `half.allFallen` are down, and `half.after` s more:
+     *  `lastManSec` (absent = 3) in which that last one has neither opened a warning nor been hit. From tide `half.from` (zero-based) on they wait until all of `half.allFallen` are down, and `half.after` s more:
      *  a season's second half, whose leader comes out with that tide. A tide that is due has first claim on `maxAlive`. As they appear its members fan out round the player (mechanics). Absent = none. */
-    tides?: { of: number[][]; from: string[]; opening?: number; lastManSec?: number; half?: { from: number; allFallen: number[]; after?: number } };
+    tides?: {
+      of: number[][]; from: string[];
+      /** `or[k]`: tide k's OTHER hiding place (null or absent: none). The place is chosen once, as the tide's sign goes up, and never after: its own if it passes,
+       *  else its other if that passes, else its own all the same. A place passes when the player's feet are `clear` m (absent 12) or more from its `exit` and,
+       *  if it has `cover`, he can see none of the four from where his camera is. Without `or` a tide's own place is not tested: as ever. */
+      or?: (string | null)[]; clear?: number;
+      opening?: number; lastManSec?: number; half?: { from: number; allFallen: number[]; after?: number } };
     /** Stair heads, bridges and feet of climbs (feet positions): blade fodder off its turn takes them and stands there in his view, at most 3 at once, one always left free. Absent = none. */
     holds?: Vec3[];
     /** Holds `caster` (far-lane turn.hold): he begins nothing while `whileAlive` lives and the player's last grounded floor lies inside `box` (a jump on the top keeps the hold; hanging at the rim does not). Absent = none. */
@@ -1328,7 +1334,14 @@ export interface Battle {
     leaves?: number[];
   }[];
   /** (acts) Hiding places fodder emerge from, 3 s after a sign shown there (Garrison gardenWaves.ts). Absent = none. */
-  hides?: { id: string; at: Vec3; exit: Vec3; maxAtOnce: number; sign: 'bamboo' | 'wood' | 'sand' | 'ice' | 'bridge' | 'door' }[];
+  hides?: {
+    id: string; at: Vec3; exit: Vec3; maxAtOnce: number; sign: 'bamboo' | 'wood' | 'sand' | 'ice' | 'bridge' | 'door';
+    /** They come into being BEHIND these trunks as his camera sees them, two behind each, `behind[0]` and `behind[1]` m beyond the trunk on the line from the
+     *  camera through it; the spots are worked out as they appear. Absent: lined up across `at`, as ever. */
+    cover?: { trunks: { x: number; z: number }[]; behind: [number, number] };
+    /** Their way from where they come into being to `exit` (feet positions, in order), run in the open before they fan out. Absent: straight to `exit`. */
+    by?: Vec3[];
+  }[];
   /** (acts) THE MARK IN THE MIDDLE, seen from above: the battle begins as he steps in here and not anywhere on its ground. Until then no member sees him from off the mark, nor can he hurt one from there. Absent = begins anywhere on ground. */
   starts?: Box3;
   /** (acts) THE WARNING STRIP: so many m beyond the open act's ground he is still in the fight, they press him, his hits count, and the 10 s stand; `Battles.away()` says so with
