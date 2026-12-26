@@ -5,7 +5,7 @@ import { PhysicsWorld } from '../core/physics';
 import { makeTestLevel } from '../core/testLevel';
 import { StonePaths } from './ground';
 import { FIGHT, NOISE, createListener, type Cue, type Listened } from './listen';
-import { SOUNDS, dB, type SoundName } from './sounds';
+import { CIRCLE, SOUNDS, dB, type SoundName } from './sounds';
 
 const ME = 1;
 const FOE = 7;
@@ -143,6 +143,21 @@ describe('blades', () => {
     for (const style of ['heavy', 'wide', 'launcher'] as const) expect(hear('swipe', swipe({ style }))).toMatchObject({ name: 'sword-swish-heavy', speed: 1, gain: dB(FIGHT) });
     for (const style of ['thrust', 'back'] as const) expect(hear('swipe', swipe({ style }))).toMatchObject({ name: 'sword-swish', speed: 1, gain: dB(FIGHT) });
     expect(hear('swipe', swipe({ ownerId: FOE }))?.own).toBe(false);
+  });
+
+  it('Dragon’s Breath in his circle: its blast beside the swish, one for each size of its ring, and no fireball leaves him', () => {
+    const l = createListener({ level: makeTestLevel(), physics: ray(null), playerId: () => ME }), e = { ownerId: ME, pos: v3(1, 2, 3), radius: 3, charge: 1 };
+    const both = (fireLevel?: 1 | 2 | 3) => { const c = { ...l.hear('chargeRelease', { ...e, fireLevel })! }, more = l.next(); return [c, more && { ...more }] as const; };
+    for (const level of [1, 2, 3] as const) {
+      const [c, more] = both(level);
+      expect(c).toMatchObject({ name: 'sword-swish-heavy', gain: dB(FIGHT) });
+      expect(more).toMatchObject({ name: CIRCLE.blasts[level - 1], own: true, owner: ME, x: 1, after: 0, gain: 1, speed: 1 });
+    }
+    expect(new Set(CIRCLE.blasts).size).toBe(3);
+    expect(both()[1], 'without fire').toBeNull();
+    const cast = { ownerId: ME, id: 'fire', pos: v3(), dir: up, level: 2 } as const;
+    expect(l.hear('abilityUsed', cast)?.name).toBe('breath-out');
+    expect(l.hear('abilityUsed', { ...cast, circle: true })).toBeNull();
   });
 
   it('the release of a charge is a heavy swish, his own or another’s', () => {

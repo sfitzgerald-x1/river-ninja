@@ -6,7 +6,7 @@ import { terrainFromFn } from '../core/terrain';
 import { makeTestLevel } from '../core/testLevel';
 import { camera } from './fakeAudio.testkit';
 import { GLIDE, LASTING, Places, fade, type Heard } from './lasting';
-import { SOUNDS, dB, type LastingName } from './sounds';
+import { CIRCLE, SOUNDS, dB, type LastingName } from './sounds';
 
 /** An empty plain at height 0, 160 m each way. */
 function plain(more: Partial<Level> = {}, height: (x: number, z: number) => number = () => 0): Level {
@@ -24,7 +24,7 @@ const trees = (kind: Level['decor'][number]['kind'], n: number, x = 0, z = 0): L
 const fire = (x: number, more: Partial<FireZoneView> = {}): FireZoneView => ({ id: 1, pos: v3(x, 0, 0), radius: 1, age: 1, duration: 4, faction: 'enemy', ...more });
 
 it('every lasting sound of the table is asked for once and has its glide', () => {
-  expect(new Set(LASTING).size).toBe(18);
+  expect(new Set(LASTING).size).toBe(21);
   expect(Object.keys(GLIDE).sort()).toEqual([...LASTING].sort());
   for (const n of LASTING) expect(SOUNDS[n], n).toBeDefined();
   expect(Object.keys(places(plain()).loud).sort()).toEqual([...LASTING].sort());
@@ -222,6 +222,17 @@ describe('his powers', () => {
     me({}); // (he lets go: from one charge to the next it would take its time)
     expect(me({ fireCharge: { level: 3, progress: 1, holding: true } })).toMatchObject({ 'breath-charge': 0, 'breath-charge-2': 0, 'breath-charge-3': 1 });
     expect(at(p, 0, 0, 0).loud).toMatchObject({ 'berserk-on': 0, 'phase-on': 0, 'breath-charge': 0 });
+  });
+
+  it('his charged circle: the fire gathers as long as there is any in it, and a charge without it is silent', () => {
+    const p = places(plain()), [one, two, three] = CIRCLE.gathers;
+    const me = (more: Partial<Heard>) => at(p, 0, 0, 0, { pos: v3(), anim: 'chargeWindup', ...more } as Heard).loud;
+    expect(me({ swirlFire: 1, fireCharge: { level: 1, progress: 0, holding: true } })).toMatchObject({ [one]: 0.7, [two]: 0, [three]: 0 });
+    me({});
+    expect(me({ swirlFire: 3 })).toMatchObject({ [one]: 0, [two]: 0, [three]: 1 });
+    // (the HUD tells of a charge, but there is no fire in his circle: he was hit, dodged, let go, or swims)
+    expect(me({ fireCharge: { level: 3, progress: 1, holding: true } })).toMatchObject({ [one]: 0, [two]: 0, [three]: 0 });
+    for (const n of CIRCLE.gathers) expect(3 * GLIDE[n][1], `${n}: s until it is gone`).toBeLessThanOrEqual(0.15 + 1e-9);
   });
 
   it('the held breath grows in one line: no charge begins with a jump or a gap, and one takes over from the other little by little', () => {
