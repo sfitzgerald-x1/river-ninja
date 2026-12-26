@@ -2816,6 +2816,9 @@ export interface SimContext {
   physics: PhysicsWorld;
   events: EventBus<GameEvents>;
   actors: Actor[];
+  /** How often anything has been set going in THIS step: odd while somebody's update runs. While `n` stays the same and is even, nobody has moved. A new object for
+   *  every step. Only in the context of a step of a Sim with activation; absent: anybody may have moved. */
+  stirs?: { n: number };
   player: Actor | null;
   spawnProjectile(p: ProjectileLike): void;
   /** Add an actor mid-step (boss reinforcements). It joins `actors` at the NEXT settlement, right after the actor loop:
