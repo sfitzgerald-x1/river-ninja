@@ -316,7 +316,7 @@ describe('Watch-foot Sorceress #2158 — no-ward Arm (iii) single battle 245 (Le
       const sim = new Sim(sub);
       const hb = new HeartBattles(sub, null, { sim, spawn: () => undefined });
       const hp = new Map<number, number>(ALL14.map((id) => [id, 1]));
-      const body = (p: Vec3) => ({ kind: 'ninja' as const, pos: { ...p }, vel: { x: 0, y: 0, z: 0 }, yaw: 0, bounds: () => box3(p.x - 0.35, p.y, p.z - 0.35, p.x + 0.35, p.y + 1.7, p.z + 0.35), update: () => undefined });
+      const body = (p: Vec3) => ({ kind: 'ninja' as const, pos: { ...p }, vel: { x: 0, y: 0, z: 0 }, yaw: 0, bounds: () => box3(p.x - 0.35, p.y, p.z - 0.35, p.x + 0.35, p.y + 1.7, p.z + 0.35), update: () => undefined, view: () => ({}) });
       for (const e of sub.spawns.enemies)
         sim.actors.push({ ...body(e.pos), id: e.id, faction: 'enemy', groupId: 245, hp: () => hp.get(e.id)!, maxHp: () => 1, alive: () => hp.get(e.id)! > 0, awareness: () => 'alert' } as unknown as Actor);
       const he = { ...body({ x: 108, y: 77.6, z: 511.8 }), kind: 'player' as const, id: 1, faction: 'player' as const, hp: () => 6, maxHp: () => 6, alive: () => true, awareness: () => 'unaware' as const, view: () => ({ grounded: true }), heal: () => 0 };
