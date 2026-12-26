@@ -21,7 +21,7 @@ import { TEMPLE_COURT_ON } from './journey/palace/templeCourt';
 import { longForm } from './journey/mode';
 import { HILLSIDE } from './journey/palace/hillsideReturn';
 import { asBuilt } from './journey/palace/lift.testkit';
-import { PALACE_SLOPE as S, PALACE_SLOPE_OF, PALACE_SLOPE_ON, slopeLimit } from './palaceSlope';
+import { PALACE_SLOPE as S, PALACE_SLOPE_OF, PALACE_SLOPE_ON, shapePalaceSlope, slopeLimit } from './palaceSlope';
 import { CHAINS, chainStep, realPlayer } from './realTries.testkit';
 
 const SEEDS = longForm() ? [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12] : [1, 2, 3];
@@ -231,6 +231,9 @@ describe("the hillside outside the palace's west walls", () => {
       const bad: string[] = [];
       const note = (s: string) => bad.length < 60 && bad.push(s);
       for (const z of rec.open) note(`no hill steep enough behind the floor at z ${z}`);
+      // Control: prove `rec.open` still bites — with the fallback cut off, it names at least z 886.
+      const probe = { ...off.terrain, heights: Float32Array.from(off.terrain.heights) };
+      expect(shapePalaceSlope(probe, { fallback: false }).open, 'control: open names z 886 without the fallback cut').toContain(886);
       const hf = new Heightfield(on.terrain);
       // (1) THE RULE
       const tooHigh = (H: Heightfield, step: number, tell: boolean) => {
