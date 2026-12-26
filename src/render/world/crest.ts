@@ -5,6 +5,7 @@ import { Heightfield } from '../../core/terrain';
 import { inValleyEdgeMask, VALLEY_EDGE_MASK } from '../../world/valleyEdgeMask';
 import { jz, STRETCH_OF, unjz } from '../../world/stretchRecord';
 import type { readForest } from './nature';
+import { farShape, rimY } from './farRibs';
 import { forestReach, type ViewPlanes } from './range';
 import { sendUsed } from './sendUsed';
 
@@ -20,6 +21,8 @@ export function crestPines(level:Level) {
     const side=level.farTerrain.find(f=>sign<0 ? f.originX+(f.cols-1)*f.cellSize===edge : f.originX===edge);
     const seed=level.backdrop.seed ^ (sign<0?0x4811:0x7321);
     const original=new Rng(seed);
+    // Choose the places on the level's own field, stand on the drawn one.
+    const drawn=side && new Heightfield(farShape({farTerrain:[side]})[0]);
     for(const field of [main,...(side?[new Heightfield(side)]:[])]) {
       const {originZ,cellSize,cols}=field.data;
       const far=field!==main;
@@ -54,7 +57,7 @@ export function crestPines(level:Level) {
           // keep-out doesn't redistribute every subsequent grove on this side.
           const h=size*rng.range(.54,1.13), scale=h*rng.range(.84,1.47), yaw=rng.range(0,Math.PI*2);
           if(rng!==original && cuts && z<=cuts[0].z) continue;
-          if(far || inValleyEdgeMask(x,cuts?unjz(z,cuts):z)) rows.push({x,y,z,h,scale,yaw});
+          if(far || inValleyEdgeMask(x,cuts?unjz(z,cuts):z)) rows.push({x,y:far?drawn!.vertex(i,row):rimY(x,z,y),z,h,scale,yaw});
         }
       }
     }

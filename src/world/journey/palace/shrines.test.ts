@@ -78,7 +78,7 @@ describe("the palace's shrines", () => {
       // (13 was the Waystation shrine's: it is gone, its number unused; 21 Temple walk & 24 Terrace retired by the four-seasons garden;
       // the Fort shrine behind the sakura maze's gate has a number of its own: the old one leads back before the maze, `Level.retiredShrines`)
       const fort = SAKURA_MAZE_ON.on ? SAKURA_MAZE.shrineIds.fort : 3;
-      expect(built.filter((c) => c.shrine).map((c) => [c.id, c.name])).toEqual([[1, 'Sakura shrine'], [fort, 'Fort shrine'], [94, 'Village gate shrine'], [10, 'Spur shrine'], [15, 'Gorge shrine'], [18, village(L)]]);
+      expect(built.filter((c) => c.shrine).map((c) => [c.id, c.name])).toEqual([[1, 'Sakura shrine'], [fort, 'Fort shrine'], [94, 'Village gate shrine'], [10, 'Spur shrine'], [15, 'Gorge shrine'], [95, 'Watch foot shrine'], [18, village(L)]]);
       expect(active.map((n) => at(L, n).id)).toEqual([22, 23, 25]);
       expect((L.retiredShrines ?? []).filter((r) => r.id === 21 || r.id === 24).map((r): [number, number | null] => [r.id, r.to]).sort((a, b) => a[0] - b[0])).toEqual([[21, 25], [24, 23]]);
       expect(shrinesOf(L).slice(-4).map((c) => c.name)).toEqual([village(L), ...active]);
