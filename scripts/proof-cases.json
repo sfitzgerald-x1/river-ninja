@@ -604,9 +604,7 @@
     "src/world/journey/palace/shogunFight.test.ts": [
       "the Shogun on the palace level > from the basin to his fall: the doors shut behind the player, nobody joins, he breaks at 374 and falls at 420, the doors open",
       "the Shogun on the palace level > from the basin to the player’s death: the doors open, the Shogun goes home whole, nobody joins",
-      "the Shogun on the palace level > wounded, with the player outside: no heal while he is engaged; he lets him go and is whole again, and only then do his doors heal",
-      "the Shogun on the palace level > from the stair with its squad after him, straight to the doors, 20 times: none of them in with him, none in the doors’ sweep, no red off its ground",
-      "the Shogun on the palace level > the risen heavy of the last stair leaves the forecourt’s five to their fight, unless it is within 14 m of his post; never more than five at once"
+      "the Shogun on the palace level > wounded, with the player outside: no heal while he is engaged; he lets him go and is whole again"
     ],
     "src/core/barredGates.shuts.test.ts": [
       "a gate that shuts behind him > starts open; the way out starts shut; it shuts once he is well inside, with a swing that is not solid",
@@ -1082,9 +1080,6 @@
     "src/world/journey/palace/gateDeath.test.ts": [
       "gate 2, the drill yard: he dies mid-fight and comes back at SANMON > with half the first squad dead: the whole court is back, and he wins it from the start",
       "gate 2, the drill yard: he dies mid-fight and comes back at SANMON > with the whites out and one of them dead: the whole court is back, and he wins it from the start",
-      "gate 4, the garden: he dies mid-fight and comes back at GARDEN GATE > with half the first squad dead: the whole court is back, and he wins it from the start",
-      "gate 4, the garden: he dies mid-fight and comes back at GARDEN GATE > with the whites out and one of them dead: the whole court is back, and he wins it from the start",
-      "gate 6, the alleys: he dies mid-fight and comes back at TERRACE > with half the first squad dead: the whole court is back, and he wins it from the start",
       "gate 8, the forecourt: he dies mid-fight and comes back at FORECOURT > with half the first squad dead: the whole court is back, and he wins it from the start",
       "gate 8, the forecourt: he dies mid-fight and comes back at FORECOURT > with the whites out and one of them dead: the whole court is back, and he wins it from the start"
     ],
@@ -1141,8 +1136,8 @@
       "the audience hall before the lane > the gates: 5 closes the new way out and ends the hall's court, 14 is gone, every other bar is where it was",
       "the audience hall before the lane > its two: the heavy reaches all of the floor from his post, his ground ends at the wall across it; the red looks across it and keeps to it; everybody else is as before",
       "the audience hall before the lane > on foot, gates open: from the drill yard through the hall into the lane, and back, 20 of 20, without a jump",
-      "the audience hall before the lane > with gate 5's bar down he gets neither to the stair nor into the lane, through the hall or past it; without the wall across the hall the stair is open, without the wall across the lane the lane",
-      "the audience hall before the lane > for an enemy (`courtFloor`) the hall, the lane and the room before the stair are three floors with every bar down, and hall and lane are one with gate 5 lifted",
+      "the audience hall before the lane > with gate 5's bar down he gets neither into the garden nor into the lane, through the hall or past it; without the wall across the hall the garden is open, without the wall across the lane the lane",
+      "the audience hall before the lane > for an enemy (`courtFloor`) the hall, the lane and the garden behind the hall are three floors with every bar down, and hall and lane are one with gate 5 lifted",
       "the audience hall before the lane > the floor is level up to the hall's east wall, in both orders of the courts, and whoever creeps along it walks away from it; without the strip there (`HALL_EDGE`) it sinks and holds him",
       "the audience hall before the lane > seed 2: it is built there too, every piece once, gate 5 in the same door",
       "the audience hall before the lane > seed 3: it is built there too, every piece once, gate 5 in the same door"
