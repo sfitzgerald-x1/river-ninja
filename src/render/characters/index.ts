@@ -268,7 +268,7 @@ class ActorInk {
     this.pending += dt;
     const quiet =
       towerTime(v) === undefined &&
-      (v.anim === 'idle' || v.anim === 'walk' || v.anim === 'sit') &&
+      (v.anim === 'idle' || v.anim === 'walk' || v.anim === 'sit' || v.anim === 'drill') &&
       v.grounded &&
       this.unengaged &&
       !v.exposed &&
@@ -1193,7 +1193,10 @@ export class InkCharacterRenderer implements CharacterRenderer {
       const breath = actor.rig.abilities?.breath;
       if (breath) breath.charge = this.scene.userData.fireCharge;
       const every = actor.cadence(v, player);
-      const posed = actor.sync(v, dt, time, (this.lodFrame + v.id) % every !== 0);
+      // Never stagger the members of a practising rank by actor ID. Share
+      // the pose solve, and at distance hold at most one frame together.
+      const offBeat = v.anim === 'drill' ? every > 1 && this.lodFrame % 2 !== 0 : (this.lodFrame + v.id) % every !== 0;
+      const posed = actor.sync(v, dt, time, offBeat);
       if (breath?.charge?.holding && v.anim === 'cast' && v.aim && actor.root.visible && v.hp > 0) {
         // The actual palm, not a nominal shoulder offset. Charge growth is
         // vertical even while the wrist turns over on the way up.
