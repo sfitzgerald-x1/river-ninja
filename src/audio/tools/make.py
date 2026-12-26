@@ -19,11 +19,16 @@ import numpy as np
 
 SR = 44100
 BITRATE = "80k"
+THIN = {"hide-": "48k"}  # long, soft and far off, and only under a fight: the rest of the rate is not heard there
 PEAK = -3.0  # dBFS, of the decoded file
 OFF = 1.0  # dB, how far the loudness may be off
 QUIET_START = 0.005  # s
 LONGEST = 2.3  # s (the sorcerer gathers his storm)
 ALL = 1_700_000  # bytes (fetched only once the player is there: gates, Phase, Berserk, shrine and cries are long)
+# The temple garden's, in a file of their own: fetched only when he comes near it
+GARDEN = ("garden-", "butcher-", "tower-", "winter-", "hide-", "cast-sink", "shogun-")
+GARDEN_ALL = 1_477_000  # bytes (1,323 kB and 5 %: the hiding places' signs last 4 s each, and only who comes near the garden fetches them)
+GARDEN_QUIET, GARDEN_LONGEST = 0.02, 4.4  # s (a sign swells for 3 s and more)
 SILENCE = 10 ** (-50 / 20)  # the game looks for the start with the same threshold …
 MARGIN = 0.25  # s of the round before and after it in the file of a loop: decoders may put silence first, and the game loops from inside it (engine.ts, LOOP_FROM)
 LOOPS_ALL = 1_700_000  # bytes
@@ -44,6 +49,8 @@ PACKS = {
 # The warp: a puff of smoke where somebody vanishes and where he is there (the user, 26 December 2026: "if you removed the wood sound and upped the volume slightly,
 # todays would be good"). Its takes are mixed beforehand from synthesised air and a little of the phase step made with OpenAI, and stay whole. Sound: the CC0 packs in it.
 MIXED = {"phase-out": (), "phase-in": ()}
+# The temple's gate, falling and lifting, has real iron and timber in it (CC0) besides what was made with OpenAI and synthesised. It is cut like all others.
+PARTS = {"garden-temple-shut": ("kenney-rpg", "rubberduck-100"), "garden-temple-lift": ("kenney-rpg", "rubberduck-100")}
 OPENAI = "openai"  # folder of what is made with OpenAI's sound generation: no CC0, named apart in the credits
 
 
@@ -255,11 +262,33 @@ GIVEN = {
     "shrine": ("b", -14, 1.65, 0.4),
     "cry-player": ("b", -14, 0.65, 0.1),
     "cry-king": ("a", -6, 1.45, 0.2),
+    "hide-bridge": ("a", -15, 4.3, 0.1),
+    "cast-sink": ("a", -18, 0.8, 0.12),
+    "garden-spring-rattle": ("b", -11, 3.65, 0.1),
+    "garden-spring-open": ("b", -6, 1.3, 0.25),
+    "garden-spring-shut": ("b", -9, 1.3, 0.25),
+    "garden-summer-open": ("b", -6, 1.7, 0.25),
+    "garden-summer-shut": ("b", -9, 1.7, 0.25),
+    "garden-autumn-open": ("b", -6, 1.45, 0.25),
+    "garden-autumn-shut": ("b", -9, 1.45, 0.25),
+    "garden-winter-open": ("b", -6, 2.85, 0.25),
+    "garden-winter-shut": ("b", -9, 2.85, 0.25),
+    "garden-temple-shut": ("h", -3.5, 3.2, 0.4),
+    "garden-temple-lift": ("a", -7.5, 2.3, 0.4),
+    "butcher-leap": ("a", -12, 1.12, 0.02),
+    "butcher-land": ("a", -5, 0.65, 0.15),
+    "tower-run": ("a", -12, 0.7, 0.02),
+    "tower-unsheathe": ("a", -10, 0.34, 0.02),
+    "winter-slide": ("a", -12, 1.0, 0.08),
+    "winter-cut": ("a", -9, 0.4, 0.05),
 }
 
 
 # Real men's shouts, CC0 1.0: <raw folder>/voices/<sound>/<n>.wav, each a cut out of one recording, and beside it <n>.txt with whose it is. sound: (version, n) …, dB, length, fade
 VOICES = {
+    "tower-roar": ((("a", 1),), -7, 0.8, 0.02),
+    "butcher-roar": ((("a", 1),), -6, 0.75, 0.02),
+    "shogun-hmm": ((("a", 8),), -9, 1.25, 0.05),
     "berserker-roar": ((("a", 1),), -7, 1.1, 0.02),
     "heavy-roar": ((("a", 2),), -8, 1.1, 0.02),
 }
@@ -275,6 +304,13 @@ REAL = {
     "heavy-step-earth": ("b", -16, 0.5, 0.02),
     "heavy-step-stone": ("a", -16, 0.5, 0.02),
     "heavy-step-wood": ("a", -16, 0.5, 0.02),
+    "hide-wood": ("a", -13, 4.3, 0.1),
+    "hide-bamboo": ("a", -15, 4.3, 0.1),
+    "hide-sand": ("a", -15, 4.3, 0.1),
+    "hide-ice": ("a", -13, 4.3, 0.1),
+    "hide-wall": ("a", -15, 4.3, 0.1),
+    "hide-wall-land": ("a", -15, 0.6, 0.05),
+    "hide-wings": ("a", -15, 2.3, 0.1),
 }
 
 
@@ -385,7 +421,7 @@ def given():
             if not stems:
                 raise SystemExit(f"nothing in {OPENAI}/{sound}/{v}")
             used_at[f"{sound}/{name}"] = f"{OPENAI}/{sound}/{v}"
-            for pack in MIXED.get(sound, ()):
+            for pack in MIXED.get(sound, PARTS.get(sound, ())):
                 used.setdefault(pack, set()).add(f"{sound}/{name}")
             yield f"{sound}/{name}", (lambda i, rng, at=f"{OPENAI}/{sound}/{v}", stems=stems, take=whole if sound in MIXED else raw: take(at, stems[i]), len(stems), aim, length, fade)
 
@@ -421,7 +457,7 @@ def finish(x, level, length, fade, loud):
 
 def encode(x, folder, rate=BITRATE):
     path = folder / "take.mp3"
-    fine = FINE.get(KEY.split("/")[0], (str(SR), rate))
+    fine = FINE.get(KEY.split("/")[0], (str(SR), next((r for k, r in THIN.items() if KEY.startswith(k)), rate)))
     # into a file, not a pipe: only then can ffmpeg write the header that tells decoders of the encoder's delay
     ffmpeg(
         ["-y", "-f", "f32le", "-ar", str(SR), "-ac", "1", "-i", "-", "-map_metadata", "-1", "-id3v2_version", "0", "-c:a", "libmp3lame", "-ar", fine[0], "-b:a", fine[1], str(path)],
@@ -519,7 +555,7 @@ def credits():
     lines += ["  Wholly:  " + (", ".join(k for k in TABLE if k in made and k not in raws) or "none")]
     lines += ["  In part: " + (", ".join(k for k in TABLE if k in made and k in raws - apart) or "none")]
     if apart:
-        lines += ["", "Made with OpenAI", "  AI-generated sound effects using OpenAI Sound via Codex, 2026-12-24 UTC: cloth-wrapped footfalls; fabric, straw, rope and paper; shallow water and drops; the air of blades, fans, cuffs and puffs; leaves and stalks; blades, whetstones, bows and arrows; flames, embers, kindling, petals, paper, glass and silk; pressed and rolling cloth; darts on wood and steel points on stone; stream, river, waterfalls, wind in bamboo, leaves and snow, and camp fire. Cut, layered, filtered and level-matched for River Ninja.", "  Licence: NOT CC0. No licence for further use is granted here.", "  Terms:   https://openai.com/policies/terms-of-use/ and https://openai.com/policies/service-terms/", "  Used in: " + ", ".join(k for k in [*TABLE, *rounds] if k in apart), "  Only in part: " + ", ".join(f"{n}/a" for n in MIXED) + ", mixed with the CC0 recordings named above and with synthesised air"]
+        lines += ["", "Made with OpenAI", "  AI-generated sound effects using OpenAI Sound via Codex, 2026-12-24 UTC: cloth-wrapped footfalls; fabric, straw, rope and paper; shallow water and drops; the air of blades, fans, cuffs and puffs; leaves and stalks; blades, whetstones, bows and arrows; flames, embers, kindling, petals, paper, glass and silk; pressed and rolling cloth; darts on wood and steel points on stone; stream, river, waterfalls, wind in bamboo, leaves and snow, and camp fire. Cut, layered, filtered and level-matched for River Ninja.", "  Licence: NOT CC0. No licence for further use is granted here.", "  Terms:   https://openai.com/policies/terms-of-use/ and https://openai.com/policies/service-terms/", "  Used in: " + ", ".join(k for k in [*TABLE, *rounds] if k in apart), "  Only in part: " + ", ".join(f"{n}/a" for n in [*MIXED, *PARTS]) + ", mixed with the CC0 recordings named above and with synthesised air"]
     return "\n".join(lines) + "\n"
 
 
@@ -531,14 +567,13 @@ def main():
     TABLE.update(given())
     TABLE.update(voices())
     TABLE.update(real())
-    blob = b""
-    index = {}
+    packs = {"first": (bytearray(), {}), "garden": (bytearray(), {})}
     loudness = {}
     steel = 0.0  # blade-on-blade/a to the ear, dBFS
     wrong = []
     seen = {}
 
-    def take(x, i, level, length, fade, loud, by, folder, rate=BITRATE):
+    def take(x, i, level, length, fade, loud, by, folder, rate=BITRATE, far=False):
         data, m, down = settle(finish(x, level, length, fade, loud), level, by, folder, rate)
         note = f"  turned down {down:.1f} dB for its peak" if down > 0.15 else ""
         name = f"{KEY} take {i + 1}"
@@ -546,9 +581,9 @@ def main():
             wrong.append(f"{name}: peak {m['peak']:.1f} dBFS")
         if abs(m[by] - level) > OFF and not note:
             wrong.append(f"{name}: {by} {m[by]:.1f} instead of {level:.1f} dBFS")
-        if m["start"] > QUIET_START:
+        if m["start"] > (GARDEN_QUIET if far else QUIET_START):
             wrong.append(f"{name}: {m['start'] * 1000:.1f} ms of silence at the start")
-        if m["length"] > max(LONGEST, length + 0.05):
+        if m["length"] > (GARDEN_LONGEST if far else max(LONGEST, length + 0.05)):
             wrong.append(f"{name}: {m['length']:.2f} s long")
         if data in seen:
             wrong.append(f"{name}: the same as {seen[data]}")
@@ -576,11 +611,13 @@ def main():
         for KEY, (recipe, takes, aim, length, fade) in TABLE.items():
             plain = KEY in STEEL
             loud, by, level = (loudest, "level", aim) if plain else (ear, "ear", steel + aim)
+            blob, index = packs["garden" if KEY.startswith(GARDEN) else "first"]
+            far = blob is packs["garden"][0]
             index[KEY] = []
             rows = []
             for i in range(takes):
                 rng = np.random.Generator(np.random.PCG64(zlib.crc32(f"{KEY}/{i}".encode())))
-                data, m, note = take(recipe(i, rng), i, level, length, fade, loud, by, Path(tmp))
+                data, m, note = take(recipe(i, rng), i, level, length, fade, loud, by, Path(tmp), far=far)
                 rows.append((i, m, len(data), note))
                 index[KEY].append([len(blob), len(data)])
                 blob += data
@@ -598,9 +635,11 @@ def main():
     print("\nto the ear, mean of the takes")
     for key, row in loudness.items():
         print(f"{key:<22}{row['db']:>8.1f}")
-    print(f"{len(seen)} takes, {len(blob) / 1000:.0f} kB")
-    if len(blob) > ALL:
-        wrong.append(f"{len(blob)} bytes in all, {ALL} allowed")
+    for name, limit in (("first", ALL), ("garden", GARDEN_ALL)):
+        blob, index = packs[name]
+        print(f"{name}: {sum(len(v) for v in index.values())} takes, {len(blob) / 1000:.0f} kB")
+        if len(blob) > limit:
+            wrong.append(f"{len(blob)} bytes in {name}.bin, {limit} allowed")
     turns, whole = {}, b""
     with tempfile.TemporaryDirectory() as tmp:
         for sound, (letters, aim) in LOOPS.items():
@@ -645,8 +684,9 @@ def main():
         raise SystemExit(1)
     told = credits()  # (before anything is written: a note may be missing)
     out.mkdir(parents=True, exist_ok=True)
-    (out / "first.bin").write_bytes(blob)
-    (out / "first.json").write_text(json.dumps(index, separators=(",", ":")) + "\n", encoding="utf8")
+    for name, (blob, index) in packs.items():
+        (out / f"{name}.bin").write_bytes(bytes(blob))
+        (out / f"{name}.json").write_text(json.dumps(index, separators=(",", ":")) + "\n", encoding="utf8")
     if turns:
         (out / "loops.bin").write_bytes(whole)
         (out / "loops.json").write_text(json.dumps(turns, separators=(",", ":")) + "\n", encoding="utf8")

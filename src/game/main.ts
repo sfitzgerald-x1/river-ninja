@@ -102,11 +102,12 @@ async function loadGarden() {
   const { GardenIntroShogun } = await import('../mechanics/boss/master/gardenIntro');
   const { GARDEN_BATTLE_GROUP, GARDEN_GATE_HELD, GARDEN_GROUPS_ON, GARDEN_IDS, classOfGroups, placeGardenGroups } = await import('../world/journey/palace/gardenGroups');
   const { COURT_GATE, COURT_HEAD_SHRINE } = await import('../world/journey/palace/courtKeepers');
+  const { gardenWeight, insideGarden } = await import('../render/world/gardenSeasons');
   return {
     SceneOnlyEntrance, createGardenGroupsBattle, prepareGardenGroupDoors,
     GARDEN_OPENING_ID, OPENING_TIMES, createGardenOpening, openingFromPlan, openingShogunWalk, overTrigger,
     GARDEN_SEAL_XZ, gardenOpeningSeenBySave, gardenResumePose, GardenIntroShogun,
-    GARDEN_BATTLE_GROUP, GARDEN_GATE_HELD, GARDEN_GROUPS_ON, GARDEN_IDS, classOfGroups, placeGardenGroups, COURT_GATE, COURT_HEAD_SHRINE,
+    GARDEN_BATTLE_GROUP, GARDEN_GATE_HELD, GARDEN_GROUPS_ON, GARDEN_IDS, classOfGroups, placeGardenGroups, COURT_GATE, COURT_HEAD_SHRINE, gardenWeight, insideGarden,
   };
 }
 /** Null on a level without the court: then nothing of the garden below runs. */
@@ -418,9 +419,13 @@ const gardenOpening = court && sceneEntrance && openingPlaces
       shots: openingPlaces.shots,
       shogunId: introShogun?.id,
       alreadyPast: openingPast, // (its id goes into the seen ones, and so into the save)
+      onLookUp: () => sim.events.emit('bossEntranceCue', { id: court.GARDEN_OPENING_ID, cue: 'grunt', pos: { ...openingPlaces.seal } }),
       onGateShut: () => tellCourtGate({ state: 'shutting', shutIn: 0.6 }),
       // (with a battle its first season opens in the step after this; without one nothing follows)
-      onStartSpring: () => introShogun?.skip(sim.events), // (gone, also when it was cut short)
+      onStartSpring: (skipped) => {
+        if (skipped) sim.events.emit('bossEntranceCue', { id: court.GARDEN_OPENING_ID, cue: 'skipped', pos: { ...openingPlaces.seal } });
+        introShogun?.skip(sim.events); // (gone, also when it was cut short)
+      },
     })
   : null;
 /** He sits on the seal, and the scene may begin. */
@@ -505,7 +510,18 @@ hud?.attach(sim.events, () => sim.time + stepDt, () => sim.time); // events stam
 let drawn: readonly CharacterView[] = []; // everybody as in the picture now drawn: a knight's blow from above and his steps are heard from it
 // only listens; opens the device once this stretch of the boot is done (≈ 0.3 s of main thread, better spent while the driver links
 // the shaders started below); fetches nothing before load() (after the first picture, at the end of the boot)
-const sound = createAudio({ seen: (id) => { for (const v of drawn) if (v.id === id) return v; return undefined; }, events: sim.events, level, physics: sim.physics, playerId: () => player.id, hides: (p) => concealment(sim.physics, bodyBox({ pos: p, radius: BODY_SIZE.player.radius, height: CROUCH_HEIGHT }), true, denseDepth(sim, p)) !== null, overWater: () => (player.view().motorAnim ?? player.view().anim) === 'waterSkim', snowOn: (x, y, z) => world.snowOnSurface?.(x, y, z) ?? false, openLater: true });
+/** THE GARDEN'S SEASONS, HEARD: spring, summer, autumn, winter at equal power, by the map its ground is coloured with (its channels: summer, autumn, spring, winter); null outside its walls. */
+const gardenShares = [0, 0, 0, 0];
+const gardenSeason = (x: number, z: number): readonly number[] | null => {
+  const field = court && world.gardenSeasons?.();
+  if (!court || !field || !court.insideGarden(x, z)) return null;
+  gardenShares[0] = Math.sqrt(court.gardenWeight(field, x, z, 2));
+  gardenShares[1] = Math.sqrt(court.gardenWeight(field, x, z, 0));
+  gardenShares[2] = Math.sqrt(court.gardenWeight(field, x, z, 1));
+  gardenShares[3] = Math.sqrt(court.gardenWeight(field, x, z, 3));
+  return gardenShares;
+};
+const sound = createAudio({ season: gardenSeason, seen: (id) => { for (const v of drawn) if (v.id === id) return v; return undefined; }, garden: () => !!seasons && player.pos.z >= 521, events: sim.events, level, physics: sim.physics, playerId: () => player.id, hides: (p) => concealment(sim.physics, bodyBox({ pos: p, radius: BODY_SIZE.player.radius, height: CROUCH_HEIGHT }), true, denseDepth(sim, p)) !== null, overWater: () => (player.view().motorAnim ?? player.view().anim) === 'waterSkim', snowOn: (x, y, z) => world.snowOnSurface?.(x, y, z) ?? false, winter: (x, z) => (court ? court.gardenWeight(world.gardenSeasons?.(), x, z, 3) : 1), openLater: true });
 const post = components.createPost();
 stage.onResize((w, h, dpr) => post?.setSize(w, h, dpr));
 // PARALLEL SHADER COMPILE (perf, load time: the first frames behind the boot veil compiled every program synchronously,

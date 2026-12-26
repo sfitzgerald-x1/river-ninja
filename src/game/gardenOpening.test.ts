@@ -82,12 +82,12 @@ describe('gardenOpening (Shogun opening scene A–D -> Spring E)', () => {
     const cam = { position: { x: 0, y: 2.5, z: 25 }, target: { x: 0, y: 1.5, z: 20 }, yaw: Math.PI };
     opening.checkTrigger({ x: 0, y: 0, z: 20 }, true);
 
-    // Shot A (0..2.0 s)
+    // Shot A (0..2.4 s)
     entrance.step(1.0, emptyInput());
     entrance.applyCamera(cam, null);
     expect(cam.position).toEqual(SHOTS[0].camPos[0]);
 
-    // Shot B (2.0..3.0 s)
+    // Shot B (2.4..3.0 s)
     entrance.step(1.5, emptyInput()); // elapsed 2.5
     entrance.applyCamera(cam, null);
     expect(cam.position).toEqual(SHOTS[1].camPos[0]);
