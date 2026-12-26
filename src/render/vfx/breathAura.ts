@@ -42,6 +42,13 @@ export class BreathAura {
   private readonly guard = { value: 0 };
   private turn = 0;
 
+  private waveAge = Infinity;
+  private waveRadius = 0;
+  private waveDuration = 0;
+  private waveLevel = 0;
+  private readonly waveOrigin = new T.Vector3();
+  private readonly rimY = new Float32Array(97);
+
   constructor(scene: T.Scene, private readonly mobile: boolean) {
     // Three rings, held ball or pressure burst, and up to three flying balls with wakes.
     const capacity = mobile ? 1800 : 3100;
@@ -102,6 +109,7 @@ export class BreathAura {
   }
 
   clear(): void {
+    this.waveAge = Infinity;
     this.guard.value = this.level = this.vertices = this.count = this.time = this.flow = this.exitAge = this.pull = 0;
     this.flight = -1;
     this.mesh.visible = false;
@@ -302,6 +310,165 @@ export class BreathAura {
           this.quad(k-2, k-1, k+1, k+2);
         }
       }
+    }
+  }
+
+  releaseWave(e: { pos: Vec3; fireLevel?: number; fireRadius?: number; fireDuration?: number; groundY?: number }) {
+    if (!e.fireLevel || !e.fireRadius || !e.fireDuration || e.groundY === undefined) return;
+    this.waveOrigin.set(e.pos.x, e.groundY, e.pos.z);
+    this.waveRadius = e.fireRadius;
+    this.waveLevel = e.fireLevel;
+    this.waveDuration = e.fireDuration;
+    this.waveAge = 0;
+  }
+
+  // Appended after projectiles, in the held fireball's existing draw and buffer budget.
+  swordFire(
+    dt: number,
+    player: (CharacterView & { swirlFire?: number }) | undefined,
+    blade?: { grip: Vec3; tip: Vec3 },
+    sample?: GroundSampler,
+  ) {
+    if (!player || player.hp <= 0) return;
+    const level = player.swirlFire;
+    // 18 spans x 8 triangles plus 5 sparks x 2 = 154, the phone palm burst budget.
+    const n = this.mobile ? 18 : 96;
+    if (!level && this.waveAge === Infinity) return;
+    this.inverse.copy(this.mesh.quaternion).invert();
+    if (this.waveAge !== Infinity) {
+      this.waveAge += dt;
+      if (this.waveAge >= this.waveDuration + 1.25) this.waveAge = Infinity;
+      else if (this.vertices + (n + 1) * 5 + (this.mobile ? 20 : n * 3) <= this.positions.count) this.wave(n, dt, sample);
+    }
+    if (!level || this.vertices + 160 > this.positions.count) return;
+    const count = (this.mobile ? 4 : 7) + 3 * level;
+    for (let i = 0; i < count; i++) {
+      const t = (this.time * 1.9 + i * 0.618) % 1,
+        a = i * 2.4 + this.time * 3;
+      const h = (0.13 + 0.085 * level) * Math.sin(t * Math.PI);
+      if (blade) {
+        const f = 0.1 + 0.9 * ((i / count + 0.52 * this.time) % 1);
+        this.target.copy(blade.grip).lerp(this.axis.copy(blade.tip), f);
+        this.lick(this.target.x, this.target.y, this.target.z, h, a, i % 3 === 0);
+      }
+      const r = 0.42 + 0.075 * level + 0.11 * Math.sin(a * 3);
+      const x = player.pos.x + r * Math.sin(a),
+        z = player.pos.z + r * Math.cos(a);
+      this.lick(x, player.pos.y + 0.04, z, h, a, i % 3 === 1);
+    }
+  }
+
+  private lick(x: number, y: number, z: number, h: number, a: number, spark: boolean) {
+    const k = this.vertices,
+      w = spark ? 0.027 : 0.096;
+    if (spark) {
+      y += h * 1.65;
+      h = 0.055;
+    }
+    this.local(this.target.set(x, y, z));
+    const p = this.center,
+      dx = w * Math.cos(a),
+      dz = w * Math.sin(a);
+    this.point(p.x - dx, p.y, p.z - dz, 1, 0.09, 0.002, 0.72);
+    this.point(p.x + dx, p.y, p.z + dz, 1, 0.24, 0.008, 0.9);
+    this.point(p.x + dz, p.y + h * 0.44, p.z - dx, 1, 0.88, 0.3, 1);
+    this.point(p.x + dz * 2, p.y + h, p.z - dx * 2, 1, 0.19, 0.01, 0.16);
+    this.quad(k, k + 1, k + 2, k + 3);
+  }
+
+  private wave(n: number, dt: number, sample?: GroundSampler) {
+    const t = this.waveAge,
+      u = Math.min(1, t / 0.25),
+      r = this.waveRadius * u;
+    const heat = Math.min(1, Math.max(0, (this.waveDuration - t) / 0.32));
+    const ash = Math.min(1, (this.waveDuration + 1.25 - t) / 1.25);
+    const width = Math.min(r * 0.6, 0.38 + 0.09 * this.waveLevel);
+    const p = this.waveOrigin;
+    let previous = NaN;
+    for (let i = 0; i <= n; i++) {
+      const j = i % n,
+        a = (2 * Math.PI * j) / n,
+        x = Math.sin(a),
+        z = Math.cos(a);
+      const drag = 0.5 + 0.5 * Math.sin(j * 17.7),
+        curl = 0.5 + 0.5 * Math.sin(5 * a + 14 * t + drag * 4);
+      const radius = r - (0.08 + 0.22 * drag) * u;
+      const wx = p.x + x * radius,
+        wz = p.z + z * radius;
+      if (t - dt < 0.25) this.rimY[j] = sample?.(wx, wz, p.y).y ?? p.y;
+      const y = this.rimY[j];
+      if (Math.abs(y - p.y) > 1.7) {
+        previous = NaN;
+        continue;
+      }
+      this.local(this.target.set(wx, y + 0.042, wz));
+      const b = this.center,
+        angle = a - this.mesh.rotation.y,
+        dx = Math.sin(angle),
+        dz = Math.cos(angle);
+      const k = this.vertices,
+        w = width * (0.65 + 0.6 * drag),
+        h = heat * (0.16 + 0.13 * this.waveLevel) * (0.08 + 1.16 * curl * curl + drag * 0.48);
+      const soot = ash * (0.21 + 0.6 * drag);
+      this.point(b.x - dx * w, b.y, b.z - dz * w, 0.065, 0.026, 0.014, 0);
+      this.point(
+        b.x - dx * w * 0.36,
+        b.y + 0.015,
+        b.z - dz * w * 0.36,
+        0.05 + 0.94 * heat,
+        0.021 + 0.33 * heat,
+        0.009,
+        soot + (1 - soot) * heat,
+      );
+      this.point(b.x, b.y, b.z, 0.012, 0.006, 0.004, soot + 0.36 * heat);
+      this.point(b.x - dx * 0.16, b.y + 0.22 * h, b.z - dz * 0.16, 1, 0.68, 0.085, heat);
+      this.point(
+        b.x + dz * h * 0.9 - dx * (0.18 + h * 0.55),
+        b.y + h,
+        b.z - dx * h * 0.9 - dz * (0.18 + h * 0.55),
+        0.95,
+        0.016,
+        0.001,
+        heat * (0.42 + drag * 0.52),
+      );
+      if (Math.abs(previous - y) < 0.7) {
+        this.quad(k - 5, k - 4, k, k + 1);
+        this.quad(k - 4, k - 3, k + 1, k + 2);
+        if (heat) {
+          this.quad(k - 3, k - 2, k + 2, k + 3);
+          this.quad(k - 2, k - 1, k + 3, k + 4);
+        }
+      }
+      previous = y;
+    }
+    if (heat && !this.mobile)
+      for (let j = 0; j < n; j += 2) {
+        const a = (2 * Math.PI * j) / n,
+          f = (2.4 * t + j * 0.618) % 1,
+          d = r - 0.16 - 0.54 * f;
+        if (Math.abs(this.rimY[j] - p.y) < 1.7)
+          this.lick(
+            p.x + Math.sin(a) * d,
+            this.rimY[j] + 0.04,
+            p.z + Math.cos(a) * d,
+            heat * (0.36 + 0.36 * Math.sin(f * Math.PI)),
+            a + 1.7,
+            false,
+          );
+      }
+    for (let i = 0; heat && i < n / 4; i++) {
+      const j = 4 * i,
+        a = (2 * Math.PI * j) / n,
+        f = (2 * t + i * 0.618) % 1;
+      if (Math.abs(this.rimY[j] - p.y) < 1.7)
+        this.lick(
+          p.x + Math.sin(a) * (r - 0.3 + f),
+          this.rimY[j] + f * heat * 0.74,
+          p.z + Math.cos(a) * (r - 0.3 + f),
+          0.06,
+          a,
+          true,
+        );
     }
   }
 

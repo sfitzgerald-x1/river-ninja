@@ -1758,6 +1758,7 @@ export class InkVfx implements VfxSystem {
       }),
       bus.on('chargeRelease', e => {
         this.cancel('charge', e.ownerId);
+        this.breath?.releaseWave(e);
         const s = this.stroke('spin', e.pos, 0.41 + 0.11 * e.charge, e.ownerId);
         this.ground(s, 0.09); s.radius = e.radius; s.power = unit(e.charge);
         this.dust(s.pos, 1.52, false, false); this.shake(0.39 + s.power * 0.27);
@@ -3325,6 +3326,7 @@ export class InkVfx implements VfxSystem {
       } else if (shot.kind === 'cleaver') this.encounters!.flyingCleaver(shot.pos, shot.vel);
     }
     for (const b of this.boltMarks) if (b.id >= 0 && !b.seen) b.id = -1; // landed, cut or gone
+    if (!this.ended && !this.camera.userData.cinematic && player) breath.swordFire(simDt, player, data.weaponTips?.get(player.id), this.sample);
     breath.finish();
     this.rain?.finish(simDt, views, flameOf(this.scene), this.sample);
     if (!this.ended && this.scene) {
