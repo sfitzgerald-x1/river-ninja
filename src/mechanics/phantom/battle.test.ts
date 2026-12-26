@@ -73,18 +73,72 @@ function build(enemies: EnemySpawn[], he: Vec3, battles?: Battle[], runner = fal
 }
 type Fight = ReturnType<typeof build>;
 
-it('storeroom: six whites fight for 60 s on an L, with no escape, blind cut or arrival on a crate', () => {
+function stores(gap = GAP, lanes?: Battle['lanes']) {
   const floor = [box3(-6, 0, 0, 6, 0, 10), box3(-6, 0, 10, 1, 0, 18)];
   const crates = [box3(-5, 0, 5, -4, 0.85, 7), box3(2, 0, 1, 4, 0.75, 2), box3(-1, 0, 14, 0, 0.9, 15)];
   const walls = [box3(-7, 0, -1, -6, 5, 19), box3(-6, 0, -1, 6, 5, 0), box3(6, 0, 0, 7, 5, 10),
     box3(1, 0, 10, 7, 5, 19), box3(-6, 0, 18, 1, 5, 19), box3(-7, 5, -1, 7, 6, 19)];
   const spawns = [[-4, 2], [4, 5], [-4, 9], [3, 8], [-4, 14], [-1, 16]].map(([x, z], i) => guard(3506 + i, x, z, { groupId: 542 }));
-  const f = build(spawns, at(-2, 0, 5), [{ groupId: 542, room: true, gap: GAP, ground: floor, pressing: { max: 4, within: 6 } }], true,
+  const f = build(spawns, at(-2, 0, 5), [{ groupId: 542, room: true, gap, lanes, ground: floor, pressing: { max: 4, within: 6 } }], true,
     [...walls, ...crates].map(b => solid(b)));
   const { w } = f;
   const eye = at(-2, 2.2, 3);
   Object.assign(w.player, { camera: () => ({ pos: eye, yaw: f.yaw }) });
   f.wake();
+  return { f, w, eye, floor };
+}
+
+it('storeroom lanes: a pair can warn together but never hit together; one lane remains serial', () => {
+  for (const blades of [1, 2] as const) {
+    const { f, w, eye } = stores(0.5, { far: [], sep: 0.5, ...(blades === 2 ? { blades } : {}) });
+    const turn = squadFor(w.sim.physics, 542).turn!;
+    const input = { ...scriptedInput(), cameraPos: eye, aspect: 16 / 9, fovY: 1.15, aimDir: at(0, -0.15, 1) };
+    const warned = new Map<number, number>(), marks = new Map<number, { q: Vec3; time: number }>();
+    let cursor = 0, peak = 0, last = -Infinity, gap = Infinity, shortest = Infinity, near = Infinity, pair = Infinity, hits = 0;
+    for (let i = 0; i < 1800; i++) {
+      f.step(input);
+      const ctx = w.sim.context(input, FIXED_DT);
+      const open = f.a.filter(a => turn.mine(a.id) && a.view().telegraph === 'leap');
+      peak = Math.max(peak, open.length);
+      if (f.a.filter(a => a.sequencing()).length > blades) throw Error(`too many sequences at ${i}`);
+      for (; cursor < w.log.length; cursor++) {
+        const { type, p, time } = w.log[cursor];
+        if (type === 'teleport' && p.phase === 'appear') {
+          const q = p.to as Vec3, id = Number(p.actorId);
+          near = Math.min(near, distXZ(q, w.player.pos));
+          for (const [other, mark] of marks) if (other !== id && time - mark.time < 0.8 - 1e-9) pair = Math.min(pair, distXZ(q, mark.q));
+          marks.set(id, { q, time });
+        } else if (type === 'enemyTelegraph') {
+          const q = p.pos as Vec3, id = Number(p.enemyId);
+          expect(inPicture(ctx, { ...q, y: q.y + BODY_SIZE.ninja.height / 2 })).toBe(true);
+          expect(p.duration).toBeCloseTo(0.8);
+          warned.set(id, time);
+          marks.set(id, { q, time });
+        } else if (type === 'hit' && p.targetId === w.player.id) {
+          const id = Number(p.attackerId);
+          shortest = Math.min(shortest, time - (warned.get(id) ?? Infinity));
+          warned.delete(id);
+          gap = Math.min(gap, time - last);
+          last = time;
+          hits++;
+        }
+      }
+    }
+    line('storeroom lanes', `30s blades=${blades} peak=${peak} turns=${turn.stats.turns} hits=${hits} gap=${gap.toFixed(3)}s warning=${shortest.toFixed(3)}s nearest=${near.toFixed(2)}m pair=${Number.isFinite(pair) ? pair.toFixed(2) + 'm' : 'none'}`);
+    expect(turn.stats).toMatchObject({ clashes: 0, overran: 0 });
+    expect(peak).toBe(blades);
+    expect(hits).toBeGreaterThan(1);
+    expect(gap).toBeGreaterThanOrEqual(0.5 - 1e-9);
+    expect(shortest).toBeCloseTo(0.8, 8);
+    expect(near).toBeLessThan(Infinity);
+    expect(near).toBeGreaterThanOrEqual(2.5);
+    if (blades === 2) expect(pair).toBeLessThan(Infinity);
+    expect(pair).toBeGreaterThanOrEqual(2.5);
+  }
+}, 60_000);
+
+it('storeroom: six whites fight for 60 s on an L, with no escape, blind cut or arrival on a crate', () => {
+  const { f, w, eye, floor } = stores();
   const warned = new Map<number, number>();
   let cursor = 0, n = 0, blink = 0, hits = 0, least = Infinity, short = Infinity, hurt = 0;
   for (let i = 0; i < 3600; i++) {

@@ -69,11 +69,12 @@ it('knights’ hall: both on the alarm; optional second entry at 12 s or 90 HP l
     f.step();
     return f;
   };
-  expect(KNIGHTS_HALL.SECOND_ENTRY).toBe(false);
-  const both = pair();
-  expect(both.h.map(h => h.awareness())).toEqual(['alert', 'alert']);
-  expect(both.h.every(h => !h.holdsOff() && h.hp() === HEAVY.hp)).toBe(true);
+  const initial = KNIGHTS_HALL.SECOND_ENTRY;
   try {
+    KNIGHTS_HALL.SECOND_ENTRY = false;
+    const both = pair();
+    expect(both.h.map(h => h.awareness())).toEqual(['alert', 'alert']);
+    expect(both.h.every(h => !h.holdsOff() && h.hp() === HEAVY.hp)).toBe(true);
     KNIGHTS_HALL.SECOND_ENTRY = true;
     expect(pair(false).h[1].holdsOff()).toBe(false);
     for (const damage of [false, true]) {
@@ -92,7 +93,7 @@ it('knights’ hall: both on the alarm; optional second entry at 12 s or 90 HP l
       expect(f.run(4, () => distXZ(second.pos, start) > 0.5)).toBe(true);
     }
     line('knights’ hall', `off: both alert at ${both.h.map(h => h.hp()).join('/')} HP; on: second held at 89 lost, released at 12.00s or 90 lost; 0 warnings while held`);
-  } finally { KNIGHTS_HALL.SECOND_ENTRY = false; }
+  } finally { KNIGHTS_HALL.SECOND_ENTRY = initial; }
 });
 
 describe('the open act, narrower than the battle', () => {

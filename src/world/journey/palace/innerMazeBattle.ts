@@ -25,8 +25,8 @@ export const MAZE_POSTS: readonly EnemySpawn[] = [
   post(3501, MAZE_GROUPS.guard, 'blade', 45.2, FLOOR, 759.8, E),
   post(3502, MAZE_GROUPS.guard, 'blade', 48.0, FLOOR, 756.7, N),
   post(3503, MAZE_GROUPS.guard, 'blade', 51.0, FLOOR, 761.3, S),
-  post(3504, MAZE_GROUPS.guard, 'blade', 60.0, FLOOR, 759.0, E),
-  post(3505, MAZE_GROUPS.guard, 'blade', 57.5, FLOOR, 775.5, N),
+  post(3504, MAZE_GROUPS.guard, 'blade', 51.0, FLOOR, 756.7, N),
+  post(3505, MAZE_GROUPS.guard, 'blade', 48.0, FLOOR, 761.3, S),
   // ROOM 2 — THE DARK STOREROOMS (group 542, 6 white phantoms in 3 facing pairs across the L)
   post(3506, MAZE_GROUPS.stores, 'phantom', 38.5, FLOOR, 777.0, E),
   post(3507, MAZE_GROUPS.stores, 'phantom', 43.5, FLOOR, 777.0, W),

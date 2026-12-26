@@ -646,6 +646,8 @@ export class PhantomActor implements EnemyActor, Hunter {
   /** its group's boxes, or null (set each step, and before a hit is judged) */
   private area: readonly Box3[] | null = null;
   private readonly room?: readonly Box3[];
+  private readonly roomPair: boolean;
+  private roomMark?: { at: Vec3; until: number };
   private roomBlows = 0;
   private roomBlinkAt = -Infinity;
   private roomReply = false;
@@ -716,6 +718,7 @@ export class PhantomActor implements EnemyActor, Hunter {
     this.groupId = spawn.groupId;
     const battle = level && battleOf(level, this.groupId);
     if (battle?.room) this.room = battle.ground;
+    this.roomPair = !!battle?.room && (battle.lanes?.blades ?? 1) >= 2;
     this.huntNamed = huntOfSpawn(spawn.ambush);
     this.huntAuthored = spawn.class === 'phantom' && isHuntMember(level, this.huntNamed, spawn.groupId);
     // (pursuit: the contract's `pursue` / `pursuePath` kept when the spawn carries them)
@@ -2421,6 +2424,13 @@ export class PhantomActor implements EnemyActor, Hunter {
     if (show && ctx.time > this.noneInView && !this.shownAt(ctx, p, this.appearAt)) return false;
     return this.myTurn(ctx);
   }
+  // Keep the published place clear for the full warning, even after its owner leaps away.
+  private roomApart(q: Vec3, now: number): boolean {
+    if (this.roomPair && this.squad) for (const a of this.squad.members.values()) {
+      if (a instanceof PhantomActor && a !== this && a.roomMark && now < a.roomMark.until && distXZ(q, a.roomMark.at) < 2.5) return false;
+    }
+    return true;
+  }
   private roomSpot(ctx: SimContext, p: Actor, at: Vec3): boolean {
     const d = distXZ(at, p.pos);
     return d >= 2.5 && d <= 6.001 && this.shownAt(ctx, p, at) &&
@@ -2440,6 +2450,7 @@ export class PhantomActor implements EnemyActor, Hunter {
       this.yaw = this.wantYaw = yawToward(q, p.pos);
       this.roomBlows = 0;
       this.roomBlinkAt = ctx.time + 3;
+      if (this.roomPair) this.roomMark = { at: q, until: ctx.time + PHANTOM.appearTell + PHANTOM.leapTime };
       ctx.events.emit('teleport', { actorId: this.id, phase: 'vanish', from, to: q, duration: 0.16 });
       ctx.events.emit('teleport', { actorId: this.id, phase: 'appear', from, to: q, duration: 0.24, portalId: 1 });
       return true;
@@ -2582,6 +2593,7 @@ export class PhantomActor implements EnemyActor, Hunter {
     this.roomReply = false;
     this.roomBlows = 0;
     this.roomBlinkAt = -Infinity;
+    this.roomMark = undefined;
     this.standsBySensed = 0;
     this.role = 'guard';
     // its sequence, and every way it waits or comes back
@@ -3846,7 +3858,17 @@ export class PhantomActor implements EnemyActor, Hunter {
     if (this.pursuingNow && this.squad) pursueLastStart.set(this.squad, { t: ctx.time, by: this });
   }
   private lockFree(): boolean {
-    return teleportLockFree(this.squad!, this.id);
+    const sq = this.squad!;
+    if (!teleportLockFree(sq, this.id)) return false;
+    // Paired rooms count live sequences instead of overwriting a single holder. The
+    // shared turn still decides which of these two can open a warning, and when.
+    if (this.roomPair) {
+      let other = 0;
+      for (const a of sq.members.values()) {
+        if (a instanceof PhantomActor && a !== this && a.sequencing() && ++other >= 2) return false;
+      }
+    }
+    return true;
   }
 
   /** TeleportSequencer: a teleport attack sequence in progress (vanish → recovery). */
@@ -3965,7 +3987,7 @@ export class PhantomActor implements EnemyActor, Hunter {
     const fence = edges && arrivedInAct(edges, this) ? edges : null; // (Lead e6d60dc9) arrived in open act -> no portal/restore/backstep outside inArena
     // (`pursueArea`: no arrival, no landing outside its boxes)
     // Ground boxes are XZ only. The room's flat floor is at its posts, not on the stacked crates.
-    return (q) => (!this.room || (Math.abs(q.y - this.post.y) < 0.1 && onGround(this.room, q.x, q.z)))
+    return (q) => (!this.room || (Math.abs(q.y - this.post.y) < 0.1 && onGround(this.room, q.x, q.z) && this.roomApart(q, this.clock)))
       && !(edges && wrongSide(edges, this, q.x, q.z)) && (!fence || this.arenaOk(fence, q)) && this.inArea(q) && (this.unleashed || !!this.held || !!this.ambush?.leash || this.withinPost(q, 1e-6)) && (side === null || this.insideFort(q) === side) && this.wardClear(q) && !(door && inDoorway(door, q, R)) && !(hg && ((hg.glade(q.x, q.z) && !this.hc!.truceBroken(this.clock)) || this.huntQuietAt(q) || !hg.inside(q.x, q.z))) && (!this.ambush?.leash || inBoxXZ(this.ambush.leash, q));
   }
   /** (the door line) its group's boss's fort, while the boss is engaged and that fort's gate is not yet solid. */
@@ -4179,6 +4201,7 @@ export class PhantomActor implements EnemyActor, Hunter {
     this.seqT = 0;
     this.seqFrom = { ...this.pos };
     this.appearAt = { ...this.pos };
+    if (this.roomPair) this.roomMark = { at: { ...this.pos }, until: ctx.time + PHANTOM.appearTell + PHANTOM.leapTime };
     this.presence = 1;
     this.hitOnce = new HitOnce();
     this.wantYaw = yawToward(this.pos, target);
@@ -4198,16 +4221,15 @@ export class PhantomActor implements EnemyActor, Hunter {
   }
 
   /**
-   * One phantom per squad sequences at a time (vanish → strike): the squad's phantom lock. The strike's slash spacing is
+   * One phantom per squad sequences at a time, except for a room with paired blades. The strike's slash spacing is
    * the squad's slash-landing reservation (enemies v2.1 Squad.canSlash / reserveSlash), taken when the tell starts
    * (reserveStrike).
    */
   private claimStrikeWindow(ctx: SimContext): boolean {
     void ctx;
-    const sq = this.squad!;
-    if (!teleportLockFree(sq, this.id)) return false;
+    if (!this.lockFree()) return false;
     this.holdsStrike = true;
-    claimTeleportLock(sq, this.id);
+    if (!this.roomPair) claimTeleportLock(this.squad!, this.id);
     return true;
   }
 
@@ -4775,6 +4797,7 @@ export class PhantomActor implements EnemyActor, Hunter {
     }
     this.appearAt = { ...at };
     this.lastPortal = { ...at };
+    if (this.roomPair) this.roomMark = { at: this.lastPortal, until: ctx.time + PHANTOM.appearTell + PHANTOM.leapTime };
     this.pos = { ...at };
     this.vel = { x: 0, y: 0, z: 0 };
     this.grounded = true;

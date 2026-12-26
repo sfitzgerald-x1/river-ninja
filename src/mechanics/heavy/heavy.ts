@@ -180,7 +180,7 @@ const climbPlanner = (phys: SimContext['physics'], floors: 1 | 2): WayPlanner =>
 export type HeavyAttack = 'cleave' | 'sweep' | 'thrust' | 'shove';
 
 /** Palace only, independent of the Watch. Both fight immediately unless the count calls for a stagger. */
-export const KNIGHTS_HALL = { first: 3527, second: 3528, SECOND_ENTRY: false, seconds: 12, lostHp: 90 };
+export const KNIGHTS_HALL = { first: 3527, second: 3528, SECOND_ENTRY: true, seconds: 12, lostHp: 90 };
 /**
  * HEAVY-GUARD (user: "its combat mechanics suck, its really easy to just sit in front of and attack without much
  * risk"; the lead's design, approved by the captain): HIS FRONT IS ARMOUR, HIS BACK IS NOT. Within ± arcDeg of his facing
