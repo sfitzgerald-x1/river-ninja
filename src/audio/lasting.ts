@@ -4,6 +4,7 @@ import type { CharacterView, FireZoneView, HudView, Level } from '../core/contra
 import type { Vec3 } from '../core/math';
 import type { PhysicsWorld } from '../core/physics';
 import { snowAt } from '../core/snow';
+import { BACKGROUND, CLOSE, NO_SEASON, SEASONS, Seasons, farLeft, windLeft } from './seasons';
 import { SOUNDS, type LastingName } from './sounds';
 
 export const LASTING: readonly LastingName[] = [
@@ -11,6 +12,7 @@ export const LASTING: readonly LastingName[] = [
   'stream', 'river', 'waterfall-near', 'waterfall-far',
   'wind-bamboo', 'wind-leaves', 'wind-snow',
   'campfire', 'rain', 'storm',
+  'season-spring',
 ];
 
 /** The player as drawn. The held charge is the HUD's own field: a CharacterView has none, so the game hands it on; the weather likewise. */
@@ -39,6 +41,7 @@ export const GLIDE: Readonly<Record<LastingName, readonly [number, number]>> = {
   campfire: [0.25, 0.25],
   rain: [1.5, 1.5],
   storm: [1.5, 1.5],
+  'season-spring': [1.5, 1.5],
 };
 
 const CELL = 32; // m
@@ -57,6 +60,8 @@ const RIVER_WIDE = 6;
 const FAR_YIELDS = 0.85;
 /** Rain and storm under a roof. */
 const UNDER_ROOF = 0.25;
+/** … and the bed of a season. */
+const SEASON_UNDER_ROOF = 0.4;
 const FAST = 1.5; // m/s: a river at its loudest (the journey's flow at 1.4)
 const SHEET = 100; // m²: a fall at its loudest
 
@@ -102,7 +107,10 @@ const each = (): Record<LastingName, number> => ({
   stream: 0, river: 0, 'waterfall-near': 0, 'waterfall-far': 0,
   'wind-bamboo': 0, 'wind-leaves': 0, 'wind-snow': 0,
   campfire: 0, rain: 0, storm: 0,
+  'season-spring': 0,
 });
+
+const BEDS = SEASONS.flatMap((s, season) => { const { bed } = BACKGROUND[s]; return bed ? [{ name: bed, season }] : []; });
 
 const BREATHS = ['breath-charge', 'breath-charge-2', 'breath-charge-3'] as const;
 const HANDS_OVER = 0.3; // s from one charge of the held breath to the next
@@ -112,6 +120,8 @@ export class Places {
   readonly loud = each();
   /** -1 left … 1 right. */
   readonly side = each();
+  /** The four seasons' shares where he was at the last question. */
+  shares: readonly number[] = NO_SEASON;
   private cells: Map<number, Cell> | null = null;
   /** Ten numbers a segment: start x, z; way x, z; 1 / length²; half width and its change; surface and its change; strength. */
   private readonly rivers: number[] = [];
@@ -139,9 +149,15 @@ export class Places {
   private heldAt = 0;
 
   constructor(
-    private readonly level: Pick<Level, 'rivers' | 'falls' | 'decor' | 'backdrop'>,
+    private readonly level: Pick<Level, 'rivers' | 'falls' | 'decor' | 'backdrop' | 'paths'>,
     private readonly physics: Pick<PhysicsWorld, 'lineOfSight' | 'terrain'>,
+    readonly seasons: Seasons = new Seasons(level.paths),
   ) {}
+
+  /** Something is over his head, by the last sight line upwards. */
+  get roof(): boolean {
+    return this.shut[0];
+  }
 
   /** Sorts the level's sources now (≈ 15 ms on the journey) and not at the first question, which comes with his first key. */
   prepare(): void {
@@ -156,6 +172,7 @@ export class Places {
     this.x = m[12];
     this.y = m[13];
     this.z = m[14];
+    this.shares = this.seasons.weights(me ? me.pos.x : this.x, me ? me.pos.z : this.z);
     this.loud['berserk-on'] = me?.berserk ? 1 : 0;
     this.loud['phase-on'] = me?.phased ? 1 : 0;
     const held = me?.fireCharge?.holding ? me.fireCharge : undefined;
@@ -178,6 +195,7 @@ export class Places {
       this.blow(me, cell);
     }
     this.pour(me); // (after the wind's sight line: it may just have found the roof)
+    for (const { name, season } of BEDS) this.loud[name] = this.shares[season] * (this.roof ? SEASON_UNDER_ROOF : 1);
   }
 
   private sideOf(x: number, y: number, z: number, d: number): number {
@@ -256,6 +274,7 @@ export class Places {
   private falling(cell: Cell | undefined): void {
     let near = 0;
     let far = 0;
+    const wide = farLeft(this.shares);
     const s = this.falls;
     for (let n = 0; cell && n < cell.falls.length; n++) {
       const i = cell.falls[n];
@@ -264,9 +283,9 @@ export class Places {
       const y = s[i + 1] + s[i + 4] * t - this.y;
       const z = s[i + 2] + s[i + 5] * t - this.z;
       const d = Math.sqrt(x * x + y * y + z * z);
-      const nearFade = fade(d, NEAR.fall, SOUNDS['waterfall-near'].reach);
+      const nearFade = wide * fade(d, NEAR.fall, SOUNDS['waterfall-near'].reach) + (1 - wide) * fade(d, NEAR.fall, CLOSE);
       const vNear = nearFade * s[i + 7];
-      const vFar = fade(d, NEAR.fallFar, SOUNDS['waterfall-far'].reach) * (1 - FAR_YIELDS * nearFade) * s[i + 7];
+      const vFar = wide * fade(d, NEAR.fallFar, SOUNDS['waterfall-far'].reach) * (1 - FAR_YIELDS * nearFade) * s[i + 7];
       if (vNear > near) {
         near = vNear;
         this.side['waterfall-near'] = this.sideOf(x, y, z, d);
@@ -327,7 +346,7 @@ export class Places {
     const s = this.shut;
     let walls = 0;
     for (let i = 1; i < s.length; i++) if (s[i]) walls++;
-    const base = open * (s[0] ? 0.05 : (s[1] && s[2]) || (s[3] && s[4]) ? 0.12 : 1 - 0.25 * walls);
+    const base = windLeft(this.shares) * open * (s[0] ? 0.05 : (s[1] && s[2]) || (s[3] && s[4]) ? 0.12 : 1 - 0.25 * walls);
     const dry = 1 - snow;
     const canes = cell ? cell.bamboo : 0;
     const trees = canes + (cell ? cell.leaves : 0);

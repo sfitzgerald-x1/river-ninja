@@ -1,11 +1,19 @@
 // The table of sounds. For those that are made, `takes` and `level` must agree with tools/make.py, which makes the files.
+import type { Season } from './seasons';
 
 /** Heard for as long as something lasts. */
 export type LastingName =
   | 'berserk-on' | 'phase-on' | 'breath-charge' | 'breath-charge-2' | 'breath-charge-3' | 'fire-zone'
   | 'stream' | 'river' | 'waterfall-near' | 'waterfall-far'
   | 'wind-bamboo' | 'wind-leaves' | 'wind-snow'
-  | 'campfire' | 'rain' | 'storm';
+  | 'campfire' | 'rain' | 'storm'
+  | BedName;
+
+/** What lasts of a season. */
+export type BedName = 'season-spring';
+
+/** The single sounds of a season, from places round him. */
+export type CallName = 'call-spring' | 'call-cuckoo';
 
 export type SoundName =
   | 'step-earth'
@@ -69,6 +77,7 @@ export type SoundName =
   | 'shrine'
   | 'cry-player'
   | 'cry-king'
+  | CallName
   | LastingName;
 
 export type Version = 'a' | 'b' | 'c' | 'd';
@@ -81,6 +90,8 @@ export interface Sound {
   /** Its files are in public/sfx. Without them nothing plays, but `heard` lists it as silent. */
   made: boolean;
   versions: 1 | 2 | 3 | 4;
+  /** It lies in the file of this season, which is fetched only when he comes near it. Without it: in `first`, or in `loops` if it lasts. */
+  file?: Season;
   /** Made with OpenAI's sound generation: not under CC0 (public/sfx/CREDITS.txt). */
   openai?: true;
   /** A real recording, CC0, named in the credits; played at its own speed. */
@@ -104,6 +115,8 @@ export interface Sound {
   volley?: number;
   /** It begins softer while a warning sounds. */
   yields?: true;
+  /** The least of all: it takes no other sound's place, and any other takes its. */
+  least?: true;
   /** So many of it at a time, if not `SAME`: the loudest, which is the nearest. */
   atOnce?: number;
   /** of one who is not the player: it loses no more than this by its distance */
@@ -211,6 +224,12 @@ export const SOUNDS: Record<SoundName, Sound> = {
   campfire: { says: 'Camp fire', made: true, openai: true, versions: 1, takes: 1, level: BLADE - 32, reach: 18, game: true, vary: 0 },
   rain: { says: 'Rain', made: false, versions: 1, takes: 0, level: BLADE - 30, reach: 0, game: true, vary: 0 },
   storm: { says: 'Storm', made: false, versions: 1, takes: 0, level: BLADE - 27, reach: 0, game: true, vary: 0 },
+
+  // THE SEASONS (`BACKGROUND` in seasons.ts), a file for each that is heard: a bed that lasts, and single calls. Whose recordings they are, the credits say.
+  'season-spring': { says: 'Spring', made: true, file: 'spring', versions: 1, takes: 1, level: BLADE - 34, reach: 0, game: true, vary: 0 },
+  // (`reach`: the farthest place of each, and the camera may hang some metres behind him)
+  'call-spring': { says: 'A bird in spring', made: true, file: 'spring', versions: 1, takes: 7, level: BLADE - 16, reach: 30, game: true, vary: 0, least: true },
+  'call-cuckoo': { says: 'A cuckoo, far off', made: true, file: 'spring', versions: 1, takes: 1, level: BLADE - 12, reach: 50, game: true, vary: 0, least: true },
 };
 
 /** Those with files. */
