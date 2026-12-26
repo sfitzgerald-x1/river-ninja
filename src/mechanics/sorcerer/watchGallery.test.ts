@@ -1,3 +1,4 @@
+// NOTE: Sorcerer #2157 no longer stands on the Watch (replaced by sorceress #2158 on the meadow). These built-deck rows stay with a synthetic #2157 spawn because the Lady and garden sorcerer share the same SorcererActor/Flight/deckY machinery.
 // REAL WATCH V2 GALLERY PROOF (Captain 68175637 / 8f5887bf, Mechanics Lead d1223500):
 // Built on the finished journey level with WATCH_V2_ON.on = true (seed 1):
 // 1. 1 m grid sweep over every walkable gallery place, sorcerer straight above: charge begun within 6 s at every one (red on 1d87d481 at Seed 3's (103.3, 521.7)).

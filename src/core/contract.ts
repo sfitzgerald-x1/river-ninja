@@ -444,8 +444,10 @@ export interface EnemySpawn {
    *  - waveDamage: hearts dealt by her Petal Tsunami wave (default SORCERESS.wave.damage = 2)
    *  - stallClock: when true, warps her after 3.0 s of line / his picture / sight refusal while a cast is due
    *  - rest: base s of rest between two casts before variance (default SORCERESS.rest = 2.0 s)
-   *  - waveEvery: s minimum from the start of one wave to the start of the next (default SORCERESS.wave.every = 12.0 s) */
-  sorceressTune?: { first?: number; waveDamage?: number; stallClock?: boolean; rest?: number; waveEvery?: number };
+   *  - waveEvery: s minimum from the start of one wave to the start of the next (default SORCERESS.wave.every = 12.0 s)
+   *  - keepsToGround: when true and spawn.ground is set, she casts only at a player on her ground, dispels mid-air lights when he leaves it, and turns any blow/shot originating off it (with ward spark)
+   *  - alarmsGroup: when true, on the step she first becomes alert she alerts every living non-standBy member of her battle group regardless of distance */
+  sorceressTune?: { first?: number; waveDamage?: number; stallClock?: boolean; rest?: number; waveEvery?: number; keepsToGround?: boolean; alarmsGroup?: boolean };
   /** Garden leader costume only: pink berserker, green heavy, or warm/cold white wanderer. Absent = ordinary colours. */
   gardenLeader?: 'spring' | 'summer' | 'winter' | 'winterAsh';
   /** For shoguns: the fort they guard. */
@@ -951,8 +953,8 @@ export interface BarredGate {
    *  alerted after 240 s without a kill. What follows an alert is the same. Set it on every gate of the court (the level check asks). */
   quiet?: boolean;
   /** How the bar is drawn (visual only; no mechanic reads it); it applies to every box of this gate. Absent =
-   *  'portcullis'. 'peonyWard' = a sorceress's curtain of light: the effects draw it, the wooden gates leave it out. */
-  look?: 'portcullis' | 'doors' | 'drawbridge' | 'barricade' | 'peonyWard';
+   *  'portcullis'. */
+  look?: 'portcullis' | 'doors' | 'drawbridge' | 'barricade';
   /** A FULL HEAL at this gate (the user: "before the shogun, and only the shogun, you should get a full heal"). Absent = none.
    *  At most one gate per level may have it. The level validator must verify that it guards the exterior approach to the
    *  Shogun's fight door: its bar matches or abuts that opening, and the fort's `bossSpawnId` resolves to a spawn with

@@ -46,7 +46,7 @@ const comes = (dir: number, speed: number, fight: number, to: { x: number; z: nu
  *  breathing has come, standing or seated, is the one value left out. Of a lookout nothing is. */
 function seen(a: B): string {
   const v = { ...a.view() };
-  if (/Sorcerer|Ninja/.test(a.constructor.name) && (v.anim === 'idle' || v.anim === 'sit')) delete v.animTime;
+  if (/Sorcerer|Sorceress|Ninja/.test(a.constructor.name) && (v.anim === 'idle' || v.anim === 'sit')) delete v.animTime;
   // (a fallen one sleeps as soon as his body has expired, NINJA.corpseTime: his clip's clock is behind from then on. An older rule than the one this file watches)
   if (!a.alive() && a.corpseExpired?.()) delete v.animTime;
   return JSON.stringify([a.id, a.pos, a.vel, a.yaw, a.awareness(), a.meter, a.seq ?? a.act ?? a.action ?? a.shot, a.hp(), ...(a.watch?.length ? [a.wantYaw, a.watchT] : []), v]);
@@ -141,8 +141,8 @@ function same(way: Way, name: string, o: { met?: boolean; sleepers?: number } = 
 
 const T = { timeout: 600_000 };
 describe('the Watch, asleep until he comes: the same on every step', () => {
-  it('is the thirteen of tower battle 245 this file takes it for (sorceress #2158 is in separate meadow battle 246), and ACTIVATION.full covers sight, noise and his speed', () => {
-    expect([spawns.length, spawns.filter((e) => e.class === 'archer' && !!e.watch?.length).length]).toEqual([13, 6]);
+  it('is the fourteen of Watch battle 245 this file takes it for (6 archers, 6 reds, ronin, sorceress #2158), and ACTIVATION.full covers sight, noise and his speed', () => {
+    expect([spawns.length, spawns.filter((e) => e.class === 'archer' && !!e.watch?.length).length]).toEqual([14, 6]);
     expect(NEED).toBeLessThan(NEAR);
   });
 

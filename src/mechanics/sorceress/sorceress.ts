@@ -281,7 +281,7 @@ export class SorceressActor implements EnemyActor, PressureArcher {
   private animTime = 0;
 
   /** (benches, tests) */
-  readonly stats = { casts: { lights: 0, burst: 0, wave: 0 }, broken: 0, calledOff: 0, slips: { blows: 0, hider: 0 }, bounced: 0, cameDownAt: NaN, arrivedAt: NaN, indoorRaysPerStepMax: 0, indoorFallbackWarps: 0, indoorFlightArrivals: 0, step2Warps: 0, stallTurnWarps: 0, stallTurnCharges: 0, stallTurnDropped: {} as Record<string, number> };
+  readonly stats = { casts: { lights: 0, burst: 0, wave: 0 }, broken: 0, calledOff: 0, slips: { blows: 0, hider: 0 }, bounced: 0, cameDownAt: NaN, arrivedAt: NaN, indoorRaysPerStepMax: 0, indoorFallbackWarps: 0, indoorFlightArrivals: 0, step2Warps: 0, stallTurnWarps: 0, stallTurnCharges: 0, stallTurnDropped: {} as Record<string, number>, groupAlarms: 0 };
 
   constructor(spawn: EnemySpawn) {
     this.health = new Health(scaledHp(SORCERESS.hp, spawn));
@@ -576,7 +576,19 @@ export class SorceressActor implements EnemyActor, PressureArcher {
     if (this.waveAt === Infinity) this.waveAt = ctx.time + SORCERESS.wave.first; // (the fight begins)
     this.wantYaw = yawToward(this.pos, at);
     this.setAwareness(ctx, 'alert', reason);
-    if (reason !== 'group') this.shoutIn ??= NINJA.shoutDelay;
+    if (reason !== 'group') {
+      if (this.tune?.alarmsGroup) {
+        this.stats.groupAlarms++;
+        this.squad?.share(at, ctx.time, 0);
+        for (const a of ctx.actors) {
+          if (a === this || !a.alive() || !isEnemyActor(a) || a.groupId !== this.groupId) continue;
+          if (ctx.level.battles && (standsBy(ctx.physics, a) || battleOf(ctx.level, this.groupId)?.standBy?.some((w) => w.id === a.id))) continue;
+          a.notice(ctx, at, 'group');
+        }
+      } else {
+        this.shoutIn ??= NINJA.shoutDelay;
+      }
+    }
   }
   private becomeUnaware(ctx: SimContext): void {
     this.meter = 0;
@@ -681,6 +693,10 @@ export class SorceressActor implements EnemyActor, PressureArcher {
     // (the player's blows are turned before they get here, shared/damage.ts; nothing else takes health from one who stands by either)
     if (ctx.level.battles && standsBy(ctx.physics, this)) return { ...NO_HIT, deflected: true };
     const his = !!ctx.player && hit.attackerId === ctx.player.id;
+    if (this.tune?.keepsToGround && this.boxes && his) {
+      const origin = isThrownHit(hit) ? ((hit as { from?: Vec3 }).from ?? ctx.player?.pos) : ctx.player?.pos;
+      if (origin && !onGround(this.boxes, origin.x, origin.z)) return { applied: false, damage: 0, killed: false, deflected: true };
+    }
     if (isStealthAttempt(ctx, this, hit)) {
       this.learnFromHit(ctx, hit, his);
       if (his) this.comeDown(ctx);
@@ -1077,6 +1093,10 @@ export class SorceressActor implements EnemyActor, PressureArcher {
     if (this.shoutIn !== null && (this.shoutIn -= dt) <= 0) this.shout(ctx);
     if (this.struckFor > 0 && (this.struckT += dt) >= this.struckFor - 1e-9) this.struckFor = 0;
     this.mend(ctx);
+    if (this.tune?.keepsToGround && this.boxes && p?.alive() && this.lights.length && !onGround(this.boxes, p.pos.x, p.pos.z)) {
+      for (const l of this.lights) l.cut(ctx);
+      this.lights = [];
+    }
     this.stepWave(ctx);
     if (this.slip) {
       this.stepSlip(ctx);
@@ -1345,6 +1365,7 @@ export class SorceressActor implements EnemyActor, PressureArcher {
       this.waiting = why;
       return false;
     };
+    if (this.tune?.keepsToGround && this.boxes && !onGround(this.boxes, P.x, P.z)) return no('off her ground');
     if (!this.seen || edgeBetween(ctx, this, p)) return no('sight');
     if (this.stillLeft > 0) return no('her opening');
     if (this.respect.state() !== 'none' || ctx.time < this.calmFrom - 1e-9) return no('his Berserk');

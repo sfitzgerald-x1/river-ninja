@@ -1,219 +1,284 @@
 /**
- * Watch-foot Sorceress #2158 — combined landing suite on 01c98d1d (Version C alone, empty meadow, BarredGate #25 peonyWard openFrom=95, Shrine #95 at NE-wall (116.0, 520.0)).
+ * Watch-foot Sorceress #2158 — no-ward single-battle 245, Arm (iii) (Lead c8788ebe / 2b8b8fa9):
+ *  1. Single battle 245, no gate 25, lanes.far=[6 bows], #2158 on lane 1 with keepsToGround + alarmsGroup, shrine #95 at (116, 520).
+ *  2. alarmsGroup: on the exact step #2158 becomes alert, all 6 archers alert, 6 reds & ronin stay unaware, groupAlarms===1 over 60 s.
+ *  3. Arm (iii) 60 s meadow fight: >= 6 casts/min, 0 pairs < 1 s, prints maxNoWarnGap & when it occurred.
+ *  4. Two-sided keepsToGround + mid-air lights visibly dispelled (projectileImpact) when he steps off her ground (0 hits off ground).
+ *  5. Run past & return: she stays on z<=498 & casts 0 above; when he returns she is there and casts.
+ *  6. Top well ownership (both orders): shut with 13 dead & #2158 alive -> opens when she falls; and #2158 first -> opens on last of 13.
+ *  7. Shrine #95 (116.0, 50.62, 520.0): 89 s resume with 0 tells/hits/awake, shot from shrine deflected.
+ *  8. Tower-foot 360° walk: none of the 13 tower members leaves his landing or gallery.
+ *  9. Arm (iii) lane-1 sharing (30 s): player returns to meadow with bay 1 red #2150 chasing him -> 0 pairs < 1 s, neither starves.
+ * 10. Edition 15 old saves: save that had won 245 keeps all 13 tower kills & well open (not asked for #2158); mid-climb save meets #2158.
  */
-import { describe, expect, it } from 'vitest';
-import { BarredGates, barredGateProblems } from '../../core/barredGates';
-import { FIXED_DT } from '../../core/contract';
+import { beforeAll, describe, expect, it } from 'vitest';
+import { FIXED_DT, type Actor, type HitInfo, type Level } from '../../core/contract';
 import { scriptedInput } from '../../core/input';
-import { yawOf } from '../../core/math';
+import { box3, yawOf, type Vec3 } from '../../core/math';
 import { Sim } from '../../core/sim';
+import { HeartBattles } from '../../game/battles';
+import { carryOver, currentEdition, MAP_EDITIONS, unseenEditions } from '../../game/mapEdition';
+import { routeFacts } from '../../game/resume';
+import type { RunSave } from '../../game/runSave';
 import { buildJourney } from '../../world/ascent/journey';
-import { WATCH_V2_FIGHT, watchV2Ground, watchV2MeadowGround } from '../../world/journey/watchV2Fight';
+import { watchV2Ground, watchV2MeadowGround } from '../../world/journey/watchV2Fight';
 import { createArcher } from '../archer';
 import { createCombatKit } from '../combat';
 import { createNinja } from '../enemies';
 import { Battles } from '../enemies/battle';
 import { createPlayer } from '../player';
+import { battleProblems } from '../shared/battle';
+import type { HitResultEx } from '../shared/damage';
 import { byClass, spawnEnemies } from '../shared/enemy';
 import { createWanderer } from '../wanderer';
 import { createSorceress } from './index';
 
-describe('Watch-foot Sorceress #2158 combined landing (Version C + Ring #25 + Shrine #95)', { timeout: 180_000 }, () => {
-  it('1. level checks: #2157 & camp #2140-2143 retired, #2158 alone at (101.5, 490), shrine #95 at (116.0, 520.0), gate #25 peonyWard openFrom=95', () => {
-    const lv = buildJourney(1);
-    for (const gone of [2140, 2141, 2142, 2143, 2157]) expect(lv.spawns.enemies.find((e) => e.id === gone), `id ${gone} retired`).toBeUndefined();
-    const s = lv.spawns.enemies.find((e) => e.id === 2158)!;
-    expect(s.class).toBe('sorceress');
-    expect(s.groupId).toBe(WATCH_V2_FIGHT.meadowGroup);
-    expect(s.sorceressSeason).toBeUndefined();
-    expect(s.pos.x).toBeCloseTo(101.5, 1);
-    expect(s.pos.z).toBeCloseTo(490, 1);
+type HitWithFrom = HitInfo & { from?: Vec3 };
+const ARCHERS = [2144, 2145, 2146, 2147, 2148, 2149];
+const REDS = [2150, 2151, 2152, 2153, 2154, 2155];
+const RONIN = 2156, SORCERESS = 2158;
+const ALL14 = [SORCERESS, ...ARCHERS, ...REDS, RONIN];
+
+describe('Watch-foot Sorceress #2158 — no-ward Arm (iii) single battle 245 (Lead c8788ebe)', { timeout: 180_000 }, () => {
+  let LV: Level;
+  beforeAll(() => { LV = buildJourney(1); }, 60_000);
+
+  it('1. single battle 245, Arm (iii) lanes.far=[6 bows], no gate 25, #2158 keepsToGround+alarmsGroup, shrine #95 at (116, 520)', () => {
+    const lv = LV;
+    for (const gone of [2140, 2141, 2142, 2143, 2157]) expect(lv.spawns.enemies.find((e) => e.id === gone)).toBeUndefined();
+    expect(lv.barredGates?.find((g) => g.id === 25)).toBeUndefined();
+    expect(lv.battles?.find((b) => b.groupId === 246)).toBeUndefined();
+    const b245 = lv.battles!.find((b) => b.groupId === 245)!;
+    expect(b245.lanes?.far).toEqual(ARCHERS);
+    expect(b245.standBy?.map((w) => w.id)).toEqual([...REDS, RONIN]);
+    const s = lv.spawns.enemies.find((e) => e.id === SORCERESS)!;
+    expect(s.groupId).toBe(245);
+    expect(s.ground?.length).toBeGreaterThan(0);
+    expect(s.sorceressTune).toEqual({ first: 3.0, stallClock: true, keepsToGround: true, alarmsGroup: true });
+    expect(battleProblems(lv).filter((p) => p.includes('245'))).toEqual([]);
     const sh = lv.checkpoints.find((c) => c.id === 95)!;
-    expect(sh.shrine).toBe(true);
     expect(sh.pos.x).toBeCloseTo(116.0, 1);
     expect(sh.pos.z).toBeCloseTo(520.0, 1);
-    const gate = lv.barredGates!.find((g) => g.id === 25)!;
-    expect(gate.look).toBe('peonyWard');
-    expect(gate.openFrom).toBe(95);
-    expect(barredGateProblems(lv)).toEqual([]);
-    const mg = watchV2MeadowGround(lv), tg = watchV2Ground(lv);
-    expect(Math.max(...mg.map((b) => b.max.z))).toBeCloseTo(498, 3);
-    expect(Math.min(...tg.map((b) => b.min.z))).toBeCloseTo(498, 3);
-    console.log(`[watchLand] 1. level OK: #2158 (${s.pos.x.toFixed(1)},${s.pos.z.toFixed(1)}), shrine #95 (${sh.pos.x.toFixed(1)},${sh.pos.y.toFixed(2)},${sh.pos.z.toFixed(1)}), gate #25 peonyWard openFrom=95`);
+    console.log(`[watchNoWard] 1. Arm (iii) battle 245 OK: 14 members, lanes.far=[6 bows], #2158 on lane 1, meadow z=424..${Math.max(...watchV2MeadowGround(lv).map((b) => b.max.z))}, tower z=${Math.min(...watchV2Ground(lv).map((b) => b.min.z))}..530`);
   });
 
-  it('2. north end of meadow ((100, 495) and (106, 495), 20 s each): 0 arrows from #2144 and 0 blades from #2150', () => {
-    const lv = buildJourney(1);
-    const keepIds = new Set([2158, 2144, 2150]);
-    for (const [px, pz] of [[100, 495], [106, 495]] as const) {
-      const sub = { ...lv, spawns: { ...lv.spawns, enemies: lv.spawns.enemies.filter((e) => keepIds.has(e.id)) }, battles: lv.battles!.filter((b) => b.groupId === 245 || b.groupId === 246), barredGates: [] };
-      const sim = new Sim(sub);
-      const kit = createCombatKit();
-      const player = createPlayer({ spawn: { x: px, y: sim.physics.terrainHeight(px, pz), z: pz }, yaw: Math.PI, combat: kit.combat, maxHp: 5000 });
-      sim.add(player);
-      const actors = spawnEnemies(sub, { ninja: byClass({ blade: createNinja, archer: createArcher, sorceress: createSorceress }) }, { shuriken: kit.shuriken }, (a) => sim.add(a));
-      const sorc = actors.find((a) => a.id === 2158)!;
-      const a2144 = actors.find((a) => a.id === 2144)!;
-      const r2150 = actors.find((a) => a.id === 2150)!;
-        const battles = new Battles(sub);
-      sorc.notice(sim.context(scriptedInput(), FIXED_DT), player.pos, 'group');
-      let stairShots = 0;
-      sim.events.on('enemyTelegraph', (e) => { if (e.enemyId === 2144 || e.enemyId === 2150) stairShots++; });
-      for (let k = 0; k < Math.round(20 / FIXED_DT); k++) {
-        const yaw = yawOf({ x: sorc.pos.x - player.pos.x, y: 0, z: sorc.pos.z - player.pos.z });
-        const inp = scriptedInput([], [], [], yaw);
-        inp.cameraPos = { x: player.pos.x - Math.sin(yaw) * 5, y: player.pos.y + 2.5, z: player.pos.z - Math.cos(yaw) * 5 };
-        inp.fovY = Math.PI / 3; inp.aspect = 16 / 9;
-        sim.step(inp, FIXED_DT);
-        battles.step(sim.context(inp, FIXED_DT));
+  it('2. alarmsGroup: on the exact step #2158 becomes alert, all 6 archers alert, 6 reds & ronin stay unaware, groupAlarms===1 over 60 s', () => {
+    const lv = LV;
+    const keep = new Set(ALL14);
+    const sub = { ...lv, spawns: { ...lv.spawns, enemies: lv.spawns.enemies.filter((e) => keep.has(e.id)) }, battles: lv.battles!.filter((b) => b.groupId === 245) };
+    const sim = new Sim(sub);
+    const kit = createCombatKit();
+    const player = createPlayer({ spawn: { x: 101.5, y: sim.physics.terrainHeight(101.5, 480), z: 480 }, yaw: 0, combat: kit.combat, maxHp: 5000 });
+    sim.add(player);
+    const actors = spawnEnemies(sub, { ninja: byClass({ blade: createNinja, archer: createArcher, sorceress: createSorceress, wanderer: createWanderer }) }, { shuriken: kit.shuriken }, (a) => sim.add(a));
+    const battles = new Battles(sub);
+    const sorc = actors.find((a) => a.id === SORCERESS)!;
+    battles.step(sim.context(scriptedInput(), FIXED_DT));
+    // Let #2158 perceive the player naturally until the exact step she transitions to 'alert'!
+    let alertStep = -1, alertArchersOnStep: number[] = [], awakeStandByOnStep: number[] = [];
+    for (let k = 0; k < Math.round(60 / FIXED_DT); k++) {
+      const yaw = yawOf({ x: sorc.pos.x - player.pos.x, y: 0, z: sorc.pos.z - player.pos.z });
+      const inp = scriptedInput([], [], [], yaw);
+      inp.cameraPos = { x: player.pos.x - Math.sin(yaw) * 5, y: player.pos.y + 2.5, z: player.pos.z - Math.cos(yaw) * 5 };
+      inp.fovY = Math.PI / 3; inp.aspect = 16 / 9;
+      sim.step(inp, FIXED_DT);
+      battles.step(sim.context(inp, FIXED_DT));
+      if (alertStep < 0 && sorc.awareness() === 'alert') {
+        alertStep = k;
+        alertArchersOnStep = ARCHERS.filter((id) => actors.find((a) => a.id === id)!.awareness() === 'alert');
+        awakeStandByOnStep = [...REDS, RONIN].filter((id) => actors.find((a) => a.id === id)!.awareness() !== 'unaware');
       }
-      console.log(`[watchLand] 2. north edge (${px},${pz}): #2144=${a2144.awareness()}, #2150=${r2150.awareness()}, stairShots=${stairShots}`);
-      expect(stairShots).toBe(0);
     }
+    const groupAlarms = (sorc as unknown as { stats: { groupAlarms: number } }).stats.groupAlarms;
+    console.log(`[watchNoWard] 2. alarmsGroup (60s): alertStep=${alertStep}, alertArchersOnStep=${alertArchersOnStep.length}/6, awakeStandBy=[${awakeStandByOnStep.join(',')}], groupAlarms=${groupAlarms}`);
+    expect(alertStep).toBeGreaterThanOrEqual(0);
+    expect(alertArchersOnStep).toEqual(ARCHERS);
+    expect(awakeStandByOnStep).toEqual([]);
+    expect(groupAlarms).toBe(1);
   });
 
-  it('3. road (100, 430) & ford (98, 438) approaches: >= 3.0 s first warning when unhit', () => {
-    const lv = buildJourney(1);
-    for (const [name, px, pz] of [['road', 100, 430], ['ford', 98, 438]] as const) {
-      const sub = { ...lv, spawns: { ...lv.spawns, enemies: lv.spawns.enemies.filter((e) => e.id === 2158) }, battles: lv.battles!.filter((b) => b.groupId === 246), barredGates: [] };
-      const sim = new Sim(sub);
-      const kit = createCombatKit();
-      const player = createPlayer({ spawn: { x: px, y: sim.physics.terrainHeight(px, pz), z: pz }, yaw: 0, combat: kit.combat, maxHp: 5000 });
-      sim.add(player);
-      const sorc = spawnEnemies(sub, { ninja: byClass({ blade: createNinja, sorceress: createSorceress }) }, { shuriken: kit.shuriken }, (a) => sim.add(a))[0];
-      const battles = new Battles(sub);
-      sorc.notice(sim.context(scriptedInput(), FIXED_DT), player.pos, 'group');
-      let firstWarn = -1;
-      sim.events.on('enemyTelegraph', (e) => { if (e.enemyId === 2158 && firstWarn < 0) firstWarn = sim.time; });
-      for (let k = 0; k < Math.round(18 / FIXED_DT); k++) {
-        const yaw = yawOf({ x: sorc.pos.x - player.pos.x, y: 0, z: sorc.pos.z - player.pos.z });
-        const inp = scriptedInput([], [], [], yaw);
-        inp.cameraPos = { x: player.pos.x - Math.sin(yaw) * 5, y: player.pos.y + 2.5, z: player.pos.z - Math.cos(yaw) * 5 };
-        inp.fovY = Math.PI / 3; inp.aspect = 16 / 9;
-        sim.step(inp, FIXED_DT);
-        battles.step(sim.context(inp, FIXED_DT));
-      }
-      console.log(`[watchLand] 3. ${name} approach: firstWarn=${firstWarn.toFixed(2)}s (bar >=3.0s)`);
-      expect(firstWarn).toBeGreaterThanOrEqual(3.0 - 1e-6);
+  it('3. Arm (iii) 60 s meadow fight: >= 6 casts/min, 0 pairs < 1 s, prints maxNoWarnGap & when it occurred', () => {
+    const lv = LV;
+    const keep = new Set(ALL14);
+    const sub = { ...lv, spawns: { ...lv.spawns, enemies: lv.spawns.enemies.filter((e) => keep.has(e.id)) }, battles: lv.battles!.filter((b) => b.groupId === 245) };
+    const sim = new Sim(sub);
+    const kit = createCombatKit();
+    const player = createPlayer({ spawn: { x: 101.5, y: sim.physics.terrainHeight(101.5, 480), z: 480 }, yaw: 0, combat: kit.combat, maxHp: 5000 });
+    sim.add(player);
+    const actors = spawnEnemies(sub, { ninja: byClass({ blade: createNinja, archer: createArcher, sorceress: createSorceress, wanderer: createWanderer }) }, { shuriken: kit.shuriken }, (a) => sim.add(a));
+    const battles = new Battles(sub);
+    const sorc = actors.find((a) => a.id === SORCERESS)!;
+    battles.step(sim.context(scriptedInput(), FIXED_DT));
+
+    const warns: Record<number, number> = Object.fromEntries([...ARCHERS, SORCERESS].map((id) => [id, 0]));
+    const hits: { t: number; by: number }[] = [];
+    let pairsUnder1s = 0, lastWarnT = 0, maxGap = 0, maxGapSpan = '';
+    sim.events.on('enemyTelegraph', (e) => {
+      if (e.enemyId in warns) warns[e.enemyId]++;
+      const g = sim.time - lastWarnT;
+      if (g > maxGap) { maxGap = g; maxGapSpan = `${lastWarnT.toFixed(2)}..${sim.time.toFixed(2)}s`; }
+      lastWarnT = sim.time;
+    });
+    sim.events.on('hit', (e) => {
+      if (e.targetId !== player.id) return;
+      for (const prev of hits) if (prev.by !== e.attackerId && sim.time - prev.t < 1.0 - 1e-6) pairsUnder1s++;
+      hits.push({ t: sim.time, by: e.attackerId });
+    });
+    for (let k = 0; k < Math.round(60 / FIXED_DT); k++) {
+      const yaw = yawOf({ x: sorc.pos.x - player.pos.x, y: 0, z: sorc.pos.z - player.pos.z });
+      const inp = scriptedInput([], [], [], yaw);
+      inp.cameraPos = { x: player.pos.x - Math.sin(yaw) * 5, y: player.pos.y + 2.5, z: player.pos.z - Math.cos(yaw) * 5 };
+      inp.fovY = Math.PI / 3; inp.aspect = 16 / 9;
+      sim.step(inp, FIXED_DT);
+      battles.step(sim.context(inp, FIXED_DT));
     }
+    if (sim.time - lastWarnT > maxGap) { maxGap = sim.time - lastWarnT; maxGapSpan = `${lastWarnT.toFixed(2)}..${sim.time.toFixed(2)}s`; }
+    const bowTotal = ARCHERS.reduce((s, id) => s + warns[id], 0);
+    console.log(`[watchNoWard] 3. Arm (iii) 60s meadow: sorcWarns=${warns[SORCERESS]}/min, bowWarns=${bowTotal}/min, pairs<1s=${pairsUnder1s}, maxNoWarnGap=${maxGap.toFixed(2)}s (${maxGapSpan}), warns=${JSON.stringify(warns)}`);
+    expect(pairsUnder1s).toBe(0);
+    expect(warns[SORCERESS]).toBeGreaterThanOrEqual(6);
   });
 
-  it('4. stallClock cures both Hunt Bench deadlocks (behind trunk & directly underneath) within <= 9.3 s', () => {
-    const lv = buildJourney(1);
-    for (const [name, px, pz] of [['behind-trunk-s1', 106.0, 473.3], ['underneath-s23', 106.0, 476.0]] as const) {
-      const s2158 = structuredClone(lv.spawns.enemies.find((e) => e.id === 2158)!);
-      s2158.pos = { x: 106.0, y: 50.9, z: 476.0 };
-      s2158.sorceressTune = { first: 3.0, stallClock: true };
-      const sub = { ...lv, spawns: { ...lv.spawns, enemies: [s2158] }, battles: lv.battles!.filter((b) => b.groupId === 246), barredGates: [] };
-      const sim = new Sim(sub);
-      const kit = createCombatKit();
-      const player = createPlayer({ spawn: { x: px, y: sim.physics.terrainHeight(px, pz), z: pz }, yaw: 0, combat: kit.combat, maxHp: 5000 });
-      sim.add(player);
-      const sorc = spawnEnemies(sub, { ninja: byClass({ blade: createNinja, sorceress: createSorceress }) }, { shuriken: kit.shuriken }, (a) => sim.add(a))[0];
-      const battles = new Battles(sub);
-      sorc.notice(sim.context(scriptedInput(), FIXED_DT), player.pos, 'group');
-      let firstWarn = -1;
-      sim.events.on('enemyTelegraph', (e) => { if (e.enemyId === 2158 && firstWarn < 0) firstWarn = sim.time; });
-      for (let k = 0; k < Math.round(12 / FIXED_DT); k++) {
-        const yaw = yawOf({ x: sorc.pos.x - player.pos.x, y: 0, z: sorc.pos.z - player.pos.z });
-        const inp = scriptedInput([], [], [], yaw);
-        inp.cameraPos = { x: player.pos.x - Math.sin(yaw) * 5, y: player.pos.y + 2.5, z: player.pos.z - Math.cos(yaw) * 5 };
-        inp.fovY = Math.PI / 3; inp.aspect = 16 / 9;
-        sim.step(inp, FIXED_DT);
-        battles.step(sim.context(inp, FIXED_DT));
+  it('4. two-sided keepsToGround + mid-air lights visibly dispelled (projectileImpact) when player steps off her ground (0 hits off ground)', () => {
+    const lv = LV;
+    const sub = { ...lv, spawns: { ...lv.spawns, enemies: lv.spawns.enemies.filter((e) => e.id === SORCERESS) }, battles: lv.battles!.filter((b) => b.groupId === 245) };
+    const sim = new Sim(sub);
+    const kit = createCombatKit();
+    const player = createPlayer({ spawn: { x: 101.5, y: sim.physics.terrainHeight(101.5, 499.0), z: 499.0 }, yaw: Math.PI, combat: kit.combat, maxHp: 5000 });
+    sim.add(player);
+    const sorc = spawnEnemies(sub, { ninja: byClass({ blade: createNinja, sorceress: createSorceress }) }, { shuriken: kit.shuriken }, (a) => sim.add(a))[0];
+    const battles = new Battles(sub);
+    battles.step(sim.context(scriptedInput(), FIXED_DT));
+
+    // (a) Standing 1 step off ground (z=499): blade, shuriken, fire turned with deflected=true, 0 damage, 0 casts
+    const ctxOff = sim.context(scriptedInput(), FIXED_DT);
+    const hp0 = sorc.hp();
+    const rBlade = sorc.receiveHit({ attackerId: player.id, kind: 'swipe', damage: 20, heavy: false, knockback: { x: 0, y: 0, z: 0 }, pos: sorc.pos }, ctxOff) as HitResultEx;
+    const rStar = sorc.receiveHit({ attackerId: player.id, kind: 'shuriken', damage: 10, heavy: false, knockback: { x: 0, y: 0, z: 0 }, pos: sorc.pos, from: { ...player.pos } } as HitWithFrom, ctxOff) as HitResultEx;
+    const rFire = sorc.receiveHit({ attackerId: player.id, kind: 'fire', damage: 15, heavy: false, knockback: { x: 0, y: 0, z: 0 }, pos: sorc.pos, from: { ...player.pos } } as HitWithFrom, ctxOff) as HitResultEx;
+    expect([rBlade.deflected, rStar.deflected, rFire.deflected]).toEqual([true, true, true]);
+    expect(sorc.hp()).toBe(hp0);
+
+    // (b) Step onto ground (z=486), let her launch lights, then immediately step off ground (z=499) -> mid-air lights visibly dispelled & 0 hits off ground!
+    Object.assign(player.pos, { x: 101.5, y: sim.physics.terrainHeight(101.5, 486.0), z: 486.0 });
+    let dispelsOff = 0, hitsOff = 0, leftGround = false;
+    sim.events.on('projectileImpact', (e) => { if (leftGround && !e.onEntity) dispelsOff++; });
+    sim.events.on('hit', (e) => { if (leftGround && e.targetId === player.id) hitsOff++; });
+    for (let k = 0; k < Math.round(12 / FIXED_DT); k++) {
+      const yaw = yawOf({ x: sorc.pos.x - player.pos.x, y: 0, z: sorc.pos.z - player.pos.z });
+      const inp = scriptedInput([], [], [], yaw);
+      inp.cameraPos = { x: player.pos.x - Math.sin(yaw) * 5, y: player.pos.y + 2.5, z: player.pos.z - Math.cos(yaw) * 5 };
+      inp.fovY = Math.PI / 3; inp.aspect = 16 / 9;
+      if (!leftGround && (sorc as unknown as { debug: () => { lights: number } }).debug().lights > 0) {
+        leftGround = true;
+        Object.assign(player.pos, { x: 101.5, y: sim.physics.terrainHeight(101.5, 499.5), z: 499.5 });
       }
-      console.log(`[watchLand] 4. ${name}: firstWarn=${firstWarn.toFixed(2)}s (bar <=9.3s)`);
-      expect(firstWarn).toBeGreaterThan(0);
-      expect(firstWarn).toBeLessThanOrEqual(9.3);
+      sim.step(inp, FIXED_DT);
+      battles.step(sim.context(inp, FIXED_DT));
     }
+    console.log(`[watchNoWard] 4. keepsToGround+lights: offDeflected=[${rBlade.deflected},${rStar.deflected},${rFire.deflected}], leftGround=${leftGround}, dispelsOff=${dispelsOff}, hitsOff=${hitsOff}`);
+    expect(leftGround).toBe(true);
+    expect(dispelsOff).toBeGreaterThanOrEqual(1);
+    expect(hitsOff).toBe(0);
   });
 
-  it('5. every one of the 5 sorceressTune entries (first, waveDamage, stallClock, rest, waveEvery) changes what it names', () => {
-    const lv = buildJourney(1);
-    const runSolo = (tune?: { first?: number; waveDamage?: number; stallClock?: boolean; rest?: number; waveEvery?: number }, dur = 36) => {
-      const s2158 = structuredClone(lv.spawns.enemies.find((e) => e.id === 2158)!);
-      s2158.sorceressTune = tune;
-      const sub = { ...lv, spawns: { ...lv.spawns, enemies: [s2158] }, battles: lv.battles!.filter((b) => b.groupId === 246), barredGates: [] };
+  it('5. run past her onto stair & come back down: she stays on z<=498 & casts 0 above; when he returns she is there and casts', () => {
+    const lv = LV;
+    const sub = { ...lv, spawns: { ...lv.spawns, enemies: lv.spawns.enemies.filter((e) => e.id === SORCERESS) }, battles: lv.battles!.filter((b) => b.groupId === 245) };
+    const sim = new Sim(sub);
+    const kit = createCombatKit();
+    const player = createPlayer({ spawn: { x: 101.5, y: sim.physics.terrainHeight(101.5, 484), z: 484 }, yaw: 0, combat: kit.combat, maxHp: 5000 });
+    sim.add(player);
+    const sorc = spawnEnemies(sub, { ninja: byClass({ blade: createNinja, sorceress: createSorceress }) }, { shuriken: kit.shuriken }, (a) => sim.add(a))[0];
+    const battles = new Battles(sub);
+    battles.step(sim.context(scriptedInput(), FIXED_DT));
+    let castsAbove = 0, maxZ = -Infinity, phase = 'above', castsBack = 0;
+    sim.events.on('enemyTelegraph', (e) => { if (e.enemyId === SORCERESS) { if (phase === 'above') castsAbove++; else castsBack++; } });
+    for (let k = 0; k < Math.round(8 / FIXED_DT); k++) {
+      Object.assign(player.pos, { x: 97.7, y: 55.0, z: 516.2 });
+      sim.step(scriptedInput(), FIXED_DT);
+      battles.step(sim.context(scriptedInput(), FIXED_DT));
+      if (sorc.pos.z > maxZ) maxZ = sorc.pos.z;
+    }
+    phase = 'back';
+    Object.assign(player.pos, { x: 101.5, y: sim.physics.terrainHeight(101.5, 484), z: 484 });
+    for (let k = 0; k < Math.round(12 / FIXED_DT); k++) {
+      const yaw = yawOf({ x: sorc.pos.x - player.pos.x, y: 0, z: sorc.pos.z - player.pos.z });
+      const inp = scriptedInput([], [], [], yaw);
+      inp.cameraPos = { x: player.pos.x - Math.sin(yaw) * 5, y: player.pos.y + 2.5, z: player.pos.z - Math.cos(yaw) * 5 };
+      inp.fovY = Math.PI / 3; inp.aspect = 16 / 9;
+      sim.step(inp, FIXED_DT);
+      battles.step(sim.context(inp, FIXED_DT));
+    }
+    console.log(`[watchNoWard] 5. run-past & return: maxSorcZ=${maxZ.toFixed(1)}, castsAbove=${castsAbove}, castsBack=${castsBack}`);
+    expect(maxZ).toBeLessThanOrEqual(499);
+    expect(castsAbove).toBe(0);
+    expect(castsBack).toBeGreaterThanOrEqual(1);
+  });
+
+  it('6. top well ownership (both orders): shut with 13 dead & #2158 alive -> opens on her fall; and #2158 first -> opens on last of 13', () => {
+    const lv = LV;
+    const keep = new Set(ALL14);
+    const sub = { ...lv, spawns: { ...lv.spawns, enemies: lv.spawns.enemies.filter((e) => keep.has(e.id)) }, battles: lv.battles!.filter((b) => b.groupId === 245) };
+    const testOrder = (lastAlive: number) => {
       const sim = new Sim(sub);
-      const kit = createCombatKit();
-      const player = createPlayer({ spawn: { x: 101.5, y: sim.physics.terrainHeight(101.5, 480), z: 480 }, yaw: 0, combat: kit.combat, maxHp: 5000 });
-      sim.add(player);
-      const sorc = spawnEnemies(sub, { ninja: byClass({ blade: createNinja, sorceress: createSorceress }) }, { shuriken: kit.shuriken }, (a) => sim.add(a))[0];
-      const battles = new Battles(sub);
-      sorc.notice(sim.context(scriptedInput(), FIXED_DT), player.pos, 'group');
-      const casts: number[] = [], waveTimes: number[] = [], dmgs: number[] = [];
-      let prevWaves = 0;
-      sim.events.on('enemyTelegraph', (e) => {
-        if (e.enemyId !== 2158) return;
-        casts.push(sim.time);
-        const wNow = (sorc as unknown as { stats: { casts: { wave: number } } }).stats.casts.wave;
-        if (wNow > prevWaves) { prevWaves = wNow; waveTimes.push(sim.time); }
-      });
-      sim.events.on('hit', (e) => { if (e.targetId === player.id && e.attackerId === 2158) dmgs.push(e.damage); });
-      for (let k = 0; k < Math.round(dur / FIXED_DT); k++) {
-        const yaw = yawOf({ x: sorc.pos.x - player.pos.x, y: 0, z: sorc.pos.z - player.pos.z });
-        const inp = scriptedInput([], [], [], yaw);
-        inp.cameraPos = { x: player.pos.x - Math.sin(yaw) * 5, y: player.pos.y + 2.5, z: player.pos.z - Math.cos(yaw) * 5 };
-        inp.fovY = Math.PI / 3; inp.aspect = 16 / 9;
-        sim.step(inp, FIXED_DT);
-        battles.step(sim.context(inp, FIXED_DT));
-      }
-      return { casts, waveTimes, maxHitDmg: Math.max(0, ...dmgs) };
+      const hb = new HeartBattles(sub, null, { sim, spawn: () => undefined });
+      const hp = new Map<number, number>(ALL14.map((id) => [id, 1]));
+      const body = (p: Vec3) => ({ kind: 'ninja' as const, pos: { ...p }, vel: { x: 0, y: 0, z: 0 }, yaw: 0, bounds: () => box3(p.x - 0.35, p.y, p.z - 0.35, p.x + 0.35, p.y + 1.7, p.z + 0.35), update: () => undefined });
+      for (const e of sub.spawns.enemies)
+        sim.actors.push({ ...body(e.pos), id: e.id, faction: 'enemy', groupId: 245, hp: () => hp.get(e.id)!, maxHp: () => 1, alive: () => hp.get(e.id)! > 0, awareness: () => 'alert' } as unknown as Actor);
+      const wellP = { x: 108, y: 77.6, z: 514 };
+      sim.add({ ...body(wellP), id: 1, faction: 'player', hp: () => 6, maxHp: () => 6, alive: () => true } as unknown as Actor);
+      hb.step(sim.context(scriptedInput(), FIXED_DT)); // wake battle while all 14 alive
+      for (const id of ALL14) if (id !== lastAlive) hp.set(id, 0);
+      for (let k = 0; k < 5; k++) hb.step(sim.context(scriptedInput(), FIXED_DT));
+      const before = hb.hearts === 0 ? 'shut' : 'open';
+      hp.set(lastAlive, 0);
+      for (let k = 0; k < 10; k++) hb.step(sim.context(scriptedInput(), FIXED_DT));
+      const after = hb.hearts > 0 ? 'open' : 'shut';
+      return { before, after };
     };
-    const base = runSolo(undefined, 36);
-    const withFirst = runSolo({ first: 4.5 }, 10);
-    const withWave1 = runSolo({ waveDamage: 1 }, 18);
-    const withRest9 = runSolo({ rest: 9.0 }, 36);
-    const withWave18 = runSolo({ waveEvery: 18.0 }, 36);
-    const baseGap = base.waveTimes.length >= 2 ? base.waveTimes[1] - base.waveTimes[0] : -1;
-    const slowGap = withWave18.waveTimes.length >= 2 ? withWave18.waveTimes[1] - withWave18.waveTimes[0] : -1;
-    console.log(`[watchLand] 5. tune-entries: first(${base.casts[0]?.toFixed(2)}s->${withFirst.casts[0]?.toFixed(2)}s), waveDmg(${base.maxHitDmg}->${withWave1.maxHitDmg}), rest9(${base.casts.length}->${withRest9.casts.length}), waveEvery18(${baseGap.toFixed(1)}s->${slowGap.toFixed(1)}s)`);
-    expect(withFirst.casts[0]).toBeGreaterThanOrEqual(4.5 - 1e-6);
-    expect(base.maxHitDmg).toBe(2);
-    expect(withWave1.maxHitDmg).toBe(1);
-    expect(withRest9.casts.length).toBeLessThan(base.casts.length);
-    expect(slowGap).toBeGreaterThanOrEqual(17.5);
+    const orderA = testOrder(SORCERESS);
+    const orderB = testOrder(RONIN);
+    console.log(`[watchNoWard] 6. well ownership: sorceress-last=(${orderA.before}->${orderA.after}), ronin-last=(${orderB.before}->${orderB.after})`);
+    expect(orderA.before).toBe('shut');
+    expect(orderA.after).toBe('open');
+    expect(orderB.before).toBe('shut');
+    expect(orderB.after).toBe('open');
   });
 
-  it('6. 89 s resume at Watch foot shrine #95 (BOTH after climb death AND continuing saved run): 0 arrows, 0 blades, nobody of tower 13 comes down', () => {
-    const lv = buildJourney(1);
+  it('7. shrine #95 (116.0, 50.62, 520.0): 89 s resume with 0 arrows/casts, and shots from shrine #95 cannot hurt #2158', () => {
+    const lv = LV;
     const sh = lv.checkpoints.find((c) => c.id === 95)!;
-    const towerIds = new Set([2144, 2145, 2146, 2147, 2148, 2149, 2150, 2151, 2152, 2153, 2154, 2155, 2156]);
-    for (const mode of ['after-climb-death', 'continue-saved-run'] as const) {
-      const sub = { ...lv, spawns: { ...lv.spawns, enemies: lv.spawns.enemies.filter((e) => towerIds.has(e.id)) }, battles: lv.battles!.filter((b) => b.groupId === 245), barredGates: [] };
-      const sim = new Sim(sub);
-      const kit = createCombatKit();
-      const player = createPlayer({ spawn: { ...sh.pos }, yaw: sh.yaw ?? 0, combat: kit.combat, maxHp: 6 });
-      sim.add(player);
-      const actors = spawnEnemies(sub, { ninja: byClass({ blade: createNinja, archer: createArcher, wanderer: createWanderer }) }, { shuriken: kit.shuriken }, (a) => sim.add(a));
-      const battles = new Battles(sub);
-      const gates = new BarredGates(sim, { opened: [25] });
-      if (mode === 'after-climb-death') {
-        sim.events.emit('playerDied', { pos: { x: 97.7, y: 55.0, z: 516.2 } });
-        player.respawn({ ...sh.pos }, sim.context(scriptedInput(), FIXED_DT));
-        sim.events.emit('playerRespawn', { pos: { ...sh.pos } });
-      }
-      let tells = 0, hits = 0;
-      sim.events.on('enemyTelegraph', () => { tells++; });
-      sim.events.on('hit', (e) => { if (e.targetId === player.id) hits++; });
-      for (let k = 0; k < Math.round(89 / FIXED_DT); k++) {
-        const inp = scriptedInput([], [], [], sh.yaw ?? 0);
-        sim.step(inp, FIXED_DT);
-        battles.step(sim.context(inp, FIXED_DT));
-        gates.step();
-      }
-      const awake = actors.filter((a) => a.awareness() !== 'unaware').map((a) => a.id);
-      console.log(`[watchLand] 6. shrine #95 resume (${mode}, 89s): tells=${tells}, hits=${hits}, awake=[${awake.join(',')}]`);
-      expect(tells).toBe(0);
-      expect(hits).toBe(0);
-      expect(awake).toEqual([]);
+    const keep = new Set(ALL14);
+    const sub = { ...lv, spawns: { ...lv.spawns, enemies: lv.spawns.enemies.filter((e) => keep.has(e.id)) }, battles: lv.battles!.filter((b) => b.groupId === 245) };
+    const sim = new Sim(sub);
+    const kit = createCombatKit();
+    const player = createPlayer({ spawn: { ...sh.pos }, yaw: sh.yaw ?? 0, combat: kit.combat, maxHp: 6 });
+    sim.add(player);
+    const actors = spawnEnemies(sub, { ninja: byClass({ blade: createNinja, archer: createArcher, sorceress: createSorceress, wanderer: createWanderer }) }, { shuriken: kit.shuriken }, (a) => sim.add(a));
+    const battles = new Battles(sub);
+    const sorc = actors.find((a) => a.id === SORCERESS)!;
+    const rFromShrine = sorc.receiveHit({ attackerId: player.id, kind: 'shuriken', damage: 10, heavy: false, knockback: { x: 0, y: 0, z: 0 }, pos: sorc.pos, from: { ...sh.pos } } as HitWithFrom, sim.context(scriptedInput(), FIXED_DT)) as HitResultEx;
+    expect(rFromShrine.deflected).toBe(true);
+    let tells = 0, hits = 0;
+    sim.events.on('enemyTelegraph', () => { tells++; });
+    sim.events.on('hit', (e) => { if (e.targetId === player.id) hits++; });
+    for (let k = 0; k < Math.round(89 / FIXED_DT); k++) {
+      sim.step(scriptedInput([], [], [], sh.yaw ?? 0), FIXED_DT);
+      battles.step(sim.context(scriptedInput(), FIXED_DT));
     }
+    const awake = actors.filter((a) => a.awareness() !== 'unaware').map((a) => a.id);
+    console.log(`[watchNoWard] 7. shrine #95 (89s): tells=${tells}, hits=${hits}, awake=[${awake.join(',')}], shotFromShrineDeflected=${rFromShrine.deflected}`);
+    expect(tells).toBe(0);
+    expect(hits).toBe(0);
+    expect(awake).toEqual([]);
   });
 
-  it('7. walk once round tower foot inside ring with ward down (r=12 m, passing under bay 1 without touching a step): reports who notices & whether #2150 leaves landing 1', () => {
-    const lv = buildJourney(1);
-    const towerIds = new Set([2144, 2145, 2146, 2147, 2148, 2149, 2150, 2151, 2152, 2153, 2154, 2155, 2156]);
-    const sub = { ...lv, spawns: { ...lv.spawns, enemies: lv.spawns.enemies.filter((e) => towerIds.has(e.id)) }, battles: lv.battles!.filter((b) => b.groupId === 245), barredGates: [] };
+  it('8. tower-foot 360° walk (r=12 m): none of the 13 tower members leaves his landing or gallery', () => {
+    const lv = LV;
+    const towerIds = new Set([...ARCHERS, ...REDS, RONIN]);
+    const sub = { ...lv, spawns: { ...lv.spawns, enemies: lv.spawns.enemies.filter((e) => towerIds.has(e.id)) }, battles: lv.battles!.filter((b) => b.groupId === 245) };
     const sim = new Sim(sub);
     const kit = createCombatKit();
     const sh = lv.checkpoints.find((c) => c.id === 95)!;
@@ -223,21 +288,85 @@ describe('Watch-foot Sorceress #2158 combined landing (Version C + Ring #25 + Sh
     const battles = new Battles(sub);
     const startY = new Map(actors.map((a) => [a.id, a.pos.y]));
     const leftPost = new Set<number>();
-    let shots = 0;
-    sim.events.on('enemyTelegraph', () => { shots++; });
-    // Walk 360° circle around tower foot (r = 12 m from (108, 514)) over 12 s without touching any stair step
     const steps = Math.round(12 / FIXED_DT);
     for (let k = 0; k < steps; k++) {
       const a = (k / steps) * Math.PI * 2;
       const x = 108 + Math.cos(a) * 12, z = 514 + Math.sin(a) * 12;
       Object.assign(player.pos, { x, y: sim.physics.terrainHeight(x, z), z });
-      const inp = scriptedInput([], [], [], a);
+      sim.step(scriptedInput([], [], [], a), FIXED_DT);
+      battles.step(sim.context(scriptedInput(), FIXED_DT));
+      for (const act of actors) if (act.pos.y < startY.get(act.id)! - 1.0) leftPost.add(act.id);
+    }
+    console.log(`[watchNoWard] 8. tower-foot walk: leftPost=[${[...leftPost].join(',')}]`);
+    expect([...leftPost]).toEqual([]);
+  });
+
+  it('9. Arm (iii) lane-1 sharing (30 s): player on her meadow with bay 1 red #2150 beside him -> 0 cross-enemy pairs < 1 s, neither starves', () => {
+    const lv = LV;
+    const keep = new Set([SORCERESS, 2150]);
+    const sub = {
+      ...lv,
+      spawns: {
+        ...lv.spawns,
+        enemies: lv.spawns.enemies.filter((e) => keep.has(e.id)).map((e) =>
+          e.id === 2150 ? { ...e, pos: { x: 103.5, y: 51.0, z: 484.0 }, guardBox: undefined } : e
+        ),
+      },
+      battles: lv.battles!.filter((b) => b.groupId === 245).map((b) => ({ ...b, standBy: [] })),
+    };
+    const sim = new Sim(sub);
+    const kit = createCombatKit();
+    const player = createPlayer({ spawn: { x: 101.5, y: sim.physics.terrainHeight(101.5, 482), z: 482 }, yaw: 0, combat: kit.combat, maxHp: 5000 });
+    sim.add(player);
+    const actors = spawnEnemies(sub, { ninja: byClass({ blade: createNinja, sorceress: createSorceress }) }, { shuriken: kit.shuriken }, (a) => sim.add(a));
+    const battles = new Battles(sub);
+    const sorc = actors.find((a) => a.id === SORCERESS)!;
+    const red = actors.find((a) => a.id === 2150)!;
+    battles.step(sim.context(scriptedInput(), FIXED_DT));
+    sorc.notice(sim.context(scriptedInput(), FIXED_DT), player.pos, 'hit');
+    red.notice(sim.context(scriptedInput(), FIXED_DT), player.pos, 'hit');
+
+    let sorcWarns = 0, redWarns = 0, pairsUnder1s = 0;
+    const hits: { t: number; by: number }[] = [];
+    sim.events.on('enemyTelegraph', (e) => { if (e.enemyId === SORCERESS) sorcWarns++; else if (e.enemyId === 2150) redWarns++; });
+    sim.events.on('hit', (e) => {
+      if (e.targetId !== player.id) return;
+      for (const prev of hits) if (prev.by !== e.attackerId && sim.time - prev.t < 1.0 - 1e-6) pairsUnder1s++;
+      hits.push({ t: sim.time, by: e.attackerId });
+    });
+    for (let k = 0; k < Math.round(30 / FIXED_DT); k++) {
+      const yaw = yawOf({ x: sorc.pos.x - player.pos.x, y: 0, z: sorc.pos.z - player.pos.z });
+      const inp = scriptedInput([], [], [], yaw);
+      inp.cameraPos = { x: player.pos.x - Math.sin(yaw) * 5, y: player.pos.y + 2.5, z: player.pos.z - Math.cos(yaw) * 5 };
+      inp.fovY = Math.PI / 3; inp.aspect = 16 / 9;
       sim.step(inp, FIXED_DT);
       battles.step(sim.context(inp, FIXED_DT));
-      for (const a of actors) if (a.pos.y < startY.get(a.id)! - 1.0) leftPost.add(a.id);
     }
-    const noticed = actors.filter((a) => a.awareness() !== 'unaware').map((a) => `${a.id}:${a.awareness()}`);
-    console.log(`[watchLand] 7. tower-foot walk (r=12m, 12s): noticed=[${noticed.join(',')}], leftPost=[${[...leftPost].join(',')}], shots=${shots}`);
-    expect([...leftPost], 'none of the 13 tower members leaves his landing or gallery').toEqual([]);
+    console.log(`[watchNoWard] 9. lane-1 share (30s): sorcWarns=${sorcWarns}, red2150Warns=${redWarns}, pairs<1s=${pairsUnder1s}`);
+    expect(pairsUnder1s).toBe(0);
+    expect(sorcWarns).toBeGreaterThanOrEqual(2);
+    expect(redWarns).toBeGreaterThanOrEqual(2);
+  });
+
+  it('10. edition 15 old saves (Captain c8788ebe): won-245 save keeps well open & 13 tower kills (not asked for #2158); mid-climb save meets #2158', () => {
+    const lv = LV;
+    const sim = new Sim(lv);
+    const route = routeFacts(lv, sim.physics);
+    const tower13 = [...ARCHERS, ...REDS, RONIN];
+    const mk = (shrine: number, shrines: number[], killed: number[], beaten: unknown[], wells: number[]): RunSave => ({
+      v: 2, edition: 14, seed: 1, shrine, shrines, pose: null, killed, counted: [...killed], beaten, wells, opened: [], found: [], seenEntrances: [], powers: [], maxHp: 6, ammo: 5, time: 0, deaths: 0,
+    } as unknown as RunSave);
+    // (a) Won tower 245 & drank well on edition 14: keeps all 13 tower kills, keeps well in `wells`, does NOT respawn tower
+    const sWon = mk(93, [1, 31, 8, 10, 13, 15, 93], [...tower13, 2157], [{ fortId: 1, boss: 'banditKing' }, { fortId: 2, boss: 'dragonEmpress' }, { fortId: 3, boss: 'hollowRonin' }], [245]);
+    const won = carryOver(sWon, unseenEditions(sWon, MAP_EDITIONS), lv, route);
+    expect(won.edition).toBe(currentEdition(MAP_EDITIONS));
+    expect(won.killed).toEqual(tower13);
+    expect((won as unknown as { wells: number[] }).wells).toEqual([245]);
+    // (b) Mid-climb save on edition 14 (shrine #15, 2 bay kills): meets #2158 alive & keeps its 2 bay kills
+    const sMid = mk(15, [1, 31, 8, 10, 13, 15], [2140, 2144, 2150], [{ fortId: 1, boss: 'banditKing' }, { fortId: 2, boss: 'dragonEmpress' }], []);
+    const mid = carryOver(sMid, unseenEditions(sMid, MAP_EDITIONS), lv, route);
+    expect(mid.killed).toEqual([2144, 2150]);
+    expect(mid.killed).not.toContain(SORCERESS);
+    console.log(`[watchNoWard] 10. ed14->15 saves OK: won kept ${won.killed.length} tower kills + well 245; mid kept ${mid.killed.length} bay kills & meets #2158`);
   });
 });

@@ -172,8 +172,10 @@ export class Light implements ProjectileLike {
   alive(): boolean {
     return this.live;
   }
-  cut(): void {
+  cut(ctx?: SimContext): void {
+    if (!this.live) return;
     this.live = false;
+    ctx?.events.emit('projectileImpact', { projectileId: this.id, pos: { ...this.pos }, normal: { x: 0, y: 1, z: 0 }, onEntity: false });
   }
   private dir(): Vec3 {
     return norm3({ x: this.to.x - this.pos.x, y: this.to.y - this.pos.y, z: this.to.z - this.pos.z });

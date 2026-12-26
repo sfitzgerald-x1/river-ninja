@@ -17,7 +17,7 @@
 //
 // IDS ARE FIXED: a save names its dead by id, and the battle AND its well by the group (a well has no number of its own). Never count them up.
 // Last of the Watch's jobs (leg4.ts): on the ground, the tower and the woods as they stand.
-import type { BarredGate, Battle, Checkpoint, Decor, EnemySpawn, Level, NinjaClass, Solid } from '../../core/contract';
+import type { Battle, Checkpoint, Decor, EnemySpawn, Level, NinjaClass, Solid } from '../../core/contract';
 import { box3, yawOf, type Box3, type Vec3 } from '../../core/math';
 import { riverSample } from '../../core/physics';
 import { Heightfield } from '../../core/terrain';
@@ -35,8 +35,6 @@ export const WATCH_V2_FIGHT = {
   group: 245,
   /** separate battle for the sorceress and the four camp reds on the meadow before the tower */
   meadowGroup: 246,
-  /** stair-foot ward ring BarredGate id (lifted once sorceress #2158 falls) */
-  gateId: 25,
   /** Watch foot shrine inside the ring, NE wall beside flight 1's mouth (unused id 95) */
   shrine: { id: 95, name: 'Watch foot shrine', at: [116.0, 520.0] as P2, faces: [104.4, 523.8] as P2 },
   /** solids and decor share these numbers, no number twice */
@@ -163,7 +161,6 @@ export function watchV2StandBy(): NonNullable<Battle['standBy']> {
   const { bays: B, top: { ronin } } = F, posts = watchV2BayPosts(), top = [posts[posts.length - 1].landingBox, watchV2GalleryBox()];
   return [
     ...posts.map((q, i) => ({ id: B.reds[i], on: [q.landingBox, q.stairBox], handsOn: [q.hangBox], also: [B.archers[i]] })),
-    ...posts.slice(1).map((q, i) => ({ id: B.archers[i + 1], on: [q.landingBox, q.stairBox], handsOn: [q.hangBox], also: [B.reds[i + 1]] })),
     { id: ronin.id, on: top },
   ];
 }
@@ -193,45 +190,8 @@ export function watchV2MeadowGround(level: Pick<Level, 'terrain' | 'rivers' | 'z
 }
 /** Tower battle ground (z 498..530, river excluded). */
 export function watchV2Ground(level: Pick<Level, 'terrain' | 'rivers' | 'zones'>): Box3[] {
-  return watchV2GroundRange(level, F.meadow.zSplit, F.ground.z1, 5, W.gallery.y + F.ground.over);
+  return watchV2GroundRange(level, F.ground.z0, F.ground.z1, 15, W.gallery.y + F.ground.over);
 }
-/** Stepped-octagon ward ring (BarredGate #25, look='peonyWard', openFrom=95, centre (108, 514), apothem r = 14.8 m, y = 49.9..68.5 m, slideTop: true):
- *  4 straight cardinal panels + 4 x 6 overlapping diagonal steps = 28 boxes (outer face <= 0.50 m from exact octagon, 0 gaps). */
-export const WATCH_V2_WARD = { x: W.x, z: W.z, apothem: 14.8, y0: W.foot, y1: 68.5, diagSteps: 6, diagHalf: 0.72 } as const;
-export function watchV2StairGate(): BarredGate {
-  const { x: cx, z: cz, apothem: R, y0, y1, diagSteps: N, diagHalf: h } = WATCH_V2_WARD;
-  const halfSide = R * Math.tan(Math.PI / 8);
-  const t = 0.3;
-  const bars: Box3[] = [
-    box3(r3(cx - halfSide - 0.25), y0, r3(cz - R), r3(cx + halfSide + 0.25), y1, r3(cz - R + 2 * t)),
-    box3(r3(cx - halfSide - 0.25), y0, r3(cz + R - 2 * t), r3(cx + halfSide + 0.25), y1, r3(cz + R)),
-    box3(r3(cx - R), y0, r3(cz - halfSide - 0.25), r3(cx - R + 2 * t), y1, r3(cz + halfSide + 0.25)),
-    box3(r3(cx + R - 2 * t), y0, r3(cz - halfSide - 0.25), r3(cx + R), y1, r3(cz + halfSide + 0.25)),
-  ];
-  const span = R - halfSide - 0.25;
-  const inShift = 0.70 * Math.SQRT1_2;
-  for (const sx of [-1, 1] as const) {
-    for (const sz of [-1, 1] as const) {
-      for (let i = 0; i < N; i++) {
-        const u = (i + 0.5) / N;
-        const bx = cx + sx * (halfSide + 0.25 + u * span - inShift);
-        const bz = cz + sz * (R - u * span - inShift);
-        bars.push(box3(r3(bx - h), y0, r3(bz - h), r3(bx + h), y1, r3(bz + h)));
-      }
-    }
-  }
-  return {
-    id: F.gateId,
-    groups: [F.meadowGroup],
-    keepers: true,
-    only: [F.meadow.sorceress.id],
-    openFrom: F.shrine.id,
-    look: 'peonyWard',
-    court: box3(88, W.ground - 1.5, F.ground.z0, F.ground.wide.x1, W.ground + 14, F.meadow.zSplit),
-    bar: bars,
-  };
-}
-
 export const watchV2FightAfterStretch: PostStretchJob = (level, _parts, stretch) => {
   // (its place is the stretched valley's, as the tower's)
   if (!WATCH_V2_ON.on || !stretch) return;
@@ -253,7 +213,8 @@ export const watchV2FightAfterStretch: PostStretchJob = (level, _parts, stretch)
   // 3. THE FOURTEEN (1 in meadow battle 246: ordinary sorceress #2158 alone; 13 in tower battle 245: 6 archers, 6 reds, ronin)
   const add = (id: number, cls: NinjaClass, pos: Vec3, to: { x: number; z: number }, more: Partial<EnemySpawn> = {}, groupId: number = F.group): void =>
     void enemies.push({ id, leg, kind: 'ninja', class: cls, pos, yaw: toward(pos, to), groupId, ...more });
-  add(F.meadow.sorceress.id, 'sorceress', feet(h, F.meadow.sorceress.at[0], F.meadow.sorceress.at[1]), { x: F.meadow.sorceress.faces[0], z: F.meadow.sorceress.faces[1] }, { sorceressTune: { first: 3.0, stallClock: true } }, F.meadowGroup);
+  const meadowBoxes = watchV2MeadowGround(level);
+  add(F.meadow.sorceress.id, 'sorceress', feet(h, F.meadow.sorceress.at[0], F.meadow.sorceress.at[1]), { x: F.meadow.sorceress.faces[0], z: F.meadow.sorceress.faces[1] }, { ground: meadowBoxes, sorceressTune: { first: 3.0, stallClock: true, keepsToGround: true, alarmsGroup: true } });
   const posts = watchV2BayPosts();
   posts.forEach((q, i) => add(B.archers[i], 'archer', q.archer, q.faces, { watch: q.watch, guardBox: q.archerBox, tightFriendArc: true }));
   posts.forEach((q, i) => add(B.reds[i], 'blade', q.red, q.faces, { guardBox: q.redBox }));
@@ -262,13 +223,6 @@ export const watchV2FightAfterStretch: PostStretchJob = (level, _parts, stretch)
   add(O.ronin.id, 'wanderer', { x: W.x + O.ronin.at[0], y: W.gallery.y, z: W.z + O.ronin.at[1] }, entry);
 
   // 4. TWO DISJOINT BATTLES (meadow 246: sorceress #2158 alone; tower 245: 6 bay archers, 6 bay reds, top ronin)
-  const meadowBattle: Battle = {
-    groupId: F.meadowGroup,
-    gap: F.rules.gap,
-    pressing: { ...F.rules.pressing },
-    lanes: { far: [F.meadow.sorceress.id], sep: F.rules.sep },
-    ground: watchV2MeadowGround(level),
-  };
   const battle: Battle = {
     groupId: F.group,
     gap: F.rules.gap,
@@ -286,7 +240,7 @@ export const watchV2FightAfterStretch: PostStretchJob = (level, _parts, stretch)
   const [solidIds, decorIds, enemyIds] = [idsOf(level.solids), idsOf(level.decor), idsOf(level.spawns.enemies)];
   for (const { id } of [...solids, ...decor]) if (id > F.firstId || id < F.lastId || solidIds.has(id) || decorIds.has(id)) taken('id', id);
   for (const { id } of enemies) if (enemyIds.has(id)) taken('enemy', id);
-  for (const g of [F.group, F.meadowGroup]) if (level.spawns.enemies.some((e) => e.groupId === g) || level.battles?.some((b) => b.groupId === g)) taken('group', g);
+  for (const g of [F.group]) if (level.spawns.enemies.some((e) => e.groupId === g) || level.battles?.some((b) => b.groupId === g)) taken('group', g);
   level.decor = [...level.decor, ...decor];
   // (before the level's last solid, which stays the last)
   level.solids.splice(Math.max(0, level.solids.length - 1), 0, ...solids);
@@ -304,8 +258,7 @@ export const watchV2FightAfterStretch: PostStretchJob = (level, _parts, stretch)
   level.checkpoints = before93 >= 0
     ? [...level.checkpoints.slice(0, before93), shrine95, ...level.checkpoints.slice(before93)]
     : [...level.checkpoints, shrine95];
-  level.battles = [...(level.battles ?? []), meadowBattle, battle];
-  level.barredGates = [...(level.barredGates ?? []), watchV2StairGate()];
+  level.battles = [...(level.battles ?? []), battle];
   const record = (kind: 'solid' | 'decor' | 'enemy', list: readonly { id: number }[]): void => void replaced.push(...list.map(({ id }) => ({ kind, id, by: F.by, added: true })));
   record('solid', solids);
   record('decor', decor);

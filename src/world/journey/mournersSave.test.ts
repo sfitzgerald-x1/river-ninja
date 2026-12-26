@@ -39,7 +39,9 @@ const WON = [271, 345];
 const NEXT: MapEdition = MAP_EDITIONS.find((e) => e.changed.groups?.includes(G)) ?? { edition: currentEdition(MAP_EDITIONS) + 1, news: 'the mourners graveyard', changed: { groups: [G] } };
 const EDITIONS: readonly MapEdition[] = [...MAP_EDITIONS.filter((e) => e.edition < NEXT.edition), NEXT];
 /** the edition the saves are from; `rostersOf` reads every edition's file up to it, and throws where one is missing */
-const BEFORE = NEXT.edition - 1, ROSTERS = rostersOf(EDITIONS.slice(0, -1)), LAST = ROSTERS[ROSTERS.length - 1].rows;
+// (group 520 behind the brook door left with edition 14; Watch camp reds 2140-2143 and top sorcerer 2157 left with edition 15)
+const BEFORE = NEXT.edition - 1, ROSTERS = rostersOf(EDITIONS.slice(0, -1));
+const LAST = ROSTERS[ROSTERS.length - 1].rows.filter((r) => r[2] !== 520 && !(r[0] >= 2140 && r[0] <= 2143) && r[0] !== 2157);
 
 function build(): Level {
   const was = { on: MOURNERS.on, guards: MOURNERS.guards, w: WATCH_V2_ON.on, c: WATCH_CRAGS_ON.on };
