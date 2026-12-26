@@ -6,17 +6,22 @@ import type { Actor, Find, GameEvents, Level } from '../core/contract';
 import type { Vec3 } from '../core/math';
 import { PhysicsWorld } from '../core/physics';
 import { COMBAT } from '../mechanics/shared/tuning';
-import { PICKUP_HEIGHT, PICKUP_RADIUS } from './pickups';
+import { PICKUP_HEIGHT } from './pickups';
 import type { RunSave } from './runSave';
 
 /** What a run began with when its save does not say: such a save is from before the finds, when every run began with 5. It stays
  *  5 whatever COMBAT.shurikenMax becomes. */
 export const OLD_RUN_SHURIKENS = 5;
+/** What a new run begins with on a level that hides some: with all four finds he then has COMBAT.shurikenCeiling (the user: "now that finding
+ *  shurikens is in, we should make the default count 3"). COMBAT.shurikenMax stays what every test player and bench is given. */
+export const NEW_RUN_SHURIKENS = 3;
 /** A find lies on a surface at most this far (m) above or below its `pos.y`. */
 const SURFACE_BAND = 0.3;
 /** He takes a find from at most this far (m) below it (from above, `PICKUP_HEIGHT` as for a pip): it is earned where it lies. At 2 m a hard jump
  *  from the road got the one on the thousand gates' last beam (the captain, 2026-12-23) */
 export const FIND_BELOW = 1;
+/** m, on the ground: how near he must be. More than for a pip (1.0), so that nobody runs past one he meant to take (the user). */
+export const FIND_RADIUS = 1.6;
 /** m over that surface: the point of a find that must be in the clear, so that what it lies on does not hide it. */
 const FIND_LIFT = 0.25;
 /** m under the top of his head: the higher of the two points he reaches from. */
@@ -95,7 +100,7 @@ export class Finds {
    *  `applySaveToLevel` takes out those he has. */
   static of(level: Pick<Level, 'finds'>, save: Pick<RunSave, 'finds' | 'startShurikens'> | null, hidden: number): Finds {
     // (a save that does not say: from before the finds, or from a level that hides none, where every run begins with today's number)
-    const start = save?.startShurikens ?? (save && hidden > 0 ? OLD_RUN_SHURIKENS : COMBAT.shurikenMax);
+    const start = save?.startShurikens ?? (hidden > 0 ? (save ? OLD_RUN_SHURIKENS : NEW_RUN_SHURIKENS) : COMBAT.shurikenMax);
     return new Finds(level.finds ?? [], start, hidden, save?.finds);
   }
 
@@ -142,7 +147,7 @@ export class Finds {
       const dx = f.pos.x - p.x;
       const dz = f.pos.z - p.z;
       const dy = f.pos.y - p.y;
-      if (dx * dx + dz * dz > PICKUP_RADIUS * PICKUP_RADIUS || dy < -PICKUP_HEIGHT || dy > FIND_BELOW) continue;
+      if (dx * dx + dz * dz > FIND_RADIUS * FIND_RADIUS || dy < -PICKUP_HEIGHT || dy > FIND_BELOW) continue;
       if (!reaches(sight, player, f)) continue;
       const was = this.max;
       this.taken.add(f.id);
