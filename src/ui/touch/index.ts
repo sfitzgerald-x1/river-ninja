@@ -2,6 +2,7 @@ import { ABILITY_ORDER, type AbilityView, type CharacterView } from '../../core/
 import { CombatHints, swordHint, type TouchHud } from './hints';
 import { touchDisplay } from './fullscreen';
 import { drinkButton } from './drink';
+import { touchLayout } from './layout';
 import { ringOffset, throwPips, unavailable } from './abilities';
 import type { Input } from '../../core/input';
 import { abilityButtons, buttons, Gestures, RADIUS, type Button } from './gestures';
@@ -153,12 +154,15 @@ export function createTouchControls(input: Input, canvas: HTMLCanvasElement, opt
   }, { signal, passive: false });
   pause.addEventListener('click', () => gestures.pause(), { signal });
   document.body.append(layer, pause);
+  const mountLayout = () => touchLayout(gestures, keys.dodge, stick.querySelector('span')!, signal);
+  let layout = active ? mountLayout() : undefined;
   let paused = false, entrance = false;
   const updateDisplay = coarse.matches ? touchDisplay(canvas, layer, signal, () => entrance) : undefined;
 
   function activate() {
     if (active) return;
     active = true;
+    layout = mountLayout();
     layer.hidden = disabled || entrance;
   }
   coarse.addEventListener('change', () => { if (coarse.matches) activate(); }, { signal });
@@ -234,6 +238,7 @@ export function createTouchControls(input: Input, canvas: HTMLCanvasElement, opt
         if (button === drinkKey) { drink.tap(id); continue; }
         if (button?.getAttribute('aria-disabled') === 'true' && !button.classList.contains('ability')) continue;
         const role = button?.dataset.action as Button | undefined;
+        if (role === 'dodge' && layout?.switchAction()) continue;
         if (role === 'throw' || role === 'heavy') hints.used(role);
         gestures.start(id, x, y, role ?? (x < window.innerWidth / 2 ? 'stick' : 'look'), e.timeStamp);
       } else {
@@ -269,6 +274,8 @@ export function createTouchControls(input: Input, canvas: HTMLCanvasElement, opt
       // The game handles pause while a run is live; input studies without a run do not.
       const hidePause = !active || !hud.run || hud.dead || finished;
       if (pause.hidden !== hidePause) pause.hidden = hidePause;
+      const hideLayout = hidePause || !hud.paused;
+      if (layout && layout.menu.hidden !== hideLayout) layout.menu.hidden = hideLayout;
       if (paused !== hud.paused) {
         paused = hud.paused;
         pause.classList.toggle('resume', paused);
@@ -309,7 +316,7 @@ export function createTouchControls(input: Input, canvas: HTMLCanvasElement, opt
       events.abort();
       gestures.reset();
       drink.reset();
-      layer.remove(); pause.remove();
+      layer.remove(); pause.remove(); layout?.menu.remove();
       active = false;
     },
   };
