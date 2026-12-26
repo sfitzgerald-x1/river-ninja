@@ -26,6 +26,9 @@ import { buildJourney } from '../ascent/journey';
 import { inMourners, MOURNERS } from './mourners';
 import { WATCH_CRAGS_ON } from '../watchCrags';
 import { WATCH_V2_ON } from './watchV2On';
+import { GARDEN_GROUPS_ON } from './palace/gardenGroups';
+import { TEMPLE_COURT_ON } from './palace/templeCourt';
+import { TEMPLE_COURT_GROUND_ON } from '../palaceGround';
 
 const T = 1_800_000;
 // (by hand once more: saves use these numbers)
@@ -43,7 +46,9 @@ function build(): Level {
   Object.assign(MOURNERS, { on: true, guards: true });
   WATCH_V2_ON.on = false;
   WATCH_CRAGS_ON.on = false;
-  try { return buildJourney(1); } finally { Object.assign(MOURNERS, { on: was.on, guards: was.guards }); WATCH_V2_ON.on = was.w; WATCH_CRAGS_ON.on = was.c; }
+  const later: { on: boolean }[] = [GARDEN_GROUPS_ON, TEMPLE_COURT_ON, TEMPLE_COURT_GROUND_ON], wasLater = later.map((s) => s.on);
+  for (const s of later) s.on = false;
+  try { return buildJourney(1); } finally { later.forEach((s, i) => (s.on = wasLater[i])); Object.assign(MOURNERS, { on: was.on, guards: was.guards }); WATCH_V2_ON.on = was.w; WATCH_CRAGS_ON.on = was.c; }
 }
 
 const BOSSES = [{ fortId: 1, boss: 'banditKing' }, { fortId: 2, boss: 'dragonEmpress' }, { fortId: 3, boss: 'hollowRonin' }] as RunSave['beaten'];

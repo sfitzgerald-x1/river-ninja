@@ -3,7 +3,7 @@
 import { describe, expect, it } from 'vitest';
 import type { Actor, BarredGate, Level } from '../../../core/contract';
 import { FIXED_DT } from '../../../core/contract';
-import { BarredGates, memberIds } from '../../../core/barredGates';
+import { BarredGates, memberIds, STRANDED_S } from '../../../core/barredGates';
 import { emptyInput } from '../../../core/input';
 import type { Vec3 } from '../../../core/math';
 import { Sim } from '../../../core/sim';
@@ -12,6 +12,7 @@ import { GateKeepers } from '../../../game/gateKeepers';
 import { components } from '../../../game/registry';
 import { buildJourney } from '../../ascent/journey';
 import { ownGates } from './flood.testkit';
+import { placeGardenGroups } from './gardenGroups';
 
 const BUILT = ownGates(buildJourney(1));
 const ALL = BUILT.barredGates ?? [];
@@ -79,20 +80,27 @@ describe('two gates of one court (palace, seed 1)', () => {
   });
 });
 
-describe('a red of the garden who has lost his way (the lead\u2019s bench: 19 of 60 runs)', () => {
-  it('alive at the west end of the Arrow Walk, behind the garden\u2019s wall, with the way back open: he holds the gate until he is dead, and is marked, also once the player has left the garden', { timeout: 1_800_000 }, () => {
+describe('a keeper of the garden who has lost his way', () => {
+  it('alive at the west end of the Arrow Walk, behind the garden\u2019s wall and cut off from his post: he holds the grille, is marked while the player is in the garden, is put back on his post, and the grille lifts when he is dead', { timeout: 1_800_000 }, () => {
     const L = structuredClone(BUILT) as Level;
-    const garden = ALL.find((g) => g.id === 4)!, [m, other] = [...memberIds(L, garden)];
-    L.spawns.player = { ...L.spawns.enemies.find((e) => e.id === other)!.pos };
+    placeGardenGroups(L); // (as the game does: the gate waits for the four seasons' leaders, by name)
+    const garden = L.barredGates!.find((g) => g.id === 4)!, members = [...memberIds(L, garden)], [m] = members;
+    expect(members).toEqual([3081, 3110, 3084, 3080]);
+    const post = { ...L.spawns.enemies.find((e) => e.id === m)!.pos };
     const sim = new Sim(L, { activation: true });
+    L.spawns.player = { x: 0, y: sim.physics.groundHeight(0, 890, garden.court.min.y + 2).y + 0.01, z: 890 }; // (before the grille)
     const player = components.createPlayer(sim, L), home = { ...player.pos };
-    const said: string[] = [];
-    const gates = new BarredGates(sim, { opened: [1, 2, 3, 5, 11, 12, 13], warn: (t) => said.push(t), error: () => undefined }); // (the way he came)
+    const said: string[] = [], back: number[] = [];
+    let pin = true;
+    const at = { x: -27.5, y: sim.physics.groundHeight(-27.5, 827.6, 72).y + 0.01, z: 827.6 };
+    const gates = new BarredGates(sim, {
+      opened: [1, 2, 3, 5, 11, 12, 13], warn: (t) => said.push(t), error: () => undefined, // (the way he came)
+      putBack: (id) => { back.push(id); pin = false; Object.assign(a.pos, post); return true; }, // (the game sets a fresh one there: `main.ts`)
+    });
     components.spawnSome(sim, L, L.spawns.enemies.filter((e) => e.id === m));
     const keepers = new GateKeepers(gates.facts(), () => sim.actors, sim.physics, [4]);
-    const at = { x: -27.5, y: sim.physics.groundHeight(-27.5, 827.6, 72).y + 0.01, z: 827.6 };
     const a = sim.actors.find((q) => q.id === m) as Actor;
-    const run = (seconds: number, pin: boolean) => {
+    const run = (seconds: number) => {
       for (let i = 0; i < Math.round(seconds / FIXED_DT); i++) {
         player.restore?.(sim.step(emptyInput(), FIXED_DT));
         Object.assign(player.pos, home);
@@ -101,20 +109,22 @@ describe('a red of the garden who has lost his way (the lead\u2019s bench: 19 of
         keepers.step({ pos: player.pos, alive: player.alive() }, FIXED_DT);
       }
     };
-    const marks = () => { const v = keepers.view([]); return v && [v.gateId, v.says, v.living.map((q) => q.id)]; };
+    const marks = () => { const v = keepers.view([]); return v && [v.gateId, v.total, v.living.map((q) => q.id)]; };
     const over = (p: Vec3) => p.x >= garden.court.min.x && p.x <= garden.court.max.x && p.z >= garden.court.min.z && p.z <= garden.court.max.z;
-    run(100, true);
-    console.log(`[lost] enemy ${m} at ${show(at)}, outside the box: ${at.x < garden.court.min.x || at.x > garden.court.max.x || at.z < garden.court.min.z || at.z > garden.court.max.z}; gate 4 ${gates.isOpen(4) ? 'OPEN' : 'shut'} after 100 s; said: ${said.join(' / ').slice(0, 300)}`);
-    expect(gates.isOpen(4)).toBe(false);
-    expect([over(player.pos), marks()]).toEqual([true, [4, { kind: 'all', left: 1, court: 'the garden' }, [m]]]);
+    run(STRANDED_S - 10);
+    expect([over(at), over(player.pos)], 'he outside the garden, the player in it').toEqual([false, true]);
+    expect([gates.isOpen(4), back, marks()]).toEqual([false, [], [4, 4, [m]]]);
     const inside = { ...home };
-    Object.assign(home, BUILT.spawns.player); // (far from the garden and out of sight of its gate)
-    run(1, true);
-    expect([over(player.pos), marks()]).toEqual([false, [4, { kind: 'all', left: 1, court: 'the garden' }, [m]]]); // (4 is the garden's only gate)
+    Object.assign(home, BUILT.spawns.player); // (far from the garden: a keepers' gate has nothing to say there, and stays shut)
+    run(1);
+    expect([over(player.pos), gates.isOpen(4), marks()]).toEqual([false, false, null]);
     Object.assign(home, inside);
+    run(14);
+    console.log(`[lost] keeper ${m} at ${show(at)}; gate 4 ${gates.isOpen(4) ? 'OPEN' : 'shut'}; put back ${back.join()}; said: ${said.join(' / ').slice(0, 300)}`);
+    expect([back, gates.isOpen(4), marks()], 'back on his post, once').toEqual([[m], false, [4, 4, [m]]]);
     a.receiveHit({ attackerId: player.id, kind: 'heavy', damage: 9999, knockback: { x: 0, y: 0, z: 0 }, pos: { ...a.pos }, heavy: true }, sim.context(emptyInput(), FIXED_DT));
     expect(a.hp()).toBe(0);
-    run(2, false);
+    run(2);
     expect(gates.isOpen(4)).toBe(true);
   });
 });

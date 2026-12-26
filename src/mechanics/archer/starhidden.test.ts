@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { FIXED_DT } from '../../core/contract';
 import { angleDiff, box3, dist3, distXZ, Rng, type Vec3 } from '../../core/math';
 import { buildJourney } from '../../world/ascent/journey';
+import { GARDEN_GROUPS_ON } from '../../world/journey/palace/gardenGroups';
 import { hitCrossesEdge } from '../shared/battle';
 import { deliverHit, makeHit } from '../shared/damage';
 import { stealthOf } from '../shared/perception';
@@ -71,7 +72,9 @@ function places(id: number, n: number, line: boolean, lo: number, hi: number): V
 afterEach(() => STAR_RULE_OFF.clear());
 
 describe('a hidden thrower', () => {
-  it('is played at ten real posts or more', () => expect(ARCHERS.length, `${ARCHERS}`).toBeGreaterThanOrEqual(10));
+  // When the garden is on, old palace posts 3012–3014 are replaced by the garden (leaving 7 non-battle posts; 10 when off).
+  it('is played at ten real posts or more (seven once the garden replaces 3012–3014)', () =>
+    expect(ARCHERS.length, `${ARCHERS}`).toBeGreaterThanOrEqual(GARDEN_GROUPS_ON.on ? 7 : 10));
 
   it('from hiding, no line: a star every 9 s and every 3.2 s for a minute: 16 lost, and she lives; without the rule she dies (the control)', T, () => {
     for (const id of ARCHERS) {

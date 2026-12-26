@@ -6,10 +6,12 @@ import type { Vec3 } from '../../../core/math';
 import { PhysicsWorld } from '../../../core/physics';
 import { buildJourney, JOURNEY_PARTS } from '../../ascent/journey';
 import { asBuilt } from './lift.testkit';
+import { TEMPLE_COURT_ON } from './templeCourt';
 
 /** main's own points, not the palace's: the gorge stair's foot, half on its first step, and the two lips of the gorge's jump */
 const OLD_ROAD = ['55,844', '55,870', '55,918'];
-const PATHS = ['palace-west', 'palace-island-loop', 'temple-forecourt'], R = 0.35, H = 1.7, OFF = 0.05;
+// (the west path and the moat's island went with the old garden, 26 Dec: with the Garden of the Four Seasons built they must have no point left)
+const GONE = ['palace-west', 'palace-island-loop'], PATHS = TEMPLE_COURT_ON.on ? ['temple-forecourt'] : [...GONE, 'temple-forecourt'], R = 0.35, H = 1.7, OFF = 0.05;
 
 describe('the palace’s paths and its road lie on the floor', () => {
   for (const seed of [1, 2, 3])
@@ -18,7 +20,8 @@ describe('the palace’s paths and its road lie on the floor', () => {
       const lines: [string, Vec3[]][] = PATHS.map((id) => [id, L.paths!.filter((p) => p.id === id).flatMap((p) => p.points)]);
       const roads = JOURNEY_PARTS.get(L)!.legs.map((l) => (l.checks as { road?: Vec3[] }).road ?? []).filter((r) => r.some((q) => q.x === -34 && q.z === 818));
       expect(roads.length, 'the road through the drill yard').toBe(1);
-      lines.push(['the road', roads[0].filter((q) => q.z >= 788 && q.z <= 934)]);
+      lines.push(['the road', roads[0].filter((q) => q.z >= 788 && q.z <= (TEMPLE_COURT_ON.on ? 832 : 934))]); // (the old road ends at the garden's south wall: past it the way is the garden's own, walked by the real player from the sanmon to the Shogun)
+      if (TEMPLE_COURT_ON.on) expect(L.paths!.filter((p) => GONE.includes(p.id)).flatMap((p) => p.points), 'paths of the old garden').toEqual([]);
       let n = 0;
       for (const [name, points] of lines) {
         expect(points.length, name).toBeGreaterThan(5);
@@ -32,7 +35,7 @@ describe('the palace’s paths and its road lie on the floor', () => {
           if (!free || Math.abs(up) > OFF || aside > OFF) bad.push(`${name} ${at(q)}: ${free ? 'free' : 'inside something'}, set down he is at ${at(body.pos)}`);
         }
       }
-      console.log(`[path floors] seed ${seed}: ${n} points (the road's ${lines[3][1].length}${roads[0].some((q) => q.x === -25 && q.z === 926) ? ', up the last stair' : ', not by the last stair'}), ${bad.length} off the floor${bad.length ? `: ${bad.join(' | ')}` : ''}`);
+      console.log(`[path floors] seed ${seed}: ${n} points (the road's ${lines[lines.length - 1][1].length}${roads[0].some((q) => q.x === -25 && q.z === 926) ? ', up the last stair' : ', not by the last stair'}), ${bad.length} off the floor${bad.length ? `: ${bad.join(' | ')}` : ''}`);
       expect(bad).toEqual([]);
     });
 });

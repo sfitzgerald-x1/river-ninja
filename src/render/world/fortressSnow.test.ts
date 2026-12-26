@@ -5,6 +5,7 @@ import { box3 } from '../../core/math';
 import { PhysicsWorld } from '../../core/physics';
 import { buildJourney } from '../../world/ascent/journey';
 import { courtFloor } from './courtFloor';
+import * as gardenArt from './gardenBundle';
 import { washMaterial } from './pigment';
 import { SnowTracks } from './snowTracks';
 import { Waymarks } from './waymarks';
@@ -49,7 +50,10 @@ it('keeps the fortress dry below each ceiling, including stairs, landings and th
       Math.abs(x-c.x) <= u[key].value.x && Math.abs(z-c.z) <= u[key].value.y)) return c.y;
     return sample(x,z).top;
   }
-  const scene = new T.Scene(), tracks = new SnowTracks(level, scene, undefined, undefined, cover);
+  const scene = new T.Scene(), seasons = gardenArt.gardenSeasons(level);
+  // As the game builds them (index.ts): in the temple's garden snow lies only on winter's share of the ground.
+  const tracks = new SnowTracks(level, scene, undefined, undefined, cover, undefined, seasons, seasons && gardenArt);
+  const winter = (x: number, z: number) => gardenArt.gardenWeight(seasons, x, z, 3) >= .45;
   const foot = { x: 0, z: 0, landing: false, side: 1, yaw: 0 };
   scene.userData.snowContacts = new Map([[1, [foot]]]);
   const actor = { id: 1, hp: 1, kind: 'player', grounded: true, animProgress: .5, yaw: 0 } as CharacterView;
@@ -84,7 +88,7 @@ it('keeps the fortress dry below each ceiling, including stairs, landings and th
   const wet = new Map<string, number[]>();
   // Don't mistake the drop under a bridge, the riverbed below the solid
   // water gate, or the open forecourt arch for a room with a floor.
-  const outside = new Set(['bridge', 'broken-bridge', 'water-gate', 'forecourt-gate-beam']);
+  const outside = new Set(['bridge', 'broken-bridge', 'garden-bridge', 'water-gate', 'forecourt-gate-beam']);
   for (const { tag, box: { min, max } } of [...level.solids, ...drawn]) {
     if (min.z < gate.box.min.z || min.z > temple.box.min.z || outside.has(tag ?? '')) continue;
     for (let z = min.z + .125; z < max.z; z += .5) for (let x = min.x + .125; x < max.x; x += .5) {
@@ -93,13 +97,15 @@ it('keeps the fortress dry below each ceiling, including stairs, landings and th
       const name = tag ?? 'untagged';
       rooms.add(name);
       const top = ceiling(x,z);
-      if ((top < y + 1.75 || tracks.snowOnSurface(x, y, z)) && !wet.has(name)) wet.set(name, [x,y,z,top]);
+      if (((top < y + 1.75 && winter(x, z)) || tracks.snowOnSurface(x, y, z)) && !wet.has(name)) wet.set(name, [x,y,z,top]);
       stamp(x,y,z);
     }
   }
   expect(wet).toEqual(new Map());
-  for (const name of ['g0-gatehouse-lintel','lintel','stable-roof','palace-hall-roof','stair-tower','pagoda','temple-hall'])
+  for (const name of ['g0-gatehouse-lintel','lintel','stable-roof','palace-hall-roof','pagoda','temple-hall'])
     expect(rooms.has(name), name).toBe(true);
+  // (the stair tower went when the temple's garden came; the rooms behind its gates came with it)
+  for (const name of seasons ? ['garden-door-house','garden-door-niche'] : ['stair-tower']) expect(rooms.has(name), name).toBe(true);
   if (level.solids.some(s => s.tag === 'pagoda-stair')) {
     expect(rooms.has('pagoda-floor')).toBe(true);
     expect(rooms.has('temple-gatehouse')).toBe(true);

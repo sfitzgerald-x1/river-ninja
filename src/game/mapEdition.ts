@@ -16,7 +16,7 @@
 //            asks players about a map that is not there; a map alone leaves the dead of older saves lying in its new parts.
 //            mapRoster.test.ts compares the newest roster with the map as built, both ways.
 import type { Level } from '../core/contract';
-import { boxContains, type Box3 } from '../core/math';
+import { box3, boxContains, type Box3 } from '../core/math';
 import { earned, reachedToday, resumeAt, resumePointsOf, type RouteFacts } from './resume';
 import type { RunSave } from './runSave';
 
@@ -101,6 +101,16 @@ export const MAP_EDITIONS: readonly MapEdition[] = [
     news: "You can climb the houses by the walled village's entrance and exit now.",
     // summer walled village squads (202 village squad, 205 rice camp, 206 berserker) refreshed with the climbable roofs
     changed: { groups: [202, 205, 206] },
+  },
+  {
+    edition: 13,
+    news: 'The temple court is now the garden of the four seasons, guarded by four seasonal keepers and their waves.',
+    // old court groups replaced by the four-seasons garden (530) and the reshaped forecourt reds (3033, 3034)
+    changed: {
+      groups: [505, 506, 507, 509, 510, 511, 512, 516, 517, 519, 522, 530],
+      ids: [[3033, 3034]],
+      rebuilt: [box3(-70, 58, 822, 124, 110, 922)],
+    },
   },
 ];
 

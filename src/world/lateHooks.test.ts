@@ -18,7 +18,7 @@ import { FORK_BANK_ON } from './forkBank';
 import { KING_ROCK_ON } from './kingRock';
 import { GATEKEEPERS_ON } from './journey/gatekeepers';
 import { SUMMER_TOWN_ON } from './journey/summerTown';
-import { PALACE_CREASE_ON } from './palaceGround';
+import { PALACE_CREASE_ON, TEMPLE_COURT_GROUND_ON } from './palaceGround';
 import { PALACE_RIM_ON } from './palaceRim';
 import { PALACE_SLOPE_ON } from './palaceSlope';
 import { EMPRESS_GROUND_ON, FOREST_LOOP_ON, FORTRESS_GROUND_ON, LATE_EDITS, PALACE_GROUND_ON, SPAWN_VALLEY_ON, TEMPLE_SUMMIT_ON, VALLEY_EDGES_ON, VALLEY_HEAD_ON } from './relief';
@@ -35,9 +35,9 @@ const EDITS: { name: string; on: { on: boolean }; points: number; by: number }[]
   { name: 'the hill by the falls camp', on: FALLS_HILL_ON, points: 1200, by: 28 },
   { name: 'the ground round the summer ring, with the camp', on: RING_GROUND_ON, points: 620, by: 12 },
   { name: 'the valley’s edges', on: VALLEY_EDGES_ON, points: 5200, by: 11 },
-  { name: 'the valley’s head', on: VALLEY_HEAD_ON, points: 4500, by: 50 },
+  { name: 'the valley’s head', on: VALLEY_HEAD_ON, points: TEMPLE_COURT_GROUND_ON.on ? 3200 : 4500, by: 50 },
   { name: 'the forest loop', on: FOREST_LOOP_ON, points: 500, by: 9 },
-  { name: 'the fortress’s ground', on: FORTRESS_GROUND_ON, points: 340, by: 23 },
+  { name: 'the fortress’s ground', on: FORTRESS_GROUND_ON, points: TEMPLE_COURT_GROUND_ON.on ? 250 : 340, by: TEMPLE_COURT_GROUND_ON.on ? 1.5 : 23 },
   { name: 'the sakura maze’s ground', on: SAKURA_GROUND_ON, points: 39, by: 1.9 },
   { name: 'the bench under the sakura maze’s trail', on: SAKURA_BANK_ON, points: 104, by: 1.0 },
   { name: 'the ring of the campfire’s clearing', on: CAMPFIRE_GROUND_ON, points: 65, by: 2.4 },
@@ -52,8 +52,9 @@ const EDITS: { name: string; on: { on: boolean }; points: number; by: number }[]
   { name: 'the spawn valley', on: SPAWN_VALLEY_ON, points: 740, by: 46 },
   { name: 'the temple’s summit', on: TEMPLE_SUMMIT_ON, points: 540, by: 58 },
   { name: 'the palace’s ground', on: PALACE_GROUND_ON, points: 1060, by: 23 },
-  { name: 'the palace’s crease', on: PALACE_CREASE_ON, points: 2, by: 0.3 },
-  { name: 'the palace’s gorge rim', on: PALACE_RIM_ON, points: 165, by: 23 },
+  // (with TEMPLE_COURT_GROUND_ON on, the garden's ground overwrites the old palace crease and most of the old gorge rim)
+  { name: 'the palace’s crease', on: PALACE_CREASE_ON, points: TEMPLE_COURT_GROUND_ON.on ? 0 : 2, by: TEMPLE_COURT_GROUND_ON.on ? 0 : 0.3 },
+  { name: 'the palace’s gorge rim', on: PALACE_RIM_ON, points: TEMPLE_COURT_GROUND_ON.on ? 20 : 165, by: TEMPLE_COURT_GROUND_ON.on ? 20 : 23 },
   { name: 'the palace’s west hillside', on: PALACE_SLOPE_ON, points: 350, by: 14 },
 ];
 

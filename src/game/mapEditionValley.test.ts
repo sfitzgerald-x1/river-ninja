@@ -13,12 +13,10 @@ import { Sim } from '../core/sim';
 import type { Player } from '../mechanics/player';
 import { driveRoute } from '../poc/world/routeDriver';
 import { buildJourney } from '../world';
-import { JOURNEY_PARTS } from '../world/ascent/journey';
 import { PALACE_GATES } from '../world/journey/palace/gates';
 import { fortGraph } from '../world/journey/palace/graph';
-import { WEST_WAY, mainWay } from '../world/journey/palace/palace';
+import { COURT_WAY, mainWay } from '../world/journey/palace/palace';
 import { worldRewind } from '../world/journey/palace/rewind.testkit';
-import { PALACE_SHRINES } from '../world/journey/palace/shrines';
 import { components } from './registry';
 import { MAP_EDITIONS, carryOver, unseenEditions } from './mapEdition';
 import third from './mapRosters/edition3.json';
@@ -31,15 +29,13 @@ const T = { timeout: 600_000 };
 const GATE = 20, KEEPERS = 270;
 /** the shrines before the gate, in the order he reached them */
 const BEFORE = [1, 3, 8, 10, 13, 15, 18];
-/** The palace's shrines: the space of its plan each stands in, and the gates he had opened on the way there. 21 lies on the gorge way, which passes none. */
+/** The palace's active shrines (21 Temple walk retired -> 25, 24 Terrace retired -> 23; both covered in mapEditionGarden.test.ts). */
 const PALACE: Record<number, { space: string; reached: number[]; opened: number[] }> = {
-  21: { space: 'K9', reached: [21], opened: [] },
   22: { space: 'KD', reached: [22], opened: [1] },
   23: { space: 'K5', reached: [22, 23], opened: [1, 2, 3] },
-  24: { space: 'TERRACE', reached: [22, 23, 24], opened: [1, 2, 3, 4, 5] },
-  25: { space: 'K8', reached: [22, 23, 24, 25], opened: [1, 2, 3, 4, 5, 6] },
+  25: { space: 'K8', reached: [22, 23, 25], opened: [1, 2, 3, 4, 5] },
 };
-const inPalace = (group: number): boolean => group >= 500 && group <= 522;
+const inPalace = (group: number): boolean => group >= 500 && group <= 530;
 const bosses = [{ fortId: 1, boss: 'banditKing' }, { fortId: 2, boss: 'dragonEmpress' }, { fortId: 3, boss: 'hollowRonin' }] as RunSave['beaten'];
 
 const journeys = new Map<number, Level>();
@@ -54,7 +50,7 @@ function savedOn3(l: Level, shrine: number, seed: number): RunSave {
   const { reached, opened } = PALACE[shrine] ?? { reached: [], opened: [] };
   const z = (places as unknown as [number, string, number, number, number][]).find((q) => q[0] === shrine)![4];
   const held = new Set(opened.flatMap((id) => [...memberIds(l, gateOf(l, id))]));
-  const killed = (third as unknown as Row[]).filter((r) => (inPalace(r[2]) ? held.has(r[0]) : r[5] < z)).map((r) => r[0]);
+  const killed = [...new Set([...(third as unknown as Row[]).filter((r) => (inPalace(r[2]) ? held.has(r[0]) : r[5] < z)).map((r) => r[0]), ...opened.flatMap((id) => gateOf(l, id).only ?? [])])];
   return { v: 1, level: 'journey', seed, edition: 3, shrine, shrines: [...BEFORE, ...reached], pose: null, time: 1500, kills: killed.length, deaths: 3, bosses: 3, beaten: bosses, rung: [], abilities: ['berserk', 'fire', 'phase'], killed, counted: killed, spent: [], opened, savedAt: 0 } as unknown as RunSave;
 }
 
@@ -131,16 +127,14 @@ function waysOn(r: Run, from: string): Set<string> {
   return got;
 }
 const middle = (b: Box3) => ({ x: (b.min.x + b.max.x) / 2, z: (b.min.z + b.max.z) / 2 });
-/** From a shrine of the palace to before the Shogun's door: to the point it faces, then along the palace's main way. (21, on the gorge way: Sol's route.) */
+/** From an active palace shrine through the four-seasons garden to before the Shogun's door. */
 function onFrom(seed: number, shrine: number): { x: number; z: number }[] {
-  const first: Record<number, [number, number]> = { 22: [-16, 799.5], 23: [14, 874], 24: [-54, 878.5], 25: [-8, 911] };
-  if (!first[shrine]) {
-    const road = (JOURNEY_PARTS.get(built(seed))!.legs[2].checks as { road: { x: number; z: number }[] }).road, end = road[road.length - 1];
-    return [{ x: end.x - 8, z: end.z }];
-  }
-  const way = [...mainWay(built(seed)), ...WEST_WAY], n = way.findIndex(([x, z]) => x === first[shrine][0] && z === first[shrine][1]);
-  expect(n, 'on the main way').toBeGreaterThanOrEqual(0);
-  return [PALACE_SHRINES.find((q) => q.id === shrine)!.toward, ...way.slice(n)].map(([x, z]) => ({ x, z }));
+  if (shrine === 25) return [{ x: 0, z: 915 }];
+  if (shrine === 23) return COURT_WAY.map(([x, z]) => ({ x, z }));
+  // shrine 22 (Sanmon): follow mainWay(level) through drill yard & audience hall, then COURT_WAY through the garden
+  const main = mainWay(built(seed)).filter(([x, z]) => !(x === 32 && z === 839));
+  const i = main.findIndex(([x, z]) => x === -16 && z === 799.5);
+  return [...main.slice(Math.max(0, i)), ...COURT_WAY].map(([x, z]) => ({ x, z }));
 }
 const covers = (b: Box3, p: Vec3): boolean => p.x >= b.min.x && p.x <= b.max.x && p.z >= b.min.z && p.z <= b.max.z;
 

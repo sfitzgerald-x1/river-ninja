@@ -255,7 +255,8 @@ function lights(points:number[]) {
 
 export function forecourt(level:Level, events?:EventBus<GameEvents>, eventTime?:()=>number) {
   const basin=level.solids.find(s=>s.tag==='forecourt-basin');
-  if(!basin) return;
+  // (the garden of the four seasons took the basin away; the torii, the bell and the lamps still stand)
+  if(!basin && !level.solids.some(s=>s.tag==='forecourt-gate-pier' || s.tag==='forecourt-bell-dome')) return;
   const art=new Fittings(true), handled=new Set<Solid>(), points:number[]=[];
   const piers=level.solids.filter(s=>s.tag==='forecourt-gate-pier').sort((a,b)=>centre(a)-centre(b));
   if(piers.length===2 && centre(piers[1])>centre(piers[0])) {

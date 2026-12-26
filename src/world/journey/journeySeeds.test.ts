@@ -23,6 +23,7 @@ import { composeLeg2, composeLeg3, composeLeg4 } from './compose';
 import { dropWithin, FOREST_LOOP } from './forestLoop';
 import { longForm, setFinishedMode } from './mode';
 import { journeyProblems } from './validate';
+import { besidesTheOldLeg } from './gardenLeg.testkit';
 
 /** LEG 3's ROSTER, by spawn id (Sol's round 2 on #425): id → class, group, post (x, z; the height follows the ground). A save
  *  keys its kills by spawn id (`applySaveToLevel`) and credits its heart pips by them: an id must never move to another enemy.
@@ -67,7 +68,7 @@ describe('every journey seed builds, its validators clean, its forest ambushes p
       // the validators, legs 2–4
       setFinishedMode(true, seed);
       const probs: string[] = [];
-      for (const C of [composeLeg2(seed), composeLeg3(seed), composeLeg4(seed)]) probs.push(...journeyProblems(C.level, C.structures, C.ctx, { held: true }).filter((q) => !PENDING.test(q)).map((q) => `leg ${C.structures.leg}: ${q}`));
+      for (const C of [composeLeg2(seed), composeLeg3(seed), composeLeg4(seed)]) probs.push(...besidesTheOldLeg(C.level, journeyProblems(C.level, C.structures, C.ctx, { held: true })).filter((q) => !PENDING.test(q)).map((q) => `leg ${C.structures.leg}: ${q}`));
       setFinishedMode(true, 1);
       // the placed forest-loop groups and their rules
       const hf = new Heightfield(L.terrain);
