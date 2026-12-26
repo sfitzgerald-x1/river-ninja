@@ -42,7 +42,8 @@ const T = 1_800_000;
 // (by hand once more: saves use these numbers)
 const THREE = [2254, 2255, 2256], REDS = [2257, 2258], FIVE = [...THREE, ...REDS], GROUPS = [271, 272, 273];
 const ROSTERS = [first, second, third, fourth, fifth] as unknown as Row[][];
-const FIFTH = ROSTERS[4];
+// (the two reds behind the door by the brook, group 520, left for good with edition 14; no switch brings them back)
+const FIFTH = ROSTERS[4].filter((r) => r[2] !== 520);
 
 const EDITIONS = MAP_EDITIONS.filter((e) => e.edition <= 6);
 const NEXT: MapEdition = EDITIONS[EDITIONS.length - 1];

@@ -1132,9 +1132,8 @@
     ],
     "src/world/journey/palace/twoGates.test.ts": [
       "two gates of one court (palace, seed 1) > which gates share a court",
-      "two gates of one court (palace, seed 1) > court of gates 1+11+12, its last member behind gate 1",
-      "two gates of one court (palace, seed 1) > court of gates 1+11+12, its last member behind gate 11",
-      "two gates of one court (palace, seed 1) > court of gates 1+11+12, its last member behind gate 12",
+      "two gates of one court (palace, seed 1) > court of gates 1+11, its last member behind gate 1",
+      "two gates of one court (palace, seed 1) > court of gates 1+11, its last member behind gate 11",
       "two gates of one court (palace, seed 1) > court of gates 2+13, its last member behind gate 2",
       "two gates of one court (palace, seed 1) > court of gates 2+13, its last member behind gate 13",
       "a keeper of the garden who has lost his way > alive at the west end of the Arrow Walk, behind the garden’s wall and cut off from his post: he holds the grille, is marked while the player is in the garden, is put back on his post, and the grille lifts when he is dead",
