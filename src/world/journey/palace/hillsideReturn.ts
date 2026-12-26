@@ -10,7 +10,7 @@ import { PALACE_BY } from './kit';
 
 export const HILLSIDE = {
   tag: 'closed hillside',
-  y0: 60, y1: 76, x0: -90,
+  y0: 60, y1: 77, x0: -90,
   /** [the walls' outer face, z from, z to]: beside the drill yard, the lane, the hall, the alleys and the north-west yard */
   strips: [[-40.5, 788.6, 822], [-41, 822, 833], [-42, 833, 869], [-58, 869, 935]] as [number, number, number][],
 };
