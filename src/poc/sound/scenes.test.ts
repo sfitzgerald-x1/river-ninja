@@ -596,7 +596,7 @@ describe('the scenes of the sound page', () => {
     expect(under.game ?? []).toEqual(['bar-lift', 'gate', 'shrine', 'berserk', 'cry-king', 'phase-step', 'phase-still', 'breath-held', 'stream', 'river', 'waterfall', 'campfire', 'wind-bamboo', 'wind-leaves', 'spring', 'summer', 'village', 'autumn', 'foe-long', 'foe-short', 'foe-white', 'foe-above', 'foe-heavy', 'lands-earth', 'lands-stone', 'lands-wood', 'voice-knight', 'voice-berserker', 'knight-earth', 'knight-stone', 'knight-wood', 'bow', 'fan', 'lights', 'wave', 'breath', 'sneak', 'sneak-wood', 'sneak-stone', 'sneak-snow', 'brush-sneak', 'fire-ring', 'fire-rain', 'brush', 'jump', 'fall', 'roll', 'star-wood', 'star-stone', 'strike', 'charged', 'swing', 'charged-air', 'earth', 'wood', 'stone', 'snow', 'dense', 'water', 'skim', 'steel']);
     expect(under.next ?? []).toEqual(['rain', 'storm']);
     const there = new Set(SCENES.filter((s) => s.part !== 'next').flatMap((s) => s.sounds));
-    for (const n of Object.keys(SOUNDS) as (keyof typeof SOUNDS)[]) if (!n.startsWith('call-') && n !== 'wind-snow') expect(there.has(n), n).toBe(SOUNDS[n].made); // (a season's calls come by chance, in its scene as in the game; the snow lies in winter, which is silent)
+    for (const n of Object.keys(SOUNDS) as (keyof typeof SOUNDS)[]) if (!n.startsWith('call-') && n !== 'wind-snow') expect(there.has(n), n).toBe(SOUNDS[n].made && !SOUNDS[n].garden); // (a season's calls come by chance, in its scene as in the game; the snow lies in winter, which is silent)
     // (the numbers on the buttons count through the list: it must run as the page does)
     expect(SCENES.map((s) => s.id)).toEqual(PARTS.flatMap(({ id }) => under[id]));
     expect(new Set(SCENES.map((s) => s.id)).size).toBe(SCENES.length);

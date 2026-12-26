@@ -720,7 +720,7 @@ describe('public/sfx', () => {
   const made = existsSync(sfx('first.json')) && existsSync(sfx('first.bin'));
   const lasts = (n: SoundName) => (LASTING as readonly SoundName[]).includes(n);
   /** Every version of these sounds has its rows in the table, and the rows fill the file without a gap. Returns the rows. */
-  const fits = (file: 'first' | 'loops' | Season, names: SoundName[]) => {
+  const fits = (file: 'first' | 'loops' | 'garden' | Season, names: SoundName[]) => {
     const index = JSON.parse(readFileSync(sfx(`${file}.json`), 'utf8')) as Record<string, [number, number, number?][]>;
     expect(Object.keys(index).sort()).toEqual(names.flatMap((n) => VERSIONS.slice(0, SOUNDS[n].versions).map((v) => `${n}/${v}`)).sort());
     let end = 0;
@@ -736,7 +736,11 @@ describe('public/sfx', () => {
     return index;
   };
   it.skipIf(!made)(made ? 'first.json names every take and fits first.bin' : 'SKIPPED, the files are not made yet: python3 src/audio/tools/make.py <raw folder> public/sfx', () => {
-    fits('first', SOUND_NAMES.filter((n) => !lasts(n) && !SOUNDS[n].file));
+    fits('first', SOUND_NAMES.filter((n) => !lasts(n) && !SOUNDS[n].garden && !SOUNDS[n].file));
+  });
+
+  it.skipIf(!made)('garden.json names every sound of the temple garden, none of them is in the file that everybody fetches, and fits garden.bin', () => {
+    fits('garden', SOUND_NAMES.filter((n) => SOUNDS[n].garden));
   });
 
   it.skipIf(!made)('loops.json names every sound that lasts, each with the length of its round, and fits loops.bin', () => {
@@ -763,15 +767,15 @@ describe('public/sfx', () => {
     });
   });
 
-  it.skipIf(!made)('the credits name what is made with OpenAI, and never among the CC0 recordings; of the warp they say that it is so only in part', () => {
-    const text = readFileSync(new URL('../../public/sfx/CREDITS.txt', import.meta.url), 'utf8'), [cc0, rest] = text.split('Made with OpenAI'), MIXED = ['phase-out/a', 'phase-in/a'];
+  it.skipIf(!made)('the credits name what is made with OpenAI, and never among the CC0 recordings but for the temple’s gate; of that and of the warp they say that it is so only in part', () => {
+    const text = readFileSync(new URL('../../public/sfx/CREDITS.txt', import.meta.url), 'utf8'), [cc0, rest] = text.split('Made with OpenAI'), GATE = ['garden-temple-shut/a', 'garden-temple-lift/a'], MIXED = ['phase-out/a', 'phase-in/a', ...GATE];
     const theirs = SOUND_NAMES.filter((n) => SOUNDS[n].openai).flatMap((n) => VERSIONS.slice(0, SOUNDS[n].versions).map((v) => `${n}/${v}`));
-    expect(theirs).toHaveLength(61);
+    expect(theirs).toHaveLength(80);
     for (const key of theirs) {
-      expect(cc0.split(/[\s,]+/), key).not.toContain(key);
+      if (!GATE.includes(key)) expect(cc0.split(/[\s,]+/), key).not.toContain(key);
       expect(rest.split(/[\s,]+/), key).toContain(key);
     }
-    expect(text, 'the wood is out of the warp').not.toMatch(/RPG Audio|100 CC0 SFX/);
+    for (const pack of ['"RPG Audio"', '"100 CC0 SFX"']) expect(cc0.split(pack)[1]?.match(/Used in: (.*)/)?.[1], `${pack}: iron and timber of the gate, no wood in the warp`).toBe(GATE.join(', '));
     expect(rest).toContain(`Only in part: ${MIXED.join(', ')}`);
   });
 

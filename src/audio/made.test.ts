@@ -676,7 +676,7 @@ describe('what lasts', () => {
       }
     });
     await play();
-    const here = SOUND_NAMES.filter((n) => !SOUNDS[n].file), loops = here.filter((n) => (LASTING as readonly SoundName[]).includes(n)); // (this level has no seasons)
+    const here = SOUND_NAMES.filter((n) => !SOUNDS[n].file && !SOUNDS[n].garden), loops = here.filter((n) => (LASTING as readonly SoundName[]).includes(n)); // (this level has no seasons and no garden)
     await vi.waitFor(() => expect(decoded).toBe(here.length * 2)); // (two versions of each, one take)
     await new Promise((r) => setTimeout(r, 0));
     expect(read).toBe((here.length - loops.length) * 2);

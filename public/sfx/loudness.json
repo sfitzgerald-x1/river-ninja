@@ -146,6 +146,72 @@
  "cry-king/a": {
   "db": -6.0
  },
+ "hide-bridge/a": {
+  "db": -14.9
+ },
+ "cast-sink/a": {
+  "db": -18.0
+ },
+ "garden-spring-rattle/a": {
+  "db": -11.0
+ },
+ "garden-spring-open/a": {
+  "db": -6.0
+ },
+ "garden-spring-shut/a": {
+  "db": -9.0
+ },
+ "garden-summer-open/a": {
+  "db": -6.0
+ },
+ "garden-summer-shut/a": {
+  "db": -9.0
+ },
+ "garden-autumn-open/a": {
+  "db": -6.0
+ },
+ "garden-autumn-shut/a": {
+  "db": -9.0
+ },
+ "garden-winter-open/a": {
+  "db": -6.0
+ },
+ "garden-winter-shut/a": {
+  "db": -9.0
+ },
+ "garden-temple-shut/a": {
+  "db": -3.5
+ },
+ "garden-temple-lift/a": {
+  "db": -7.5
+ },
+ "butcher-leap/a": {
+  "db": -12.0
+ },
+ "butcher-land/a": {
+  "db": -5.0
+ },
+ "tower-run/a": {
+  "db": -12.0
+ },
+ "tower-unsheathe/a": {
+  "db": -10.0
+ },
+ "winter-slide/a": {
+  "db": -12.0
+ },
+ "winter-cut/a": {
+  "db": -9.0
+ },
+ "tower-roar/a": {
+  "db": -6.9
+ },
+ "butcher-roar/a": {
+  "db": -6.0
+ },
+ "shogun-hmm/a": {
+  "db": -8.9
+ },
  "berserker-roar/a": {
   "db": -7.0
  },
@@ -178,6 +244,27 @@
  },
  "heavy-step-wood/a": {
   "db": -16.0
+ },
+ "hide-wood/a": {
+  "db": -13.1
+ },
+ "hide-bamboo/a": {
+  "db": -14.9
+ },
+ "hide-sand/a": {
+  "db": -15.0
+ },
+ "hide-ice/a": {
+  "db": -13.0
+ },
+ "hide-wall/a": {
+  "db": -14.8
+ },
+ "hide-wall-land/a": {
+  "db": -15.0
+ },
+ "hide-wings/a": {
+  "db": -15.0
  },
  "berserk-on/a": {
   "db": -22.0

@@ -374,7 +374,7 @@ export class Places {
     }
     let ridge = 0;
     for (let i = 0; i < 4; i++) ridge = Math.max(ridge, Math.min(this.down[i], this.down[i + 4]));
-    const snow = snowAt(this.level, y);
+    const snow = snowAt(this.level, y) * this.seasons.snowy(x, z);
     const open = 0.12 + 0.4 * unit(mean / RISE) + 0.25 * unit(ridge / RIDGE) + 0.23 * snow;
 
     const s = this.shut;

@@ -63,6 +63,12 @@ export class Seasons {
     return shares;
   }
 
+  /** Which part of the snow that its height would give a place lies there: all; but where the game itself knows the season, only winter has any. */
+  snowy(x: number, z: number): number {
+    const known = this.garden?.(x, z);
+    return known ? known[3] ** 2 : 1;
+  }
+
   /** m to where the village begins; 0 in it and past it. */
   private outside(x: number, z: number): number {
     let d = Infinity;

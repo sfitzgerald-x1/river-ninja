@@ -370,6 +370,14 @@ describe('on the road', () => {
     expect(BACKGROUND.winter).toEqual({ calls: [], wind: 0, within: 35 });
   });
 
+  it('in the garden, which lies above the snow line, snow is heard only as far as its winter goes', () => {
+    const lv = level({ solids: [], backdrop: { ...makeTestLevel().backdrop, snow: { line: -3, full: 1 } } });
+    const wind = (season?: readonly number[]): number => { const p = new Places(lv, new PhysicsWorld(lv), new Seasons(legs(), season && (() => season))); for (let i = 0; i < 8; i++) p.ask(camera(0, 2, 100), i); return p.loud['wind-snow']; };
+    expect(wind()).toBeGreaterThan(0.1);
+    for (const only of [[1, 0, 0, 0], [0, 1, 0, 0], [0, 0, 1, 0], [0, 0, 0, 1]]) expect(wind(only), `${only}`).toBe(0);
+    expect(wind([Math.SQRT1_2, 0, 0, Math.SQRT1_2]), 'at the border of the two').toBeGreaterThan(0);
+  });
+
   it('in winter nothing that lasts is heard from beyond 35 m, from there a waterfall fades in; elsewhere it is heard as ever', () => {
     MIDDLE.forEach((z, n) => {
       const falls = [{ lip: v3(150, 12, z), foot: v3(150, 0, z), drop: 12, halfWidth: 4 }] as unknown as Level['falls'];
