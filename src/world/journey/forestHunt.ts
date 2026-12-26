@@ -72,6 +72,16 @@ export interface ForestHuntRecord {
 const S0 = FOREST_DESIGN.nodes.find((n) => n.id === 'S0')!;
 const GLADE = FOREST_DESIGN.nodes.find((n) => n.kind === 'glade')!;
 
+// The empty maze already shipped. Even the fights built after its trails own their old spawn indices.
+// Lay out the hunters with the maze, but append their spawns only once all those fights are in.
+const pendingHunters = new WeakMap<Level, EnemySpawn[]>();
+export const appendForestHunters: PostStretchJob = (level) => {
+  const posts = pendingHunters.get(level);
+  if (!posts) return;
+  level.spawns.enemies.push(...posts);
+  pendingHunters.delete(level);
+};
+
 export const forestHuntAfterStretch: PostStretchJob = (level, parts, stretch) => {
   if (!FOREST_HUNT_ON.on || !stretch?.cuts.length) return;
   const F = FOREST_HUNT;
@@ -97,6 +107,11 @@ export const forestHuntAfterStretch: PostStretchJob = (level, parts, stretch) =>
   const huntFloor = huntBoundsOf(reach, 0);
   const onFloor = (x: number, z: number) => inPolygon(huntFloor, x, z);
   const huntBounds = huntBoundsOf(reach);
+  // The lookout overhangs the open cliff down to z 656.5: its walkable ledge belongs to the
+  // upper valley, never to the hunt below. The reachable floor here ends before z 656.
+  const edge = HUNT_REACH.z1;
+  const cliff = huntBounds.findIndex((p, i) => p.z === edge && huntBounds[i + 1]?.z === edge && p.x <= 49.5 && huntBounds[i + 1].x >= 58);
+  if (cliff >= 0) huntBounds.splice(cliff + 1, 0, { x: 49.5, z: edge }, { x: 49.5, z: 656 }, { x: 58, z: 656 }, { x: 58, z: edge });
   const cx = (b: { min: { x: number }; max: { x: number } }) => (b.min.x + b.max.x) / 2;
   const cz = (b: { min: { z: number }; max: { z: number } }) => (b.min.z + b.max.z) / 2;
 
@@ -104,10 +119,7 @@ export const forestHuntAfterStretch: PostStretchJob = (level, parts, stretch) =>
   const rec: ForestHuntRecord = { bounds: huntBounds, floor: huntFloor, removed: { enemies: [], solids: [], decor: 0, bamboo: 0, buried: 0, zones: [], paths: [] }, hunters: [], omitted: [], retiredIds: [], trails: [] };
   const oldIds = new Set<number>(F.oldIds);
   const old = level.spawns.enemies.filter((e) => oldIds.has(e.id));
-  // (the hunters take the forest phantoms' place in the enemy list: every other enemy keeps its index)
-  const at0 = level.spawns.enemies.findIndex((e) => oldIds.has(e.id));
   level.spawns.enemies = level.spawns.enemies.filter((e) => !oldIds.has(e.id));
-  const insertAt = at0 < 0 ? level.spawns.enemies.length : at0;
   const hunterRecords: EnemySpawn[] = [];
   // (F1–F5 leave the leg's record — its squads and their fight grounds — with the forest phantoms they were)
   const F15 = /^F[1-5]$/;
@@ -545,7 +557,7 @@ export const forestHuntAfterStretch: PostStretchJob = (level, parts, stretch) =>
     rec.hunters[rec.hunters.length - 1].hide = hideShare;
     addZone({ leg: 4, id: zoneId(), kind: 'thicket', box: box3(rf(hx - F.hide.size / 2), rf(lo - 0.05), rf(hz - F.hide.size / 2), rf(hx + F.hide.size / 2), rf(hi + 3), rf(hz + F.hide.size / 2)), tag: 'hunter-hide' });
   });
-  level.spawns.enemies.splice(insertAt, 0, ...hunterRecords);
+  pendingHunters.set(level, hunterRecords);
   for (const o of old) if (!placed.some((p) => idOfD.get(p.di) === o.id)) replaced('enemy', o.id, 'removed');
 
   // (5) THE HUNT — and NO SOLID ROCK IN IT (the lead's ruling: on many a player stood where no hunter can arrive). The scatter

@@ -5287,7 +5287,7 @@ export class PhantomActor implements EnemyActor, Hunter {
     return this.hunter ? edgeToleranceFor(HUNT_EDGE_TOLERANCE, () => this.canSleepBody(ctx)) : this.canSleepBody(ctx);
   }
   private canSleepBody(ctx?: SimContext): boolean | 'hold' {
-    if (this.hunter && ctx) this.huntTick(ctx); // (THE HUNT) its controller's step, before any hunter acts
+    if (this.hunter && ctx) this.huntCtl(ctx)?.step(ctx, this); // (THE HUNT) controller before any hunter acts
     this.watchBattle(ctx);
     const sleeps = this.hunter ? this.huntHold(ctx) : this.sleepNow(ctx);
     if (sleeps) this.sleptStep(ctx);
@@ -5421,7 +5421,7 @@ export class PhantomActor implements EnemyActor, Hunter {
     if (this.hRole !== 'asleep' || this.aware !== 'unaware' || this.meter !== 0 || this.presence !== 1) return false;
     if (this.anim !== this.currentAnim() || this.seq !== 'none' || !this.grounded || this.shoutIn !== null) return false;
     if (this.vel.x !== 0 || this.vel.z !== 0 || this.steer.wish.x !== 0 || this.steer.wish.z !== 0) return false;
-    if (bodyNearby(c, this)) return false;
+    if (!this.hc?.takeClearPost(c, this) && bodyNearby(c, this)) return false;
     return 'hold';
   }
   /** May it open a telegraph now? The hunt-wide gap, and never before HUNT.noStrike after its wake cue. */
