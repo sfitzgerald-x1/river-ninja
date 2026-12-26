@@ -50,7 +50,7 @@ describe('Watch-foot Sorceress #2158 — no-ward Arm (iii) single battle 245 (Le
     expect(lv.battles?.find((b) => b.groupId === 246)).toBeUndefined();
     const b245 = lv.battles!.find((b) => b.groupId === 245)!;
     expect(b245.lanes?.far).toEqual(ARCHERS);
-    expect(b245.standBy?.map((w) => w.id)).toEqual([...REDS, RONIN]);
+    expect(b245.standBy?.map((w) => w.id)).toEqual([...REDS, RONIN, 2159, 2160]);
     const s = lv.spawns.enemies.find((e) => e.id === SORCERESS)!;
     expect(s.groupId).toBe(245);
     expect(s.ground?.length).toBeGreaterThan(0);

@@ -26,7 +26,7 @@ type XZ = { x: number; z: number };
 
 // (by hand once more: saves use these numbers)
 const GROUP = 245;
-const CAMP: number[] = [], SORCERESS = 2158, MEADOW = [SORCERESS], ARCHERS = [2144, 2145, 2146, 2147, 2148, 2149], REDS = [2150, 2151, 2152, 2153, 2154, 2155], RONIN = 2156, TOWER = [...ARCHERS, ...REDS, RONIN];
+const CAMP: number[] = [], SORCERESS = 2158, MEADOW = [SORCERESS], ARCHERS = [2144, 2145, 2146, 2147, 2148, 2149], REDS = [2150, 2151, 2152, 2153, 2154, 2155], RONIN = 2156, KNIGHTS = [2159, 2160], TOWER = [...ARCHERS, ...REDS, RONIN, ...KNIGHTS];
 const ALL = [...MEADOW, ...TOWER];
 const FIRE = { x: 104, z: 443 };
 const DECK = 77.6;
@@ -106,7 +106,7 @@ describe('the fight for the watch (seed 1)', () => {
     for (const list of [on.solids, on.decor, on.spawns.enemies]) expect(new Set(list.map((q) => q.id)).size).toBe(list.length);
     const own = on.spawns.enemies.filter((e) => e.groupId === GROUP);
     expect(own.map((e) => e.id)).toEqual(ALL);
-    expect(own.map((e) => e.class)).toEqual([...CAMP.map(() => 'blade'), 'sorceress', ...ARCHERS.map(() => 'archer'), ...REDS.map(() => 'blade'), 'wanderer']);
+    expect(own.map((e) => e.class)).toEqual([...CAMP.map(() => 'blade'), 'sorceress', ...ARCHERS.map(() => 'archer'), ...REDS.map(() => 'blade'), 'wanderer', ...KNIGHTS.map(() => 'heavy')]);
     expect(on.spawns.enemies.filter((e) => e.groupId !== GROUP)).toEqual(off.spawns.enemies);
     expect(on.battles!.filter((b) => b.groupId !== GROUP)).toEqual(off.battles ?? []);
     expect(on.solids[on.solids.length - 1].id).toBe(off.solids[off.solids.length - 1].id);
@@ -150,7 +150,7 @@ describe('the fight for the watch (seed 1)', () => {
     expect(lanes!.far).toEqual([2144, 2145, 2146, 2147, 2148, 2149]);
     expect(wakes).toEqual([
       ...posts.map((q, i) => ({ id: 2150 + i, on: [q.landingBox, q.stairBox], handsOn: [q.hangBox], also: [2144 + i] })),
-      { id: 2156, on: [top, floor] },
+      ...[RONIN, ...KNIGHTS].map((id, _, three) => ({ id, on: [top, floor], also: three.filter((o) => o !== id) })),
     ]);
     for (const { id, on: places } of wakes) for (const q of places!)
       expect(ground!.some((g) => q.min.x < g.max.x && g.min.x < q.max.x && q.min.z < g.max.z && g.min.z < q.max.z), `${id}: ${at(q.min)} to ${at(q.max)} is on the ground`).toBe(true);
@@ -160,7 +160,7 @@ describe('the fight for the watch (seed 1)', () => {
     const stands = (p: Vec3, q: Box3) => onGround([q], p.x, p.z) && p.y >= q.min.y - 0.3 && p.y <= q.max.y + 0.5;
     const woken = (p: Vec3) => wakes.filter((s) => s.on!.some((q) => stands(p, q))).map((s) => s.id);
     posts.forEach((q, i) => {
-      const up = i === 5 ? [REDS[i], RONIN] : [REDS[i]], fallen = i === W.broken.flight;
+      const up = i === 5 ? [REDS[i], RONIN, ...KNIGHTS] : [REDS[i]], fallen = i === W.broken.flight;
       for (const p of [q.archer, q.red]) expect(woken(p), `lookout ${i + 1}, ${at(p)}`).toEqual(up);
       const way = fallen ? watchV2Walk().steps : watchV2Flights()[i].line;
       // (every place on the way up to it: he is known from 6 m before its end on, and not at the foot of the stair)
