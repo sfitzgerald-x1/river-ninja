@@ -32,6 +32,7 @@ import { forestCanes } from './forestCanes';
 import { screenD5 } from './caveCanes';
 import { winterCave } from './winterCave';
 import { keepRooms } from './keepRooms';
+import { gardenTunnel } from './gardenTunnel';
 import { hillsideCull, hillsideEnd, looseSlope, mountainside, woodsOn } from './mountainside';
 import { trodden } from './trodden';
 import { forestWay } from './furrow';
@@ -485,7 +486,12 @@ export class InkWorldRenderer implements WorldRenderer {
       this.cover.push(...keep.cover);
       this.keepVisible = keep.update;
     }
-    const rest = cave.length || keep ? structures.filter(s => !cave.includes(s) && !keep?.parts.has(s)) : structures;
+    const passage = gardenTunnel(structures, level.decor, this.sight);
+    if (passage) {
+      this.root.add(passage.mesh);
+      this.cover.push(passage.cover);
+    }
+    const rest = cave.length || keep || passage ? structures.filter(s => !cave.includes(s) && !keep?.parts.has(s) && !passage?.parts.has(s)) : structures;
     const { walls, hanging } = vineRoutes(courtCourses(rest), level.zones);
     const portalSolids = walls.filter(isPortalPost), lanterns=walls.filter(s=>s.tag==='toro');
     for(const fall of level.falls??[]) batch(fall.lip,f=>f.spillBanks(fall,terrain));
@@ -617,7 +623,7 @@ export class InkWorldRenderer implements WorldRenderer {
     if(pathMap) for(const stone of paths.stones(level,terrain)) batch(stone.pos,f=>f.decor(stone,terrain),true);
     const paved=(p:Vec3)=>court && p.x>court.min.x && p.x<court.max.x && p.z>court.min.z && p.z<court.min.z+30;
     for (const d of level.decor) {
-      if(d===memorial?.tree) continue;
+      if(d===memorial?.tree || passage?.lamps.has(d)) continue;
       if(d.kind==='pagoda' && d.tag==='garden-pagoda') continue; // carved in FindStones
       if(d.kind==='torii' && d.tag==='tunnel') continue;
       if(d.kind==='rock' && !d.tag && paved(d.pos)) continue;
@@ -766,6 +772,7 @@ export class InkWorldRenderer implements WorldRenderer {
     }
     if(wellMarks.length) this.wells=drinkingWells(this.root,wellMarks,level.battles,formMaterial!);
     this.sight.surfaces=this.grove.bodyCover.surfaces;
+    if(passage) this.sight.staticBatch(passage.mesh,passage.occluders);
     this.sight.attach(scene);
     // Three caches the current instancing and instanceColor flags per
     // material. Give each layout its own cache, sharing the live wash.
