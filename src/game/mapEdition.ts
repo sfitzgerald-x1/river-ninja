@@ -112,6 +112,12 @@ export const MAP_EDITIONS: readonly MapEdition[] = [
       rebuilt: [box3(-70, 58, 822, 124, 110, 922)],
     },
   },
+  {
+    edition: 14,
+    news: 'A sorceress guards the foot of the stone watchtower now, and her ward shuts its stair until she falls.',
+    // Watch meadow battle 246 (sorceress #2158; camp reds 2140-2143 & top sorcerer 2157 retired)
+    changed: { groups: [246], ids: [[2140, 2143], [2157, 2158]] },
+  },
 ];
 
 /** The editions of the level a page loads: only the journey has any beyond the first. */

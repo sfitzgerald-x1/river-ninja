@@ -42,7 +42,8 @@ const off = (to: { x: number; z: number }, dir: number, d: number): Spot => ({ x
 /** From 150 m to 4 m from `to` (their middle, below the gallery), then he goes for the nearest by himself for `fight` s. */
 const comes = (dir: number, speed: number, fight: number, to: { x: number; z: number } = mid): Way => ({ at: (t) => (150 - speed * t > 4 ? off(to, dir, 150 - speed * t) : null), seconds: 146 / speed + fight, sneak: speed < 4 });
 /** the middle of the four reds, who stand on the ground */
-const floor = spawns.filter((e) => e.id >= 2140 && e.id <= 2143), reds = { x: floor.reduce((n, e) => n + e.pos.x, 0) / floor.length, z: floor.reduce((n, e) => n + e.pos.z, 0) / floor.length };
+/** Named far-approach point on the south meadow (~70 m from the tower, where the old camp stood). */
+const reds = { x: 102.35, z: 442.65 };
 
 /** All that is compared of one of them. The clip clock of a sleeping sorcerer stands still, and a sleeping red's too (ninja.ts: only the hold advances it): how far his
  *  breathing has come, standing or seated, is the one value left out. Of a lookout nothing is. */
@@ -167,7 +168,7 @@ describe('the Watch, asleep until he comes: the same on every step', () => {
       same({ at, seconds: 15.1 + 5 }, `c) down on ${id}`, { met: true });
     });
 
-  for (const id of [2142, 2146, 2156, 2157]) for (const what of ['notice', 'hit'] as const)
+  for (const id of [2158, 2146, 2156]) for (const what of ['notice', 'hit'] as const)
     it(`d) ${id} is given the alarm (${what}) at 130 m and at 80 m`, T, () => {
       // (he is off the battle's ground there: whoever keeps to its edge takes no word and no star of him, asleep or awake. The next rows are for that)
       for (const m of [130, 80]) {

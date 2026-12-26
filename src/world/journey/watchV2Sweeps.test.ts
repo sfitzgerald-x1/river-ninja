@@ -28,11 +28,11 @@ import { WATCH_V2 as W, WATCH_V2_TAGS as T, watchV2BreakHolds, watchV2Flights, w
 import { WATCH_V2_FIGHT as F } from './watchV2Fight';
 
 const LONG = 1_800_000;
-const GROUP = 245, RONIN = 2156, SORCERER = 2157;
+const GROUP = 245, RONIN = 2156;
 const ARCHERS = [2144, 2145, 2146, 2147, 2148, 2149];
 const REDS = [2150, 2151, 2152, 2153, 2154, 2155];
-const TOP = [RONIN, SORCERER];
-const ALL = Array.from({ length: 18 }, (_, i) => 2140 + i);
+const TOP = [RONIN];
+const ALL = [...ARCHERS, ...REDS, RONIN];
 const DECK = W.gallery.y;
 /** he has come down: under this he is off the gallery and most of the sixth flight */
 const DOWN = 74.5;
@@ -130,7 +130,7 @@ const wakeTop = (s: Stage, more = 0): void => {
   if (more) s.stay(GALLERY, more);
 };
 const wokenInCamp = (s: Stage): void => {
-  s.w.enemies.find((e) => e.id === 2140)!.notice(s.w.ctx(), { ...s.w.player.pos }, 'group');
+  s.w.enemies.find((e) => e.id === 2144)!.notice(s.w.ctx(), { ...s.w.player.pos }, 'group');
 };
 
 /** His way up, a leg at a time: walked at `pace` m/s, then `wait` s at its end. The last ends on the sixth flight, below what wakes the top */
@@ -271,8 +271,8 @@ describe('row 2: the two on the gallery alive', () => {
       watch();
       const t = s.w.sim.time - from;
       if (up === null && r.pos.y >= 77.3 && r.view().grounded && distXZ(r.pos, AXIS) <= W.gallery.r) up = t;
-      if (alert === null && m.awareness() === 'alert' && !s.waits(SORCERER)) alert = t;
-      if (cast === null && s.warnings(SORCERER, from).length) cast = t;
+      if (alert === null && m.awareness() === 'alert' && !s.waits(RONIN)) alert = t;
+      if (cast === null && s.warnings(RONIN, from).length) cast = t;
       return up !== null && cast !== null;
     });
     console.log(`[watch-sweeps] 2. back on the gallery: the ronin up after ${secs(up)} (leapt ${over}), the sorcerer alert after ${secs(alert)}, his first warning after ${secs(cast)}; healed ${healed}, resets ${s.resets()}`);
