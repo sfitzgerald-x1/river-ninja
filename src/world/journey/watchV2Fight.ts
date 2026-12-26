@@ -73,9 +73,10 @@ export const WATCH_V2_FIGHT = {
     sorceress: { id: 2158, at: [101.5, 490] as P2, faces: [100, 430] as P2 },
     zSplit: 498, // meadow ground z 424..498 (ends 4 m south of tower face & 16 m south of landing 1; disjoint from #2149 at z=498.45); tower ground z 498..530
   },
-  /** on the gallery, m from the tower's middle: ronin alone beside the well (sorcerer #2157 removed from the Watch) */
+  /** Gallery offsets from the axis. The ronin at the well; the knights beside the two rear roof posts. */
   top: {
     ronin: { id: 2156, at: [3.5, 2] as P2 },
+    knights: [{ id: 2159, at: [-4, 6.8] as P2 }, { id: 2160, at: [4, 6.8] as P2 }],
     well: { bodyId: -4906, roofId: -4907, markId: -4908 },
   },
   /** at most three blades near him, one warning among the blades and one among the bows and the sorcerer, no two hits within `sep` s */
@@ -158,13 +159,14 @@ export function watchV2GalleryBox(): Box3 {
   return box3(r3(W.x - r), y, r3(W.z - r), r3(W.x + r), y, r3(W.z + r));
 }
 
-/** Who stands by, and what makes him join (top of the file): the six reds from the lowest up, then the ronin and the sorcerer */
+/** The lookout pairs, then the gallery. Hitting any of the three wakes the other two. */
 export function watchV2StandBy(): NonNullable<Battle['standBy']> {
-  const { bays: B, top: { ronin } } = F, posts = watchV2BayPosts(), top = [posts[posts.length - 1].landingBox, watchV2GalleryBox()];
+  const { bays: B, top: { ronin, knights } } = F, posts = watchV2BayPosts(), top = [posts[posts.length - 1].landingBox, watchV2GalleryBox()];
+  const gallery = [ronin.id, ...knights.map(k => k.id)];
   return [
     ...posts.map((q, i) => ({ id: B.reds[i], on: [q.landingBox, q.stairBox], handsOn: [q.hangBox], also: [B.archers[i]] })),
     ...posts.slice(1).map((q, i) => ({ id: B.archers[i + 1], on: [q.landingBox, q.stairBox], handsOn: [q.hangBox], also: [B.reds[i + 1]] })),
-    { id: ronin.id, on: top },
+    ...gallery.map(id => ({ id, on: top, also: gallery.filter(other => other !== id) })),
   ];
 }
 
@@ -250,7 +252,7 @@ export const watchV2FightAfterStretch: PostStretchJob = (level, _parts, stretch)
   pieces.solids.forEach((s, i) => solids.push({ ...s, id: [O.well.bodyId, O.well.roofId][i], leg }));
   decor.push({ ...pieces.mark, id: O.well.markId, leg });
 
-  // 3. THE EIGHTEEN (5 in meadow battle 246: ordinary sorceress #2158 + 4 camp reds; 13 in tower battle 245: 6 archers, 6 reds, ronin)
+  // 3. One in the meadow, twelve on the stairs and three on the gallery.
   const add = (id: number, cls: NinjaClass, pos: Vec3, to: { x: number; z: number }, more: Partial<EnemySpawn> = {}, groupId: number = F.group): void =>
     void enemies.push({ id, leg, kind: 'ninja', class: cls, pos, yaw: toward(pos, to), groupId, ...more });
   add(F.meadow.sorceress.id, 'sorceress', feet(h, F.meadow.sorceress.at[0], F.meadow.sorceress.at[1]), { x: F.meadow.sorceress.faces[0], z: F.meadow.sorceress.faces[1] }, { sorceressTune: { first: 3.0, stallClock: true } }, F.meadowGroup);
@@ -261,7 +263,9 @@ export const watchV2FightAfterStretch: PostStretchJob = (level, _parts, stretch)
   const entry = { x: W.x, z: W.z - W.gallery.r };
   add(O.ronin.id, 'wanderer', { x: W.x + O.ronin.at[0], y: W.gallery.y, z: W.z + O.ronin.at[1] }, entry);
 
-  // 4. TWO DISJOINT BATTLES (meadow 246: sorceress + 4 camp reds; tower 245: 6 bay archers, 6 bay reds, top ronin)
+  for (const k of O.knights) add(k.id, 'heavy', { x: W.x + k.at[0], y: W.gallery.y, z: W.z + k.at[1] }, entry);
+
+  // 4. TWO DISJOINT BATTLES (meadow 246 and tower 245)
   const meadowBattle: Battle = {
     groupId: F.meadowGroup,
     gap: F.rules.gap,
