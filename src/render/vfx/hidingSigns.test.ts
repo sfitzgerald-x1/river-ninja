@@ -32,7 +32,7 @@ function frame(h: HidingSigns, t: number) {
   return { tiles, floor, peak: Math.max(0, ...opacity) };
 }
 
-it.each(['wood', 'bamboo', 'sand', 'ice'] as const)('%s builds, spills at the exit, and finishes without permanent marks', (kind) => {
+it.each(['wood', 'bamboo', 'sand', 'ice', 'bridge'] as const)('%s builds and fades without permanent marks', (kind) => {
   const h = new HidingSigns();
   h.push({ ...sign, sign: kind }, 3);
   expect(frame(h, 3).peak).toBe(0);
@@ -44,6 +44,13 @@ it.each(['wood', 'bamboo', 'sand', 'ice'] as const)('%s builds, spills at the ex
   expect(frame(h, 6.2).peak).toBeGreaterThan(0);
   expect(frame(h, 6.5).peak).toBe(0);
   expect(h.active).toBe(false);
+});
+
+it('keeps unknown signs off the ground even during the final swish', () => {
+  const h = new HidingSigns();
+  h.push({ ...sign, sign: 'future' as GameEvents['hidingSign']['sign'] }, 0);
+  expect(frame(h, 2.9)).toEqual({ tiles: [], floor: [], peak: 0 });
+  expect(h.active).toBe(true);
 });
 
 it('extends the existing wave without doubling the flock or replaying its onset', () => {
@@ -100,7 +107,7 @@ it('reveals one pair at a time, never through distant stone or beyond emergence'
   expect(count(3)).toBe(0);
 });
 
-it('blinks with the first pair off camera, yielding to attacks and touch buttons', () => {
+it.each(['wood', 'bridge', 'future'] as const)('%s blinks off camera, yielding to attacks and touch buttons', (kind) => {
   const h = new HidingSigns(),
     tells = new OffscreenTells();
   const player = { pos: { x: 0, y: 0, z: -6 } } as CharacterView;
@@ -122,7 +129,7 @@ it('blinks with the first pair off camera, yielding to attacks and touch buttons
   const draw = (t: number) => h.edge(ctx, 844, 390, camera, t, tells, player);
   draw(1);
   expect(draws).toHaveLength(0);
-  h.push({ ...sign, hideId: 'behind', at: { x: 10, y: 0, z: 10 } }, 0);
+  h.push({ ...sign, sign: kind as GameEvents['hidingSign']['sign'], hideId: 'behind', at: { x: 10, y: 0, z: 10 } }, 0);
   draw(0);
   draw(1);
   expect(draws).toHaveLength(1);

@@ -73,8 +73,12 @@ export class HidingSigns {
         power = fade * (0.46 + 0.54 * g.strength);
       if (s.sign === 'wood' || s.sign === 'bamboo') this.grove(s, age, power, left);
       else if (s.sign === 'sand') this.sand(s, age, power);
-      else this.ice(s, age, power, decals);
-      // A single low swish through the last metre ties all four signs to the exit.
+      else if (s.sign === 'ice') this.ice(s, age, power, decals);
+      else {
+        if (s.sign === 'bridge') this.bridge(s, age, power);
+        continue; // No emergence swish on the open bridge. Unknown signs get only the edge cue.
+      }
+      // A single low swish through the last metre ties the hidden fighters to the exit.
       const step = unit((0.62 - left) / (0.62 + tail));
       if (step > 0) {
         const c = s.sign === 'ice' ? snow : s.sign === 'sand' ? dust : leaf;
@@ -234,6 +238,25 @@ export class HidingSigns {
       }
     }
     this.plume(s, t, k, dust);
+  }
+
+  // The red bridge runs along Z, with rails 1.9 m either side and 70 cm above the planks.
+  private bridge(s: Sign, t: number, k: number) {
+    const { x, y, z } = s.at;
+    for (let i = 0; i < 36; i++) {
+      const rail = i % 3 !== 0,
+        side = i % 2 ? 1 : -1;
+      const phase = i * 2.4,
+        u = (t * 1.46 + i * 0.187) % 1,
+        arc = sin(Math.PI * u);
+      const px = x + side * (rail ? 1.9 + u * (0.58 + 0.36 * cos(phase)) : 0.9 * sin(phase));
+      const py = y + (rail ? 0.72 - 1.1 * u * u : 0.1) + k * arc * (1.35 + 0.67 * sin(phase));
+      const pz = z + 1.85 * cos(phase) - 0.65 * u;
+      this.stroke(px, py, pz, 0.43, 0.24, phase + u * 4, rail ? snow : earth, k * arc);
+      if (i % 4 < 2) {
+        this.stroke(px, py + 0.25 * u, pz, 1.25 + u, 0.9 + u, phase + u, rail ? snow : dust, 0.86 * k * arc, Stamp.Mist);
+      }
+    }
   }
 
   private ice(s: Sign, t: number, k: number, decals: Batch) {
