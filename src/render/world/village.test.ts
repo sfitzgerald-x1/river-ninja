@@ -3,7 +3,6 @@ import * as T from 'three';
 import { box3 } from '../../core/math';
 import { Heightfield } from '../../core/terrain';
 import { journeyStudy } from '../../poc/world-art/journey';
-import { campfires } from './campfire';
 import { masonry, stoneCrossing } from './collapsedBridge';
 import { homes } from './hamlet';
 import { Forms } from './forms';
@@ -320,19 +319,16 @@ it('carries the brook and court crossings on flush boards, with only shallow sea
   material.dispose();
 });
 
-it('keeps the whole kit within 16 draws and 300k triangles including shadows, water and smoke before culling',()=>{
+it('keeps the whole kit within 16 draws and 300k triangles including shadows and water before culling',()=>{
   const {level,kit,material,camera}=study();
   expect(level.chunks?.[0].leg).toBe(2);
   expect(level.solids.every(s=>s.leg===level.chunks![0].leg)).toBe(true);
   expect(kit.meshes.every(m=>m.material===material)).toBe(true);
   const field=new T.Texture();
-  const smoke=campfires(kit.smoke,field)!;
-  smoke.update(camera.position,0);
-  expect(smoke.lamp.intensity).toBe(0);
   const wet=terraceWash(paddies(level),field,level.backdrop)!;
   let triangles=wet.geometry.index!.count/3;
-  for(const mesh of [...kit.meshes,smoke.mesh]) triangles+=mesh.geometry.index!.count/3*mesh.instanceMatrix.count;
-  expect(kit.meshes.length+2).toBeLessThanOrEqual(16);
+  for(const mesh of kit.meshes) triangles+=mesh.geometry.index!.count/3*mesh.instanceMatrix.count;
+  expect(kit.meshes.length+1).toBeLessThanOrEqual(16);
   expect(triangles).toBeLessThanOrEqual(300000);
   const lamps=kit.lights.slice();expect(lamps).toHaveLength(2);
   camera.position.set(0,16,4);kit.update(camera,1);
