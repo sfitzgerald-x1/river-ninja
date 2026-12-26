@@ -42,11 +42,6 @@ type Post = { id: number; group: number; kind: string; x: number; y: number; z: 
 const SIZE: Record<string, { radius: number; height: number }> = { blade: BODY.ninja, archer: BODY.ninja, phantom: BODY.ninja, heavy: { radius: HEAVY.radius, height: HEAVY.height }, bandit: BODY.ninja, lieutenant: BODY.ninja, wanderer: BODY.ninja, berserker: { radius: HEAVY.radius, height: HEAVY.height } };
 let POSTS: Post[] = [];
 
-/** m from `q` to `p`, or to the edge of the yard's dais when `p` stands on it */
-const offDais = (q: { x: number; z: number }, p: Post): number => {
-  const { x0, x1, z0, z1 } = DRILL_YARD.dais, on = p.x > x0 && p.x < x1 && p.z > z0 && p.z < z1;
-  return on ? Math.hypot(Math.max(x0 - q.x, 0, q.x - x1), Math.max(z0 - q.z, 0, q.z - z1)) : Math.hypot(q.x - p.x, q.z - p.z);
-};
 const touches = (a: Box3, b: Box3) => a.min.x <= b.max.x && b.min.x <= a.max.x && a.min.y <= b.max.y && b.min.y <= a.max.y && a.min.z <= b.max.z && b.min.z <= a.max.z;
 /** the real player at `a`, jumping and holding forward (a climb attaches from the air): does he come to stand on one of `ok`?
  *  One jump, or with `again` a second one that many steps after the first; `level`: another level than the built one, for a control. */
@@ -271,9 +266,8 @@ describe('the barred gates (I-2)', () => {
       // (a place with no WALK back: the real player must get out of it by one jump or climb, onto a place that has one)
       const stuck = walkless.filter((n) => !getsOut(F.at[n], back, all));
       console.log(`ALL SHUT ${nameOf(g.id)}: from ${show(F.at[a])} ${floor.size} places of its court's floor, ${walkless.length} of them without a walk back${walkless.length ? ` (${walkless.slice(0, 4).map((n) => show(F.at[n])).join(' ')}: a jump)` : ''}, ${stuck.length} without any way back`);
-      // (each enemy it waits for stands on that floor, or up on a walk he gets to on foot from there: the drill yard's archers)
-      // (or one hop, ≤ 1.2 m, up from it: nine drill on the yard's dais, 1 m high, 11 m by 6: from its edge on it is one floor)
-      for (const p of POSTS.filter((q) => g.groups.includes(q.group))) if (![...floor].some((n) => offDais(F.at[n], p) < 2 && p.y - F.at[n].y < 1.2) && !(p.y > g.court.max.y && [...s].some((n) => Math.abs(F.at[n].y - p.y) < 0.5 && Math.hypot(F.at[n].x - p.x, F.at[n].z - p.z) < 2))) out.push(`${nameOf(g.id)}: post ${p.id} ${show(p)} is not on the floor reached from its approach`);
+      // (each enemy it waits for stands on that floor, or up on a walk he gets to on foot from there)
+      for (const p of POSTS.filter((q) => g.groups.includes(q.group))) if (![...floor].some((n) => Math.hypot(F.at[n].x - p.x, F.at[n].z - p.z) < 2 && p.y - F.at[n].y < 1.2) && !(p.y > g.court.max.y && [...s].some((n) => Math.abs(F.at[n].y - p.y) < 0.5 && Math.hypot(F.at[n].x - p.x, F.at[n].z - p.z) < 2))) out.push(`${nameOf(g.id)}: post ${p.id} ${show(p)} is not on the floor reached from its approach`);
       if (floor.size < 100) out.push(`${nameOf(g.id)}: only ${floor.size} places of its court reached from ${show(F.at[a])}`);
       for (const n of stuck.slice(0, 6)) out.push(`${nameOf(g.id)}: no way back to it from ${show(F.at[n])} (${stuck.length} such)`);
     }
