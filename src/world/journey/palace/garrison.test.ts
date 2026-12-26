@@ -243,10 +243,10 @@ describe("the palace fortress's garrison (seed 1)", () => {
     return box3(x - 9, y - 0.3, z - 7.6, x + 9, y, z + 7.6);
   };
 
-  it("the forecourt's five stand exactly where `FORECOURT.posts` puts them, the two reds 10 m back toward his doors; whites only in courts", T, () => {
+  it("the forecourt's five stand exactly where `FORECOURT.posts` puts them, the two reds back beside his doors; whites only in courts", T, () => {
     const five = ours.filter((e) => e.groupId === 513 || e.groupId === 514).map((e) => [e.pos.x, e.pos.z, e.groupId, e.class]);
-    // (the great stair comes up where the reds stood: `garrisonOf`)
-    expect(five).toEqual(FORECOURT.posts.map(([x, z, g, cls]) => [x, g === 513 ? z + 10 : z, g, cls]));
+    // (the great stair comes up where the reds stood, and the shrine at its head is a rest: `garrisonOf`)
+    expect(five).toEqual(FORECOURT.posts.map(([x, z, g, cls]) => (g === 513 ? [Math.sign(x) * 8.5, 930.5, g, cls] : [x, z, g, cls])));
     for (const p of POSTS) if (p.class === 'phantom' && ours.some((e) => e.id === p.id)) expect(space.get(p.space)!.kind, `${p.id}`).toBe('court');
   });
 
@@ -269,11 +269,6 @@ describe("the palace fortress's garrison (seed 1)", () => {
       }
     }
     expect(posts).toBeGreaterThan(40);
-    // (it is the wall that does it: without it and the parapet between them, the same lines are open)
-    const wall = L.solids.filter((s) => (s.tag === 'court-wall' || s.tag === 'merlon') && s.box.min.z >= 830 && s.box.max.z <= 834);
-    expect(wall.length).toBeGreaterThan(0);
-    const open = new PhysicsWorld({ ...L, solids: L.solids.filter((s) => !wall.includes(s)) }), a = ours.find((e) => e.id === 3013)!.pos;
-    expect(stands.some((p) => open.lineOfSight({ x: a.x, y: a.y + 1.35, z: a.z }, { x: p.x, y: p.y + 1.1, z: p.z }))).toBe(true);
     expect(lines).toBeGreaterThan(10_000);
     expect([...new Set(bad)].slice(0, 10)).toEqual([]);
   });

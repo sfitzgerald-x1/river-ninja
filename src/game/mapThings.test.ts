@@ -26,7 +26,7 @@ const MAY_STAY_DEAD: Record<number, string> = {};
 /** Editions that may change a court whose gate an older save can have open, and why. */
 const GATE_MAY_BE_OPEN: Record<number, string> = {
   7: "heavy 3020 moved 10.8 m to face the hall's new door and stands again; if an older save already has gate 5 open, it stays open and he is never locked in (verified with mapThings without this line: gate 5 was the only gate flagged)",
-  13: "forecourt reds 3033 and 3034 moved 10.0 m with the reshaped forecourt north of the garden and stand again; if an older save already has gate 8 open, it stays open",
+  13: "forecourt reds 3033 and 3034 moved 12.7 m with the reshaped forecourt north of the garden and stand again; if an older save already has gate 8 open, it stays open",
 };
 
 const RECORD = 'MAP_ROSTER=1 npx vitest run src/game/mapThings.test.ts';

@@ -119,7 +119,8 @@ export function garrisonOf(level: Level): readonly GarrisonPost[] {
   // WITH THE TEMPLE's COURT: its own eight for the garden's groups, the forecourt's two reds back toward his doors (the great stair comes up where
   // they stood), and nobody in a space the graph does not have (what the court shuts off)
   const open = new Set(fortGraph(level).spaces.map((s) => s.id));
-  const reds: Readonly<Record<number, [number, number, number]>> = { 3033: [-6, 78, 928], 3034: [6, 78, 928] };
+  // (19.5 m from the shrine at the head of that stair: they see 16 m, and 3 m round a shrine is a rest)
+  const reds: Readonly<Record<number, [number, number, number]>> = { 3033: [-8.5, 78, 930.5], 3034: [8.5, 78, 930.5] };
   return [...posts.filter((p) => open.has(p.space) && p.space !== 'K5').map((p) => (reds[p.id] ? { ...p, at: reds[p.id] } : p)), ...COURT_POSTS];
 }
 function postsOfHall(level: Level): readonly GarrisonPost[] {

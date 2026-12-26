@@ -18,7 +18,7 @@ import { journeyLeg4 } from '../journey/leg4';
 import { clearCrowns } from '../journey/sakuraBlend';
 import { addWatchBeams, closeKingWall, finishSakuraMaze, SAKURA_MAZE_ON } from '../journey/sakuraMaze';
 import type { JourneyCtx, LegStructures } from '../journey/types';
-import { townRoad } from '../journey/summerRoad';
+import { townRoad, villageExit } from '../journey/summerRoad';
 import { SUMMER_TOWN_ON } from '../journey/summerTown';
 import { FOREST_LOOP_ON, journeyOf, sealBoxes } from '../relief';
 import { ascentJourneyDraft, LEG2_ROAD, LEG3_ROAD, LEG4_ROAD, LEG4_ROAD_LOOPED } from '../relief.draft';
@@ -220,6 +220,8 @@ export function buildJourney(seed = 1, o: { arenas?: readonly string[] } = {}): 
   addMoatFronts(level);
   // THE WAYSTATION VILLAGE (`journey/waystationVillage.ts`): after every id is given and every wood planted, so no solid that stays changes its number or its box
   addWaystationVillage(level, P?.legs ?? []);
+  // THE SUMMER VILLAGE's WAY OUT, barred until the village is cleared: one record more in `barredGates`, nothing else
+  if (SUMMER_TOWN_ON.on) villageExit(level);
   // A BODY FOR EVERY STONE LANTERN (`journey/lanternBodies.ts`): after everything that places, moves or takes one away
   addLanternBodies(level);
   return level;

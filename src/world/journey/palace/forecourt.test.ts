@@ -19,6 +19,7 @@ import { FORECOURT } from './forecourt';
 import { asBuilt } from './lift.testkit';
 import { barrierTop, palaceSolids, slots } from './stage.testkit';
 import { COURT_HEAD_SHRINE, courtStands, TEMPLE_COURT_OF } from './templeCourt';
+import { ownLanternBody } from '../lanternBodies';
 
 const SEEDS = longForm() ? [1, 2, 3, 5, 7, 10, 13, 20, 22, 42, 100, 1000] : [1, 2, 3];
 const T = { timeout: 3_600_000 };
@@ -87,14 +88,16 @@ describe('the forecourt (I-1 (v))', () => {
       expect(L.solids.filter((s) => s.tag === 'wall-post' && s.box.min.x < 5.08 && s.box.max.x > -5.08 && s.box.min.z < 935 && s.box.max.z > 934).length, 'posts it runs into').toBe(2);
       // NO HEAL HERE ANY MORE: the basin is gone and the gate gives none (the shrine at the stair's head heals him: `templeCourtPlaced.test.ts`)
       expect([g.heal, L.solids.filter((s) => s.tag === 'forecourt-basin').length]).toEqual([undefined, 0]);
-      // THE FORECOURT SHRINE at the head of the great stair, in his way: ≥ 16 m from every post of the five, none excepted (the reds stand 10 m nearer his doors now; further than an
+      // THE FORECOURT SHRINE at the head of the great stair, in his way: ≥ 16 m from every post of the five, none excepted, and ≥ 19 m from the two reds, who are awake: they see 16 m, and 3 m round it is a rest (they stand back by his doors; further than an
       // unalerted ninja sees); 1.5 m clear of every solid at body height. (In the old corner it was hidden from all five as well: here it stands in the open on purpose, nobody walks past it)
-      const sh = COURT_HEAD_SHRINE, posts = F.posts.map(([x, z, group]) => [x, group === 513 ? z + 10 : z] as [number, number]);
+      const sh = COURT_HEAD_SHRINE, posts = F.posts.map(([x, z, group]) => (group === 513 ? [Math.sign(x) * 8.5, 930.5] : [x, z]) as [number, number]);
       const placed = L.checkpoints.find((c) => c.id === sh.id)!;
       expect([placed.pos.x, placed.pos.z]).toEqual([sh.x, sh.z]);
       expect(L.spawns.enemies.filter((e) => e.groupId === 513 || e.groupId === 514).map((e) => [e.pos.x, e.pos.z])).toEqual(posts);
       expect(Math.min(...posts.map(([x, z]) => Math.hypot(x - sh.x, z - sh.z)))).toBeGreaterThanOrEqual(16);
-      const atBody = L.solids.filter((s) => s.box.max.y > F.floor + 0.4 && s.box.min.y < F.floor + 1.7);
+      expect(Math.min(...L.spawns.enemies.filter((e) => e.groupId === 513).map((e) => Math.hypot(e.pos.x - sh.x, e.pos.z - sh.z)))).toBeGreaterThanOrEqual(19);
+      const own = ownLanternBody(L, placed); // (its own lantern stands beside it, by its number: saveLanterns.test.ts)
+      const atBody = L.solids.filter((s) => s.id !== own && s.box.max.y > F.floor + 0.4 && s.box.min.y < F.floor + 1.7);
       const plan = (s: Solid, x: number, z: number) => Math.hypot(Math.max(s.box.min.x - x, x - s.box.max.x, 0), Math.max(s.box.min.z - z, z - s.box.max.z, 0));
       expect(atBody.filter((s) => plan(s, sh.x, sh.z) < 1.5).map((s) => `#${s.id} ${s.tag}`)).toEqual([]);
       // THE WAYS TO THE PATIO, measured as FREE GROUND AT BODY HEIGHT BETWEEN ALL SOLIDS (everything over the motor's 0.4 m step), the narrowest point × 2: from the stair's
@@ -129,7 +132,7 @@ describe('the forecourt (I-1 (v))', () => {
           L.solids.pop();
         }
       }
-      // THE FIVE's POSTS REACHED ON FOOT FROM THE FOOT OF THE GREAT STAIR WITH THE BEAM DOWN (its bar a solid): the reds (∓6, 928), the
+      // THE FIVE's POSTS REACHED ON FOOT FROM THE FOOT OF THE GREAT STAIR WITH THE BEAM DOWN (its bar a solid): the reds (∓8.5, 930.5), the
       // whites (−4, 932), (0, 931), (4, 932)
       const bar = g.bar[0];
       L.solids.push({ id: 999999, box: box3(bar.min.x, bar.min.y, bar.min.z, bar.max.x, bar.max.y, bar.max.z), material: 'wood', tag: 'test-bar' });

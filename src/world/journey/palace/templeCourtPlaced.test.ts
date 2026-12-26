@@ -84,8 +84,8 @@ describe("what is placed in the temple's garden (seed 1), the hall before the la
     expect(taken.filter((id) => !GARRISON.some((p) => p.id === id)), 'THE CONTROL: the palace without the garden posts every one of them').toEqual([]);
     expect(E.filter((s) => inHall.has(s.groupId)).length, "the hall's own people").toBeGreaterThan(0);
     expect(new Set(E.map((s) => s.id)).size, 'every id once').toBe(E.length);
-    // (the forecourt's two reds stand back, 16 m from the shrine)
-    for (const id of [3033, 3034]) expect(Math.hypot(E.find((s) => s.id === id)!.pos.x - COURT_HEAD_SHRINE.x, E.find((s) => s.id === id)!.pos.z - COURT_HEAD_SHRINE.z)).toBeGreaterThan(16);
+    // (the forecourt's two reds stand back, 19 m from the shrine: 3 m round it he is out of their 16 m of sight)
+    for (const id of [3033, 3034]) expect(Math.hypot(E.find((s) => s.id === id)!.pos.x - COURT_HEAD_SHRINE.x, E.find((s) => s.id === id)!.pos.z - COURT_HEAD_SHRINE.z)).toBeGreaterThan(19);
   });
   it('three shrines: 22 at the sanmon, 23 at the entrance, 25 at the great stair’s head; 24 is nobody’s', () => {
     const S = (id: number) => L.checkpoints.find((c) => c.id === id);

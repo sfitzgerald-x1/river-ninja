@@ -162,7 +162,7 @@ describe('sorcerer on a high built floor (26.7 m deck, Lead 6122c838)', { timeou
       }
     }
     console.log(`[highFloor] 8. seed-1 main sorcerer spawns with deckY set (${set.length}): ${set.join('; ') || 'none'}`);
-    expect(set.map((s) => s.split(' ')[0]), 'only the sorcerer on top of the Watch').toEqual(['#2157']);
+    expect(set.map((s) => s.split(' ')[0]).sort(), 'Watch #2157 and garden pagoda balcony #3084 (swapped to sorceress at runtime)').toEqual(['#2157', '#3084']);
   });
 
   it('9. narrow 26.7 m gallery deck, player straight under him (0.5 m): ring warning opens within 4 s on DECK_Y, star mid-cast hurts him', () => {

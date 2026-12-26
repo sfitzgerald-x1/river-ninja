@@ -117,9 +117,10 @@ test('the inventory is exact and discovery refuses a missing or ambiguous file',
   const { shards, cases } = readMapEditionProofs();
   const expected = shards.flat();
   // Approved set from the graveyard trial. Rebalancing shards is fine; changing coverage needs an explicit decision.
+  // (26 Dec, the captain: same coverage; two cases of the den's fight carry today's names, 'approached from behind' instead of 'assassinated'.)
   const approvedContents = [[...expected].sort(), Object.keys(cases).sort().map((file) => [file, [...cases[file]].sort()])];
   assert.equal(createHash('sha256').update(JSON.stringify(approvedContents)).digest('hex'),
-    'e591398c6775b61d5eab6401876190681b65326823dc1f96f68d1a2c21605ab0');
+    '8c4a51cc29e6dd72cbacad044966c1fef6bb51efd9196ac907a4c79791487926');
   const root = '/work';
   const catalog = [...expected, 'src/unrelated.test.ts'].map((file) => ({ moduleId: `${root}/${file}` }));
   assert.deepEqual(shards.flatMap((files) => pickMapEditionSpecs(catalog, files, cases, root)).map((s) => s.moduleId),

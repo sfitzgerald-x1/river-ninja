@@ -15,8 +15,8 @@ import type { Player } from '../../../mechanics/player';
 import { deliverHit, makeHit } from '../../../mechanics/shared/damage';
 import { driveRoute } from '../../../poc/world/routeDriver';
 import { buildJourney } from '../../ascent/journey';
-import { palaceLift } from './graph';
 import { ownGates } from './flood.testkit';
+import { courtStands } from './templeCourt';
 
 const T = { timeout: 1_800_000 };
 const RUNS = 20, REST = 60;
@@ -76,14 +76,18 @@ describe('the Forecourt shrine: 60 s of rest, 20 of 20', () => {
   /** each run differs: how far into their rounds the enemies are, and the way he faces (the whites arrive out of his view) */
   const phase = (n: number) => 0.5 + n * 0.45, facing = (n: number) => pt.yaw + (n * 2 * Math.PI) / RUNS;
 
+  /** the way he comes: up the great stair out of the temple's garden; without the garden by the west gap, past the last stair's dead squad */
+  const way = courtStands(BUILT) ? [{ x: 0, z: 907 }, { x: 0, z: 913.5 }] : [{ x: -25, z: 910.5 }, { x: -20.5, z: 910.3 }];
+  const foot = () => { const y = new Sim(structuredClone(BUILT)).physics.groundHeight(way[0].x, way[0].z, cp.pos.y + 1.5).y; return { ...way[0], y: y + 0.05 }; };
+
   const ways: Record<string, (n: number, dead: boolean) => ReturnType<typeof world>> = {
-    // he walks in by the west gap past the stair's dead squad and stops at the shrine; for the dead reds, they fall while he rests there
+    // he walks in and stops at the shrine; for the dead reds, they fall while he rests there
     // (a player who kills them on his feet in the court has his fight at once: the whites rise, as they should)
     'he comes to it and rests': (n, dead) => {
-      const w = dead ? world(cp.pos, facing(n), [REDS, WHITES]) : world({ x: -25, y: 78.2 + palaceLift(BUILT), z: 910.5 }, Math.PI / 2, [REDS, WHITES]);
+      const w = dead ? world(cp.pos, facing(n), [REDS, WHITES]) : world(foot(), courtStands(BUILT) ? 0 : Math.PI / 2, [REDS, WHITES]);
       w.wait(phase(n));
       if (dead) w.slay(REDS);
-      else expect(driveRoute(w.sim, w.player, [{ x: -25, z: 910.5 }, { x: -20.5, z: 910.3 }, { x: cp.pos.x, z: cp.pos.z }], { legTimeout: 10, arrive: 0.4 }).failure).toBeNull();
+      else expect(driveRoute(w.sim, w.player, [...way, { x: cp.pos.x, z: cp.pos.z }], { legTimeout: 10, arrive: 0.25 }).failure).toBeNull();
       return w;
     },
     'a death puts him back': (n, dead) => {

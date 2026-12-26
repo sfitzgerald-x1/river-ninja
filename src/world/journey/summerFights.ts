@@ -87,6 +87,11 @@ export const TOWN_FIGHTS = {
   // today: the cap on throws from beyond their sight, and wading. They never let go of anyone. Never put a lieutenant into this group: his men
   // go home with him, however far that is. It comes out when both rules are every bandit's (the Mechanics Lead, 2026-12-23)
   camp: { rules: { post: 200, gap: 8 }, fire: [-19.6, 109.8], bandits: [{ id: 2020, at: [-18.3, 111.6], sit: true }, { id: 2021, at: [-18.3, 108], sit: true }, { id: 2022, at: [-22.8, 106.4], sit: false }], archer: { id: 2023, at: [-16, 103.6] }, stand: { half: 1.1, h: 2 } },
+  /** THE SECOND GATE, the way out (the user, 2026-12-26: "that wall is the exit of the summer village, which should be on lockdown until you clear the village").
+   *  `members`: the nine who hold it (`SUMMER_TOWN.gates.exit`), everybody who has his post inside the ring; whoever is added to the village or leaves it is added or
+   *  taken out here (`villageExit` refuses a list that is not the built level's). `bar`: half its thickness; `court` [x0, z0, x1, z1]: the ring's inside, at any height.
+   *  `openFrom`: the first shrine beyond it, the Spur shrine: a run from before this gate that has reached it, or a later one, finds it open */
+  exit: { members: [2005, 2007, 2008, 2010, 2020, 2021, 2022, 2023, 2024], bar: 0.25, court: [-37.9, 84.5, 84, 156.5], openFrom: 10, name: 'the village' },
   /** THE SORCERER's PLACE (the user: "Put a sorceror on the roof closest to the path"): in the air over the bridge house's south slope */
   /** (`yaw`: 28° off south toward the bridge: both its ends and the camp lie within his 50° either way, the lane behind him does not;
    *  `ground`: the point on the camp his fighting ground is measured from) */
