@@ -297,6 +297,8 @@ export function applyPalaceGround(level: Level, rec: StretchRecord): void {
         leg: 4 as const,
         points: pts.map(([px, pz]) => ({ x: px, y: pz })),
         widths: pts.map(([px, pz]) => {
+          // At the south stream grille endpoint (z < 834), keep the ribbon width to Stm.wide + 0.8 (radius 2.2 m, ending at z 831.3 under the south wall) so every wet bank inside the garden is covered while avoiding overlap with water 0 at (75.8, 830.5).
+          if (pz < 834) return Stm.wide + 0.8;
           const p = pool && Math.hypot(px - pool.x, pz - pool.z) < 2.8 ? 2 * (pool.rx + 2.0) : 0;
           return Math.max(Stm.wide + 4.0, 2 * Math.max(0, -waterEdge(px, pz) + 2.0), p);
         }),
