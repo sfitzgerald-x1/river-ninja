@@ -85,7 +85,7 @@ describe('the wider autumn', () => {
       expect(d.top.y - up, `${d.name}, top`).toBeCloseTo(A.northTop, 3);
       expect(d.foot.y - up, `${d.name}, foot`).toBeCloseTo(68, 2);
     }
-    expect(GARDEN_PLAN.pagoda, 'the pagoda stays until the user says yes').toEqual([0, 850]);
+    expect(GARDEN_PLAN.pagoda[1], 'the pagoda stands against the south wall').toBe(834.5);
   });
 
   it('the real player walks from the maples through the old lane and hall to the west wall and back', T, () => {

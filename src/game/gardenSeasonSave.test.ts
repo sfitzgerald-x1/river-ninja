@@ -43,7 +43,7 @@ const EVERYBODY = [...MEMBERS[1], ...MEMBERS[2], ...MEMBERS[3], ...MEMBERS[4]];
 /** What each save must give: the season he fights next, the doors that stand open, and what he looks at. */
 const ROWS: readonly { won: GardenSeason; next: GardenSeason | null; doors: GardenSeason[]; look: { x: number; z: number }; left: number[] }[] = [
   { won: 1, next: 2, doors: [1], look: { x: 54, z: 833 }, left: [...MEMBERS[2], ...MEMBERS[3], ...MEMBERS[4]] },
-  { won: 2, next: 3, doors: [1, 2], look: { x: 15.5, z: 839 }, left: [...MEMBERS[3], ...MEMBERS[4]] },
+  { won: 2, next: 3, doors: [1, 2], look: { x: 15.5, z: 823.5 }, left: [...MEMBERS[3], ...MEMBERS[4]] },
   { won: 3, next: 4, doors: [1, 2, 3], look: { x: -57, z: 873 }, left: [...MEMBERS[4]] },
   { won: 4, next: null, doors: [1, 2, 3, 4], look: { x: 0, z: 895 }, left: [] },
 ];

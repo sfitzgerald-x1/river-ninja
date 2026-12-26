@@ -203,10 +203,10 @@ export const AUTUMN_TIDES: readonly { reds: readonly number[]; fourth: number; f
 ] as const).map(([from, or], k) => ({ reds: AUTUMN_IDS.reds.slice(3 * k, 3 * k + 3), fourth: (k % 2 ? AUTUMN_IDS.bows : AUTUMN_IDS.whites)[k >> 1], from, ...(or ? { or } : {}) }));
 /** AUTUMN's GHOSTS RISE IN AUTUMN (the captain, 25 Dec): on the lawn before the pagoda, under its maples, out of the fallen leaves; not by the pond, not on winter's snow, not in the pagoda. The first three as her entrance is over, the
  *  fourth is a place more. All within 10 m of the lawn's middle, at least 2 m from every trunk and 8 m from each other, so that they come from several sides. (The pond's shore keeps the plan's `wispsRise` for winter's hides) */
-export const AUTUMN_RISE: readonly P2[] = [[17.2, 853.8], [21.6, 845.6], [11.4, 847.6], [25.4, 855.4]];
+export const AUTUMN_RISE: readonly P2[] = [[17.2, 853.8], [14, 841], [P.pagoda[0] + 9, 849.5], [5.5, 857.5]];
 /** ... AND NOWHERE ELSE (the Mechanics Lead c700e691): the lawn east of the pagoda, the strip before it, the maple wood in the west. One with no place here in his picture waits. Clear of the balcony, of the lake (from z 863) and of winter's ground
  *  (in the west from about z 855) */
-export const AUTUMN_GHOST_AREAS: readonly { x0: number; z0: number; x1: number; z1: number }[] = [{ x0: 10.5, z0: 833, x1: 28, z1: 858 }, { x0: -10.5, z0: 833, x1: 10.5, z1: 840.5 }, { x0: -28, z0: 833, x1: -10.5, z1: 850 }];
+export const AUTUMN_GHOST_AREAS: readonly { x0: number; z0: number; x1: number; z1: number }[] = [{ x0: P.pagoda[0] + 10.5, z0: 824.5, x1: 28, z1: 858 }, { x0: P.pagoda[0] - 10.5, z0: 844, x1: P.pagoda[0] + 10.5, z1: 850 }, { x0: -56, z0: 824.5, x1: P.pagoda[0] - 10.5, z1: 850 }];
 /** beside the gate's middle line: where each of the first tide stands in the room (`back`: m behind its middle), where he passes the opening, and [beside, before the face] where he stops, clear of the maple to the
  *  east. The two in the middle of the front row run first: they are seen in the first crack */
 const AUTUMN_ROOM: readonly { u: number; back: number; through: number; to: P2 }[] = [

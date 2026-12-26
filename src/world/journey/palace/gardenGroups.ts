@@ -7,6 +7,7 @@
 //
 // (`gardenBattle.ts` is the battle in its first order, which the game still reads; it goes when the game reads this one.)
 import type { Battle, CharacterView, EnemySpawn, Level } from '../../../core/contract';
+import { AUTUMN_WIDER } from './autumnWider';
 import { box3, type Box3, type Vec3 } from '../../../core/math';
 import { PhysicsWorld } from '../../../core/physics';
 import { COURT_GATE, COURT_POSTS } from './courtKeepers';
@@ -186,9 +187,9 @@ export function groupStage(level: Level): GardenGroups | null {
   const sill = HER[1], [ax, az] = P.pagoda, high = (x: number, z: number): Vec3 => at([x, z], sill);
   const stands: readonly P2[] = [[ax + 4, az + 7.3], [ax + 6.4, az + 7.3], [ax + 8.7, az + 5], [ax + 8.7, az + 1.6]];
   /** AND FROM THERE EACH GOES TO HER OWN PIECE OF IT as the fight begins, and never leaves it (the Mechanics Lead 85573158; `stands` is the entrance's picture and stays): the north side with its western corner, the north-east corner, the
-   *  east side, the south side with its western corner [x0, z0, x1, z1 from the pagoda's middle]. All four used to crowd at the railing nearest to him, 0.1 to 3.4 m apart, and lowered four bows in ten for each other. The two long
-   *  ones are what still shoots at one west of the pagoda */
-  const pieces: readonly (readonly [number, number, number, number])[] = [[-9.1, 4.7, 5, 7.7], [7.4, 4.9, 9.1, 7.7], [5.7, -1.5, 9.1, 0.4], [-9.1, -7.7, 7, -4.6]];
+   *  east side, the south-east corner over the gate [x0, z0, x1, z1 from the pagoda's middle] (the south side looks at the wall since the pagoda stands against it, and to the west side nobody finds the way: the upper room has no door there). All four used to crowd at the railing nearest to him, 0.1 to 3.4 m apart, and lowered four bows in ten for each other. The long
+   *  one is what still shoots at one west of the pagoda */
+  const pieces: readonly (readonly [number, number, number, number])[] = [[-9.1, 4.7, 5, 7.7], [7.4, 4.9, 9.1, 7.7], [5.7, -1.5, 9.1, 0.4], [5.9, -7.7, 9.1, -3]];
   const piece = ([x0, z0, x1, z1]: readonly [number, number, number, number]): Box3 => ({ min: high(ax + x0, az + z0), max: { ...high(ax + x1, az + z1), y: high(ax, az).y + 4 } });
 
   const pagodaLeaves = level.solids.filter((s) => s.tag === PAGODA.door.tag).map((s) => s.box);
@@ -289,7 +290,10 @@ export function placeGardenGroups(level: Level): Battle {
   const battle: Battle = {
     groupId: GARDEN_GROUP, gap: 0.4, starts: stage.mark, strip: 4,
     // (all four together: whoever reads only this one still knows where the battle can be)
-    ground: less([{ ...P.bounds, x0: P.hallCorner.x }, { ...P.bounds, x1: P.hallCorner.x, z0: P.hallCorner.z }].map((r) => groundBox(r, up)).concat(roomsOf(() => true).map((r) => groundBox(r, up, P.doors.high))), up),
+    // (and what autumn has won south and west of the old bounds)
+    ground: less([{ ...P.bounds, x0: P.hallCorner.x }, { ...P.bounds, x1: P.hallCorner.x, z0: P.hallCorner.z }, ...P.grounds[3].filter((r) => r.z0 < P.bounds.z0 || r.x1 <= P.hallCorner.x)].map((r) => groundBox(r, up)).concat(roomsOf(() => true).map((r) => groundBox(r, up, P.doors.high))), up),
+    // (AUTUMN's STRIP ENDS AT ITS SOUTH WALL, the Mechanics Lead: behind it runs the drill yard's wall-walk, and up there he would be in the fight with 12 m of stone between them. No free seconds there: it is outside, as any ground beyond the strip. The room behind autumn's gate is ground of its own and stays it)
+    passage: [{ boxes: [groundBox({ x0: P.bounds.x0 - 5, z0: 818, x1: 28.5, z1: AUTUMN_WIDER.z0 }, up)], grace: 0 }],
     // THE PAGODA is ordinary ground, inside and on its balcony (the user, by the captain: no zone with a sign in a place he can clearly reach; the Mechanics Lead): it is shut but in autumn, and then the reds find the door and come up inside, the
     // whites rise beside him, and she casts up at him
     indoors: true, indoorRooms: roomsWithin(up), sorceressCastsUp: true,
