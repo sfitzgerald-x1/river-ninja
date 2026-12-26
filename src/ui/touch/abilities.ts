@@ -12,7 +12,7 @@ export function unavailable(a: AbilityView): boolean {
 /** Gold: available Phase energy, or cooldown progress. White: effect time left. */
 export function ringOffset(a: AbilityView): number {
   let missing = a.cooldown / (a.cooldownMax || 1);
-  if (a.active && a.active > 0) missing = 1 - a.active / 5;
+  if (a.active && a.active > 0) missing = 1 - a.active / (a.id === 'phase' ? 10 : 5); // (at most 10 s invisible, 5 s of berserk)
   else if (a.id === 'phase' && a.charges !== undefined) missing = 1 - a.charges / (a.chargesMax || 1);
   return Math.round(100 * Math.min(1, Math.max(0, missing)));
 }
