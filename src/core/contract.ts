@@ -940,8 +940,8 @@ export interface BarredGate {
    *  alerted after 240 s without a kill. What follows an alert is the same. Set it on every gate of the court (the level check asks). */
   quiet?: boolean;
   /** How the bar is drawn (visual only; no mechanic reads it); it applies to every box of this gate. Absent =
-   *  'portcullis'. */
-  look?: 'portcullis' | 'doors' | 'drawbridge' | 'barricade';
+   *  'portcullis'. 'peonyWard' = a sorceress's curtain of light: the effects draw it, the wooden gates leave it out. */
+  look?: 'portcullis' | 'doors' | 'drawbridge' | 'barricade' | 'peonyWard';
   /** A FULL HEAL at this gate (the user: "before the shogun, and only the shogun, you should get a full heal"). Absent = none.
    *  At most one gate per level may have it. The level validator must verify that it guards the exterior approach to the
    *  Shogun's fight door: its bar matches or abuts that opening, and the fort's `bossSpawnId` resolves to a spawn with
