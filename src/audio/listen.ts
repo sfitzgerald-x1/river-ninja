@@ -386,7 +386,7 @@ export function createListener(o: { level: Level; physics: Pick<PhysicsWorld, 'r
     // (the spin says no `swipe`: this is its only sound in the air)
     chargeRelease(e) {
       const own = e.ownerId === o.playerId();
-      if (e.fireLevel) also(CIRCLE.blast, e.pos, e.ownerId, own, 0, (e.fireLevel - 3) * 2, 1.12 - 0.06 * e.fireLevel);
+      if (e.fireLevel) also(CIRCLE.blasts[e.fireLevel - 1], e.pos, e.ownerId, own);
       return cue('sword-swish-heavy', e.pos, e.ownerId, own);
     },
     hit(e) {

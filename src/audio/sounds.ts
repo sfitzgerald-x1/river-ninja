@@ -3,7 +3,7 @@ import type { Season } from './seasons';
 
 /** Heard for as long as something lasts. */
 export type LastingName =
-  | 'berserk-on' | 'phase-on' | 'breath-charge' | 'breath-charge-2' | 'breath-charge-3' | 'fire-zone'
+  | 'berserk-on' | 'phase-on' | 'breath-charge' | 'breath-charge-2' | 'breath-charge-3' | 'circle-charge' | 'circle-charge-2' | 'circle-charge-3' | 'fire-zone'
   | 'stream' | 'river' | 'waterfall-near' | 'waterfall-far'
   | 'wind-bamboo' | 'wind-leaves' | 'wind-snow'
   | 'campfire' | 'rain' | 'storm'
@@ -103,14 +103,15 @@ export type SoundName =
   | 'hide-wall-land'
   | 'hide-wings'
   | 'breath-burst'
+  | 'circle-blast' | 'circle-blast-2' | 'circle-blast-3'
   | 'shrine'
   | 'cry-player'
   | 'cry-king'
   | CallName
   | LastingName;
 
-/** THE DRAGON'S BREATH IN HIS CHARGED CIRCLE: what lasts while it gathers, for one, two and three charges, and its blast. (The fireball's, until the circle has its own: then only these names change.) */
-export const CIRCLE = { gathers: ['breath-charge', 'breath-charge-2', 'breath-charge-3'], blast: 'breath-burst' } as const satisfies { gathers: readonly LastingName[]; blast: SoundName };
+/** THE DRAGON'S BREATH IN HIS CHARGED CIRCLE, for one, two and three charges: what lasts while it gathers, and its blast, each made for the size of its ring. */
+export const CIRCLE = { gathers: ['circle-charge', 'circle-charge-2', 'circle-charge-3'], blasts: ['circle-blast', 'circle-blast-2', 'circle-blast-3'] } as const satisfies { gathers: readonly LastingName[]; blasts: readonly SoundName[] };
 
 export type Version = 'a' | 'b' | 'c' | 'd';
 /** The versions in their order; a sound has the first `versions` of them. */
@@ -279,6 +280,9 @@ export const SOUNDS: Record<SoundName, Sound> = {
   'gate-open': { says: 'A fort gate opens', made: true, openai: true, versions: 1, takes: 5, level: BLADE - 9, reach: 60, game: true, vary: FOE },
   'berserk-start': { says: 'Berserk begins', made: true, openai: true, versions: 1, takes: 5, level: BLADE - 14, reach: 30, game: true, vary: FOE },
   'breath-burst': { says: 'Dragon’s Breath bursts', made: true, openai: true, versions: 1, takes: 5, level: BLADE - 5, reach: 60, game: true, vary: FOE },
+  'circle-blast': { says: 'Fire bursts from his circle, one charge', made: true, openai: true, versions: 1, takes: 1, level: BLADE - 8, reach: 60, game: true, vary: 0 },
+  'circle-blast-2': { says: 'Two charges', made: true, openai: true, versions: 1, takes: 1, level: BLADE - 6, reach: 60, game: true, vary: 0 },
+  'circle-blast-3': { says: 'Three charges', made: true, openai: true, versions: 1, takes: 1, level: BLADE - 4, reach: 60, game: true, vary: 0 },
   shrine: { says: 'A shrine', made: true, openai: true, versions: 1, takes: 5, level: BLADE - 14, reach: 20, game: true, vary: FOE },
   'cry-player': { says: 'His cry', made: true, openai: true, versions: 1, takes: 5, level: BLADE - 14, reach: 30, game: true, vary: FOE },
   'cry-king': { says: 'The Bandit King’s cry', made: true, openai: true, versions: 1, takes: 5, level: BLADE - 6, reach: 60, game: true, vary: FOE },
@@ -289,6 +293,9 @@ export const SOUNDS: Record<SoundName, Sound> = {
   'breath-charge': { says: 'Dragon’s Breath is held, one charge: it crackles', made: true, openai: true, versions: 1, takes: 1, level: BLADE - 20, reach: 0, game: true, vary: 0 },
   'breath-charge-2': { says: 'Two charges: it draws the air in', made: true, openai: true, versions: 1, takes: 1, level: BLADE - 17, reach: 0, game: true, vary: 0 },
   'breath-charge-3': { says: 'Three charges: the full fire', made: true, openai: true, versions: 1, takes: 1, level: BLADE - 14, reach: 0, game: true, vary: 0 },
+  'circle-charge': { says: 'Fire gathers in his circle, one charge: it crackles', made: true, openai: true, versions: 1, takes: 1, level: BLADE - 21, reach: 0, game: true, vary: 0 },
+  'circle-charge-2': { says: 'Two charges', made: true, openai: true, versions: 1, takes: 1, level: BLADE - 16.5, reach: 0, game: true, vary: 0 },
+  'circle-charge-3': { says: 'Three charges: it roars', made: true, openai: true, versions: 1, takes: 1, level: BLADE - 12, reach: 0, game: true, vary: 0 },
 
   // No files yet: `takes` is filled in and `level` settled when they are made. The lasting ones work out their own distance (lasting.ts).
   'bar-shut': { says: 'A barred gate shuts', made: false, versions: 1, takes: 0, level: -19, reach: 60, game: true, vary: FOE },

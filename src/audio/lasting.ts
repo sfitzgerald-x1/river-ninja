@@ -8,7 +8,7 @@ import { BEDS, CLOSE, NO_SEASON, Seasons, farLeft, windLeft } from './seasons';
 import { CIRCLE, SOUNDS, type LastingName } from './sounds';
 
 export const LASTING: readonly LastingName[] = [
-  'berserk-on', 'phase-on', 'breath-charge', 'breath-charge-2', 'breath-charge-3', 'fire-zone',
+  'berserk-on', 'phase-on', 'breath-charge', 'breath-charge-2', 'breath-charge-3', 'circle-charge', 'circle-charge-2', 'circle-charge-3', 'fire-zone',
   'stream', 'river', 'waterfall-near', 'waterfall-far',
   'wind-bamboo', 'wind-leaves', 'wind-snow',
   'campfire', 'rain', 'storm',
@@ -30,6 +30,9 @@ export const GLIDE: Readonly<Record<LastingName, readonly [number, number]>> = {
   'breath-charge': [0.12 / 3, 0.15 / 3],
   'breath-charge-2': [0.12 / 3, 0.15 / 3],
   'breath-charge-3': [0.12 / 3, 0.15 / 3],
+  'circle-charge': [0.12 / 3, 0.15 / 3],
+  'circle-charge-2': [0.12 / 3, 0.15 / 3],
+  'circle-charge-3': [0.12 / 3, 0.15 / 3],
   'fire-zone': [0.1, 0.25],
   stream: [0.25, 0.25],
   river: [0.25, 0.25],
@@ -109,7 +112,7 @@ interface Cell {
   crowns: number[];
 }
 const each = (): Record<LastingName, number> => ({
-  'berserk-on': 0, 'phase-on': 0, 'breath-charge': 0, 'breath-charge-2': 0, 'breath-charge-3': 0, 'fire-zone': 0,
+  'berserk-on': 0, 'phase-on': 0, 'breath-charge': 0, 'breath-charge-2': 0, 'breath-charge-3': 0, 'circle-charge': 0, 'circle-charge-2': 0, 'circle-charge-3': 0, 'fire-zone': 0,
   stream: 0, river: 0, 'waterfall-near': 0, 'waterfall-far': 0,
   'wind-bamboo': 0, 'wind-leaves': 0, 'wind-snow': 0,
   campfire: 0, rain: 0, storm: 0,
