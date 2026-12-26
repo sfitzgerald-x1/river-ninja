@@ -1215,6 +1215,7 @@ const hooks: LoopHooks = {
     if (!runEnded) touch.update(hv, views);
     if (openingCinematic) hv.bossEntrance = null;
     if (touch.active) hv.affordances = []; // after the touch layer read them: desktop key lessons would overlap the buttons
+    if (views.some(v => v.ninjaClass === 'sorceress')) hv.sorceresses = views.filter(v => v.ninjaClass === 'sorceress');
     hud?.update(frameDt, hv);
     if (runEnded) endClock.tick(frameDt);
     // hidden while a boss bar is drawn (and its ~1 s end flourish): under ~1070 px wide its left end reaches the cue (VFX)

@@ -171,14 +171,17 @@ export class RoofMask {
     this.texture.wrapS = this.texture.wrapT = T.ClampToEdgeWrapping;
     this.data.fill(-1e9); this.texture.needsUpdate = true;
   }
-  /** Rebuild if the camera has moved on or the mask is stale; `false` when nothing changed. */
   /** The world renderer's drawn overhead cover (roofs and eaves reaching past their collision slabs): static boxes;
    *  everything in or under one is covered. */
   private cover: readonly Box3[] = [];
+  // The garden appends its eaves to the live list after init. A replacement
+  // list (even of equal length) always invalidates the grid in setCover.
+  private builtCoverCount = 0;
   setCover(cover: readonly Box3[]) { this.cover = cover; this.at = -Infinity; }
+  /** Rebuild if the camera has moved on or the mask is stale; `false` when nothing changed. */
   update(world: SolidQuery | undefined, x: number, y: number, z: number, time: number) {
     const fresh = Math.abs(x - this.cx) < 2 && Math.abs(z - this.cz) < 2 && Math.abs(y - this.cy) < 2 && time - this.at < 1.5 && time >= this.at;
-    if (fresh) return false;
+    if (fresh && this.cover.length === this.builtCoverCount) return false;
     this.build(world, x, y, z); this.at = time;
     return true;
   }
@@ -201,6 +204,7 @@ export class RoofMask {
   build(world: SolidQuery | undefined, x: number, y: number, z: number) {
     const { N, CELL, REACH } = RoofMask, half = N * CELL / 2;
     this.cx = x; this.cz = z; this.cy = y; this.builds++;
+    this.builtCoverCount = this.cover.length;
     const ox = Math.floor((x - half) / CELL) * CELL, oz = Math.floor((z - half) / CELL) * CELL;
     this.grid.set(ox, oz, CELL);
     this.data.fill(-1e9);

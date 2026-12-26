@@ -112,6 +112,13 @@ export const MAP_EDITIONS: readonly MapEdition[] = [
       rebuilt: [box3(-70, 58, 822, 124, 110, 922)],
     },
   },
+  {
+    edition: 14,
+    news: "The small door by the brook in the palace's drill yard is walled up now.",
+    // the brook door (gate 12) and the two reds behind it (3048, 3049) are gone, on the user's word
+    // (no `rebuilt` area: a stored pose only counts right by its shrine, and none stands near that door)
+    changed: { groups: [520] },
+  },
 ];
 
 /** The editions of the level a page loads: only the journey has any beyond the first. */

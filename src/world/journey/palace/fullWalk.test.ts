@@ -454,7 +454,7 @@ describe('the palace, from the gate box to inside the Shogun’s doors', () => {
   it('no row of this file waits for a piece: only what went with the west wing is missing', () => {
     expect((Object.keys(PIECES) as Piece[]).filter((q) => !PIECES[q])).toEqual(GARDEN_STANDS ? [WELL, STAIR] : []);
     // (and nobody is posted in the palace whom no row knows: the squads of the courts, the garden's own, and the two pairs in the wards beside the gate box)
-    const known = new Set([...COURTS.flatMap((c) => [...c.first, ...c.second, ...c.over, ...c.onWay]), ...(GARDEN_STANDS ? [GARDEN_GROUP, 518, 520] : [])]);
+    const known = new Set([...COURTS.flatMap((c) => [...c.first, ...c.second, ...c.over, ...c.onWay]), ...(GARDEN_STANDS ? [GARDEN_GROUP, 518] : [])]);
     if (GARDEN_STANDS) expect([...new Set(BUILT.spawns.enemies.filter((e) => e.groupId >= 500 && e.groupId < 600 && !known.has(e.groupId)).map((e) => e.groupId))]).toEqual([]);
   });
 
@@ -478,7 +478,7 @@ describe('the palace, from the gate box to inside the Shogun’s doors', () => {
     expect(run.player.hp(), 'unhurt').toBe(run.player.maxHp());
   });
 
-  const POSTED = GARDEN_STANDS ? 25 : 48;
+  const POSTED = GARDEN_STANDS ? 23 : 46;
   step(`the pieces agree: ${POSTED} enemies, and every gate is still shut 2 s after the start`, [GARRISON, GATES], () => {
     const L = copy(), run = start(L, atTheGateBox(L), 0);
     expect(palaceSpawns(L).length).toBe(POSTED);
@@ -532,7 +532,6 @@ describe('the palace, from the gate box to inside the Shogun’s doors', () => {
     { gate: 2, where: "W2's rubble ramp", kind: 'out', x: -28, y: 69.4, z: 816 },
     { gate: 2, where: "W2's stair at x 52", kind: 'out', x: 52, y: 69.4, z: 816.8 },
     { gate: 2, where: "W2's walk at its door", kind: 'out', x: -30, y: 70.5, z: 820, on: [[-28, 820.6], [-28, 811]] },
-    { gate: 2, where: "the postern's threshold", kind: 'out', x: 62, y: 68, z: 807, on: [[57, 807]] },
     { gate: 2, where: "G-D's approach", kind: 'out', x: -34, y: 68, z: 817.6 },
     { gate: 4, where: "G3's passage", kind: 'in', x: 32, y: 68, z: 834.8, on: [[31, 845]] },
     { gate: 4, where: "W4's walk, east", kind: 'on', x: 10, y: 70.5, z: 834.7 },
@@ -570,7 +569,7 @@ describe('the palace, from the gate box to inside the Shogun’s doors', () => {
    *  until he comes down off it. Each place is still walked: they must rise on his way down, and one that starts to rise with him up
    *  there fails, so that it is taken off this list. */
   const KNOWN_GAP = ["W2's walk", "W2's walk at its door"];
-  const SIDE_WAYS = GARDEN_STANDS ? ["the postern's threshold"] : ["the postern's threshold", "the terrace face's top", "the gorge stair's foot"];
+  const SIDE_WAYS: string[] = GARDEN_STANDS ? [] : ["the terrace face's top", "the gorge stair's foot"];
   it('every opening the palace map gives these courts has a place in the list', () => {
     // (the courts with hidden whites; the garden has none of this kind)
     const g = fortGraph(BUILT), space: Record<number, string> = GARDEN_STANDS ? { 2: 'KD', 8: 'K8' } : { 2: 'KD', 4: 'K5', 8: 'K8' };
