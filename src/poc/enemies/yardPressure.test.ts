@@ -69,6 +69,7 @@ for (const [spot, x, y, z] of spots) it(`yard pressure: ${spot}`, () => {
   const warnSec = raised ? 10 : 4, bladeSec = raised ? 24 : 12;
   let tick = 0, drift = 0, heightError = 0, warning = Infinity, blade = Infinity;
   let firstHit = '', firstSign = '', bladeId = 0;
+  const east = spot === 'sanmon-E', edgeAt = new Map<number, number>();
   const seconds = (t: number) => (t * FIXED_DT).toFixed(3);
   const distance = (a: typeof guards[number]) => Math.hypot(a.pos.x - x, a.pos.z - z);
   const sources: string[] = [];
@@ -92,10 +93,14 @@ for (const [spot, x, y, z] of spots) it(`yard pressure: ${spot}`, () => {
     battles.prepare(ctx());
     sim.step(input, FIXED_DT);
     battles.step(ctx());
-    if (!isFinite(warning)) {
+    if (!isFinite(warning) || east) {
       const p = player.view(), views = guards.map(g => g.view());
       hud.update(FIXED_DT, [p, ...views], sim.projectiles.map(a => a.view()));
       hud.layout(1280, 720, view, p);
+      // Match the edge sign to the actual attacker, not another warning in the same frame.
+      if (east) for (const tell of hud['order']) {
+        if (!tell.over && !edgeAt.has(tell.id)) edgeAt.set(tell.id, tick);
+      }
       // Distinguish arriving within the pressing radius from having a clear, level approach.
       if (spot === 'SW-walk' && !firstClear) for (const a of guards) {
         const d = distance(a);
@@ -108,7 +113,7 @@ for (const [spot, x, y, z] of spots) it(`yard pressure: ${spot}`, () => {
         }
       }
       const sign = views.find((v, i) => v.telegraph && inPicture(ctx(), chestOf(guards[i])));
-      if (hud.shown || sign) {
+      if (!isFinite(warning) && (hud.shown || sign)) {
         warning = tick;
         firstSign = sign ? `${sign.id}:${sign.telegraph}` : 'HUD';
       }
@@ -119,6 +124,10 @@ for (const [spot, x, y, z] of spots) it(`yard pressure: ${spot}`, () => {
     player.pos.z = z;
   }
   console.log('yard pressure', spot, `warning=${seconds(warning)} (${firstSign}) hit=${firstHit || 'none'} blade=${seconds(blade)} (#${bladeId})`);
+  if (east) {
+    console.log('east edge marks', [...edgeAt].map(([id, t]) => `${id}@${seconds(t)}`).join(' '));
+    expect(edgeAt.get(bladeId) ?? Infinity, 'east: edge warning before blade contact').toBeLessThan(blade);
+  }
   if (spot === 'SW-walk') console.log('SW approach', firstNear, firstClear, 'tells', sources.join(' '));
   if (!isFinite(blade)) console.log(spot, 'below the walk (id, distance, height)', guards
     .filter(a => a.pos.y < y - 0.5).sort((a, b) => distance(a) - distance(b))

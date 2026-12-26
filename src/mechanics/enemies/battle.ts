@@ -2168,17 +2168,20 @@ export class Battles {
   /** FODDER WARNS ONLY INSIDE HIS PICTURE (turn.ts setFodderView), each step of a fight that has any: which of those who fight are outside it and which are in it (per lane). */
   private fodderView(ctx: SimContext, run: Run, left: readonly Member[]): void {
     if (run.report.state !== 'fighting' || !ctx.player?.alive()) return;
+    const turn = squadFor(ctx.physics, run.spec.groupId).turn;
+    if (!turn) return;
     const out = new Set<number>(), seen = new Set<number>();
     for (const a of left) {
       // (a holder counts as neither in nor out of his picture, as one who stands by: Lead b419865f)
       if (!run.fodderIds.has(a.id) || standsBy(ctx.physics, a) || run.idle.has(a.id) || run.cutOff.has(a.id) || (run.garden && !run.garden.activeInAct(a.id))) continue;
       if (!inMemberPicture(ctx, a)) out.add(a.id);
+      // A visible yard guard who isn't bidding cannot answer the player. Don't reset his lane's grace.
+      else if (run.spec.yard && !turn.bidding(a.id, ctx.time)) continue;
       // A garden bow in view without a shot must not keep resetting the grace for every unseen bow.
       else if (!run.garden || !isArcher(a) || (a.couldDraw?.(ctx) ?? true)) seen.add(a.id);
     }
-    const turn = squadFor(ctx.physics, run.spec.groupId).turn;
-    turn?.setCloseQuarters(run.garden?.closeQuarters(ctx.player.pos) ?? false);
-    turn?.setFodderView(out, seen, ctx.time);
+    turn.setCloseQuarters(run.garden?.closeQuarters(ctx.player.pos) ?? false);
+    turn.setFodderView(out, seen, ctx.time);
   }
   /** FODDER OFF ITS TURN CUTS HIM OFF (an act's `holds`), each step of a fight that has any: a point in the player's view, neither too near him nor too far, goes to the nearest fodder whose class reads
    *  cutOffFor (`canCutOff`, today the reds), and he keeps it from step to step (with GARDEN.holdGraceSec of camera-turn grace once the point leaves his picture). He gives it up immediately as the

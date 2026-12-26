@@ -493,6 +493,14 @@ export class SharedTurn {
     const w = this.waiters.get(id);
     return w && now - w.last <= TURN.lapse + EPS ? now - w.since : 0;
   }
+  /** Is `id` asking for a TURN now (on this step or the one before), or holding one? Waiting for a place alone is not bidding. For a runner that
+   *  tells `setFodderView` who is in his picture: one who stands in it and asks for nothing (he has no way or no line to the player) must not keep the 3 s
+   *  from running for those who do ask from outside it (the drill yard, beside the sanmon). */
+  bidding(id: number, now: number): boolean {
+    if (this.holds(id)) return true;
+    const w = this.waiters.get(id);
+    return !!w && now - w.asked <= 2 * FIXED_DT + EPS;
+  }
 
   /** `warning`: s of warning before this attack, never more than until its first hit (read when an opening's first turn goes to the longest, and with two lanes).
    *  `last` (two lanes): s until its last hit is over at the latest. Known, it may begin and be over before the other lane's hit is due; unknown, only after it.
