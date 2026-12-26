@@ -585,6 +585,9 @@ export class BanditActor implements EnemyActor, HoldMember {
   private readonly lastLook = new LastLook();
   private playerId: number | null = null;
   protected seated: boolean;
+  /** TRAINING AT HIS POST (EnemySpawn.rest 'drill'): a pose and nothing else ('drill', on the sim's clock). In everything he does and notices he is a standing
+   *  sentry, so he asks the world nothing for it and sleeps like one. */
+  private drills = false;
   private bodyAt: Vec3 | null = null;
   private readonly bodiesSeen = new Set<number>();
 
@@ -721,6 +724,7 @@ export class BanditActor implements EnemyActor, HoldMember {
     this.yaw = this.wantYaw = this.postYaw = spawn.yaw;
     this.rests = spawn.rest === 'sit';
     this.seated = this.rests;
+    this.drills = spawn.rest === 'drill';
     this.route = spawn.patrol && spawn.patrol.length > 1 ? spawn.patrol.map((p) => ({ ...p })) : null;
     this.rng = new Rng((Math.imul(spawn.id, 2246822519) ^ 0xba4d) >>> 0);
     this.steer = new Steering(this.rng.chance(0.5) ? 1 : -1);
@@ -1447,6 +1451,7 @@ export class BanditActor implements EnemyActor, HoldMember {
     this.post = { ...pos };
     this.postYaw = yaw;
     this.rests = rest;
+    this.drills = false; // (his training belongs to the post the level gave him)
     this.dropHome();
   }
   /**
@@ -5045,7 +5050,11 @@ export class BanditActor implements EnemyActor, HoldMember {
     if (sp > 4.2) return 'run';
     if (sp > 0.3) return 'walk';
     if (this.aware === 'suspicious' || this.aware === 'searching') return 'suspicious';
-    return 'idle';
+    return this.drilling() ? 'drill' : 'idle';
+  }
+  /** He trains only unaware, at his post and facing as the level put him: not on his way home, nor while he still turns. */
+  private drilling(): boolean {
+    return this.drills && this.aware === 'unaware' && !this.arriving && distXZ(this.pos, this.post) <= 0.4 && Math.abs(angleDiff(this.yaw, this.postYaw)) < 0.2;
   }
 
   /**
@@ -5058,7 +5067,7 @@ export class BanditActor implements EnemyActor, HoldMember {
   private stepAnimClock(ctx: SimContext): void {
     if (this.animStep === ctx.time) return;
     this.animStep = ctx.time;
-    this.animTime += ctx.dt;
+    this.animTime = this.anim === 'drill' ? ctx.time : this.animTime + ctx.dt;
   }
   /** The sim time whose dt the clip clock already holds (see stepAnimClock). */
   private animStep = NaN;
@@ -5066,11 +5075,12 @@ export class BanditActor implements EnemyActor, HoldMember {
     const a = this.currentAnim();
     if (a !== this.anim) {
       this.anim = a;
-      this.animTime = 0;
+      // (the drill runs on the sim's clock: whoever comes back to his post falls in with his mates)
+      this.animTime = a === 'drill' ? this.now : 0;
     } else if (this.animStep !== this.now) {
       // its update saw the step first (activation off; or a hit's pose call, dt 0): main's `+= dt`
       this.animStep = this.now;
-      this.animTime += dt;
+      this.animTime = a === 'drill' ? this.now : this.animTime + dt;
     }
   }
 
