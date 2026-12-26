@@ -6,7 +6,7 @@
 // THE CONTROL is the same run and kick with his upward speed set to LAUNCH: it must carry him over the barrier, so a `peakY` under it is
 // the player's limit and not a script that never gets there. Every group prints its FLIGHT line before anything is asserted.
 import { describe, expect, it } from 'vitest';
-import type { Action, Level, Solid } from '../../core/contract';
+import type { Action, Solid } from '../../core/contract';
 import { BODY_SIZE, FIXED_DT } from '../../core/contract';
 import { box3, type Box3, type Vec3 } from '../../core/math';
 import { Sim } from '../../core/sim';
