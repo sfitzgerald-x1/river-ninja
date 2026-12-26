@@ -52,7 +52,8 @@ export const yardBattle = (): Battle => ({
   gap: 0.4,
   pressing: { max: 6, within: 6 },
   yard: { blocks: Object.values(YARD_BLOCKS).map(({ leader, men }) => ({ leader: leader.id, ranks: [...men.ids] })), raiseSec: 1.5, waysPerStep: 3 },
-  // (two turns: the archers' arrows, and everybody else)
-  lanes: { far: [...YARD_BLOCKS.A.men.ids], sep: 0.8 },
+  // (the archers' arrows have a turn of their own, beside the blades'. Two enemies' hits may fall 0.4 s apart, not 0.8: the user picked "more than four attack at once",
+  // and at 0.8 one blade nearly always waited for another. It is never two hearts at once: for 0.8 s after a blow lands nothing hurts him, `hurtInvuln`)
+  lanes: { far: [...YARD_BLOCKS.A.men.ids], sep: 0.4 },
   ground: yardGround(),
 });

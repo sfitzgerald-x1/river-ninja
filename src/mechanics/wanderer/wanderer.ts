@@ -1179,7 +1179,7 @@ export class WandererActor implements EnemyActor {
    *  (Only `retire` has no such step: there Squad.leave drops it.) */
   private settleTurn(ctx: SimContext): void {
     const t = this.squad?.turn;
-    if (!t || t.current() !== this.id || this.attacking() || (this.turnShot && shotLive(this.turnShot, ctx.player))) return;
+    if (!t || !t.mine(this.id) || this.attacking() || (this.turnShot && shotLive(this.turnShot, ctx.player))) return;
     this.turnShot = null;
     t.end(this.id, ctx.time);
   }

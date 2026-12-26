@@ -952,6 +952,7 @@ export function squadFor(world: PhysicsWorld, groupId: number): Squad {
       if (battle.yard) {
         sq.turn.nearFirst(true);
         sq.turn.thereFirst(true);
+        sq.turn.openBlades(2);
       }
     }
     const g = groups;

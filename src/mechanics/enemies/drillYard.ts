@@ -93,6 +93,7 @@ export class DrillYard {
     const pursue = !isPhased(p) && onActiveGround(ctx.physics, spec, p.pos.x, p.pos.z, p.pos.y);
     for (const a of left) {
       if (!this.sent.has(a)) continue;
+      if (!spec.lanes?.far.includes(a.id)) turn.bladeAt(a.id, a.pos.x - p.pos.x, a.pos.z - p.pos.z);
       const order = orders.get(a), close = pursue && distXZ(a.pos, p.pos) > 12;
       if (!order || order.last !== last || order.close !== close) orders.set(a, { last, close });
     }

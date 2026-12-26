@@ -1958,7 +1958,7 @@ export class BanditActor implements EnemyActor, HoldMember {
     const t = this.mine()?.turn;
     if (!t) return;
     if (this.dead) t.drop(this.id, ctx.time);
-    else if (t.current() === this.id && this.action !== 'windup' && this.action !== 'active') t.end(this.id, ctx.time);
+    else if (t.mine(this.id) && this.action !== 'windup' && this.action !== 'active') t.end(this.id, ctx.time);
   }
   /** The battle calls him off: an open warning is over in this very call; a cut already falling still lands. */
   callOff(ctx: SimContext): void {

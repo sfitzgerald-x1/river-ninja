@@ -2357,7 +2357,7 @@ export class PhantomActor implements EnemyActor, Hunter {
    *  step and of every sequence. The recovery is not part of the turn. */
   private settleTurn(ctx: SimContext): void {
     const t = this.squad?.turn;
-    if (!t || t.current() !== this.id || (!this.dead && ((this.seq === 'tell' && !this.returnPlain) || this.seq === 'leap'))) return;
+    if (!t || !t.mine(this.id) || (!this.dead && ((this.seq === 'tell' && !this.returnPlain) || this.seq === 'leap'))) return;
     if (this.squad!.members.get(this.id) === (this as unknown)) t.end(this.id, ctx.time); // (a corpse never ends the turn of a fresh one)
   }
   /** Would he see it arrive at `q`: its whole figure in his picture, and as the battle's runner asks it (a clear line to its middle)? */

@@ -4429,7 +4429,7 @@ export class NinjaActor implements EnemyActor {
   /** Its turn is over when it no longer winds up or strikes and none of its shurikens can still reach him. */
   private settleTurn(ctx: SimContext): void {
     const t = this.squad?.turn;
-    if (!t || t.current() !== this.id || (!this.dead && (this.action === 'windup' || this.action === 'strike' || this.action === 'throwWindup'))) return;
+    if (!t || !t.mine(this.id) || (!this.dead && (this.action === 'windup' || this.action === 'strike' || this.action === 'throwWindup'))) return;
     if (!this.turnShots.some((q) => shotLive(q, ctx.player))) t.end(this.id, ctx.time);
   }
   /** s of warning before a slash begun now: one of the fodder who may strike from behind the player's back warns longer (turn.ts behindWarning; only fodder asks it). */

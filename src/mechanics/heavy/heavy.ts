@@ -1503,7 +1503,7 @@ export class HeavyActor implements EnemyActor {
    *  death, the player's): he no longer winds up or strikes. (Only `retire` has no such step: it drops the turn itself.) */
   private settleTurn(ctx: SimContext): void {
     const t = this.squad?.turn;
-    if (!t || t.current() !== this.id || (!this.dead && (this.action === 'windup' || this.action === 'active'))) return;
+    if (!t || !t.mine(this.id) || (!this.dead && (this.action === 'windup' || this.action === 'active'))) return;
     if (this.squad!.members.get(this.id) === (this as unknown)) {
       t.end(this.id, ctx.time); // a corpse never ends the turn of a fresh one
       this.gallery?.spent(this.id, ctx.time);

@@ -781,7 +781,7 @@ export class BerserkerActor implements EnemyActor {
   /** THE ONE PLACE WHERE HIS TURN ENDS, called as his action changes, in the very step: he no longer winds up or strikes. */
   private settleTurn(): void {
     const t = this.mine()?.turn;
-    if (t && t.current() === this.id && !this.attacking()) t.end(this.id, this.clock);
+    if (t && t.mine(this.id) && !this.attacking()) t.end(this.id, this.clock);
   }
   /** At most so many press the player on foot: may he? Asked while he is near or would come near (not from his cover). */
   private askPlace(ctx: SimContext): void {
