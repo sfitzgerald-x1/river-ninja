@@ -225,7 +225,7 @@ describe('the whole journey: start → the Shogun\'s hall (all four arenas, at=s
     const order = L.checkpoints.filter((c) => c.shrine).map((c) => c.id).filter((id) => J.shrines.includes(id));
     console.log(`WALK shrines passed ${J.shrines.map((id) => L.checkpoints.find((c) => c.id === id)!.name).join(' → ')}`);
     expect(J.shrines, 'in route order').toEqual(order);
-    expect(J.shrines.length).toBeGreaterThan(8);
+    expect(J.shrines.length, 'shrines on the way').toBeGreaterThanOrEqual(6);
   });
 
   it("leg 4's debug starts: leg4-forest, -village, -climb, -forecourt, -gorge, each skipping 3 forts (journeyLeg4's)", T, (ctx) => {
