@@ -325,8 +325,8 @@ src/world/landforms.test.ts	25	src/world/bench.ts src/world/landforms.ts src/wor
 src/world/lateEdits.test.ts	188	src/world/ascent/roninRoof.ts src/world/empressDen.ts src/world/relief.ts src/world/roninLedge.ts src/world/stretch.ts src/world/stretchRecord.ts	nightly
 src/world/lateHooks.test.ts	155	src/world/ascent/build.ts src/world/ascent/journey.ts src/world/banditMoat.ts src/world/empressDen.ts src/world/fallsHill.ts src/world/kingRock.ts src/world/relief.ts src/world/ringGround.ts	pr	ground-edits-run
 src/world/lineReport.test.ts	47	src/world/relief.draft.ts src/world/relief.ts	nightly
-src/world/northLift.reach.test.ts	106	src/world/airReach.ts src/world/forestGround.ts src/world/northLift.ts src/world/valleyGorge.ts src/world/valleyShelf.ts	pr	north-lift
-src/world/northLift.test.ts	54	src/world/newValley.ts src/world/northLift.ts src/world/valleyShelf.ts	pr	north-lift
+src/world/northLift.reach.test.ts	106	src/world/airReach.ts src/world/forestGround.ts src/world/journey/winterCave.ts src/world/northLift.ts src/world/valleyGorge.ts src/world/valleyShelf.ts	pr	north-lift
+src/world/northLift.test.ts	54	src/world/journey/winterCave.ts src/world/newValley.ts src/world/northLift.ts src/world/valleyShelf.ts	pr	north-lift
 src/world/nwYard.test.ts	191	src/core/physics.ts src/mechanics/player/ src/world/ascent/journey.ts src/world/northLift.ts src/world/palaceGround.ts src/world/validate.ts	nightly
 src/world/palaceBank.test.ts	180	src/world/journey/palace/drillYard.ts src/world/palaceBank.ts src/world/palaceGround.ts	pr	palace-east-bank
 src/world/palaceCreases.test.ts	146	src/world/palaceGround.ts src/world/palaceRim.ts	nightly
