@@ -821,6 +821,9 @@ export class Forms extends TollKit {
     // Draw the complete lantern from the shaft. The rim and cap only
     // supply the two landing heights of the same carved stone.
     if((s.tag==='toro-eave'||s.tag==='toro-cap') && s.shape==='cylinder') return;
+    // The stoneLantern decor draws these whole; their bodies are not drawn
+    // (the tea house's two, 'lantern', stood as plain pillars round their lamps).
+    if((s.tag==='stone-lantern'||s.tag==='lantern') && s.shape==='cylinder') return;
     if(s.tag==='toro' && s.shape==='cylinder') {
       this.scale=Math.min(w,d)/.44;
       // The swept rim blocks from 2 m up, above the uphill approach.

@@ -94,6 +94,9 @@ import { casterIndex, castWith } from './shadowCasters';
 import { ground, inkField, riverMeshes, snowLip, washMaterial } from './pigment';
 import { cutPool } from './waterline';
 import { farGround } from './ground';
+import { onHill } from './cragHill';
+import { lowerRim } from './farRibs';
+import { breakRock, toneRock } from './brokenRock';
 import { mapleLeaves } from './leaves';
 import { tollBanks, tollCrossing } from './toll';
 import { fordShingle, litter, verge } from './verge';
@@ -186,7 +189,7 @@ export class InkWorldRenderer implements WorldRenderer {
    * and the whole scene is built within `ready`, so the boot veil and the GPU warm-up wait for it. */
   init(level: Level, scene: T.Scene, renderer: T.WebGLRenderer, events?: EventBus<GameEvents>, eventTime?: () => number) {
     this.dispose();
-    if (!courtStands(level)) { this.buildScene(level, undefined, scene, renderer, events, eventTime); return; }
+    if (!courtStands(level)) { this.withHill(level, level.solids, () => this.buildScene(level, undefined, scene, renderer, events, eventTime)); return; }
     const load = new AbortController(), { signal } = load, cues = new Map<string, () => void>();
     // (the level as it stands at this call: the game has the garden's doors in it for no longer than that, main.ts)
     const solids = [...level.solids];
@@ -218,10 +221,8 @@ export class InkWorldRenderer implements WorldRenderer {
       const bus = events && Object.assign(Object.create(events) as EventBus<GameEvents>, {
         on: ((kind, heard) => { late.push([kind, heard as (e: never) => void]); return events.on(kind, heard); }) as EventBus<GameEvents>['on'],
       });
-      const now = level.solids;
-      level.solids = solids;
-      try { this.buildScene(level, gardenArt, scene, renderer, bus, eventTime); }
-      finally { level.solids = now; scenery = this.ready; this.ready = ready; }
+      try { this.withHill(level, solids, () => this.buildScene(level, gardenArt, scene, renderer, bus, eventTime)); }
+      finally { scenery = this.ready; this.ready = ready; }
       this.arriving = undefined;
       for (const [kind, e] of missed) for (const [k, heard] of late) if (k === kind) heard(e as never);
       for (const play of cues.values()) play();
@@ -231,6 +232,13 @@ export class InkWorldRenderer implements WorldRenderer {
     void ready.catch(() => {}); // (a failed forest has its own warning and fallback in buildScene)
     this.gardenChunk = built.then(() => {});
     void this.gardenChunk.catch(() => {}); // handled fatally by main.ts awaitGardenChunk()
+  }
+
+  /** Builds with these solids, and with what grows on the crag at the height its hill is drawn; the level gets its own back. */
+  private withHill(level: Level, solids: readonly Solid[], build: () => void) {
+    const now = level.solids, grown = level.decor;
+    Object.assign(level, onHill(level, solids));
+    try { build(); } finally { level.solids = now; level.decor = grown; }
   }
 
   /** Now, or as soon as the scene stands. */
@@ -417,6 +425,7 @@ export class InkWorldRenderer implements WorldRenderer {
       if(ridge) line=ridge.y-1.3;
       wash.uniforms.islandY={value:new T.Vector2(line,Math.max(.1,(cherry?.pos.y??line)-line))};
     }
+    if(breakRock(level,floor.geometry).length) { lowerRim(level,floor.geometry); toneRock(wash); }
     const audience = audienceHall(level, terrain, floor.geometry);
     const arch=tunnelMouth(level,wash,floor.geometry);
     const underpaint=courtWash(level,floor.geometry);

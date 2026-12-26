@@ -14,6 +14,7 @@ import { capExitProblems, slideTopProblems } from '../slideTop';
 import { BAND_STEP, WATCH_V2 as W, WATCH_V2_TAGS as T, WATCH_V2_WHEEL as WHEEL, watchV2BreakHolds, watchV2Flights, watchV2Gap, watchV2Routes, watchV2Walk, type WatchHold } from './watchV2';
 import { WATCH_V2_FIGHT } from './watchV2Fight';
 import { WATCH_V2_ON } from './watchV2On';
+import { LANTERN_BODIES_ON } from './lanternBodies';
 import { RONIN_WAY_WOODS_ON } from './roninWayWoods';
 import { WATCH_V2_WOODS } from './watchV2Woods';
 
@@ -22,10 +23,11 @@ type XZ = { x: number; z: number };
 
 const build = (on: boolean): Level => {
   // (the wood above the switchbacks plants round what stands there: held off, so that only the watch differs)
-  const [was, ronin] = [WATCH_V2_ON.on, RONIN_WAY_WOODS_ON.on];
+  const [was, ronin, bodies] = [WATCH_V2_ON.on, RONIN_WAY_WOODS_ON.on, LANTERN_BODIES_ON.on]; // (the lanterns' bodies come last of all: lanternBodies.test.ts)
   WATCH_V2_ON.on = on;
   RONIN_WAY_WOODS_ON.on = false;
-  try { return buildJourney(1); } finally { WATCH_V2_ON.on = was; RONIN_WAY_WOODS_ON.on = ronin; }
+  LANTERN_BODIES_ON.on = false;
+  try { return buildJourney(1); } finally { WATCH_V2_ON.on = was; RONIN_WAY_WOODS_ON.on = ronin; LANTERN_BODIES_ON.on = bodies; }
 };
 const FALLEN = W.broken.flight;
 /** on lookout 4's side: `u` m out from the axis, `v` m along the stair's way (west, towards lookout 5) */

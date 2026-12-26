@@ -23,6 +23,7 @@ import { lineProblems } from './lines';
 import { curtainProblems, validateWater, waterRunProblems, withFalls } from '../water';
 import { validateRocks } from '../landforms';
 import { gateJointProblems, shapeProblems } from '../gateJoints';
+import { ownLanternBody } from '../journey/lanternBodies';
 
 /** Archer lookouts (src/mechanics/shared/tuning.ts ARCHER.maxRange; ≤ 8 points by ruling); chest = 0.6 × body height. */
 export const WATCH = { maxRange: 30, maxPoints: 8, chest: 1.02 } as const;
@@ -1656,7 +1657,8 @@ export function validateAscent(level: Level, options: ValidateOptions & { order?
 }
 /** A RESUME SHRINE's pose must be somewhere a player can be put back safely (the lead, after the user's Fort-shrine bug:
  *  it stood in a room inside the King's fort, armed from the bridge — a death resumed him inside the arena past the
- *  river): (1) OPEN GROUND — no solid whose top stands above the feet within SHRINE_OPEN m in plan; (2) outside every
+ *  river): (1) OPEN GROUND — no solid whose top stands above the feet within SHRINE_OPEN m in plan, but
+ *  for the shrine's own lantern (by its number: `ownLanternBody`); (2) outside every
  *  fort's box and ward ring; (3) on the approach side of its activation zones: walkable from each zone WITHOUT entering
  *  any fort (the forts' boxes are walls to the walk). */
 export const SHRINE_OPEN = 3;
@@ -1771,8 +1773,9 @@ export function shrineResumeProblems(level: Level): string[] {
     const feet = c.pos.y;
     let clear = Infinity;
     let by: Solid | null = null;
+    const own = ownLanternBody(level, c);
     for (const s of level.solids) {
-      if (s.box.max.y <= feet + 0.3 || s.box.min.y > feet + 2.5) continue;
+      if (s.box.max.y <= feet + 0.3 || s.box.min.y > feet + 2.5 || s.id === own) continue;
       const dx = Math.max(s.box.min.x - c.pos.x, 0, c.pos.x - s.box.max.x);
       const dz = Math.max(s.box.min.z - c.pos.z, 0, c.pos.z - s.box.max.z);
       const d = Math.hypot(dx, dz);
