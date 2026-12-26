@@ -41,6 +41,7 @@ import { FAR_BANK_ON } from './journey/farBank';
 import { GATE_TOPS_ON } from './journey/gateTops';
 import { GATES_FORK_ON } from './journey/gatesFork';
 import { KNIGHT_POSTS_ON, WAYSTATION_SHRINE_GONE } from './journey/leg3';
+import { LANTERN_BODIES_ON } from './journey/lanternBodies';
 import { LESSON_GONE } from './journey/lesson';
 import { PALACE_STAGES } from './journey/palace/palace';
 import { WATCH_V2_ON } from './journey/watchV2On';
@@ -115,6 +116,7 @@ const LATER: Record<string, { on: boolean }> = {
   GATE_TOPS_ON,
   KING_ROCK_ON,
   KNIGHT_POSTS_ON,
+  LANTERN_BODIES_ON,
   LESSON_GONE,
   POND_CROSSING_ON,
   POND_SOUTH_ON,

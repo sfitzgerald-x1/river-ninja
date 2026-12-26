@@ -6,20 +6,24 @@ import type { Level } from '../../core/contract';
 import { Heightfield } from '../../core/terrain';
 import { buildJourney } from '../ascent/journey';
 import { LEG3_SLOT, LEG_BUDGET } from '../relief';
+import { LANTERN_BODIES_ON } from './lanternBodies';
 import { RONIN_WAY_WOODS as W, RONIN_WAY_WOODS_ON } from './roninWayWoods';
 
 const T = 300_000;
 let on: Level, off: Level;
 
 beforeAll(() => {
-  const prev = RONIN_WAY_WOODS_ON.on;
+  // (its lanterns' bodies, laid after everything, are counted in lanternBodies.test.ts)
+  const [prev, bodies] = [RONIN_WAY_WOODS_ON.on, LANTERN_BODIES_ON.on];
   try {
+    LANTERN_BODIES_ON.on = false;
     RONIN_WAY_WOODS_ON.on = true;
     on = buildJourney(1);
     RONIN_WAY_WOODS_ON.on = false;
     off = buildJourney(1);
   } finally {
     RONIN_WAY_WOODS_ON.on = prev;
+    LANTERN_BODIES_ON.on = bodies;
   }
 }, T);
 

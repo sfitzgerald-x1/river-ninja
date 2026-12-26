@@ -33,6 +33,7 @@ import { chainArc } from '../shrines';
 import { ASCENT } from './layout';
 import { closeRoninLedge } from '../roninLedge';
 import { addWaystationVillage } from '../journey/waystationVillage';
+import { addLanternBodies } from '../journey/lanternBodies';
 
 export const JOURNEY_NAME = 'The Journey (preview)';
 /** Where my authored content stops: the pond crossing's end (−30, −15.5), where the journey coder's leg 2 begins. */
@@ -219,6 +220,8 @@ export function buildJourney(seed = 1, o: { arenas?: readonly string[] } = {}): 
   addMoatFronts(level);
   // THE WAYSTATION VILLAGE (`journey/waystationVillage.ts`): after every id is given and every wood planted, so no solid that stays changes its number or its box
   addWaystationVillage(level, P?.legs ?? []);
+  // A BODY FOR EVERY STONE LANTERN (`journey/lanternBodies.ts`): after everything that places, moves or takes one away
+  addLanternBodies(level);
   return level;
 }
 
