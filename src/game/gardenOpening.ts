@@ -32,8 +32,10 @@ export const SPRING_GATE_RETURN_S = 0.5;
 
 /** Shot boundary timestamps in seconds (Garrison 1a0fbd7d). */
 export const OPENING_TIMES = {
-  /** Shot A: raises his head on the seal. */
-  a: 2.0,
+  /** His head is up and his eyes are on the ninja: the one short sound he makes. */
+  lookUp: 1.95,
+  /** Shot A: raises his head on the seal (up at 2.0 s), and is seen a moment longer. */
+  a: 2.4,
   /** Shot B: from behind him to the ninja. */
   b: 3.0,
   /** Shot C1: vanishes at the seal (hard cut at 3.6 s). */
@@ -94,7 +96,7 @@ const UNDER_FLOOR = 0.1;
 export function openingFromPlan(level: Level): OpeningPlaces {
   const { floor, seal, opening } = GARDEN_PLAN, up = palaceLift(level), ground = floor + up, t = opening.trigger;
   const lifted = ([x, y, z]: readonly [number, number, number]): Vec3 => ({ x, y: y + up, z });
-  const [a, b, c1, c2Raw, dRaw] = opening.shots.map((s): OpeningShot => ({
+  const [aRaw, b, c1, c2Raw, dRaw] = opening.shots.map((s): OpeningShot => ({
     until: s.until,
     camPos: s.camPos.map(lifted),
     lookAt: s.lookAt.map(lifted),
@@ -125,7 +127,7 @@ export function openingFromPlan(level: Level): OpeningPlaces {
   const before = c2.lookAt[0];
   return {
     trigger: box3(t.x0, ground - UNDER_FLOOR, t.z0, t.x1, ground + t.up, t.z1),
-    shots: [a, b, c1, c2, d],
+    shots: [{ ...aRaw, until: OPENING_TIMES.a }, b, c1, c2, d], // (his face stays until his sound has been heard: the plan cuts away at 2.0 s)
     gateShot,
     seal: { x: seal.at[0], y: ground + seal.up, z: seal.at[1] },
     gate: { x: before.x, y: ground, z: before.z },
@@ -157,6 +159,8 @@ export interface OpeningConfig {
   shogunId?: number;
   /** True when loading a save that is already inside the garden or past the temple gate (never plays). */
   alreadyPast?: boolean;
+  /** Called once when his head is up (t = 1.95 s). */
+  onLookUp?(): void;
   /** Called once when the Shogun vanishes at the seal (t = 3.0 s), for `teleport` ('seatedShogun') VFX/actor. */
   onVanish?(): void;
   /** Called once when the Shogun appears before the temple's gate (t = 3.6 s). */
@@ -204,6 +208,7 @@ export function createGardenOpening(entrance: BossEntrance, cfg: OpeningConfig):
   if (cfg.alreadyPast) entrance.seen.add(GARDEN_OPENING_ID);
   let active = false;
   let triggered = !!cfg.alreadyPast;
+  let looked = false;
   let vanished = false;
   let appeared = false;
   let shut = !!cfg.alreadyPast || entrance.seen.has(GARDEN_OPENING_ID);
@@ -236,6 +241,10 @@ export function createGardenOpening(entrance: BossEntrance, cfg: OpeningConfig):
     },
     step(elapsed) {
       if (!active) return;
+      if (!looked && elapsed >= OPENING_TIMES.lookUp - 1e-9) {
+        looked = true;
+        cfg.onLookUp?.();
+      }
       if (!vanished && elapsed >= OPENING_TIMES.b - 1e-9) {
         vanished = true;
         cfg.onVanish?.();

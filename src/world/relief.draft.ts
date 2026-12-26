@@ -246,6 +246,9 @@ export const LEG2_RIVER: P3[] = [
   [-14, 20, -40],
 ];
 
+/** Shorten terrace 3 (z0: 90 → 94.5) and terrace 2 (z0: 90 → 90.1) so no paddy dyke, water, grass row, or rice clips into town-road. */
+export const PADDY_OFF_PATH_ON = { on: true };
+
 /** Leg 2's features beyond the layout's own (read by the relief from `layout.journey`). */
 export const LEG2_FEATURES = {
   /** The pond's waterfall as a SIDE STREAM from a hanging valley in the east (−x) valley side: 14.4 m, 15 m wide (the
@@ -260,7 +263,7 @@ export const LEG2_FEATURES = {
     { rect: { x0: -8, z0: 90, x1: 0, z1: 116 }, surfaceY: 22.4 },
     { rect: { x0: -16, z0: 90, x1: -8, z1: 116 }, surfaceY: 21.8 },
     { rect: { x0: -24, z0: 90, x1: -16, z1: 116 }, surfaceY: 21.2 },
-  ],
+  ] as readonly { rect: { x0: number; z0: number; x1: number; z1: number }; surfaceY: number }[],
   /** The washed-out cliff road: the gap along the road (from → to), the slab's side (−x), the sprint lane before it. */
   gap: { from: [-32, 160] as [number, number], to: [-33, 172] as [number, number], road: 24.4, lane: [[-27.5, 152.5], [-31, 159.5]] as [number, number][], way: [[-38, 151.5], [-29.5, 152.5]] as [number, number][] },
   /** Deeper water: the gap's pool (≥ 1.4 m). */
@@ -495,7 +498,16 @@ export function ascentJourneyDraft(): AscentLayout & { journey: typeof LEG2_FEAT
     const keep = L.river.falls.filter((f) => f.at >= lip).map((f) => ({ ...f, at: f.at + shift }));
     L.river = { ...L.river, points: pts, falls: [{ at: LEG4_RIVER.findIndex((v) => v[2] === 704), drop: 6.9 }, ...keep] };
   }
-  return Object.assign(L, { journey: { ...LEG2_FEATURES, brooks: [LEG3_STREAM, LEG4_BROOK] } });
+  const paddies = PADDY_OFF_PATH_ON.on
+    ? LEG2_FEATURES.paddies.map((p) =>
+        p.rect.x0 === -16 && p.rect.x1 === -8
+          ? { ...p, rect: { ...p.rect, z0: 94.5 } }
+          : p.rect.x0 === -8 && p.rect.x1 === 0
+            ? { ...p, rect: { ...p.rect, z0: 90.1 } }
+            : p,
+      )
+    : LEG2_FEATURES.paddies;
+  return Object.assign(L, { journey: { ...LEG2_FEATURES, paddies, brooks: [LEG3_STREAM, LEG4_BROOK] } });
 }
 
 /** `shiftLegs` for legs 3–4 by (dz, dy): everything north of A2's pad's north edge (the original leg cut). */

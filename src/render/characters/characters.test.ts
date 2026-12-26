@@ -3641,7 +3641,7 @@ describe('3D character renderer', () => {
       r.dispose();
     }
   });
-  it.each([30, 60, 144])('trails both arms quietly, higher at a sprint than at a run, at %i Hz', (hz) => {
+  it.each([30, 60, 144])('swings opposite the knee at a jog but trails both arms quietly at a sprint at %i Hz', (hz) => {
     const rig = new Rig(library, 'player');
     const v = hero();
     const dt = 1 / hz;
@@ -3650,6 +3650,7 @@ describe('3D character renderer', () => {
       v.vel.z = anim === 'run' ? 8.5 : 12.5;
       const bounds = { L: new T.Box3(), R: new T.Box3() };
       const point = (o: T.Object3D) => new T.Vector3().setFromMatrixPosition(o.matrixWorld);
+      const behind = { L: false, R: false }, ahead = { L: false, R: false };
       for (let i = 0; i < hz * 2; i++) {
         v.pos.z += dt * v.vel.z;
         v.animTime = i * dt;
@@ -3659,27 +3660,105 @@ describe('3D character renderer', () => {
           const wrist = point(rig.parts[`hand${side}`]);
           const elbow = point(rig.parts[`arm${side}`]);
           const shoulder = point(rig.parts[`upper${side}`]);
-          if (anim !== 'waterSkim') {
-            const bend = elbow.clone().sub(shoulder).angleTo(wrist.clone().sub(elbow));
-            expect(bend).toBeCloseTo(0.22, 2);
-            expect(Math.abs(wrist.x - point(rig.parts.hips).x)).toBeGreaterThan(0.175);
+          const bend = elbow.clone().sub(shoulder).angleTo(wrist.clone().sub(elbow));
+          if (anim === 'run') {
+            const lead = wrist.z - shoulder.z;
+            const knee = point(rig.parts[`shin${side}`]).z - point(rig.parts[side === 'L' ? 'shinR' : 'shinL']).z;
+            if (lead > 0.1 && bend > 1.5 && knee < -0.4) ahead[side] = true;
+            if (lead < -0.2 && bend < 1.1 && knee > 0.4) behind[side] = true;
+            if (side === 'L') {
+              // Sample the length of the sheath, not just the guard.
+              const sleeve = new T.Line3(elbow, wrist);
+              for (const t of [0, 0.25, 0.5, 0.75, 1]) {
+                const p = new T.Vector3(0.167 + 0.053 * t, 0.106 - 0.341 * t, 0.185 - 0.803 * t)
+                  .applyMatrix4(rig.parts.sash.matrixWorld);
+                expect(sleeve.closestPointToPoint(p, true, new T.Vector3()).distanceTo(p)).toBeGreaterThan(0.09);
+              }
+            }
+          } else if (anim === 'sprint') {
+            const hip = point(rig.parts.hips);
+            expect(bend).toBeLessThan(0.08);
+            expect(Math.abs(wrist.x - hip.x)).toBeGreaterThan(0.175);
+            expect(wrist.y - hip.y).toBeGreaterThan(0.22);
+            expect(wrist.z).toBeLessThan(hip.z - 0.02);
+            if (side === 'L') {
+              const other = point(rig.parts.handR);
+              const rightArm = other.clone().sub(point(rig.parts.upperR));
+              expect(rightArm.angleTo(wrist.clone().sub(shoulder))).toBeLessThan(0.33);
+              expect(Math.abs(wrist.y - other.y)).toBeLessThan(0.04);
+            }
           }
           bounds[side].expandByPoint(wrist.sub(shoulder));
         }
       }
-      for (const box of Object.values(bounds)) {
+      for (const side of ['L', 'R'] as const) {
+        const box = bounds[side];
         const span = box.getSize(new T.Vector3());
-        if (anim !== 'waterSkim') {
-          expect(span.length()).toBeLessThan(0.01);
-          expect(Math.atan2(-box.min.z, -box.min.y)).toBeCloseTo(anim === 'sprint' ? 1.38 : 1.035, 1);
+        if (anim === 'run') {
+          expect(ahead[side] && behind[side]).toBe(true);
+          // The compact run leads by 12–13 cm and trails by 28 cm.
+          expect(box.max.z).toBeGreaterThan(0.1);
+          expect(box.max.z).toBeLessThan(0.14);
+          expect(span.z).toBeGreaterThan(0.38);
+          expect(span.z).toBeLessThan(0.42);
+        } else if (anim === 'sprint') {
+          // Measured from the rolling shoulder over a whole stride. The
+          // wrist springs lightly without resuming the normal run's swing.
+          expect(span.y).toBeGreaterThan(0.06);
+          expect(span.y).toBeLessThan(0.08);
+          expect(span.z).toBeLessThan(0.02);
+          expect(-box.max.z).toBeGreaterThan(0.46);
         } else {
           expect(span.y).toBeGreaterThan(0.22);
           expect(span.y).toBeLessThan(0.29);
         }
       }
+      if (anim === 'sprint') {
+        // Bank hard each way. The wrists still trail together on the bend.
+        for (let i = 0; i < 2 * hz; i++) {
+          v.yaw += (i < hz ? 3.5 : -3.5) * dt;
+          v.vel.x = 12.5 * Math.sin(v.yaw);
+          v.vel.z = 12.5 * Math.cos(v.yaw);
+          v.pos.x += dt * v.vel.x;
+          v.pos.z += dt * v.vel.z;
+          v.animTime += dt;
+          rig.pose(v, dt);
+          expect(Math.abs(point(rig.parts.handL).y - point(rig.parts.handR).y)).toBeLessThan(0.05);
+        }
+      }
     }
     rig.dispose();
   });
+  it.each(['sprint', 'swipe', 'chargeWindup', 'throw', 'dodge'] as const)(
+    'carries either extreme of the displayed jog into %s', next => {
+      for (const start of [0, 0.15, 0.3, 0.45]) {
+        const rig = new Rig(library, 'player'), v = hero();
+        v.anim = 'run';
+        v.vel.z = 8.5;
+        for (let i = 0; i < 24; i++) {
+          v.animTime = start + i * FIXED_DT;
+          v.pos.z += v.vel.z * FIXED_DT;
+          rig.pose(v, FIXED_DT);
+        }
+        // Remove the motor's instant crouch-height squeeze on the roll.
+        const wrist = (side: 'L' | 'R') => rig.scene.worldToLocal(
+          new T.Vector3().setFromMatrixPosition(rig.parts[`hand${side}`].matrixWorld),
+        ).multiplyScalar(rig.scene.scale.x);
+        const left = wrist('L'), right = wrist('R');
+        v.anim = next;
+        v.animTime = v.animProgress = 0;
+        if (next === 'dodge') v.height = CROUCH_HEIGHT;
+        if (next === 'swipe' || next === 'chargeWindup') v.vel.z = 0;
+        if (next === 'sprint') v.vel.z = 12.5;
+        v.pos.z += v.vel.z * FIXED_DT;
+        rig.pose(v, FIXED_DT);
+        const limit = next === 'dodge' ? 0.24 : 0.14;
+        expect(left.distanceTo(wrist('L'))).toBeLessThan(limit);
+        expect(right.distanceTo(wrist('R'))).toBeLessThan(limit);
+        rig.dispose();
+      }
+    },
+  );
   it('keeps the sprint lean and stance foot with hands trailing behind the hips', () => {
     const v = hero(),
       rig = new Rig(library, 'player');

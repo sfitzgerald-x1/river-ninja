@@ -2,7 +2,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { BossId, CharacterView, Checkpoint, EnemySpawn, FireZoneView, Fort, GameEvents, Level, NinjaClass, ProjectileView } from '../core/contract';
 import { EventBus } from '../core/events';
-import { box3, v3, type Vec3 } from '../core/math';
+import { Rng, box3, v3, type Vec3 } from '../core/math';
 import { PhysicsWorld } from '../core/physics';
 import { makeTestLevel } from '../core/testLevel';
 import { FakeContext, camera, fakeBrowser } from './fakeAudio.testkit';
@@ -508,11 +508,14 @@ describe('what the engine does with it', () => {
     fakeBrowser((n, v) => vi.stubGlobal(n, v), SOUND_NAMES);
     const level = { ...makeTestLevel(), ...among(who), ...more };
     const events = new EventBus<GameEvents>();
-    const a = (audio = createAudio({ events, level, physics: new PhysicsWorld(level), playerId: () => ME, seen }));
+    const a = (audio = createAudio({ events, level, physics: new PhysicsWorld(level), playerId: () => ME, seen, garden: () => true }));
     a.frame(camera(), false);
     a.load();
     window.dispatchEvent(new Event('click'));
-    await vi.waitFor(() => expect(a.ready).toBe(true));
+    await vi.waitFor(() => {
+      a.frame(camera(), false);
+      expect(a.garden).toBe(true);
+    });
     const ctx = FakeContext.all[0];
     ctx.currentTime = 10;
     const played = () => a.heard.filter((h) => !h.silent).map((h) => h.name);
@@ -617,6 +620,208 @@ describe('what the engine does with it', () => {
       if (rolls) continue;
       expect(wave.stopAt).toBeLessThan(wave.when);
       faded(src('petal-swell'), at);
+    }
+  });
+
+  it('an entrance that is skipped: what still sounds of it fades, and nobody else’s warning', async () => {
+    const { events, ctx, src } = await play({ class: 'sorcerer' });
+    const at = { id: 'garden-berserker', pos: v3(3, 0, 4) };
+    events.emit('enemyTelegraph', tell('fire', 1.2));
+    events.emit('bossEntranceCue', { ...at, cue: 'leap', seconds: 1.08 });
+    expect((3 - src('butcher-leap').offset) / src('butcher-leap').playbackRate.value, 'over as he lands').toBeCloseTo(1.08);
+    ctx.currentTime = 10.4;
+    events.emit('bossEntranceCue', { ...at, cue: 'skipped' });
+    faded(src('butcher-leap'), 10.4);
+    expect(src('cast-charge').stopped).toBe(false);
+  });
+
+  // the garden's gates: where the thud lies in the takes (s), as they are made
+  const THUD = { 1: 0.85, 2: 1.25, 3: 1, 4: 2.4 } as const, SEASON = { 1: 'spring', 2: 'summer', 3: 'autumn', 4: 'winter' } as const;
+  const GROUPS = [1, 2, 3, 4] as const;
+  const door = (group: 1 | 2 | 3 | 4, state: GameEvents['gardenDoor']['state'], seconds?: number): GameEvents['gardenDoor'] => ({ group, state, pos: v3(3, 1, 4), ...(seconds === undefined ? {} : { seconds }) });
+  /** When its thud is heard, on the clock of the context; it was asked for at 10 s. */
+  const thud = (group: 1 | 2 | 3 | 4, s: ReturnType<Awaited<ReturnType<typeof play>>['src']>): number => (s.when || 10) + (THUD[group] - s.offset) / s.playbackRate.value;
+
+  it.each([['slowest', 0, 0.94], ['fastest', 1 - 2 ** -32, 1.06]] as const)('a garden gate’s thud falls when it is shut, at the %s pitch', async (_, dice, speed) => {
+    for (const g of GROUPS) for (const share of [0.4, 1, 1.7]) {
+      const { events, names, src } = await play({});
+      const seconds = THUD[g] * share, name = `garden-${SEASON[g]}-shut` as const;
+      const rolled = vi.spyOn(Rng.prototype, 'next').mockReturnValue(dice);
+      events.emit('gardenDoor', door(g, 'closing', seconds));
+      rolled.mockRestore();
+      expect(names()).toEqual([name]);
+      expect(src(name).playbackRate.value).toBeCloseTo(speed, 6);
+      expect(Math.abs(thud(g, src(name)) - 10 - seconds), `${name}, ${seconds} s`).toBeLessThan(0.005);
+      expect(src(name).offset, 'it begins before its thud').toBeLessThan(THUD[g]);
+    }
+  });
+
+  it('a garden gate is heard from where he stands as the battle opens: spring’s bursts open 83 m from him', async () => {
+    for (const g of GROUPS) {
+      const { events, names, src } = await play({});
+      const open = `garden-${SEASON[g]}-open` as const;
+      events.emit('gardenDoor', { ...door(g, 'open'), pos: v3(83, 2, 0) });
+      expect(names()).toEqual([open]);
+      const gain = src(open).to!.gain.calls.at(-1)!.to;
+      expect(20 * Math.log10(gain) + SOUNDS[open].level, 'well over his own steps').toBeGreaterThan(SOUNDS['step-earth'].level + 6);
+    }
+  });
+
+  it('after a shout in an entrance nothing artificial follows: neither the cleavers’ scraping nor the cut (the user took them for “weird animal roars”)', async () => {
+    const pos = v3(3, 0, 4);
+    for (const [id, name, rest] of [['garden-berserker', 'butcher-roar', ['scrape']], ['garden-samurai', 'tower-roar', ['swipe']]] as const) {
+      expect(SOUNDS[name], 'a real man').toMatchObject({ made: true, vary: 0 });
+      expect(SOUNDS[name].openai).toBeUndefined();
+      const { events, ctx } = await play({});
+      const before = ctx.sources.length;
+      events.emit('bossEntranceCue', { id, cue: 'roar', pos, seconds: 0.75 });
+      for (const cue of rest) events.emit('bossEntranceCue', { id, cue, pos, seconds: 0.4 });
+      expect(ctx.sources.length - before, id).toBe(1);
+    }
+  });
+
+  it('spring’s gate rattles louder and louder until somebody comes out: its height is at the burst, which ends it; and at 80 m both are well over his steps', async () => {
+    for (const seconds of [1, 2.98, 4]) {
+      const { events, names, ctx, src } = await play({});
+      const far = v3(80, 2, 0), rattle = 'garden-spring-rattle', open = 'garden-spring-open';
+      events.emit('gardenDoor', { ...door(1, 'waiting', seconds), pos: far });
+      expect(names()).toEqual([rattle]);
+      const s = src(rattle);
+      expect(Math.abs((s.when || 10) + (SOUNDS[rattle].thud! - s.offset) / s.playbackRate.value - 10 - seconds), `${seconds} s`).toBeLessThan(0.005);
+      const loud = (name: typeof rattle | typeof open): number => 20 * Math.log10(src(name).to!.gain.calls.at(-1)!.to) + SOUNDS[name].level;
+      expect(loud(rattle), 'at its height').toBeGreaterThan(SOUNDS['step-earth'].level + 9);
+      ctx.currentTime = 10 + seconds - 0.2; // (the test's takes end at 3 s: he comes a little early)
+      events.emit('gardenDoor', { ...door(1, 'open', 0.85), pos: far });
+      expect(names()).toEqual([rattle, open]);
+      expect(loud(open), 'over his own blade').toBeGreaterThan(SOUNDS['sword-swish'].level + 2);
+      faded(src(rattle), 10 + seconds - 0.2);
+    }
+  });
+
+  const sign = (more: Partial<GameEvents['hidingSign']> = {}): GameEvents['hidingSign'] => ({ hideId: 'grove', sign: 'wood', at: v3(9, 0, 4), exit: v3(5, 0, 4), seconds: 3, count: 4, ...more });
+  it('where ninjas gather it swells until they come out, from there, each place with its own sound; birds fly up from trees and bamboo a moment after the beginning', async () => {
+    for (const [kind, name] of [['wood', 'hide-wood'], ['bamboo', 'hide-bamboo'], ['sand', 'hide-sand'], ['ice', 'hide-ice'], ['bridge', 'hide-bridge'], ['wall', 'hide-wall']] as const) for (const seconds of [1, 3, 5]) {
+      const { events, names, src } = await play({});
+      events.emit('hidingSign', sign({ sign: kind as 'wood', seconds }));
+      const birds = kind === 'wood' || kind === 'bamboo';
+      expect(names()).toEqual(birds ? [name, 'hide-wings'] : [name]);
+      const s = src(name);
+      expect(Math.abs((s.when || 10) + SOUNDS[name].thud! - s.offset - 10 - seconds), `${kind}, ${seconds} s`).toBeLessThan(0.005);
+      if (birds) expect(src('hide-wings').when).toBeCloseTo(10.23);
+      expect(s.to!.to!.pan.value, 'from its side').toBeGreaterThan(0.3);
+    }
+  });
+
+  it('told again for the same place the sign goes on: not twice, and later if they have to wait; the birds fly up once', async () => {
+    const { events, names, ctx, src } = await play({}), w = 'hide-wood';
+    events.emit('hidingSign', sign());
+    ctx.currentTime = 11;
+    events.emit('hidingSign', sign({ seconds: 2 }));
+    expect(names(), 'nothing new').toEqual([w, 'hide-wings']);
+    expect(src(w).stopped).toBe(false);
+    events.emit('hidingSign', sign({ seconds: 3 }));
+    expect(names(), 'it goes on').toEqual([w, 'hide-wings', w]);
+    expect([src(w).stopped, src(w, 1).stopped, src('hide-wings').stopped]).toEqual([true, false, false]);
+    expect(SOUNDS[w].thud! - src(w, 1).offset, 'its height is 3 s from now').toBeCloseTo(3);
+    ctx.currentTime = 20;
+    events.emit('hidingSign', sign());
+    expect(names().slice(3), 'the next ones, much later').toEqual([w, 'hide-wings']);
+  });
+
+  it('those on the wall are heard above, and once as they land together, whoever is first; nobody else’s landing is, nor one far away', async () => {
+    const { events, names, ctx } = await play({}), wall = sign({ sign: 'wall' as 'wood', at: v3(9, 15, 4), exit: v3(9, 0, 2) }), land = (id: number, pos = v3(8, 0, 1)) => events.emit('land', { id, pos, impact: 4 });
+    land(700);
+    expect(names(), 'nobody was on a wall').toEqual([]);
+    events.emit('hidingSign', wall);
+    ctx.currentTime = 14.8;
+    land(ME);
+    land(700, v3(40, 0, 2));
+    land(700, v3(9, 15, 2));
+    expect(names(), 'he himself, somebody elsewhere, and one still up there').toEqual(['hide-wall']);
+    for (const id of [701, 702, 703, 704]) land(id);
+    ctx.currentTime = 15.3;
+    land(705);
+    expect(names()).toEqual(['hide-wall', 'hide-wall-land']);
+    events.emit('hidingSign', wall);
+    events.emit('playerRespawn', { pos: v3() } as never);
+    land(701);
+    expect(names().slice(2), 'he died before they came down').toEqual(['hide-wall']);
+  });
+
+  it('two places at once are two signs, and coming out in one leaves the other; a death or a battle set back ends them all', async () => {
+    for (const end of ['playerRespawn', 'battleReset'] as const) {
+      const { events, names, ctx, src } = await play({}), s = 'hide-sand';
+      events.emit('hidingSign', sign({ sign: 'sand', hideId: 'one' }));
+      events.emit('hidingSign', sign({ sign: 'sand', hideId: 'two', at: v3(-9, 0, 4) }));
+      expect(names()).toEqual([s, s]);
+      expect([src(s).to!.to!.pan.value > 0, src(s, 1).to!.to!.pan.value < 0]).toEqual([true, true]);
+      ctx.currentTime = 11;
+      events.emit(end, (end === 'battleReset' ? { groupId: 1 } : { pos: v3() }) as never);
+      expect([src(s).stopped, src(s, 1).stopped], end).toEqual([true, true]);
+    }
+  });
+
+  it('a sign is no warning: under each of them from anywhere, over his own steps, and silent if it names no time or no place we know', async () => {
+    const hides = (Object.keys(SOUNDS) as SoundName[]).filter((n) => SOUNDS[n].gathers), from = (floor: number, d: number) => 20 * Math.log10(Math.max(floor, Math.min(1, 5 / d)));
+    expect(hides).toHaveLength(7);
+    for (const n of hides) for (const d of [3, 12, 25, 60]) {
+      for (const w of SOUND_NAMES.filter((s) => SOUNDS[s].first)) if (d <= SOUNDS[w].reach) expect(SOUNDS[w].level + from(0.35, d) - SOUNDS[n].level - from(SOUNDS[n].carries!, d), `${n} under ${w} at ${d} m`).toBeGreaterThanOrEqual(n === 'hide-wood' || n === 'hide-ice' ? 0 : 2);
+      expect(SOUNDS[n].level + from(SOUNDS[n].carries!, d) - SOUNDS['step-earth'].level, `${n} at ${d} m`).toBeGreaterThan(5);
+    }
+    const { events, names } = await play({});
+    for (const more of [{ seconds: 0 }, { sign: 'cellar' as 'wood' }]) events.emit('hidingSign', sign(more));
+    expect(names()).toEqual([]);
+  });
+
+  it('from 40 m and from 90 m the temple’s gate is heard to lift, once; another bar is not from there, or hardly', async () => {
+    const box = { min: v3(0, 0, 0), max: v3(2, 4, 2) }, one = { bar: [box], court: box, groups: [1] };
+    const { events, names, src } = await play({}, { barredGates: [{ ...one, id: 3, look: 'portcullis', keepers: true }, { ...one, id: 8, look: 'portcullis' }] });
+    const loud = (nth: number) => 20 * Math.log10(src('garden-temple-lift', nth).to!.gain.calls.at(-1)!.to);
+    events.emit('barredGate', { gateId: 8, pos: v3(90, 0, 0), liftIn: 1.2 });
+    expect(names(), 'beyond its reach').toEqual([]);
+    events.emit('barredGate', { gateId: 3, pos: v3(90, 0, 0), liftIn: 1.2 });
+    expect(names()).toEqual(['garden-temple-lift']);
+    expect(loud(0), 'at 90 m').toBeGreaterThan(-7);
+  });
+
+  it('an entrance that is skipped fades with its picture, whatever it was made of; and nobody else’s sound does', async () => {
+    const pos = v3(3, 0, 4);
+    const all = [['garden-sorceress', 'wave', 'petal-wave'], ['garden-ronin', 'slide', 'winter-slide'], ['garden-samurai', 'run', 'tower-run'], ['garden-berserker', 'roar', 'butcher-roar']] as const;
+    for (const [id, cue, name] of all) {
+      const { events, ctx, src } = await play({});
+      const [other, , theirs] = all.find((x) => x[0] !== id)!;
+      events.emit('bossEntranceCue', { id, cue, pos, seconds: 1.4 });
+      events.emit('bossEntranceCue', { id: other, cue: all.find((x) => x[0] === other)![1], pos, seconds: 1.4 });
+      ctx.currentTime = 10.3;
+      events.emit('bossEntranceCue', { id, cue: 'skipped', pos });
+      faded(src(name), 10.3);
+      expect(src(theirs).stopped, theirs).toBeFalsy();
+    }
+  });
+
+  it('a garden gate that does not say how long it takes is heard as in the take', async () => {
+    for (const g of GROUPS) {
+      const { events, src } = await play({});
+      events.emit('gardenDoor', door(g, 'closing'));
+      expect([src(`garden-${SEASON[g]}-shut`).when, src(`garden-${SEASON[g]}-shut`).offset]).toEqual([0, 0]);
+    }
+  });
+
+  it('a garden gate that opens again has no thud: its shutting sound is called off, playing or waiting, and no other gate’s', async () => {
+    for (const g of GROUPS) for (const seconds of [THUD[g], 9]) { // (9 s: it waits)
+      const { events, names, ctx, src } = await play({});
+      const other = ((g % 4) + 1) as 1 | 2 | 3 | 4, mine = `garden-${SEASON[g]}-shut` as const, theirs = `garden-${SEASON[other]}-shut` as const;
+      events.emit('gardenDoor', door(other, 'closing', THUD[other]));
+      events.emit('gardenDoor', door(g, 'closing', seconds));
+      expect(names(), 'two gates at once are two sounds').toEqual([theirs, mine]);
+      ctx.currentTime = 10.3;
+      for (const state of ['waiting', 'shut'] as const) events.emit('gardenDoor', door(g, state));
+      expect(src(mine).stopped).toBe(false);
+      events.emit('gardenDoor', door(g, 'open', THUD[g]));
+      expect(names()).toEqual([theirs, mine, `garden-${SEASON[g]}-open`]);
+      if (seconds !== 9) faded(src(mine), 10.3);
+      else expect([src(mine).stopped, src(mine).stopAt < src(mine).when], 'it never begins').toEqual([true, true]);
+      expect([src(theirs).stopped, src(`garden-${SEASON[g]}-open`).stopped]).toEqual([false, false]);
     }
   });
 
@@ -782,6 +987,65 @@ describe('what the engine does with it', () => {
     });
   });
 
+  it('who joins in the course of a battle is in no list of the level: he is heard as what he is drawn as', async () => {
+    const crowd: Record<number, Partial<CharacterView>> = { 3130: { ninjaClass: 'archer' }, 3222: { ninjaClass: 'heavy' }, 3500: { ninjaClass: 'wanderer' }, 3501: { ninjaClass: 'sorcerer' }, 3283: {} };
+    const { events, a, ctx, names } = await play({}, {}, (id) => crowd[id] && ({ kind: 'ninja', pos: v3(1, 0, 3), anim: 'idle', ...crowd[id] } as CharacterView));
+    const heard = (fn: () => void) => { ctx.currentTime += 5; const n = names().length; fn(); return names().slice(n); };
+    expect(heard(() => events.emit('enemyTelegraph', tell('shoot', 0.9, 3130)))).toEqual(['bow-draw']);
+    expect(heard(() => events.emit('enemyTelegraph', tell('slash', 0.9, 3500)))).toEqual(['ronin-draw']);
+    expect(heard(() => events.emit('enemyTelegraph', tell('fire', 0.9, 3501)))).toEqual(['cast-charge']);
+    expect(heard(() => events.emit('enemyTelegraph', tell('slash', 0.4, 3283)))).toEqual(['warn-light']);
+    expect(heard(() => a.frame(camera(), false, undefined, undefined, undefined, undefined, new Map([[3222, [{ landing: false }]]])))).toEqual(['heavy-step-earth']);
+    expect(heard(() => events.emit('enemyTelegraph', tell('shoot', 0.9, 9999))), 'not drawn: the general one').toEqual(['warn-light']);
+  });
+
+  it('the sorcerer’s fire goes out once after each cast, as he has touched down and not on his way; without a cast never, and he is no warning', async () => {
+    let him: Pick<CharacterView, 'pos' | 'anim' | 'castPhase' | 'castT'> | undefined = { pos: v3(3, 0, 4), anim: 'idle' };
+    const { events, a, ctx, names } = await play({ class: 'sorcerer' }, {}, () => him);
+    const sinks = () => { ctx.currentTime += 1; a.frame(camera(), false); return names().filter((n) => n === 'cast-sink').length; };
+    him = { ...him, castPhase: 'land', castT: 0.3 };
+    expect(sinks(), 'no cast before it').toBe(0);
+    for (const n of [1, 2]) {
+      events.emit('enemyTelegraph', tell('fire', 0.5));
+      him = { ...him!, castPhase: 'charge', castT: 0.5 };
+      expect(sinks()).toBe(n - 1);
+      him = { ...him!, castPhase: 'land', castT: 0 };
+      expect(sinks(), 'on his way down').toBe(n - 1);
+      him = { ...him!, castT: 0.1 };
+      expect([sinks(), sinks()], 'once').toEqual([n, n]);
+    }
+    // Under every warning, side by side and from afar (where a warning too is softer by its distance), and while one sounds softer still.
+    const sink = SOUNDS['cast-sink'], from = (floor: number, d: number) => 20 * Math.log10(Math.max(floor, Math.min(1, 5 / d)));
+    for (const w of SOUND_NAMES.filter((s) => SOUNDS[s].first)) for (const d of [3, 10, 14, 24]) expect(SOUNDS[w].level + from(0.35, d) - sink.level - from(sink.carries!, d), `${w} at ${d} m`).toBeGreaterThanOrEqual(d > 5 ? 5 : 10);
+    expect(sink.yields).toBe(true);
+    events.emit('enemyTelegraph', tell('fire', 0.5));
+    him = undefined;
+    expect(sinks(), 'gone').toBe(2);
+  });
+
+  it('the Butcher and the Lord of the Tower have shouted as they came in, and do not once more as they go for him; the others of their class do', async () => {
+    const enemies = ([[3081, 'berserker'], [3110, 'heavy'], [501, 'berserker']] as const).map(([id, cls]): EnemySpawn => ({ id, kind: 'ninja', class: cls, pos: v3(0, 0, 4), yaw: 0, groupId: 1 }));
+    const { events, ctx, names } = await play({}, { spawns: { ...makeTestLevel().spawns, enemies } });
+    for (const { id } of enemies) {
+      ctx.currentTime += 5;
+      events.emit('awareness', { enemyId: id, pos: v3(1, 0, 3), level: 'alert' });
+    }
+    expect(names()).toEqual(['berserker-roar']);
+  });
+
+  it('while the Lord of the Tower rushes in, his steps are in that sound: his boots are heard again once he draws', async () => {
+    const enemies: EnemySpawn[] = [{ id: 3110, kind: 'ninja', class: 'heavy', pos: v3(0, 0, 4), yaw: 0, groupId: 1 }];
+    const { events, a, ctx, names } = await play({}, { spawns: { ...makeTestLevel().spawns, enemies } }, () => ({ pos: v3(0, 0, 4), anim: 'walk' }));
+    const steps = () => { ctx.currentTime += 0.3; a.frame(camera(), false, undefined, undefined, undefined, undefined, new Map([[3110, [{ landing: false }]]])); };
+    const beat = (cue: GameEvents['bossEntranceCue']['cue']) => events.emit('bossEntranceCue', { id: 'garden-samurai', cue, pos: v3(0, 0, 4), seconds: 0.5 });
+    beat('run');
+    steps();
+    expect(names()).toEqual(['tower-run']);
+    beat('draw');
+    steps();
+    expect(names()).toEqual(['tower-run', 'tower-unsheathe', 'heavy-step-earth']);
+  });
+
   it('within two seconds after his shout his blow on the player is heard all the same, and nothing else generated of him; after them, from another one, or if he never shouted, that is too', async () => {
     const strike: GameEvents['hit'] = { attackerId: 501, targetId: ME, pos: v3(), damage: 1, kind: 'enemySlash', dir: up, killed: false, heavy: false };
     const alert: GameEvents['awareness'] = { enemyId: 501, pos: v3(3, 0, 4), level: 'alert' };
@@ -832,6 +1096,63 @@ describe('what the engine does with it', () => {
   });
 });
 
+describe('an entrance of his own', () => {
+  const beat = (cue: GameEvents['bossEntranceCue']['cue'], seconds?: number, id = 'garden-berserker'): GameEvents['bossEntranceCue'] => ({ id, cue, pos: v3(4, 3, 7), seconds });
+  it('each moment of the Butcher’s has its sound, over with the picture; so has each of the Lord of the Tower’s; nobody else’s has any', () => {
+    const hear = ears();
+    const told = (e: GameEvents['bossEntranceCue']) => { const c = hear('bossEntranceCue', e); return c && [c.name, c.x, c.y, c.z, c.own, c.ends]; };
+    expect(told(beat('leap', 1.08))).toEqual(['butcher-leap', 4, 3, 7, false, 1.08]);
+    expect(told(beat('land'))).toEqual(['butcher-land', 4, 3, 7, false, undefined]);
+    for (const c of ['scrape', 'run', 'draw', 'swipe', 'slide', 'wave', 'skipped'] as const) expect(told(beat(c)), c).toBeNull();
+    expect(told(beat('roar', 0.7))?.[0]).toBe('butcher-roar');
+    expect((['run', 'draw', 'swipe', 'roar'] as const).map((c) => told(beat(c, 0.3, 'garden-samurai'))?.[0]), 'his cut is silent under his shout').toEqual(['tower-run', 'tower-unsheathe', undefined, 'tower-roar']);
+    expect(told(beat('grunt', undefined, 'garden-shogun-opening'))?.[0], 'the Shogun raises his head').toBe('shogun-hmm');
+    expect(told(beat('skipped', undefined, 'garden-shogun-opening')), 'cut short: nothing new is heard').toBeFalsy();
+    expect((['slide', 'swipe'] as const).map((c) => told(beat(c, 0.35, 'garden-ronin'))?.[0])).toEqual(['winter-slide', 'winter-cut']);
+    expect(told(beat('wave', 1.4, 'garden-sorceress'))).toEqual(['petal-wave', 4, 3, 7, false, 1.4]);
+    expect(told(beat('leap', 1, 'garden-ronin'))).toBeNull();
+  });
+});
+
+describe('the garden’s gates', () => {
+  const pos = v3(5, 2, 9);
+  const at = (group: 1 | 2 | 3 | 4, state: GameEvents['gardenDoor']['state'], seconds?: number): GameEvents['gardenDoor'] => ({ group, state, pos, seconds });
+  it.each([[1, 'spring'], [2, 'summer'], [3, 'autumn'], [4, 'winter']] as const)('gate %i is %s’s: it opens at once, shuts in the event’s time, rattles only in spring, and is silent once it is shut', (group, season) => {
+    const { hear } = hearsAll(null);
+    const [open, closing, waiting, shut] = (['open', 'closing', 'waiting', 'shut'] as const).map((state) => hear('gardenDoor', at(group, state, 0.7)));
+    expect(open).toMatchObject([{ name: `garden-${season}-open`, x: 5, y: 2, z: 9, own: false, his: false, gain: 1, speed: 1, after: 0, ends: undefined, falls: undefined }]);
+    expect(closing).toMatchObject([{ name: `garden-${season}-shut`, x: 5, y: 2, z: 9, own: false, his: false, gain: 1, speed: 1, after: 0, ends: undefined, falls: 0.7 }]);
+    expect([waiting.map((c) => [c.name, c.falls]), shut]).toEqual([group === 1 ? [['garden-spring-rattle', 0.7]] : [], []]);
+    expect(hear('gardenDoor', at(group, 'waiting')), 'nobody says for how long').toEqual([]);
+    expect(hear('gardenDoor', at(group, 'closing'))[0].falls).toBeUndefined();
+    hear('gardenDoor', at(group, 'closing', 0.7));
+    expect(hear('jump', { id: ME, pos, kind: 'ground' })[0].falls, 'the next sound knows nothing of it').toBeUndefined();
+  });
+
+  it('only its opening ends something, and that is its own: each has a number that no actor has', () => {
+    const { hear, over } = hearsAll(null);
+    const owners = ([1, 2, 3, 4] as const).map((g) => {
+      const ends = (['closing', 'waiting', 'shut'] as const).map((state) => { hear('gardenDoor', at(g, state)); return over(); });
+      expect(ends, `gate ${g}`).toEqual([null, null, null]);
+      const [mine] = hear('gardenDoor', at(g, 'closing')).map((c) => c.owner);
+      hear('gardenDoor', at(g, 'open'));
+      expect(over(), `gate ${g}`).toBe(mine);
+      return mine;
+    });
+    expect(new Set(owners).size).toBe(4);
+    for (const n of owners) expect(n, 'below every star’s (-1 - its thrower)').toBeLessThan(-100_000);
+  });
+
+  it('the four of them, as they are made: loud, far to hear, no warning', () => {
+    for (const s of ['spring', 'summer', 'autumn', 'winter'] as const) {
+      const open = SOUNDS[`garden-${s}-open` as const], shut = SOUNDS[`garden-${s}-shut` as const];
+      expect(open).toMatchObject({ made: true, openai: true, versions: 1, takes: 5, reach: 140, carries: 0.7, game: true, vary: 0.06, level: SOUNDS['blade-on-blade'].level - 6 });
+      expect(shut).toMatchObject({ made: true, openai: true, versions: 1, takes: 5, reach: 140, carries: 0.35, game: true, vary: 0.06, level: SOUNDS['blade-on-blade'].level - 9 });
+      expect([open.first, shut.first, open.like]).toEqual([undefined, undefined, undefined]);
+    }
+  });
+});
+
 describe('gates', () => {
   const pos = v3(5, 2, 9);
   const shut = (state: 'shutting' | 'shut' | 'open', restored?: boolean): GameEvents['barredGateShut'] => ({ gateId: 3, pos, state, ...(restored ? { restored } : {}) });
@@ -841,12 +1162,30 @@ describe('gates', () => {
     expect(ears()('barredGate', { gateId: 3, pos, liftIn: 1.2, restored: true })).toBeNull();
   });
 
+  it('the temple’s gate is heard across the garden as it lifts, and under any shout; every other bar only near by', () => {
+    const box = { min: v3(4, 0, 8), max: v3(6, 4, 10) }, gate = { id: 3, bar: [box], court: box, groups: [1] };
+    const lifts = (more: object) => ears({ barredGates: [{ ...gate, ...more }] })('barredGate', { gateId: 3, pos, liftIn: 1.2 });
+    expect(lifts({ look: 'portcullis', keepers: true })).toMatchObject({ name: 'garden-temple-lift', x: 5, z: 9, own: false, falls: 1.14 }); // (its stop falls as the gate is up for the eye)
+    for (const more of [{ look: 'portcullis' }, { look: 'doors', keepers: true }, {}]) expect(lifts(more), JSON.stringify(more)).toMatchObject({ name: 'bar-lift', falls: undefined });
+    for (const roar of ['butcher-roar', 'tower-roar'] as const) expect(SOUNDS['garden-temple-lift'].level).toBeLessThan(SOUNDS[roar].level);
+  });
+
   it('it shuts behind him when it is solid, and lifts again if he is let out', () => {
     const hear = ears();
     expect(hear('barredGateShut', shut('shutting'))).toBeNull();
     expect(hear('barredGateShut', shut('shut'))).toMatchObject({ name: 'bar-shut', x: 5 });
     expect(hear('barredGateShut', shut('open'))?.name).toBe('bar-lift');
     expect(hear('barredGateShut', shut('open'))).toBeNull();
+  });
+
+  it('one that does not shut behind him falls: the temple’s, in the garden’s opening; its blow is heard as it hits', () => {
+    const box = { min: v3(4, 0, 8), max: v3(6, 4, 10) }, gate = { id: 3, bar: [box], court: box, groups: [1], look: 'portcullis' as const, keepers: true as const };
+    const falls = (more: object, e: Partial<GameEvents['barredGateShut']> = { shutIn: 0.6 }) => ears({ barredGates: [{ ...gate, ...more }] })('barredGateShut', { ...shut('shutting'), ...e });
+    expect(falls({})).toMatchObject({ name: 'garden-temple-shut', x: 5, y: 2, z: 9, own: false, falls: 0.54 }); // (it is drawn easing into the ground, and stands there at nine tenths)
+    expect([falls({ keepers: undefined }), falls({ look: 'doors' })], 'no other gate does: one that shuts behind him may still ease back').toEqual([null, null]);
+    expect(falls({}, {}), 'nobody says when').toBeNull();
+    expect(falls({}, { shutIn: 0.6, restored: true }), 'put back by a load').toBeNull();
+    expect(SOUNDS['garden-temple-shut'].level - SOUNDS['butcher-roar'].level, 'heavier (the user); the Butcher’s roar stays the loudest to the ear, 5 dB(A) in the film').toBeLessThanOrEqual(2.5);
   });
 
   it('silent: a swing that eased back, and what a death puts back', () => {
@@ -979,14 +1318,46 @@ describe('a sound without files', () => {
     const real = (Object.keys(SOUNDS) as SoundName[]).filter((n) => SOUNDS[n].real);
     expect(Object.fromEntries(real.map((n) => [n, SOUNDS[n].takes]))).toEqual({
       'warn-light': 5, 'warn-heavy': 3, 'foe-swing': 4, 'foe-swing-long': 4, 'foe-swing-heavy': 4, 'foe-overhead': 4,
-      'heavy-step-earth': 4, 'heavy-step-stone': 5, 'heavy-step-wood': 5, 'berserker-roar': 1, 'heavy-roar': 1,
+      'heavy-step-earth': 4, 'heavy-step-stone': 5, 'heavy-step-wood': 5, 'berserker-roar': 1, 'heavy-roar': 1, 'butcher-roar': 1, 'tower-roar': 1, 'shogun-hmm': 1,
+      'hide-wood': 2, 'hide-bamboo': 2, 'hide-sand': 2, 'hide-ice': 2, 'hide-wall': 2, 'hide-wall-land': 3, 'hide-wings': 2,
     });
     for (const n of real) expect([SOUNDS[n].made, SOUNDS[n].openai, SOUNDS[n].vary, SOUNDS[n].versions], n).toEqual([true, undefined, 0, 1]);
   });
 
-  it('seventy-six are made, three of them of spring, the next are not', () => {
-    expect(SOUND_NAMES).toHaveLength(76);
-    expect(SOUND_NAMES.filter((n) => SOUNDS[n].file).sort()).toEqual(['call-cuckoo', 'call-spring', 'season-spring']);
+  it('the temple garden’s file is fetched once he is near, never before, and in no fight; an entrance without it is silent', async () => {
+    fakeBrowser((n, v) => vi.stubGlobal(n, v), SOUND_NAMES);
+    const asked: string[] = [], real = fetch;
+    vi.stubGlobal('fetch', (url: string) => { asked.push(url.split('/').at(-1)!); return real(url); });
+    const level = makeTestLevel(), events = new EventBus<GameEvents>();
+    let near = false;
+    const a = (audio = createAudio({ events, level, physics: new PhysicsWorld(level), playerId: () => ME, garden: () => near }));
+    a.frame(camera(), false);
+    a.load();
+    window.dispatchEvent(new Event('click'));
+    await vi.waitFor(() => expect(a.ready).toBe(true));
+    const ctx = FakeContext.all[0], fetched = () => asked.filter((n) => n.startsWith('garden'));
+    const roar = () => events.emit('bossEntranceCue', { id: 'garden-berserker', cue: 'roar', pos: v3(1, 0, 3), seconds: 0.75 });
+    ctx.currentTime = 10;
+    for (let k = 0; k < 5; k++) a.frame(camera(), false);
+    expect(fetched(), 'far away, or its switches are off').toEqual([]);
+    events.emit('enemyTelegraph', { enemyId: 501, pos: v3(), kind: 'slash', duration: 0.5 } as never);
+    near = true;
+    a.frame(camera(), false);
+    expect(fetched(), 'in a fight').toEqual([]);
+    roar();
+    expect(a.heard.filter((h) => h.name === 'butcher-roar')).toEqual([]);
+    ctx.currentTime = 20;
+    await vi.waitFor(() => { a.frame(camera(), false); expect(a.garden).toBe(true); });
+    expect(fetched()).toEqual(['garden.json', 'garden.bin']);
+    roar();
+    expect(a.heard.filter((h) => h.name === 'butcher-roar' && !h.silent)).toHaveLength(1);
+    for (let k = 0; k < 5; k++) a.frame(camera(), false);
+    expect(fetched(), 'once').toHaveLength(2);
+  });
+
+  it('a hundred and thirteen are made, three of them of spring, three of summer and five of autumn, the next are not', () => {
+    expect(SOUND_NAMES).toHaveLength(113);
+    expect(SOUND_NAMES.filter((n) => SOUNDS[n].file).sort()).toEqual(['call-autumn', 'call-cricket', 'call-cuckoo', 'call-geese', 'call-jay', 'call-leaves', 'call-owl', 'call-spring', 'call-summer', 'season-spring', 'season-summer']);
     for (const n of Object.keys(SOUNDS) as SoundName[]) expect(SOUNDS[n].made, n).toBe(SOUND_NAMES.includes(n));
   });
 

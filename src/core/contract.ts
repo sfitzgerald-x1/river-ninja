@@ -2529,7 +2529,7 @@ export interface GameEvents {
    *  is simply there. Sent anew for the same `hideId` while they have to wait: that prolongs the sign, it does not start it over. */
   hidingSign: { hideId: string; sign: 'bamboo' | 'wood' | 'sand' | 'ice' | 'bridge' | 'wall'; at: Vec3; exit: Vec3; seconds: number; count: number };
   /** Timed audio/VFX beat inside a boss entrance (fired on the entrance's own clock, never on load/reset; `'skipped'` fades out active cues on skip). */
-  bossEntranceCue: { id: string; cue: 'leap' | 'land' | 'scrape' | 'roar' | 'run' | 'draw' | 'swipe' | 'slide' | 'wave' | 'skipped'; pos: Vec3; seconds?: number };
+  bossEntranceCue: { id: string; cue: 'leap' | 'land' | 'scrape' | 'roar' | 'run' | 'draw' | 'swipe' | 'slide' | 'wave' | 'grunt' | 'skipped'; pos: Vec3; seconds?: number };
   /** The full heal at a barred gate's threshold (`BarredGate.heal`), emitted once after HP increases: `amount` = the whole
    *  pips actually restored (≥ 1); `pos` = the heal box's XZ centre at its walkable floor, not its lower face. VFX, audio and
    *  the HUD play the threshold's heal from this event alone, never from `barredGate` or a restored snapshot. No companion

@@ -93,9 +93,11 @@ export class StonePaths {
 
 /** Does snow lie on this built floor, as it is drawn (WorldRenderer.snowOnSurface)? */
 export type SnowOn = (x: number, y: number, z: number) => boolean;
+/** How much of the snow that belongs to its height lies at a place: 1 everywhere, less only in the temple garden, where three of the four seasons have none (gardenSeasons.ts). */
+export type Winter = (x: number, z: number) => number;
 
 /** The footing at a place, from the surface an event names. Built floors carry snow only where `snowOn` says so. */
-export function createFooting(level: Pick<Level, 'paths' | 'backdrop'>, snowOn: SnowOn = () => false): (surface: SurfaceKind, x: number, y: number, z: number) => Footing {
+export function createFooting(level: Pick<Level, 'paths' | 'backdrop'>, snowOn: SnowOn = () => false, winter: Winter = () => 1): (surface: SurfaceKind, x: number, y: number, z: number) => Footing {
   const paved = new StonePaths(level.paths);
   const slabs = (level.paths ?? []).filter((p) => DRAWN_AS_STONE.includes(p.id)).map((p) => ({ y: p.points[0].y, on: new StonePaths([p], () => true) }));
   const slab = (x: number, y: number, z: number): boolean => {
@@ -119,7 +121,7 @@ export function createFooting(level: Pick<Level, 'paths' | 'backdrop'>, snowOn: 
       case 'terrain':
       case 'earth':
       case 'grass':
-        return paved.at(x, z) ? 'stone' : snowAt(level, y) > SNOW ? 'snow' : 'earth';
+        return paved.at(x, z) ? 'stone' : snowAt(level, y) * winter(x, z) > SNOW ? 'snow' : 'earth';
     }
   };
 }

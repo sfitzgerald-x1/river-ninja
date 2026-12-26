@@ -3,9 +3,9 @@ import type { FireZoneView } from '../core/contract';
 import { Rng } from '../core/math';
 import { GLIDE, LASTING, type Heard, type Places } from './lasting';
 import type { Cue } from './listen';
-import { Calls, FILED, SEASONS, type Season } from './seasons';
+import { Calls, FILES, type Season } from './seasons';
 import type { SoundSettings } from './settings';
-import { SOUNDS, SOUND_NAMES, VERSIONS, dB, type LastingName, type SoundName, type Version } from './sounds';
+import { ENTRANCE_OWNER, SOUNDS, SOUND_NAMES, VERSIONS, dB, type LastingName, type SoundName, type Version } from './sounds';
 
 const VOICES = 24;
 const SAME = 4; // of one sound
@@ -15,6 +15,7 @@ const SOFTER = 2; // dB: each play is up to this much softer or louder
 const VOLLEY = 0.25; // s: what the same owner lets go this soon after another is one of many (`Sound.volley`)
 const PLENTY = 4; // takes: with so many, the one before the last is not played either
 const CUT = 0.005; // s: fade of a replaced voice
+const GOES_ON = 0.15; // s: a sign that goes on fades from where it was into where it is now
 const HUSH = 0.04; // s: fade of one whose blow is called off
 const PAUSE = 0.06; // s: master ramp
 /** The whole mix, up by one amount: measured in the running game (25 December, volume as it comes) a fight lay at -31 to -35 LUFS and a quiet path at -42,
@@ -38,7 +39,7 @@ const REST = 2; // s of silence, then a lasting voice is stopped
 const LATER = 30; // s after a season's file failed to come, it is asked for once more
 const GONE = 0.001; // so near to its aim, a glide is over
 /** What says, beside every warning, that there is a fight: the places step back at once, and come back when nothing of it has been heard for so long. */
-const BLOWS: ReadonlySet<SoundName> = new Set<SoundName>(['blade-on-blade', 'hit-body', 'hit-body-heavy']);
+const BLOWS: ReadonlySet<SoundName> = new Set<SoundName>(['garden-spring-rattle', 'garden-spring-open', 'garden-summer-open', 'garden-autumn-open', 'garden-winter-open', 'garden-temple-shut', 'blade-on-blade', 'hit-body', 'hit-body-heavy', 'butcher-leap', 'tower-run', 'winter-slide']);
 const CALM = 4; // s
 /** s between the beginnings of two roars; dB a roar is turned down by as a warning begins, and the time constant of that (s) */
 const ROARS = 1.5, HUSHED = -12, TURN = 0.03;
@@ -61,7 +62,7 @@ interface Files {
   index: Record<string, unknown>;
   bin: ArrayBuffer;
 }
-type FileName = 'first' | 'loops' | Season;
+type FileName = 'first' | 'loops' | 'garden' | Season;
 interface Bank extends Record<Version, Take[]> {
   /** The take played last, and the one before it; -1: none yet. */
   last: number;
@@ -139,6 +140,8 @@ export class Engine {
   private readonly calls: Calls;
   private ctx: AudioContext | null = null;
   private master: GainNode | null = null;
+  /** the owner of the sign that has just gone on from an earlier point */
+  private went = NaN;
   /** Before the master: all that lasts and does not stay in a fight. */
   private world: GainNode | null = null;
   private foughtAt = -Infinity;
@@ -155,8 +158,9 @@ export class Engine {
   private files: Files | null = null;
   private loops: Files | null = null; // fetched after the others
   /** Of each season's file: how often it was asked for, whether that is still on its way (or done), and not before when again. */
-  private readonly asks = SEASONS.map(() => ({ tries: 0, out: false, at: 0 }));
+  private readonly asks = FILES.map(() => ({ tries: 0, out: false, at: 0 }));
   private asked = false; // load() was called
+  private near: 'no' | 'yes' | 'asked' | 'there' = 'no'; // the temple garden, and its file
   private decoded = false;
   private decoding: Promise<void> = Promise.resolve();
   private hidden = false;
@@ -253,6 +257,29 @@ export class Engine {
       this.fadeMaster();
     }
     if (!paused && this.places && !this.lost && this.ready) this.surround(this.places, m, me, fires);
+    // (in a moment without a fight: decoding is work, and he is not to feel it)
+    if (this.near === 'yes' && !paused && this.ready && !this.back) this.fetchGarden();
+  }
+
+  /** He comes near the temple garden: its sounds are fetched in the background. Until they are there, it is silent. */
+  nearGarden(): void {
+    if (this.near === 'no') this.near = 'yes';
+  }
+
+  get garden(): boolean {
+    return this.near === 'there';
+  }
+
+  private fetchGarden(): void {
+    this.near = 'asked';
+    const { ctx } = this;
+    if (!ctx) return;
+    this.get('garden').then(async (files) => {
+      await this.decoding;
+      if (this.gone) return;
+      await this.decodeAll(ctx, 'garden', files);
+      this.near = 'there';
+    }).catch((e) => this.complain(e));
   }
 
   /** A warning begins: whoever roars steps back behind it, and whoever is about to does not. */
@@ -303,6 +330,7 @@ export class Engine {
     const first = sound.first === true;
     const his = cue.his ?? cue.own;
     if (sound.apart && !his) return this.arrive([cue]);
+    if (sound.gathers && this.goesOn(cue, now)) return;
     /** His own arrival is heard also when all `VOICES` are taken. (Not if warnings held every place there is: a running one is never cut off for it, and there are
      *  never so many enemies.) */
     const surely = sound.apart === true;
@@ -321,7 +349,7 @@ export class Engine {
     let level = cue.gain * dB(SOFTER * (2 * this.rng.next() - 1));
     if (!cue.own) {
       if (!(d <= sound.reach)) return;
-      if (d > NEAR) level *= first ? Math.max(FAR, NEAR / d) : NEAR / d;
+      if (d > NEAR) level *= Math.max(first ? FAR : (sound.carries ?? 0), NEAR / d);
     }
 
     if (sound.yields && this.voices.some((v) => v.name !== null && SOUNDS[v.name].first && !v.leaving && now < v.end)) level *= dB(YIELDS);
@@ -331,7 +359,7 @@ export class Engine {
     const version = bank[wanted].length ? wanted : 'a';
     const takes = bank[version];
     if (!takes.length) return;
-    const n = this.another(bank, takes.length);
+    const n = this.another(bank, takes.length, sound.kin);
     const take = takes[n];
     const speed = cue.speed * (1 + sound.vary * (2 * this.rng.next() - 1));
     let from = take.from;
@@ -372,7 +400,7 @@ export class Engine {
     for (let i = 0; i < this.voices.length; i++) {
       const v = this.voices[i];
       // (only one that still sounds can stand for another, and only a warning that lasts as long as the other's)
-      if (v.name === cue.name && v.his === his && !v.leaving && now < v.end && v.end > needed - TOGETHER && Math.abs(begins - v.begins) < TOGETHER) {
+      if (v.name === cue.name && v.his === his && !(sound.gathers && v.owner !== cue.owner) && !v.leaving && now < v.end && v.end > needed - TOGETHER && Math.abs(begins - v.begins) < TOGETHER) {
         if (sound.calledOff && v.owner !== cue.owner && !v.others.includes(cue.owner)) v.others.push(cue.owner);
         return;
       }
@@ -421,6 +449,37 @@ export class Engine {
     this.fought(cue.name, now);
   }
 
+  /** From where he hears it: -1 left, 1 right. */
+  private side(x: number, y: number, z: number): number {
+    const dx = x - this.px, dy = y - this.py, dz = z - this.pz, d = Math.hypot(dx, dy, dz);
+    return d > 1e-6 ? Math.min(1, Math.max(-1, (dx * this.rx + dy * this.ry + dz * this.rz) / d)) : 0;
+  }
+
+  /** Is this place's sign heard already? Then it goes on as it is, unless they come out later than was said: then it goes back to where it still has so long to
+   *  swell. What belongs only to its beginning (the birds: it names no moment) is not heard again. */
+  private goesOn(cue: Cue, now: number): boolean {
+    if (cue.falls === undefined && this.went === cue.owner) return true;
+    this.went = NaN;
+    for (const v of this.voices) {
+      const thud = v.name && v.owner === cue.owner && !v.leaving && now < v.end && SOUNDS[v.name].gathers ? SOUNDS[v.name].thud : undefined;
+      if (thud === undefined) continue;
+      const out = v.end - ((v.src?.buffer?.duration ?? 0) - thud); // when they were to come out
+      if (out <= now) continue;
+      if (cue.falls === undefined) return v.begins < now - 1e-3;
+      if (now + cue.falls <= out + TOGETHER) return true;
+      this.cut(v, now, GOES_ON);
+      this.went = cue.owner;
+      return false;
+    }
+    return false;
+  }
+
+  /** He has died, or a battle begins anew: nobody gathers any more. */
+  scatter(): void {
+    const now = this.ctx?.currentTime ?? 0;
+    for (const v of this.voices) if (v.name && SOUNDS[v.name].gathers && !v.leaving && now < v.end) this.cut(v, now, GOES_ON);
+  }
+
   /** `nth` take of this version begins in this place. */
   private begin(free: Voice, cue: Cue, version: Version, nth: number, speed: number, from: number, begins: number, level: number, loud: number): void {
     const ctx = this.ctx!;
@@ -443,10 +502,13 @@ export class Engine {
       free.gain.gain.linearRampToValueAtTime(g, now + CUT);
     } else free.gain.gain.setValueAtTime(g, now);
     if (free.pan) {
-      const dx = cue.x - this.px, dy = cue.y - this.py, dz = cue.z - this.pz;
-      const d = Math.hypot(dx, dy, dz);
-      const side = d > 1e-6 ? (dx * this.rx + dy * this.ry + dz * this.rz) / d : 0;
-      free.pan.pan.value = Math.min(1, Math.max(-1, side)) * (cue.own ? PAN_OWN : sound.first ? PAN_FIRST : PAN);
+      const wide = cue.own ? PAN_OWN : sound.first ? PAN_FIRST : PAN, { pan } = free.pan, { to } = cue;
+      pan.cancelScheduledValues(0);
+      pan.value = this.side(cue.x, cue.y, cue.z) * wide;
+      if (to) {
+        pan.setValueAtTime(this.side(cue.x, cue.y, cue.z) * wide, begins);
+        pan.linearRampToValueAtTime(this.side(to.x, cue.y, to.z) * wide, begins + (take.buffer.duration - from) / speed);
+      }
     }
     src.start(begins > now ? begins : 0, from);
     free.src = src;
@@ -508,7 +570,7 @@ export class Engine {
     for (let i = 0; i < over; i++) this.cut(give[i], now);
     const id = this.starts + 1;
     cues.forEach((c, i) => {
-      const n = this.another(bank, bank[version].length);
+      const n = this.another(bank, bank[version].length, SOUNDS[name].kin);
       const speed = c.speed * (1 + sound.vary * (2 * this.rng.next() - 1));
       this.begin(places[i], c, version, n, speed, bank[version][n].from, now + after, whole / Math.sqrt(cues.length), loud);
       places[i].flock = id;
@@ -553,12 +615,13 @@ export class Engine {
     return more;
   }
 
-  /** Any take but the last one played; of plenty, also not the one before it. */
-  private another(bank: Bank, takes: number): number {
+  /** Any take but the last one played; of plenty, also not the one before it. `kin`: nor any of their kin. */
+  private another(bank: Bank, takes: number, kin = 1): number {
     if (takes < 2) return 0;
-    const { last } = bank;
-    const before = takes >= PLENTY ? bank.before : -1;
-    const barred = (n: number): boolean => n === last || n === before;
+    const of = (n: number): number => Math.floor(n / kin); // (-1 stays -1)
+    const last = of(bank.last);
+    const before = takes >= PLENTY * kin ? of(bank.before) : -1;
+    const barred = (n: number): boolean => of(n) === last || of(n) === before;
     let left = 0;
     for (let n = 0; n < takes; n++) if (!barred(n)) left++;
     let k = Math.floor(this.rng.next() * left);
@@ -578,7 +641,7 @@ export class Engine {
       const also = v.others.indexOf(owner);
       if (also >= 0) v.others.splice(also, 1);
       if (v.owner !== owner) continue;
-      const how = SOUNDS[v.name].calledOff;
+      const how = owner < ENTRANCE_OWNER ? 'always' : SOUNDS[v.name].calledOff; // (an entrance that is skipped is over, whatever it was made of)
       if (!how || (how === 'waiting' && now >= v.begins) || (how === 'death' && !dies)) continue;
       const heir = v.others.pop();
       if (heir !== undefined) {
@@ -657,7 +720,7 @@ export class Engine {
     }
     const at = me?.pos;
     const x = at ? at.x : this.px, z = at ? at.z : this.pz;
-    const call = this.calls.step(dt, x, at ? at.y : this.py, z, places.shares, places.roof, this.back);
+    const call = this.calls.step(dt, x, at ? at.y : this.py, z, places.shares, places.roof, this.back, places);
     if (call) this.play(call);
     if (now < this.askAt) return;
     this.askAt = now + EVERY;
@@ -676,7 +739,7 @@ export class Engine {
       const l = this.longs[i];
       this.aim(l, this.here(l.name) ? places.loud[l.name] : 0, places.side[l.name], now);
     }
-    for (let i = 0; i < SEASONS.length; i++) if (FILED[i] && places.seasons.near(i, x, z)) this.need(i, now);
+    for (let i = 0; i < FILES.length; i++) if (places.seasons.near(i, x, z)) this.need(i, now);
   }
 
   /** Is it there to be heard? A season's bed is silent until its file has come, and only then begins to rise. */
@@ -690,9 +753,9 @@ export class Engine {
     if (ask.out || ask.tries > 1 || now < ask.at) return;
     ask.out = true;
     ask.tries++;
-    this.get(SEASONS[i]).then((files) => {
+    this.get(FILES[i]).then((files) => {
       const { ctx } = this;
-      if (ctx) this.decoding = this.decoding.then(() => this.decodeAll(ctx, SEASONS[i], files)).catch((e) => this.complain(e));
+      if (ctx) this.decoding = this.decoding.then(() => this.decodeAll(ctx, FILES[i], files)).catch((e) => this.complain(e));
     }, (e) => {
       ask.out = false;
       ask.at = (this.ctx?.currentTime ?? 0) + LATER;
@@ -951,7 +1014,7 @@ function anew(): number {
 }
 
 const lasts = (n: SoundName): boolean => (LASTING as readonly SoundName[]).includes(n);
-const fileOf = (n: SoundName): FileName => SOUNDS[n].file ?? (lasts(n) ? 'loops' : 'first');
+const fileOf = (n: SoundName): FileName => SOUNDS[n].file ?? (lasts(n) ? 'loops' : SOUNDS[n].garden ? 'garden' : 'first');
 
 /** Old Safari knows only the callbacks, newer browsers also return a promise: whichever comes first. */
 function decodeOne(ctx: AudioContext, bytes: ArrayBuffer): Promise<AudioBuffer> {
