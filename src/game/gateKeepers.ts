@@ -80,9 +80,14 @@ export const sealsOf = (level: Pick<Level, 'forts' | 'spawns'>): Seal[] =>
 
 const NOBODY: readonly Actor[] = [];
 /** Has he a body to mark? (A white assassin between two places has none.) */
-const bodily = (a: Actor): boolean => a.alive() && !(a as Actor & { withdrawn?(): boolean }).withdrawn?.() && (a.view().presence ?? 1) > 0;
+export const bodily = (a: Actor): boolean => a.alive() && !(a as Actor & { withdrawn?(): boolean }).withdrawn?.() && (a.view().presence ?? 1) > 0;
 /** Lying in wait: a mark would give him away. */
-const hiding = (a: Actor): boolean => !!(a as Actor & { inAmbush?(): boolean }).inAmbush?.();
+export const hiding = (a: Actor): boolean => !!(a as Actor & { inAmbush?(): boolean }).inAmbush?.();
+/** His mark: over the top of his head as he is drawn in this frame. */
+export const markOver = (a: Actor, views: readonly CharacterView[]): { id: number; pos: Vec3 } => {
+  const v = views.find((q) => q.id === a.id), at = v?.pos ?? a.pos;
+  return { id: a.id, pos: { x: at.x, y: at.y + (v?.height ?? a.bounds().max.y - a.bounds().min.y), z: at.z } };
+};
 
 export class GateKeepers {
   private readonly reached: Set<number>;
@@ -299,11 +304,7 @@ export class GateKeepers {
     const holds = g.def.keepers && !g.open && g.held.length > 0;
     const next = holds && !held.length ? g.held.map((id) => this.actors().find((a) => a.id === id)).find((a) => a && a.hp() > 0 && bodily(a)) : undefined;
     const marked = next ? [next] : g.def.keepers ? held : this.telling ? [] : held.filter(sought);
-    const living = marked.map((a) => {
-      const v = views.find((q) => q.id === a.id);
-      const at = v?.pos ?? a.pos;
-      return { id: a.id, pos: { x: at.x, y: at.y + (v?.height ?? a.bounds().max.y - a.bounds().min.y), z: at.z } };
-    });
+    const living = marked.map((a) => markOver(a, views));
     const court = g.def.courtName;
     return { gateId: g.def.id, ...(g.def.keepers && !court ? {} : { says: { kind: 'all' as const, left: held.length, ...(court ? { court } : {}) } }), total: g.ids.size, fallen: holds ? Math.min(g.ids.size - held.length, g.ids.size - 1) : g.ids.size - held.length, living, open: g.open };
   }

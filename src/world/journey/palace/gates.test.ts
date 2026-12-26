@@ -27,8 +27,8 @@ import { COURT_WAY, mainWay, PALACE_STAGES } from './palace';
 import { buriedUnder } from './stage.testkit';
 
 const T = { timeout: 1_800_000 };
-/** All active palace barred gates (gates 6 & 15 old alleys gone with the garden; gate 12 easy to strike later). */
-const GATE_IDS = [1, 2, 3, 4, 5, 8, 11, 12, 13];
+/** All active palace barred gates (gates 6 & 15 old alleys gone with the garden; gate 12, the brook door, is walled up). */
+const GATE_IDS = [1, 2, 3, 4, 5, 8, 11, 13];
 /** the main gates in the order he meets them: the hall's (5) before the lane's (3); his doors' (8) comes after them */
 const ORDER = [1, 2, 5, 3, 4];
 const nameOf = (id: number) => (id === 4 ? 'G-COURT' : PALACE_GATES.find((g) => g.id === id)?.gate ?? (id === 8 ? 'G8' : `#${id}`));
@@ -107,7 +107,7 @@ describe('the barred gates (I-2)', () => {
     placeGates(L);
     expect(L.barredGates!.length).toBe(GATE_IDS.length);
     // a side door has its main gate's court and groups
-    for (const [side, main] of [[11, 1], [12, 1], [13, 2]]) expect([gate(side).court, gate(side).groups]).toEqual([gate(main).court, gate(main).groups]);
+    for (const [side, main] of [[11, 1], [13, 2]]) expect([gate(side).court, gate(side).groups]).toEqual([gate(main).court, gate(main).groups]);
     const today = buildAscent(1);
     placeGates(today);
     expect(today.barredGates ?? []).toEqual([]);
@@ -232,10 +232,13 @@ describe('the barred gates (I-2)', () => {
     expect(out).toEqual([]);
   });
 
-  it('(1c) the east ward leads nowhere past G-D: with only the sanmon and the postern lifted, no walk reaches a later court', T, () => {
-    const b = bars(shut([1])), s = F.reach([F.start(28, 755)], b), out: string[] = [];
-    const east = [...s].filter((n) => F.at[n].x > 62.5);
-    expect(east.length).toBeGreaterThan(1000); // (he does get into it)
+  it('(1c) the east ward leads nowhere past G-D: with the sanmon lifted no walk leads into it, and from inside it none reaches a later court', T, () => {
+    // (the brook door, gate 12, is walled up: he only gets in by a jump over the water yard's wall, and out again the same way: (11))
+    const b = bars(shut([1])), yard = F.reach([F.start(28, 755)], b), s = F.reach([F.start(64, 782), F.start(80, 800)], b), out: string[] = [];
+    const into = [...yard].filter((n) => F.at[n].x > 62.5), east = [...s].filter((n) => F.at[n].x > 62.5);
+    if (into.length) out.push(`${into.length} places of the ward reached on foot, first ${show(F.at[into[0]])}`);
+    expect(yard.size).toBeGreaterThan(1000); // (the sanmon is lifted: he does walk about in the drill yard)
+    expect(east.length).toBeGreaterThan(1000);
     for (const q of fortGraph(L).spaces.filter((x) => !['K0', 'K1', 'K2', 'KD', 'W1', 'W2', 'EW'].includes(x.id))) {
       const got = [...s].filter((n) => (q.parts ?? [q.box]).some((p) => holds(p, F.at[n])));
       if (got.length) out.push(`${q.id}: ${got.length} places reached, first ${show(F.at[got[0]])}`);
@@ -249,9 +252,6 @@ describe('the barred gates (I-2)', () => {
       if (here.length) ridge.push(`${z}:${(crest - Math.max(...here)).toFixed(1)}`);
     }
     console.log(`EAST WARD: ${east.length} places; the crest over its highest ground, by z: ${ridge.join(' ')}`);
-    const back = F.canReach(new Set([F.start(58, 807)]), s, b), kept = east.filter((n) => !back.has(n));
-    console.log(`EAST WARD: ${kept.length} places without a walk back through the postern${kept.length ? ': ' + kept.slice(0, 8).map((n) => show(F.at[n])).join(' ') : ''}`);
-    if (kept.length) out.push(`${kept.length} places of the east ward have no walk back`);
     expect(out).toEqual([]);
   });
 
@@ -262,8 +262,6 @@ describe('the barred gates (I-2)', () => {
     const all = bars(gates);
     for (const g of gates) {
       const a = beside(g, -1), s = F.reach([a], all), floor = floorOf(s, g);
-      // (the postern is not on its court: he meets it only from the drill yard, where it and the sanmon have both lifted)
-      if (g.id === 12) continue;
       const back = F.canReach(new Set([a]), s, all), walkless = [...floor].filter((n) => !back.has(n));
       // (a place with no WALK back: the real player must get out of it by one jump or climb, onto a place that has one)
       const stuck = walkless.filter((n) => !getsOut(F.at[n], back, all));
@@ -307,7 +305,7 @@ describe('the barred gates (I-2)', () => {
   it('(3) no bar overlaps a spawn post, and every group a gate names has its posts on the counted floor', T, () => {
     const out: string[] = [];
     for (const p of POSTS) for (const g of gates) for (const b of g.bar) if (touches(b, bodyAt(p, SIZE[p.kind].radius, SIZE[p.kind].height))) out.push(`${nameOf(g.id)}'s bar overlaps post ${p.id} ${show(p)}`);
-    expect(POSTS.length).toBe(25);
+    expect(POSTS.length).toBe(23);
     for (const g of gates) {
       // Gate 4's garden keepers are wave-spawned by gardenGroups.ts (checked in gardenGroups.test.ts), not static posts
       if (g.id === 4) continue;
@@ -454,7 +452,7 @@ describe('the barred gates (I-2)', () => {
     // Active static ambush white groups: 502 (drill yard) and 514 (forecourt). Old garden/upper-ward 507 & 517 were replaced by gardenGroups.ts.
     const upper: [string, number][] = [['the Forecourt shrine', shrine('Forecourt shrine')], ['gate 4', inside(4)]];
     const starts: Record<number, [string, number][]> = {
-      502: [['the Sanmon shrine', shrine('Sanmon shrine')], ['the sanmon', inside(1)], ["W1's door", inside(11)], ['the postern', before(12)], ["W2's door", before(13)]],
+      502: [['the Sanmon shrine', shrine('Sanmon shrine')], ['the sanmon', inside(1)], ["W1's door", inside(11)], ["W2's door", before(13)]],
       514: upper,
     };
     const groups = [...new Set(L.spawns.enemies.filter((e) => e.groupId >= 500 && e.groupId <= 522 && e.class === 'phantom' && e.ambush).map((e) => e.groupId))].sort();
@@ -488,7 +486,7 @@ describe('the barred gates (I-2)', () => {
         const at = way[0] === '+' ? b.min[n] - R - 0.01 : b.max[n] + R + 0.01, p = n === 'x' ? { x: at, z: a } : { x: a, z: at };
         far = Math.max(far, Math.hypot(Math.max(c.min.x - p.x, p.x - c.max.x, 0), Math.max(c.min.z - p.z, p.z - c.max.z, 0)));
       }
-      // (W2's door stands past G-D's bar and the postern in the next court: outside)
+      // (W2's door stands past G-D's bar in the next court: outside)
       console.log(`AT THE BAR ${nameOf(g.id)}: ${far ? `${far.toFixed(2)} m outside its court` : 'inside its court'}`);
       if (g.id < 10 && far > 0) out.push(`${nameOf(g.id)}: ${far.toFixed(2)} m outside`);
     }
@@ -496,7 +494,7 @@ describe('the barred gates (I-2)', () => {
   });
 
   it("(11) over the water yard's wall into the east ward (a jump he can make): with every gate shut it leads no further, and he gets back", T, () => {
-    // (the wall stands at 71.5, 2.6 m over the bank outside and 3.5 m over the water yard; the ward's only way on is the barred postern)
+    // (the wall stands at 71.5, 2.6 m over the bank outside and 3.5 m over the water yard; there is no other way on: the brook door is walled up)
     const all = bars(gates), out: string[] = [];
     const ward = F.reach([F.start(64, 782), F.start(80, 800)], all), box = F.reach([F.start(28, 755)], all);
     for (const q of fortGraph(L).spaces.filter((x) => !['K0', 'K1', 'K2', 'EW'].includes(x.id))) {
@@ -551,7 +549,7 @@ describe('the barred gates (I-2)', () => {
     const names = gates.map((g) => [g.id, g.courtName] as const).sort((a, b) => a[0] - b[0]);
     expect(names).toEqual([
       [1, 'the outer court'], [2, 'the drill yard'], [3, 'the lane'], [4, undefined], [5, 'the audience hall'], [8, 'the forecourt'],
-      [11, 'the outer court'], [12, 'the outer court'], [13, 'the drill yard'],
+      [11, 'the outer court'], [13, 'the drill yard'],
     ]);
     for (const a of gates) for (const b of gates) if (a.groups.join() === b.groups.join()) expect(a.courtName, `gates ${a.id} and ${b.id}`).toBe(b.courtName);
   });
