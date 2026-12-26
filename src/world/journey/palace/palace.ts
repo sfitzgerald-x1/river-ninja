@@ -19,7 +19,8 @@ import { buildWestWing, partitionStair } from './westWing';
 import { breakTorii, buildForecourt, splinterTorii } from './forecourt';
 import { placeGates } from './gates';
 import { placeGarrison } from './garrison';
-import { buildInnerMaze, repostInnerMaze, routeInnerMaze } from './innerMaze';
+import { buildInnerMaze, INNER_MAZE_ON, repostInnerMaze, routeInnerMaze } from './innerMaze';
+import { placeInnerMazeBattles } from './innerMazeBattle';
 import { placeShrines } from './shrines';
 import { fortressCap } from '../../fortressCap';
 import { capGate1, closeHallRoof, copeBarbicanWalls, copeLowWall, copeWalls, returnFromPocket } from './copings';
@@ -175,6 +176,7 @@ function placeOnWalls(level: Level, legs: LegStructures[]): void {
     placeGarrison(level);
     repostInnerMaze(level);
   }
+  if (INNER_MAZE_ON.on) placeInnerMazeBattles(level); // (its first two rooms' people, battles and barred doors)
   if (PALACE_STAGES.shrines) placeShrines(level);
 }
 

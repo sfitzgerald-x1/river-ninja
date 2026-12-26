@@ -91,8 +91,8 @@ export const INNER_MAZE = {
   racks: { xs: [[-25, -21], [-17, -13]] as [number, number][], z0: 753, z1: 753.7, high: 0.9 },
   /** the way through it, from the gate's sill to the sanmon's: the road's and the three `climb-…` paths' */
   way: [[26, 750], [26, 756], [37, 756], [41, 759], [41, 772.3], [38, 773.5], [38, 777.5], [18, 777.5], [18, 762.2], [0, 762.2], [-0.5, 762], [-12, 762], [-23, 763], [-23, 778], [-6, 778], [-5, 784], [27, 783.5], [28, 785], [28, 788]] as [number, number][],
-  /** posts of the old outer court's squads that would stand in its walls, until the rooms get their own: before gate 1, and in the knights' hall */
-  posts: { 3000: [17, 784], 3001: [20, 783], 3002: [23, 785], 3044: [-15, 778] } as Readonly<Record<number, [number, number]>>,
+  /** posts of the old outer court's squads that would stand in its walls, until the rooms get their own: before gate 1, and in the knights' hall; 16 m or more from every shrine */
+  posts: { 3000: [15.5, 783], 3001: [20, 783], 3002: [17.5, 785.2], 3044: [-15, 778], 3045: [-8, 780] } as Readonly<Record<number, [number, number]>>,
 } as const;
 
 /** What stands on the maze's ground at `(x, z)`, or null: not its ground (`palaceGround.ts`, vertex by vertex) */

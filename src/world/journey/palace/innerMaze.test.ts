@@ -1,17 +1,25 @@
 // THE FORTRESS's INDOOR MAZE, STAGE 1 (`innerMaze.ts`), on the finished level of seed 1, built once: its share of the solids, its copings, its shrine
 // beside the untouched sanmon shrine, and the real player on foot from before the open gate through every room to gate 1, and up to the beams.
+// STAGE 2 (`innerMazeBattle.ts`): the first two rooms' twelve at their posts, their battles, and their doors, shut until the last of a room has fallen.
 import { beforeAll, describe, expect, it } from 'vitest';
+import { BarredGates, barredGateProblems, courtFloor, LIFT_CLEAR_S, memberIds, OUT_S } from '../../../core/barredGates';
 import { FIXED_DT, type Level } from '../../../core/contract';
 import { emptyInput } from '../../../core/input';
 import { box3, yawOf } from '../../../core/math';
 import { PhysicsWorld } from '../../../core/physics';
 import { Sim } from '../../../core/sim';
-import { createPlayer } from '../../../mechanics/player';
+import { components } from '../../../game/registry';
+import { createPlayer, type Player } from '../../../mechanics/player';
+import { onGround } from '../../../mechanics/shared/battle';
+import { deliverHit, makeHit } from '../../../mechanics/shared/damage';
 import { buildJourney } from '../../ascent/journey';
 import { BODY } from '../../metrics';
 import { slideTopProblems } from '../../slideTop';
+import { STRETCH_OF } from '../../stretchRecord';
 import { palaceLift } from './graph';
 import { INNER_MAZE as M, type MazeRect } from './innerMaze';
+import { MAZE_ENTRY_BARS, MAZE_GROUPS, MAZE_POSTS, placeInnerMazeBattles } from './innerMazeBattle';
+import { PALACE_BY } from './kit';
 
 const T = 600_000;
 let L: Level, ph: PhysicsWorld, up: number, floor: number;
@@ -82,7 +90,9 @@ describe("the fortress's indoor maze, stage 1", () => {
     }
     expect(off).toEqual([]);
     const { outer: O } = M, posted = L.spawns.enemies.filter((e) => within(O, e.pos));
-    expect(posted.length).toBe(6);
+    // (the old outer court's six; the rooms' own people are stage 2's, below)
+    const rooms: number[] = Object.values(MAZE_GROUPS);
+    expect(posted.filter((e) => !rooms.includes(e.groupId)).length).toBe(6);
     expect(posted.filter((e) => !ph.isFree(body(e.pos.x, e.pos.y, e.pos.z, 0.5)) || Math.abs(ph.groundHeight(e.pos.x, e.pos.z, e.pos.y + 0.5).y - e.pos.y) > 0.01).map((e) => e.id)).toEqual([]);
   });
 
@@ -105,5 +115,111 @@ describe("the fortress's indoor maze, stage 1", () => {
     expect(stopped).toBeNull();
     expect(at.some((p) => p.z > 758 && Math.abs(p.y - M.beam.top - up) < 0.02)).toBe(true);
     expect(at[at.length - 1].y).toBeCloseTo(M.loft.top + up, 1);
+  }, T);
+});
+
+describe('stage 2: rooms 1 and 2 real battles and barred doors', () => {
+  type XZ = { x: number; z: number };
+  const ROOMS = [
+    { group: MAZE_GROUPS.guard, gate: 31, class: 'blade', ids: [3500, 3501, 3502, 3503, 3504, 3505], from: (p: XZ) => p.x - 36, out: M.doors.d1, into: M.doors.guard, stand: { x: 38, z: 756 } },
+    { group: MAZE_GROUPS.stores, gate: 32, class: 'phantom', ids: [3506, 3507, 3508, 3509, 3510, 3511], from: (p: XZ) => p.z - 771, out: M.doors.d2, into: M.doors.d1, stand: { x: 41, z: 773 } },
+  ];
+  const of = (group: number) => L.spawns.enemies.filter((e) => e.groupId === group);
+  const gate = (id: number) => L.barredGates!.find((g) => g.id === id)!;
+
+  it('all twelve stand on the floor, clear of everything, 5 m or more from the door he comes in by', () => {
+    for (const r of ROOMS) {
+      const its = of(r.group);
+      expect(its.map((e) => e.id)).toEqual(r.ids);
+      for (const e of its) {
+        const { x, y, z } = e.pos, under = ph.groundHeight(x, z, y + 0.5);
+        expect(e, `${e.id}`).toMatchObject({ leg: 4, kind: 'ninja', class: r.class });
+        expect(y, `${e.id}: his height`).toBeCloseTo(floor, 6);
+        expect(under.y, `${e.id}: the floor under him`).toBeCloseTo(y, 3);
+        expect(under.solid?.slideTop ?? false, `${e.id}: on a top that sheds`).toBe(false);
+        expect(ph.isFree(body(x, y, z, 0.5)), `${e.id}: clear of solids`).toBe(true);
+        expect(r.from(e.pos), `${e.id}: m from the door`).toBeGreaterThanOrEqual(5);
+      }
+    }
+    // (none of the guardroom's looks toward its door, in the west)
+    for (const e of of(MAZE_GROUPS.guard)) expect(Math.sin(e.yaw), `${e.id}`).toBeGreaterThan(-1e-6);
+  });
+
+  it('each room is one closed battle, everybody of it on its ground; placed once, and in the record', () => {
+    for (const r of ROOMS) {
+      const its = L.battles!.filter((b) => b.groupId === r.group);
+      expect(its).toHaveLength(1);
+      expect(its[0]).toMatchObject({ room: true, gap: 0.5 });
+      expect(of(r.group).filter((e) => !onGround(its[0].ground!, e.pos.x, e.pos.z)).map((e) => e.id)).toEqual([]);
+    }
+    const count = () => [L.spawns.enemies.length, L.battles!.length, L.barredGates!.length], was = count();
+    placeInnerMazeBattles(L);
+    expect(count()).toEqual(was);
+    const noted = (STRETCH_OF.get(L)?.replaced ?? []).filter((q) => q.kind === 'enemy' && q.by === PALACE_BY && q.added).map((q) => q.id);
+    for (const e of MAZE_POSTS) expect(noted.filter((id) => id === e.id), `${e.id}`).toHaveLength(1);
+  });
+
+  it('each way out has its bar, from jamb to jamb and from under the floor to the lintel, and waits for its own six', () => {
+    expect(barredGateProblems(L)).toEqual([]);
+    for (const r of ROOMS) {
+      const g = gate(r.gate), inside = courtFloor(ph, g.court);
+      expect(g).toMatchObject({ look: 'doors', groups: [r.group] });
+      expect([...memberIds(L, g)].sort()).toEqual(r.ids);
+      // (off the floor the gate knows, a member stops counting after OUT_S, and the gate opens by itself)
+      expect(of(r.group).filter((e) => !inside(e.pos).size).map((e) => e.id), `gate ${r.gate}: who is off its court's floor`).toEqual([]);
+      const entry = MAZE_ENTRY_BARS.find((b) => b.groupId === r.group)!;
+      // (the entry bars are no part of the level: the valley's lift does not raise them)
+      for (const { bar, d, lift } of [{ bar: g.bar[0], d: r.out, lift: up }, { bar: entry.bar, d: r.into, lift: 0 }]) {
+        const alongX = d.way[1] === 'z';
+        expect(alongX ? [bar.min.x, bar.max.x] : [bar.min.z, bar.max.z]).toEqual(alongX ? [d.x0, d.x1] : [d.z0, d.z1]);
+        expect(alongX ? [bar.min.z, bar.max.z] : [bar.min.x, bar.max.x]).toEqual(alongX ? [d.z0 + 0.25, d.z1 - 0.25] : [d.x0 + 0.25, d.x1 - 0.25]);
+        expect(bar.max.y).toBeCloseTo(d.head + lift, 6);
+        expect(bar.min.y).toBeLessThan(M.floor + lift);
+      }
+    }
+  });
+
+  it('a door stays shut while one of its six lives, and opens when the last has fallen', () => {
+    const ids = ROOMS.flatMap((r) => r.ids), groups: number[] = ROOMS.map((r) => r.group), warned: string[] = [];
+    // he waits outside, before the open gate
+    const spawns = { ...L.spawns, player: { x: 26, y: 63 + up + 0.02, z: 746 }, playerYaw: 0, enemies: L.spawns.enemies.filter((e) => ids.includes(e.id)) };
+    const level: Level = structuredClone({ ...L, spawns, battles: L.battles!.filter((b) => groups.includes(b.groupId)), barredGates: ROOMS.map((r) => gate(r.gate)) });
+    const sim = new Sim(level), p = components.createPlayer(sim, level) as unknown as Player;
+    const gates = new BarredGates(sim, { warn: (m) => warned.push(m) });
+    components.spawnSome(sim, level, level.spawns.enemies);
+    const wait = (s: number) => {
+      for (let n = Math.round(s / FIXED_DT); n > 0; n--) {
+        p.health.hp = p.health.max;
+        sim.step(emptyInput(), FIXED_DT);
+        gates.step();
+      }
+    };
+    const left = (its: readonly number[]) => sim.actors.filter((a) => its.includes(a.id) && a.hp() > 0);
+    /** he strikes from inside the room (no blow passes a battle's edge) until only `keep` of its six live */
+    const fell = (r: (typeof ROOMS)[number], keep: number) => {
+      for (let n = 0; n < 1500 && left(r.ids).length > keep; n++) {
+        const ctx = sim.context(emptyInput(), FIXED_DT);
+        p.teleport({ x: r.stand.x, y: floor + 0.02, z: r.stand.z }, ctx, 0);
+        for (const a of left(r.ids).slice(keep)) deliverHit(ctx, a, makeHit(p, a, { kind: 'swipe', damage: 999, knockback: 0, heavy: true }));
+        wait(FIXED_DT);
+      }
+      expect(left(r.ids), `group ${r.group}: still alive`).toHaveLength(keep);
+    };
+
+    // (longer than the gates take to let go of somebody they cannot place)
+    wait(OUT_S + LIFT_CLEAR_S + 2);
+    expect(left(ids)).toHaveLength(12);
+    expect(gates.openedIds()).toEqual([]);
+    const opened: number[] = [];
+    for (const r of ROOMS) {
+      fell(r, 1);
+      wait(LIFT_CLEAR_S + 1);
+      expect(gates.openedIds(), `gate ${r.gate} with one of its six alive`).toEqual(opened);
+      fell(r, 0);
+      wait(LIFT_CLEAR_S + 0.5);
+      opened.push(r.gate);
+      expect(gates.openedIds(), `gate ${r.gate} with all six fallen`).toEqual(opened);
+    }
+    expect(warned).toEqual([]);
   }, T);
 });
