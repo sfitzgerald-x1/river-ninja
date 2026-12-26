@@ -86,6 +86,9 @@ export interface SorceressDebug {
 
 const LIVE = new WeakMap<object, Map<number, SorceressActor>>();
 
+/** Hold sideways drift & stallClock while wholeOnScreen and refused only by 'the shared turn'. Keep true: turning it off raises maple wood silence to 22.6 s net (Lead b3fa1c10). */
+export const LADY_HOLD_ON_TURN = { on: true } as const;
+
 export class SorceressActor implements EnemyActor, PressureArcher {
   readonly id: number;
   readonly kind = 'ninja' as const;
@@ -163,7 +166,9 @@ export class SorceressActor implements EnemyActor, PressureArcher {
   private stallClock = new StallClock();
   /** (stepForth) she has still to show herself: until she sets off, or casts where he sees her */
   private forth = false;
-  private stallSearch: { cands: Array<{ r: number; a: number }>; idx: number; step1: { pos: Vec3; score: number } | null; step2: { pos: Vec3; score: number } | null } | null = null;
+  private stallSearch: { cands: Array<{ r: number; a: number }>; idx: number; step1: { pos: Vec3; score: number; plan?: { spell: SorceressSpell; warning: number; longest: number } } | null; step2: { pos: Vec3; score: number } | null } | null = null;
+  /** (Lead 7a5346f5 + 48cd3f90, garden acts only) Spell booked when slipping into a Step-1 in-view spot with the turn held; null otherwise. */
+  private stallBookedSpell: SorceressSpell | null = null;
   /** Cached battle reference when this sorceress belongs to a battle with `acts` (looked up once, Lead ae52fff5 #3). */
   private seasonBattle: Battle | null = null;
   /** Sorted clear-flight spots from the last completed indoor search; rotated after each cast with zero new rays. */
@@ -274,7 +279,7 @@ export class SorceressActor implements EnemyActor, PressureArcher {
   private animTime = 0;
 
   /** (benches, tests) */
-  readonly stats = { casts: { lights: 0, burst: 0, wave: 0 }, broken: 0, calledOff: 0, slips: { blows: 0, hider: 0 }, bounced: 0, cameDownAt: NaN, arrivedAt: NaN, indoorRaysPerStepMax: 0, indoorFallbackWarps: 0, indoorFlightArrivals: 0, step2Warps: 0 };
+  readonly stats = { casts: { lights: 0, burst: 0, wave: 0 }, broken: 0, calledOff: 0, slips: { blows: 0, hider: 0 }, bounced: 0, cameDownAt: NaN, arrivedAt: NaN, indoorRaysPerStepMax: 0, indoorFallbackWarps: 0, indoorFlightArrivals: 0, step2Warps: 0, stallTurnWarps: 0, stallTurnCharges: 0, stallTurnDropped: {} as Record<string, number> };
 
   constructor(spawn: EnemySpawn) {
     this.health = new Health(scaledHp(SORCERESS.hp, spawn));
@@ -532,7 +537,7 @@ export class SorceressActor implements EnemyActor, PressureArcher {
   private setAwareness(ctx: SimContext, level: Awareness, reason: AlertReason): void {
     if (this.aware === level) return;
     this.aware = level;
-    if (level !== 'alert') { this.stallClock.reset(); this.stallSearch = null; }
+    if (level !== 'alert') { this.stallClock.reset(); this.stallSearch = null; if (this.stallBookedSpell) { this.stallBookedSpell = null; this.squad?.turn?.end(this.id, ctx.time); this.squad?.releaseThrow(this.id); } }
     this.stateT = 0;
     this.arrived = false;
     this.planAt = 0;
@@ -883,7 +888,7 @@ export class SorceressActor implements EnemyActor, PressureArcher {
   /** THE ONE PLACE WHERE HER TURN ENDS, whatever ended the spell: she casts no more, her wave has broken and her last light is back or out. */
   private settleTurn(ctx: SimContext): void {
     const t = this.squad?.turn;
-    if (t && t.holds(this.id) && this.act === 'none' && !this.lightsOut()) t.end(this.id, ctx.time);
+    if (t && t.holds(this.id) && this.act === 'none' && !this.stallBookedSpell && !this.lightsOut()) t.end(this.id, ctx.time);
   }
   /** (two lanes) May what she lets go now, and which lands `flight` s from now, land? False: it would be too near a blade's cut. She holds it and asks again. */
   private mayLand(ctx: SimContext, flight: number): boolean {
@@ -896,6 +901,10 @@ export class SorceressActor implements EnemyActor, PressureArcher {
   /** Her battle falls asleep, comes to rest, or shows an entrance: a warning, her lights, her wave and a warp are gone in this very step, and the turn is free.
    *  (A warp is over where she is; an entrance, where it leads.) */
   callOff(ctx: SimContext): void {
+    if (this.stallBookedSpell) {
+      this.stallBookedSpell = null;
+      this.squad?.releaseThrow(this.id);
+    }
     this.skipEnter(ctx);
     this.breakOff(ctx);
     this.cutLights();
@@ -1032,6 +1041,11 @@ export class SorceressActor implements EnemyActor, PressureArcher {
         || inFrame(ctx.input, { ...this.pos, y: this.pos.y + 1.2 })) this.outsideSince = Infinity;
     else if (this.outsideSince === Infinity) this.outsideSince = ctx.time;
     if (this.dead) {
+      if (this.stallBookedSpell) {
+        this.stallBookedSpell = null;
+        this.squad?.turn?.end(this.id, ctx.time);
+        this.squad?.releaseThrow(this.id);
+      }
       this.fall(ctx);
       this.updateAnim(dt);
       return;
@@ -1295,7 +1309,25 @@ export class SorceressActor implements EnemyActor, PressureArcher {
     return this.calls.some((b) => q.x >= b.min.x && q.x <= b.max.x && q.y >= b.min.y - 0.05 && q.y <= b.max.y && q.z >= b.min.z && q.z <= b.max.z);
   }
   /** Start a spell if every rule allows it; else say what she waits for. */
-  private tryCast(ctx: SimContext, P: Vec3): boolean {
+  /** Exact spell choice, warning, lasts and longest for a ground/up cast from `fromPos` (shared by tryCast and Step-1 stall booking, Lead 48cd3f90). */
+  private planSpell(ctx: SimContext, P: Vec3, fromPos: Vec3, up: boolean) {
+    const d = distXZ(fromPos, P);
+    const W = SORCERESS.wave;
+    // Temporarily evaluate newWave from `fromPos` without mutating this.pos
+    const saved = this.pos;
+    this.pos = fromPos;
+    const wave = !up && this.stage === 'ground' && !this.astray && d > SORCERESS.burst.within && d < W.ahead + W.travel && ctx.time >= this.waveAt - 1e-9 && this.hers(ctx, P.x, P.z) ? this.newWave(ctx, P) : null;
+    this.pos = saved;
+    const spell: SorceressSpell = !up && this.stage === 'ground' && d <= SORCERESS.burst.within ? 'burst' : wave?.runsAhead() ? 'wave' : 'lights';
+    const L = SORCERESS.lights;
+    const six = spell === 'lights' && !up && this.sixDue();
+    const warning = spell === 'burst' ? SORCERESS.burst.draw : spell === 'wave' ? W.swell + W.rise : SORCERESS.charge;
+    const spread = leavesAt(L.count * (six ? 2 : 1) - 1, six);
+    const lasts = spell === 'burst' ? 0 : spell === 'wave' ? W.travel / W.speed : spread;
+    const longest = spell === 'burst' ? warning + 0.3 : spell === 'wave' ? warning + lasts + WARP.gone + 0.3 : warning + WARPS * (WARP.gone + SORCERESS.charge - WARP.afterCharge) + CLOSE.staff.most + SORCERER_AI.waits + spread + (2 * L.far) / L.speed + L.hang + 0.3;
+    return { spell, wave, six, warning, spread, lasts, longest };
+  }
+  private tryCast(ctx: SimContext, P: Vec3, bookedSpell: SorceressSpell | null = null): boolean {
     const p = ctx.player!;
     const no = (why: string) => {
       this.waiting = why;
@@ -1327,43 +1359,38 @@ export class SorceressActor implements EnemyActor, PressureArcher {
     const inPic = up && this.indoors ? inFrame(ctx.input, { ...this.pos, y: this.pos.y + 1.2 }) : wholeOnScreen(ctx, this.pos);
     if (!(up && (this.balcony || this.indoors) && ctx.time - this.outsideSince >= 3 - 1e-9) && !inPic) return no('his picture');
     const W = SORCERESS.wave;
-    // (the wave: when it is due, on her own ground, for one who stands on it before the line it rises from, and with its way there open)
-    const wave = !up && this.stage === 'ground' && !this.astray && d > SORCERESS.burst.within && d < W.ahead + W.travel && ctx.time >= this.waveAt - 1e-9 && this.hers(ctx, P.x, P.z) ? this.newWave(ctx, P) : null;
-    const spell: SorceressSpell = !up && this.stage === 'ground' && d <= SORCERESS.burst.within ? 'burst' : wave?.runsAhead() ? 'wave' : 'lights';
+    const L = SORCERESS.lights;
+    const { spell, wave, six, warning, spread, lasts, longest } = this.planSpell(ctx, P, this.pos, up);
+    if (bookedSpell && spell !== bookedSpell) return no('spell changed');
     // from here on she could really cast: she is a waiter in the shared queue
     stampEligible(this.elig, ctx.time, ctx.dt, p.id);
     if (this.busyCaster(ctx)) return no('another caster');
-    const L = SORCERESS.lights;
-    const six = spell === 'lights' && !up && this.sixDue(); // Only one fan on the narrow balcony.
-    const warning = spell === 'burst' ? SORCERESS.burst.draw : spell === 'wave' ? W.swell + W.rise : SORCERESS.charge;
     const at = ctx.time + warning;
     const far = dist3(this.mirror(), chestOf(p));
-    const spread = leavesAt(L.count * (six ? 2 : 1) - 1, six);
-    /** s from the warning's end to where the spell has wholly left her (the wave: has broken, at the latest) */
-    const lasts = spell === 'burst' ? 0 : spell === 'wave' ? W.travel / W.speed : spread;
     // The player can run with the crest. Reserve the whole roll, not just the crossing at his starting place; stepWave releases it at the break.
     const win = spell === 'lights'
       ? { from: at + far / L.speed - LANDS, to: at + far / L.speed + spread + LANDS }
       : { from: at - LANDS, to: at + lasts + LANDS };
-    // (at the latest: the warning set back as far as blows can set it, some warps on the way, and the last light there and back, wherever she has flown meanwhile)
-    const longest = spell === 'burst' ? warning + 0.3 : spell === 'wave' ? warning + lasts + WARP.gone + 0.3 : warning + WARPS * (WARP.gone + SORCERESS.charge - WARP.afterCharge) + CLOSE.staff.most + SORCERER_AI.waits + spread + (2 * L.far) / L.speed + L.hang + 0.3;
     const sq = this.squad!;
     // (in a heart battle the shared turn takes the place of the book: she asks on every step on which she could cast, or she loses her place in its queue)
-    if (sq.turn) {
-      if (!sq.turn.ask(this.id, ctx.time, sheltered && this.answers.length > 0, warning, longest)) return no('the shared turn');
-    } else {
-      if (!shotBookFor(sq).canLand(this.id, win.from, win.to, SORCERER.shotSpacing)) return no('shot spacing');
-      for (let t = win.from; t < win.to + 0.1; t += 0.1) if (!sq.canSlash(this.id, Math.min(t, win.to), ctx.time)) return no('blow spacing');
+    if (!bookedSpell) {
+      if (sq.turn) {
+        if (!sq.turn.ask(this.id, ctx.time, sheltered && this.answers.length > 0, warning, longest)) return no('the shared turn');
+      } else {
+        if (!shotBookFor(sq).canLand(this.id, win.from, win.to, SORCERER.shotSpacing)) return no('shot spacing');
+        for (let t = win.from; t < win.to + 0.1; t += 0.1) if (!sq.canSlash(this.id, Math.min(t, win.to), ctx.time)) return no('blow spacing');
+      }
+      this.elig.admitAt = ctx.time;
+      // (the far lane's next turn is hers by the caster's share: the archers' budget does not keep her from it)
+      if (!sq.turn?.farDue(this.id, ctx.time) && !maySlot(ctx.physics, ctx.actors, this, p.id, ctx.time, ctx.dt, false, warning + lasts + SORCERER.turnTail)) return no('turn');
+      if (!sq.requestThrow(this.id)) return no('throw token');
     }
-    this.elig.admitAt = ctx.time;
-    // (the far lane's next turn is hers by the caster's share: the archers' budget does not keep her from it)
-    if (!sq.turn?.farDue(this.id, ctx.time) && !maySlot(ctx.physics, ctx.actors, this, p.id, ctx.time, ctx.dt, false, warning + lasts + SORCERER.turnTail)) return no('turn');
-    if (!sq.requestThrow(this.id)) return no('throw token');
     if (sheltered) this.answers.shift();
     this.waiting = null;
     this.slotTo = p.id;
     this.book(ctx, win.from, win.to);
-    sq.turn?.begin(this.id, ctx.time, ctx.time + longest);
+    // When bookedSpell is set, the turn was already begun at the Step-1 stall warp with this exact spell's warning+move and longest+move (Lead 48cd3f90).
+    if (!bookedSpell) sq.turn?.begin(this.id, ctx.time, ctx.time + longest);
     this.act = spell === 'burst' ? 'draw' : spell === 'wave' ? 'wave' : 'charge';
     this.chargingUp = up && (this.balcony || this.indoors);
     this.actT = this.sent = this.chargeWarps = 0;
@@ -1506,6 +1533,37 @@ export class SorceressActor implements EnemyActor, PressureArcher {
     }
     if (st.step1) {
       const to = st.step1.pos;
+      const sq = this.squad;
+      if (sq?.turn && !this.forth) {
+        if (wholeOnScreen(ctx, this.pos)) {
+          this.stallSearch = null;
+          return false;
+        }
+        if (!wholeOnScreen(ctx, to)) {
+          this.stallSearch = null;
+          return false;
+        }
+        // Cache plan once per landing spot so newWave/hers never repeats per step while waiting on the turn (Lead dbe0dabd).
+        const plan = st.step1.plan ?? (st.step1.plan = (() => {
+          const pl = this.planSpell(ctx, P, to, false);
+          return { spell: pl.spell, warning: pl.warning, longest: pl.longest };
+        })());
+        const moveDur = WARP.gone + ctx.dt;
+        if (!sq.turn.ask(this.id, ctx.time, false, plan.warning + moveDur, plan.longest + moveDur)) {
+          st.idx = st.cands.length;
+          this.waiting = 'the shared turn';
+          return false;
+        }
+        if (!sq.requestThrow(this.id)) {
+          st.idx = st.cands.length;
+          this.waiting = 'throw token';
+          return false;
+        }
+        this.elig.admitAt = ctx.time;
+        sq.turn.begin(this.id, ctx.time, ctx.time + plan.longest + moveDur);
+        this.stallBookedSpell = plan.spell;
+        this.stats.stallTurnWarps++;
+      }
       this.stallSearch = null;
       this.beginSlip(ctx, to, false);
       return true;
@@ -1713,6 +1771,23 @@ export class SorceressActor implements EnemyActor, PressureArcher {
   private fight(ctx: SimContext, P: Vec3 | null): void {
     if (!P) return;
     if (this.keeps) return this.go(null, 0);
+    if (this.stallBookedSpell && !this.slip) {
+      const booked = this.stallBookedSpell;
+      this.stallBookedSpell = null;
+      if (this.tryCast(ctx, P, booked)) {
+        this.stats.stallTurnCharges++;
+        this.forth = false;
+        if (this.seasonBattle !== null && this.stage === 'ground') {
+          this.stallClock.step(ctx.dt, true, false, true);
+          this.stallSearch = null;
+        }
+        return;
+      }
+      const why = this.waiting ?? 'other';
+      this.stats.stallTurnDropped[why] = (this.stats.stallTurnDropped[why] ?? 0) + 1;
+      this.squad?.turn?.end(this.id, ctx.time);
+      this.squad?.releaseThrow(this.id);
+    }
     const due = this.due();
     if (due && this.tryCast(ctx, P)) {
       this.forth = false;
@@ -1722,11 +1797,12 @@ export class SorceressActor implements EnemyActor, PressureArcher {
       }
       return;
     }
+    const heldByTurn = LADY_HOLD_ON_TURN.on && this.seasonBattle !== null && this.stage === 'ground' && due && this.waiting === 'the shared turn' && wholeOnScreen(ctx, this.pos);
     if (this.seasonBattle !== null && this.stage === 'ground' && !this.upThere()) {
       // (let go by her battle: she shows herself at once, by the same search as when she cannot reach him)
       if (this.forth && this.aware === 'alert' && !this.stallSearch) this.beginStallSearch(ctx);
       const standing = !this.seen || this.waiting === 'sight' || this.waiting === 'line' || this.waiting === 'his picture';
-      if (this.aware === 'alert' && !this.stallSearch && this.stallClock.step(ctx.dt, due, standing, false)) {
+      if (this.aware === 'alert' && !this.stallSearch && !heldByTurn && this.stallClock.step(ctx.dt, due, standing, false)) {
         this.beginStallSearch(ctx);
       }
       if (this.stallSearch && this.stepLadyStallSearch(ctx, P)) return;
@@ -1753,7 +1829,7 @@ export class SorceressActor implements EnemyActor, PressureArcher {
       return this.go(null, 0);
     }
     if (this.respect.state() !== 'none') return this.yieldTo(ctx, P);
-    this.keepAway(ctx, P, due && this.waiting === 'his picture');
+    this.keepAway(ctx, P, due && this.waiting === 'his picture', heldByTurn);
   }
   /** Is there a clear line between her mirror, were she hovering at x / z, and a player standing at `P`? */
   /** Smooth extra hover height while seeking a clear doorway line into an elevated indoor room (0 everywhere else). */
@@ -2007,7 +2083,7 @@ export class SorceressActor implements EnemyActor, PressureArcher {
   }
   /** Keeping her distance, as the sorcerer. Under her a player is not left behind by a dash: her burst is the answer to him. Only when her spell is due and
    *  he does not see her whole from there (`unseen`) does she dash out, once. */
-  private keepAway(ctx: SimContext, P: Vec3, unseen: boolean): void {
+  private keepAway(ctx: SimContext, P: Vec3, unseen: boolean, holdDrift = false): void {
     const G = this.ground!;
     const d = distXZ(this.pos, P);
     if (ctx.time < this.dartUntil && this.heading && G.reach(ctx, this.pos, this.heading, 1) >= 1 - 1e-6) return this.go(this.heading, CLOSE.leave.speed);
@@ -2025,6 +2101,7 @@ export class SorceressActor implements EnemyActor, PressureArcher {
       if (more > 0 && wholeOnScreen(ctx, { x: this.pos.x + out.x * more, y: this.pos.y, z: this.pos.z + out.z * more }) && G.reach(ctx, this.pos, out, 1) >= 1 - 1e-6) return this.go(out, SORCERER.edge);
       if (unseen) return this.takeWay(ctx, P, d, SORCERER.fly);
     }
+    if (holdDrift) return this.go(null, 0);
     for (const side of [this.side, -this.side as 1 | -1]) {
       const dir = { x: out.z * side, z: -out.x * side };
       if (G.reach(ctx, this.pos, dir, 1) < 1 - 1e-6) continue;
