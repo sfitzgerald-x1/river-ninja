@@ -31,6 +31,7 @@ import { huntFloor, plantFloor, snowFloor } from './forestFloor';
 import { forestCanes } from './forestCanes';
 import { screenD5 } from './caveCanes';
 import { winterCave } from './winterCave';
+import { keepRooms } from './keepRooms';
 import { hillsideCull, hillsideEnd, looseSlope, mountainside, woodsOn } from './mountainside';
 import { trodden } from './trodden';
 import { forestWay } from './furrow';
@@ -154,6 +155,7 @@ export class InkWorldRenderer implements WorldRenderer {
   private cover: T.Box3[] = [];
   private gates = new Map<number, SwingGate>();
   private sealed?: SealedRooms;
+  private keepVisible?: (eye:T.Vector3,actors?:readonly CharacterView[])=>void;
   private gardenView?: GardenBundle.GardenView;
   private wells?: ReturnType<typeof drinkingWells>;
   private finds?: FindStones;
@@ -477,7 +479,14 @@ export class InkWorldRenderer implements WorldRenderer {
     const drawn=fork?.solids ?? solids, structures=town ? drawn.filter(s=>!town.parts.has(s)) : drawn;
     const cave = structures.filter(s => s.tag?.startsWith('winter-cave-'));
     if (cave.length) this.root.add(winterCave(cave));
-    const { walls, hanging } = vineRoutes(courtCourses(cave.length ? structures.filter(s => !cave.includes(s)) : structures), level.zones);
+    const keep = keepRooms(structures);
+    if (keep) {
+      this.root.add(...keep.meshes);
+      this.cover.push(...keep.cover);
+      this.keepVisible = keep.update;
+    }
+    const rest = cave.length || keep ? structures.filter(s => !cave.includes(s) && !keep?.parts.has(s)) : structures;
+    const { walls, hanging } = vineRoutes(courtCourses(rest), level.zones);
     const portalSolids = walls.filter(isPortalPost), lanterns=walls.filter(s=>s.tag==='toro');
     for(const fall of level.falls??[]) batch(fall.lip,f=>f.spillBanks(fall,terrain));
     if(court) {
@@ -1121,6 +1130,7 @@ export class InkWorldRenderer implements WorldRenderer {
     this.gardenShake?.update(time);
     this.canes?.update(camera,dt,actors);
     this.sight.update(camera,dt,actors,this.grove?.fade.fringe.value);
+    this.keepVisible?.(camera.position,actors);
     // After the gates and Sight: a panel that turns see-through on this frame shows the valley on this frame.
     this.sealed?.update(camera);
     this.gardenView?.update(camera, this.sealed?.inside);
@@ -1205,6 +1215,7 @@ export class InkWorldRenderer implements WorldRenderer {
     for (const item of resources) item.dispose();
     this.sun?.shadow.dispose(); this.sun = undefined; this.grove = undefined; this.stems = undefined;
     this.cover = [];
+    this.keepVisible = undefined;
     this.gates.clear(); this.root.clear(); this.animated = []; this.rubble = []; this.hills = undefined; this.opening=undefined; this.detailPairs = [];
     this.wheel=undefined;
     this.snowBanks=undefined;
