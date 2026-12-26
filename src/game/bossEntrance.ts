@@ -136,6 +136,10 @@ export class BossEntrance {
   private home: { position: Vec3; target: Vec3; fov?: number; endPos?: Vec3; endYaw?: number } | null = null;
   /** When a multi-shot entrance ends (or is skipped) before `applyCamera` ran, remember the last `lookAt` so the next `applyCamera` still aims the player's camera at it. */
   private pendingLookAt: Vec3 | null = null;
+  /** In onEnd the return shot is ready but applyCamera has not given it back yet. */
+  get returnEye(): Vec3 | undefined {
+    return this.home ? copy3(this.home.endPos ?? this.home.position) : undefined;
+  }
   /** True when the current entrance followed a `chain: true` entrance directly (hard cut in, no glide from player). */
   private chainedIn = false;
   /** True for the single handoff frame after a `chain: true` entrance ends before the follow-up season entrance triggers (Garrison 6ea997a6). */
