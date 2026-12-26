@@ -11,7 +11,6 @@ import type { Level, Solid } from '../../../core/contract';
 import { box3, type Box3 } from '../../../core/math';
 import { ARROW_WALK } from './courtData';
 import { GARDEN } from './garden';
-import { doorPlaces } from './gardenDoorsData';
 import { GARDEN_PLAN } from './gardenPlan';
 import { HALL_FIRST, onPlan } from './hallIsFirst';
 import { LADDER, PalaceBuilder } from './kit';
@@ -68,11 +67,6 @@ export function buildYardTunnel(level: Level): Solid[] {
     b.solid(box3(min.x, min.y, min.z, max.x, max.y - CAP, max.z), 'stone', tag);
     b.solid(box3(min.x, max.y - CAP, min.z, max.x, max.y, max.z), 'stone', 'court-coping', { slideTop: true });
   };
-  /** plain stone from under the ground up to `top` (its flat top is no coping: it is far wider than the slide-off fence) */
-  const fill = (x0: number, z0: number, x1: number, z1: number, top: number) => {
-    clear(x0, z0, x1, z1);
-    b.solid(box3(x0, b.low(x0, z0, x1, z1) - 0.6, z0, x1, top, z1), 'stone', 'court-wall');
-  };
 
   // ---- the tunnel
   clear(O.x0, T.z0, O.x1, T.z1);
@@ -105,27 +99,11 @@ export function buildYardTunnel(level: Level): Solid[] {
   for (const [z, y] of [[824.5, T.floor], [828.5, 68.4], [832.5, T.terraceY]])
     for (const x of [29.9, 34.1]) b.addDecor({ kind: 'stoneLantern', tag: 'yard-tunnel', leg: 4, pos: { x, y, z }, yaw: 0, scale: 1, seed: Math.round(z * 10 + x) });
 
-  // ---- the lane, filled between its south wall and the garden's
+  // ---- the lane and hall stay shut off behind the tunnel and perimeter walls (not filled; `rn/autumn-wider` opens both into autumn)
   for (const s of level.solids.filter((q) => onPlan(q, HALL_FIRST.mark))) b.remove(s);
-  const z0 = T.gateZ1, z1 = WALL.z0, east = WALL.x1, room = doorPlaces().find((d) => d.group === 2)!.house, lid = GARDEN_PLAN.floor + GARDEN_PLAN.doors.high + GARDEN_PLAN.doors.shell;
-  fill(-40.5, z0, O.x0, z1, LADDER.barrierLane);
-  fill(O.x1, z0, room.x0, z1, S);
-  fill(room.x0, z0, room.x1, room.z0, S);
-  b.solid(box3(room.x0, lid, room.z0, room.x1, S, z1), 'stone', 'court-wall');
-  fill(room.x1, z0, east, z1, S);
-
-  // ---- the hall, filled between its walls. Its last metre toward the garden is a wall with a coping, so that nobody gets hold of its edge from there
-  const H = HALL, across = H.z1 - 1, inHall = new Set(['walk-deck', 'walk-stair', 'merlon', 'hall-edge']);
+  clear(-40.5, T.gateZ1, O.x0, WALL.z0);
+  clear(O.x1, T.gateZ1, WALL.x1, WALL.z0);
+  const H = HALL, inHall = new Set(['walk-deck', 'walk-stair', 'merlon', 'hall-edge']);
   for (const s of level.solids.filter((q) => inHall.has(q.tag ?? '') && middleIn(q, H.x0, H.z0, H.x1, H.z1))) b.remove(s);
-  fill(H.x0, H.z0, H.x1, across, H.top);
-  coped(box3(H.x0, b.low(H.x0, across, H.x1, H.z1) - 0.6, across, H.x1, H.top, H.z1), 'court-wall');
-  // (its west wall and that one's coping go up by a metre with it)
-  const [w0, w1] = GARDEN.hall.west;
-  for (const s of level.solids.filter((q) => near(q.box.min.x, w0) && near(q.box.max.x, w1) && near(q.box.min.z, H.z0))) {
-    const { min, max } = s.box, cap = s.tag === 'court-coping';
-    b.reshape(s, box3(min.x, cap ? H.top - CAP : min.y, min.z, max.x, cap ? H.top : H.top - CAP, max.z));
-  }
-  // (and its drawn roof would lie in the stone)
-  if (level.drawn) level.drawn = level.drawn.filter((d) => d.tag !== 'palace-hall-roof');
   return b.added;
 }

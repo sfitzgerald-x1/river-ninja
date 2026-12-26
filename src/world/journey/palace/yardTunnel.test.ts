@@ -70,16 +70,13 @@ describe("the tunnel from the drill yard to the garden", () => {
     expect(L.decor.filter((d) => d.kind === 'stoneLantern' && d.pos.x > Y.x0 && d.pos.x < Y.x1 && d.pos.z > Y.z0 && d.pos.z < Y.z1).length).toBe(6);
   });
 
-  it('nowhere is there room in the old lane, its gallery or the hall, but the room behind summer’s gate is still open', () => {
-    const summer = doorPlaces().find((d) => d.group === 2)!, S = summer.house, open: string[] = [];
-    for (let x = -40; x <= 61; x += 1) for (let z = 822.5; z <= 832.5; z += 1) {
-      if (x > Y.x0 - 1 && x < Y.x1 + 1) continue;
-      if (x > S.x0 && x < S.x1 && z > S.z0) continue;
-      if (x > 12 && x < 19 && z > 831.5) continue; // (the end of the room behind autumn's gate)
-      for (const y of [68, 70.5, 73.5, 78]) if (room(x, y, z)) open.push(`(${x}, ${y}, ${z})`);
-    }
-    for (let x = -41.5; x <= -28.5; x += 1) for (let z = 833.5; z <= 852.5; z += 1) for (const y of [68, 70.5, 73.5, 78]) if (room(x, y, z)) open.push(`(${x}, ${y}, ${z})`);
-    expect(open.slice(0, 10)).toEqual([]);
+  it('the old lane and hall are shut off behind the tunnel and perimeter walls, while the room behind summer’s gate is still open', () => {
+    const summer = doorPlaces().find((d) => d.group === 2)!;
+    // Closed walls separate the tunnel (x 28.5..35.5) and drill yard (z 822..823.5) from the old lane & hall (which `rn/autumn-wider` opens into autumn)
+    expect(room(-34, 68.5, 822.75), 'old west G-D walled shut').toBe(false);
+    expect(room(Y.x0 - 0.5, 69, 827), 'tunnel west wall solid').toBe(false);
+    expect(room(Y.x1 + 0.5, 69, 827), 'tunnel east wall solid').toBe(false);
+    expect(room(-28.5, 69, 840), 'hall east wall solid').toBe(false);
     const I = summer.inside;
     expect(room((I.x0 + I.x1) / 2, 68.05, (I.z0 + I.z1) / 2), 'summer’s room').toBe(true);
   });
