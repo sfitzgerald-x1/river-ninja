@@ -22,7 +22,7 @@ const segD = (x: number, z: number, a: P, b: P): number => {
   const t = l > 0 ? Math.max(0, Math.min(1, ((x - a.x) * ex + (z - a.z) * ez) / l)) : 0;
   return Math.hypot(a.x + t * ex - x, a.z + t * ez - z);
 };
-const insidePolygon = (B: readonly P[], x: number, z: number): boolean => {
+export const insidePolygon = (B: readonly P[], x: number, z: number): boolean => {
   let c = false;
   for (let i = 0, j = B.length - 1; i < B.length; j = i++) if (B[i].z > z !== B[j].z > z && x < ((B[j].x - B[i].x) * (z - B[i].z)) / (B[j].z - B[i].z) + B[i].x) c = !c;
   return c;
