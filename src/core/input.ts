@@ -83,6 +83,8 @@ export class Input {
   /** Mouse buttons held (attack / throw / lock), merged with keys in refresh(). */
   private mouseHeld = rec(false);
   private touchMove: Vec2 = { x: 0, y: 0 };
+  /** Where the stick pointed when a push of it dodged: the dodge goes there, also if the thumb has turned or lifted by the next step. */
+  private touchDodgeMove?: Vec2;
   /** The on-screen stick was pushed since the last step, even if it is back at rest by now (`sample().moved`). */
   private touchMoved = false;
   private lookAcc: Vec2 = { x: 0, y: 0 };
@@ -147,6 +149,7 @@ export class Input {
       }
       this.touchMove.x = 0;
       this.touchMove.y = 0;
+      this.touchDodgeMove = undefined;
     });
     if (canvas) {
       const now = () => (typeof performance !== 'undefined' ? performance.now() : Date.now());
@@ -235,8 +238,10 @@ export class Input {
   /**
    * Virtual controls (mobile touch layer): which actions its buttons currently hold and the joystick vector
    * (x = strafe right, y = forward, length ≤ 1). Merged with keyboard / gamepad in `sample()` exactly like a pad.
+   * `dodgePush`: this dodge was pushed on the stick itself, so it keeps that push's direction.
    */
-  setVirtual(down: Partial<Record<Action, boolean>>, move: Vec2): void {
+  setVirtual(down: Partial<Record<Action, boolean>>, move: Vec2, dodgePush = false): void {
+    if (dodgePush && down.dodge) this.touchDodgeMove = { ...move };
     for (const a of ACTIONS) {
       const next = !!down[a];
       // latch edges so a tap that presses and releases between two fixed steps still registers (like a key)
@@ -327,6 +332,8 @@ export class Input {
     const ky = (down.forward ? 1 : 0) - (down.back ? 1 : 0);
     let move: Vec2 = { x: kx, y: ky };
     for (const m of [this.padMove, this.touchMove]) if (Math.hypot(m.x, m.y) > Math.hypot(move.x, move.y)) move = { ...m };
+    if (pressed.dodge && this.touchDodgeMove) move = this.touchDodgeMove;
+    this.touchDodgeMove = undefined;
     const ml = Math.hypot(move.x, move.y);
     if (ml > 1) move = { x: move.x / ml, y: move.y / ml };
     const moved = this.touchMoved || !!(move.x || move.y);

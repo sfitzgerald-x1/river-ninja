@@ -149,6 +149,31 @@
 .rn-touch .sprint { color: var(--seal); }
 .rn-touch [data-action="jump"] { --x: 50; --y: 69; --size: 62; }
 .rn-touch [data-action="dodge"] { --x: 132; --y: 96; --size: 64; }
+.rn-touch .stick-mode .mark { fill: #ffda88; }
+.rn-touch .stick-mode::after {
+  content: '⇄'; position: absolute; top: 0; left: 0; border-radius: 50%; background: #ffda88;
+  color: #161c24; font: bold 14px/18px sans-serif; width: 18px; border: 1px solid #161c24;
+}
+.rn-touch .switched svg { animation: rn-switch .28s ease-out; }
+@keyframes rn-switch { 35% { transform: scale(1.14); color: #bc2b19; } }
+@media (prefers-reduced-motion: reduce) { @keyframes rn-switch { 35% { color: #bc2b19; } } }
+
+/* Across from the sound pill; leave the centre of the sheet for the resume cue. */
+.rn-touch-layout {
+  position: fixed; z-index: 26; right: max(12px, env(safe-area-inset-right)); bottom: max(16px, env(safe-area-inset-bottom));
+  min-height: 44px; min-width: 158px; padding: 4px 15px; border: 1px solid #15120f; border-radius: 24px;
+  background: #f4efe3; color: #15120f; font: bold 15px/1.1 Georgia, serif; box-shadow: 0 5px 12px #15120f26;
+  touch-action: manipulation;
+}
+.rn-touch-layout span { display: block; font: italic 13px/1.1 Georgia, serif; }
+.rn-touch-layout[aria-pressed=true] { background: #161c24; color: #fff9e8; }
+.rn-touch-layout[aria-pressed=true] span { color: #ffda88; }
+@media (max-height: 460px) { .rn-touch-layout { bottom: max(4px, env(safe-area-inset-bottom)); } }
+@media (max-width: 700px) {
+  .rn-touch-layout { right: 6px; bottom: max(6px, env(safe-area-inset-bottom)); padding-inline: 7px; min-width: 136px; }
+  body:has(.rn-touch-layout:not([hidden])) .rn-sound { left: 6px; bottom: max(6px, env(safe-area-inset-bottom)); right: auto; padding-right: 8px; }
+  body:has(.rn-touch-layout:not([hidden])) .rn-sound-slider { flex: none; width: clamp(48px, 100vw - 222px, 108px); }
+}
 .rn-touch [data-action="throw"] { --x: 150; --y: 175; --size: 60; }
 .rn-touch [data-action="heavy"] { --x: 61; --y: 154; --size: 90; color: #a42617; }
 .rn-touch [data-action="heavy"] .progress { stroke: #ffda88; }
@@ -157,8 +182,11 @@
 .rn-touch [data-face="backstab"] text { font-size: 9px; }
 .rn-touch [data-face="spin"] .progress { stroke: #fff0aa; stroke-width: 4; }
 .rn-touch .stick span {
-  position: absolute; left: 50%; bottom: 10%; translate: -50%; color: #fff9e8;
+  position: absolute; left: 50%; bottom: 10%; translate: -50%; color: #fff9e8; white-space: nowrap;
   font: bold 13px Georgia, serif; text-shadow: 0 1px 3px #161c24, 0 0 3px #161c24;
+}
+.rn-touch .stick .double-push {
+  bottom: -8px; background: rgb(22 28 36 / 88%); padding: 3px 9px; border-radius: 12px; font-size: 12px;
 }
 .rn-touch .ammo {
   position: absolute;
