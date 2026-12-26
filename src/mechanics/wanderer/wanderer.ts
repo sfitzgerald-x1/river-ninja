@@ -2644,7 +2644,7 @@ export class WandererActor implements EnemyActor {
   }
   /** The player is where no shuriken may be thrown at him: near a resume shrine, or in a hunt's lantern glade. */
   private sheltered(ctx: SimContext, at: Vec3): boolean {
-    if (inShrineQuiet(ctx.level, at, W.flee.shrineClear)) return true;
+    if (inShrineQuiet(ctx.level, at, W.flee.shrineClear, 6)) return true;
     return (ctx.level.hunts ?? []).some((h) => (h.glades ?? []).some((g) => distXZ(g.pos, at) <= g.radius));
   }
   private mayThrow(ctx: SimContext, at: Vec3): boolean {

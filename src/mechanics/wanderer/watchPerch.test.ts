@@ -239,4 +239,17 @@ describe('Watch ronin unstandable-spot pursuit & perch throw (436c2b4b / eed0644
     expect((r as unknown as { leaper: WandererLeaper | null }).leaper?.holdingUnstandable(), 'unstandable hold cleared on floor').toBeNull();
     expect(nextAction, 'uses blade cut/draw on standable floor, not throwTell').toMatch(/cutTell|drawTell/);
   }, LONG);
+
+  it('4. Watch foot shrine #95 silences thrown stars at the shrine and on flight 1 within 6 m above it, but not 7 m above it', () => {
+    const sh = L.checkpoints!.find((c) => c.id === 95)!;
+    expect(sh, 'Watch foot shrine #95 exists').toBeDefined();
+    const { w, r } = makeWatchStage();
+    const sheltered = (pt: Vec3): boolean => (r as unknown as { sheltered(ctx: ReturnType<typeof w.ctx>, at: Vec3): boolean }).sheltered(w.ctx(), pt);
+    // At shrine 95 (dy = 0) and on flight 1 lowest steps within 6 m above shrine 95 -> sheltered (no throw)
+    expect(sheltered({ ...sh.pos }), 'at shrine #95 (dy=0): no throw').toBe(true);
+    expect(sheltered({ x: sh.pos.x - 4, y: sh.pos.y + 4.5, z: sh.pos.z - 2 }), 'flight 1 step (dy=4.5 m <= 6 m): no throw').toBe(true);
+    expect(sheltered({ x: sh.pos.x - 4, y: sh.pos.y + 6.0, z: sh.pos.z - 2 }), 'at dy=6.0 m: no throw').toBe(true);
+    // 7 m above shrine 95 -> NOT sheltered (may throw)
+    expect(sheltered({ x: sh.pos.x - 4, y: sh.pos.y + 7.0, z: sh.pos.z - 2 }), 'at dy=7.0 m > 6 m: throw allowed').toBe(false);
+  });
 });
