@@ -79,12 +79,15 @@ test('retirement rejects a missing successor, a surviving old file, or no succes
   }
 });
 
-test('the sakura maze case uses only the world sentinel by folder, save and motion remain independent', () => {
-  // A maze file no required slow proof watches; the maze's own file has the exact list below.
+test('Sakura keeps its world sentinel and exact slow proofs; save and motion remain independent', () => {
+  const unwatched = makePrPlan(roster, ['src/world/journey/sakuraBlendUnwatched.ts']);
+  assert.deepEqual(unwatched.sentinels, ['world-geometry']);
+  assert.deepEqual(unwatched.jobs, []);
   const source = 'src/world/journey/sakuraBlend.ts';
   const plan = makePrPlan(roster, [source]);
   assert.deepEqual(plan.sentinels, ['world-geometry']);
-  assert.deepEqual(plan.jobs, []);
+  assert.deepEqual(tests(plan).toSorted(), ['src/game/sakuraGuard.test.ts', 'src/world/journey/pathNotHidden.test.ts',
+    'src/world/journey/sakuraMaze.test.ts', 'src/world/sakuraGround.test.ts']);
   assert.equal(worldGeometry('src/world/journey/sakuraMaze.test.ts'), false);
   assert.equal(worldGeometry('src/world/journey/sakuraMaze.md'), false);
   for (const name of ['player', 'motor', 'jumpkit', 'kickkit', 'slidekit']) {
@@ -96,9 +99,11 @@ test('the sakura maze case uses only the world sentinel by folder, save and moti
   assert.deepEqual(makePrPlan(roster, [source, 'src/core/gates.ts']).sentinels, ['movement', 'world-geometry']);
   const maze = makePrPlan(roster, ['src/world/journey/sakuraMaze.ts']);
   assert.deepEqual(maze.sentinels, ['world-geometry']);
-  assert.deepEqual(tests(maze).filter((name) => /sakura/.test(name)).sort(), ['src/game/sakuraHiddenWall.test.ts', 'src/game/sakuraKeepers.test.ts', 'src/game/sakuraSave.test.ts',
-    'src/game/sakuraShrine.test.ts', 'src/game/sakuraTower.test.ts', 'src/game/sakuraWallTop.test.ts', 'src/world/journey/sakuraMaze.built.test.ts',
-    'src/world/journey/sakuraRules.test.ts']);
+  assert.deepEqual(tests(maze).toSorted(), ['src/game/sakuraGuard.test.ts', 'src/game/sakuraHiddenWall.test.ts',
+    'src/game/sakuraKeepers.test.ts', 'src/game/sakuraSave.test.ts', 'src/game/sakuraShrine.test.ts', 'src/game/sakuraTower.test.ts',
+    'src/game/sakuraWallTop.test.ts', 'src/mechanics/archer/lookoutSleep.test.ts', 'src/world/banditMoatWater.test.ts',
+    'src/world/journey/pathNotHidden.test.ts', 'src/world/journey/sakuraMaze.built.test.ts', 'src/world/journey/sakuraMaze.test.ts',
+    'src/world/journey/sakuraRules.test.ts', 'src/world/sakuraGround.test.ts']);
 });
 
 test('live slide-top changes require only the recovery sentinel cases, not the full battery', () => {
@@ -131,9 +136,36 @@ const denWinCount = 'src/mechanics/bench/den.test.ts';
 
 test('core ticks and events keep the movement sentinel and live proofs that use them', () => {
   const expected = {
-    sim: [denWinCount, 'src/mechanics/shared/watchSleep.test.ts', 'src/mechanics/archer/lookoutSleep.test.ts'],
+    sim: [denWinCount, 'src/mechanics/shared/watchSleep.test.ts', 'src/mechanics/archer/lookoutSleep.test.ts',
+      'src/game/gardenFootholds.test.ts',
+      'src/game/gardenGatesPlayer.test.ts',
+      'src/game/mapEditionGarden.test.ts',
+      'src/game/sakuraGuard.test.ts',
+      'src/mechanics/archer/leanCover.test.ts',
+      'src/mechanics/bandit/lieutenantGarden.test.ts',
+      'src/mechanics/combat/starReach.test.ts',
+      'src/mechanics/enemies/tideFan.test.ts',
+      'src/mechanics/heavy/mournersteps.test.ts',
+      'src/mechanics/heavy/rockTable.test.ts',
+      'src/mechanics/phantom/gardenRest.test.ts',
+      'src/mechanics/phantom/huntrim.test.ts',
+      'src/mechanics/sorcerer/warp.test.ts',
+      'src/poc/vfx/arrowFlight.test.ts',
+      'src/world/journey/checkpointRoom.test.ts',
+      'src/world/journey/palace/courtPagoda.test.ts',
+      'src/world/journey/palace/templeCourtRest.test.ts',
+      'src/world/journey/pondSouth.test.ts',
+      'src/world/journey/summerShrine.test.ts',
+      'src/world/journey/watchV2.test.ts',
+      'src/world/journey/watchV2Fight.test.ts',
+      'src/world/journey/winterCave.test.ts',
+    ],
     loop: [],
-    events: [denWinCount, 'src/mechanics/shared/watchSleep.test.ts'],
+    events: [denWinCount, 'src/mechanics/shared/watchSleep.test.ts',
+      'src/game/gardenFootholds.test.ts', 'src/game/sakuraGuard.test.ts', 'src/mechanics/combat/starReach.test.ts',
+      'src/mechanics/enemies/tideFan.test.ts', 'src/mechanics/phantom/gardenRest.test.ts', 'src/mechanics/phantom/huntrim.test.ts',
+      'src/mechanics/sorcerer/warp.test.ts', 'src/poc/vfx/arrowFlight.test.ts', 'src/world/journey/palace/courtPagoda.test.ts',
+      'src/world/journey/palace/templeCourtRest.test.ts', 'src/world/journey/watchV2Fight.test.ts'],
   };
   for (const [name, wanted] of Object.entries(expected)) {
     const plan = makePrPlan(roster, [`src/core/${name}.ts`]);
