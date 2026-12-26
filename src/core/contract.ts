@@ -1335,7 +1335,7 @@ export interface Battle {
   }[];
   /** (acts) Hiding places fodder emerge from, 3 s after a sign shown there (Garrison gardenWaves.ts). Absent = none. */
   hides?: {
-    id: string; at: Vec3; exit: Vec3; maxAtOnce: number; sign: 'bamboo' | 'wood' | 'sand' | 'ice' | 'bridge' | 'door';
+    id: string; at: Vec3; exit: Vec3; maxAtOnce: number; sign: 'bamboo' | 'wood' | 'sand' | 'ice' | 'bridge' | 'wall' | 'door';
     /** They come into being BEHIND these trunks as his camera sees them, two behind each, `behind[0]` and `behind[1]` m beyond the trunk on the line from the
      *  camera through it; the spots are worked out as they appear. Absent: lined up across `at`, as ever. */
     cover?: { trunks: { x: number; z: number }[]; behind: [number, number] };
@@ -2509,7 +2509,7 @@ export interface GameEvents {
   gardenDoor: { group: 1 | 2 | 3 | 4; state: 'waiting' | 'open' | 'closing' | 'shut'; pos: Vec3; seconds?: number };
   /** Ninjas are gathering in a hiding place of the garden (Battle.hides; a door has `gardenDoor`): `count` of them come out at `exit` in `seconds`. To be SEEN and HEARD there until then, so that nobody
    *  is simply there. Sent anew for the same `hideId` while they have to wait: that prolongs the sign, it does not start it over. */
-  hidingSign: { hideId: string; sign: 'bamboo' | 'wood' | 'sand' | 'ice' | 'bridge'; at: Vec3; exit: Vec3; seconds: number; count: number };
+  hidingSign: { hideId: string; sign: 'bamboo' | 'wood' | 'sand' | 'ice' | 'bridge' | 'wall'; at: Vec3; exit: Vec3; seconds: number; count: number };
   /** Timed audio/VFX beat inside a boss entrance (fired on the entrance's own clock, never on load/reset; `'skipped'` fades out active cues on skip). */
   bossEntranceCue: { id: string; cue: 'leap' | 'land' | 'scrape' | 'roar' | 'run' | 'draw' | 'swipe' | 'slide' | 'wave' | 'skipped'; pos: Vec3; seconds?: number };
   /** The full heal at a barred gate's threshold (`BarredGate.heal`), emitted once after HP increases: `amount` = the whole
