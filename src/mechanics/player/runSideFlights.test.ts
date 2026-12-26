@@ -214,20 +214,5 @@ describe('runSide on the last three groups, seed 1: the real player stays 3.6 m 
     }
   });
 
-  it('the last stairwell: its two partitions, at the inner wall (with Phase)', T, () => {
-    const level = structuredClone(palace()); level.spawns.enemies = []; const solids = level.solids.filter((s) => s.tag === 'stair-partition');
-    expect(solids.length).toBe(2);
-    const deep = (s: Solid) => s.box.max.z - s.box.min.z;
-    const [long, short] = [...solids].sort((a, b) => deep(b) - deep(a));
-    const south = innerWall(level, { x: -25, z: 903.3 }), west: Barrier = { ...south, target: { x: -33, z: 930 } };
-    const hops = [0.8, 1.6, 2.4], sim = new Sim(level);
-    // (from the top landing, the higher floor, and from the well's floor, where the kick sends him straight at the inner wall)
-    const landing: Face[] = [
-      { name: 'west partition, landing side', solid: long, n: X, u: _Z, from: { x: -25.9, z: 918.3 }, at: 911, hops, lefts: [2.5, 1.8, 1.2] },
-      { name: 'south partition, landing side', solid: short, n: Z, u: _X, from: { x: -19.4, z: 911.5 }, at: -25.6, hops, lefts: [2.2, 1.5, 0.8] },
-      { name: 'south partition, well side', solid: short, n: _Z, u: X, from: { x: -31.9, z: 906.4 }, at: -25, hops, lefts: [3, 1.8, 0.6] },
-    ];
-    const well: Face[] = [{ name: 'west partition, well side', solid: long, n: _X, u: Z, from: { x: -30.6, z: 904.6 }, at: 913, hops, lefts: [9, 6.5, 4] }];
-    judge('stair-partition', [...flights(sim, landing, [south], true), ...flights(sim, well, [west], true)], [south]);
-  });
+  // Retired with the Garden of the Four Seasons: the old last stairwell (K7) and its two `stair-partition` solids are removed by `templeCourt.ts` (no partition walls stand beside the new great stair at gate 4).
 });
