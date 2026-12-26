@@ -259,4 +259,45 @@ describe('Lady of the Leaves — pagoda upper room (Captain 216bac90, Lead c9db3
     expect(firstWarn).toBeLessThanOrEqual(10.0);
     expect(casts, 'casts >= 6 times in 45 s').toBeGreaterThanOrEqual(6);
   });
+
+  it('8. balcony holder line lost (Sakura balcony start 25, Lead 9f7e9383): red on fff965e2, warns <= 9.3 s & never > 9.3 s gap on cure', () => {
+    // Player stands on an elevated balcony OUTSIDE UPPER_ROOM (x=7.0, y=ROOM_Y, z=0), behind a solid 1.2 m balcony rail
+    // that clips Lady's normal y=3.0 lawn mirror (y=4.3) from her start at (11, -6).
+    const lv = pagodaLevel(true);
+    lv.solids.push(solid(box3(5.2, ROOM_Y - 0.4, -3.5, 8.8, ROOM_Y, 3.5), { tag: 'balcony-floor' }));
+    lv.solids.push(solid(box3(8.5, ROOM_Y, -3.5, 8.9, ROOM_Y + 1.15, 3.5), { tag: 'balcony-rail-e' }));
+    lv.solids.push(solid(box3(5.2, ROOM_Y, -3.5, 8.9, ROOM_Y + 1.15, -3.1), { tag: 'balcony-rail-s' }));
+    const P = at(6.8, ROOM_Y, 0.0); // on balcony, outside UPPER_ROOM (max.x=4.88)!
+    const d = duel(P, at(7, ROOM_Y, 0), {
+      level: lv,
+      id: 3084,
+      hearts: 5000,
+      extra: { groupId: 530, sorceressSeason: 'autumn', fightAt: at(11, 0, -6) },
+    });
+    squadFor(d.w.sim.physics, 530).turn = new SharedTurn({ gap: 0.4 });
+    const s = d.she;
+    d.step();
+    const c0 = d.w.sim.context(scriptedInput(), FIXED_DT);
+    s.enter(c0, at(7, ROOM_Y, 0), at(11, 0, -6));
+    s.skipEnter(c0);
+    s.notice(c0, P, 'group');
+    let firstWarn = -1, lastWarn = 0, maxGap = 0, casts = 0, wasCharge = false;
+    for (let k = 0; k < Math.round(45 / FIXED_DT); k++) {
+      Object.assign(d.w.player.pos, P);
+      d.step();
+      const ch = s.debug().act === 'charge';
+      if (ch && !wasCharge) {
+        casts++;
+        if (firstWarn < 0) firstWarn = d.w.sim.time;
+        else maxGap = Math.max(maxGap, d.w.sim.time - lastWarn);
+        lastWarn = d.w.sim.time;
+      }
+      wasCharge = ch;
+    }
+    console.log(`[indoorRoom] 8. balcony line lost (45 s): firstWarn=${firstWarn.toFixed(2)}s, maxGap=${maxGap.toFixed(2)}s, casts=${casts}`);
+    expect(firstWarn, 'first balcony warning <= 9.3 s').toBeGreaterThan(0);
+    expect(firstWarn).toBeLessThanOrEqual(9.3);
+    expect(maxGap, 'never > 9.3 s between balcony warnings').toBeLessThanOrEqual(9.3);
+    expect(casts).toBeGreaterThanOrEqual(5);
+  });
 });
