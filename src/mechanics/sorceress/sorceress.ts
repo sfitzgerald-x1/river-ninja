@@ -97,6 +97,8 @@ export class SorceressActor implements EnemyActor, PressureArcher {
   readonly major = true;
   readonly groupId: number;
   private readonly season?: 'autumn';
+  private readonly tune?: EnemySpawn['sorceressTune'];
+  private tuneStallFor = 0;
   readonly fortId: number | undefined;
   readonly health: Health;
   pos: Vec3;
@@ -287,6 +289,7 @@ export class SorceressActor implements EnemyActor, PressureArcher {
     this.id = spawn.id;
     this.groupId = spawn.groupId;
     this.season = spawn.sorceressSeason;
+    this.tune = spawn.sorceressTune;
     this.fortId = spawn.fortId;
     this.pos = { ...spawn.pos };
     this.post = { ...spawn.pos };
@@ -568,7 +571,8 @@ export class SorceressActor implements EnemyActor, PressureArcher {
     if (this.aware === 'alert') return;
     this.alertReason = reason;
     this.flourish = this.struckFor > 0 ? 0 : SORCERER_AI.alertFlourish;
-    if (this.restLeft < SORCERESS.first) this.rest(SORCERESS.first);
+    const first = this.tune?.first ?? SORCERESS.first;
+    if (this.restLeft < first) this.rest(first);
     if (this.waveAt === Infinity) this.waveAt = ctx.time + SORCERESS.wave.first; // (the fight begins)
     this.wantYaw = yawToward(this.pos, at);
     this.setAwareness(ctx, 'alert', reason);
@@ -808,7 +812,7 @@ export class SorceressActor implements EnemyActor, PressureArcher {
     this.restLeft = this.restFrom = s;
   }
   private restTime(): number {
-    return SORCERESS.rest * Math.max(1, this.variance.cooldown);
+    return (this.tune?.rest ?? SORCERESS.rest) * Math.max(1, this.variance.cooldown);
   }
   private strike(seconds: number, hard: boolean): void {
     this.struckT = 0;
@@ -1142,7 +1146,7 @@ export class SorceressActor implements EnemyActor, PressureArcher {
     const f = forwardFromYaw(yaw);
     const x = this.pos.x + f.x * SORCERESS.wave.ahead;
     const z = this.pos.z + f.z * SORCERESS.wave.ahead;
-    return new Tsunami(ctx, this.id, { x, y: this.floor(ctx, x, z), z }, yaw, (a, b) => this.hers(this.lastCtx ?? ctx, a, b));
+    return new Tsunami(ctx, this.id, { x, y: this.floor(ctx, x, z), z }, yaw, (a, b) => this.hers(this.lastCtx ?? ctx, a, b), this.tune?.waveDamage ?? SORCERESS.wave.damage);
   }
   /** The wave keeps rolling even while she warps. At the break she recovers as from any spell; her ward is independent. */
   private stepWave(ctx: SimContext): void {
@@ -1405,7 +1409,7 @@ export class SorceressActor implements EnemyActor, PressureArcher {
     this.six = six;
     if (spell === 'wave') {
       this.wave = wave;
-      this.waveAt = ctx.time + W.every;
+      this.waveAt = ctx.time + (this.tune?.waveEvery ?? W.every);
       this.stats.casts.wave++;
       this.endGive(ctx);
       // Stop on the warning line, rather than coasting away while the swell rises.
@@ -1798,12 +1802,17 @@ export class SorceressActor implements EnemyActor, PressureArcher {
     }
     const due = this.due();
     if (due && this.tryCast(ctx, P)) {
+      this.tuneStallFor = 0;
       this.forth = false;
       if (this.seasonBattle !== null && this.stage === 'ground') {
         this.stallClock.step(ctx.dt, true, false, true);
         this.stallSearch = null;
       }
       return;
+    }
+    if (this.tune?.stallClock) {
+      if (this.act !== 'none' || !due || (this.waiting !== 'line' && this.waiting !== 'his picture' && this.waiting !== 'sight')) this.tuneStallFor = 0;
+      else if ((this.tuneStallFor += ctx.dt) >= 3.0) { this.tuneStallFor = 0; this.warpOff(ctx); return; }
     }
     const heldByTurn = LADY_HOLD_ON_TURN.on && this.seasonBattle !== null && this.stage === 'ground' && due && this.waiting === 'the shared turn' && wholeOnScreen(ctx, this.pos);
     if (this.seasonBattle !== null && this.stage === 'ground' && !this.upThere()) {

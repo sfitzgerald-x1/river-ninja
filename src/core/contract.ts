@@ -439,6 +439,8 @@ export interface EnemySpawn {
   comesDownFor?: Box3[];
   /** Sorceress dress and spells. Absent = she keeps her red. */
   sorceressSeason?: 'autumn';
+  /** Sorceress-only local overrides (unset = SORCERESS defaults; zero effect in the garden). */
+  sorceressTune?: { first?: number; waveDamage?: number; stallClock?: boolean; rest?: number; waveEvery?: number };
   /** Garden leader costume only: pink berserker, green heavy, or warm/cold white wanderer. Absent = ordinary colours. */
   gardenLeader?: 'spring' | 'summer' | 'winter' | 'winterAsh';
   /** For shoguns: the fort they guard. */
@@ -945,7 +947,7 @@ export interface BarredGate {
   quiet?: boolean;
   /** How the bar is drawn (visual only; no mechanic reads it); it applies to every box of this gate. Absent =
    *  'portcullis'. */
-  look?: 'portcullis' | 'doors' | 'drawbridge' | 'barricade';
+  look?: 'portcullis' | 'doors' | 'drawbridge' | 'barricade' | 'peonyWard';
   /** A FULL HEAL at this gate (the user: "before the shogun, and only the shogun, you should get a full heal"). Absent = none.
    *  At most one gate per level may have it. The level validator must verify that it guards the exterior approach to the
    *  Shogun's fight door: its bar matches or abuts that opening, and the fort's `bossSpawnId` resolves to a spawn with
