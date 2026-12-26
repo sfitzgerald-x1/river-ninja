@@ -477,7 +477,8 @@ const DRILL_FRIENDLY_HIGH_DELTA = 2.3; // m: yard-only elevation earning the 3 m
 const DRILL_WALK_LEVEL_DY = 1.0;       // m: yard ring fallback stays on the archer's own walk level (Lead 9b6c0f8f)
 const DRILL_HIGH_HOLD_DY = 1.5;
 const DRILL_DECK_DY = 0.35;            // m: max height delta from starting raised deck (refuses ramps & stairs; Lead 7796ce86)
-const DRILL_DECK_MIN_SEP = 2.5;        // m: min XZ separation while moving on a raised deck (guarantees >= 2.0 m final; Lead 7d734a22)
+const DRILL_DECK_MIN_SEP = 2.5;
+const DRILL_ROOM_DECK_STEP = 2.0;      // m: finer walk-along probe on narrow 1.5 m room beams (yard keeps 4.0; Lead 0c7c086a)        // m: min XZ separation while moving on a raised deck (guarantees >= 2.0 m final; Lead 7d734a22)
 /** Per-search query counters for drillSpot (printed in drill.test.ts; Lead 7d734a22). */
 export const drillSpotStats = { searches: 0, groundProbes: 0, sightLines: 0 };        // m: last-three yard archer >= 1.5 m above player stays on the walk and shoots (Lead 9b6c0f8f)
 const R = BODY_SIZE.ninja.radius;
@@ -660,6 +661,8 @@ export class ArcherActor implements EnemyActor, PressureArcher {
   readonly fodder: boolean;
   /** Spawn belongs to a battle with `yard` (drill-yard rules: normal HP, 2.3 m friend allowance, walk hold; Lead 53275c51 / 9b6c0f8f). */
   private readonly yardBat: boolean;
+  /** Spawn belongs to a closed-room battle (`battle.room`: raised-deck lock, 2 m beam search, 2.3 m friend allowance; Lead 0c7c086a). */
+  private roomBat: boolean;
   /** EnemySpawn.tightFriendArc: every friend check of hers is the solved arc's, with friendlyClearTight (friendOnPath). */
   private readonly tightFriendArc: boolean;
   readonly health: Health;
@@ -941,6 +944,7 @@ export class ArcherActor implements EnemyActor, PressureArcher {
     // Lead 53275c51: in a drill-yard battle (`battle.yard`), marked (`fodder: true`) archers keep the mark
     // (picture & friend allowance) but take ordinary ARCHER.hp (28); garden fodder stays at ARCHER_AI.fodderHp (20).
     this.yardBat = !!(level && battleOf(level, spawn.groupId)?.yard);
+    this.roomBat = !!(level && battleOf(level, spawn.groupId)?.room);
     this.health = new Health(spawn.debugHp ?? (this.fodder && !this.yardBat ? ARCHER_AI.fodderHp : ARCHER.hp));
     this.guardBox = spawn.guardBox ?? null;
     this.authoredPost = { ...spawn.pos };
@@ -1845,7 +1849,8 @@ export class ArcherActor implements EnemyActor, PressureArcher {
     this.keeps = bound && !this.dead && standsBy(ctx.physics, this);
     this.step(ctx);
     if (this.admission !== 'admitted') return;
-    if (!this.deckChecked && this.placed && this.grounded && (this.yardBat || !!battleOf(ctx.level, this.groupId)?.yard)) {
+    if (!this.roomBat && battleOf(ctx.level, this.groupId)?.room) this.roomBat = true;
+    if (!this.deckChecked && this.placed && this.grounded && (this.yardBat || this.roomBat || !!battleOf(ctx.level, this.groupId)?.yard)) {
       this.deckChecked = true;
       if (this.isRaisedDeck(ctx.physics)) this.deckY = this.pos.y;
     }
@@ -2802,7 +2807,7 @@ export class ArcherActor implements EnemyActor, PressureArcher {
 
   /** Find a clear-LOS yard spot for a drill-yard archer (near or far), keeping >= DRILL_SPOT_SEP from other bows and their goals.
    *  On a raised deck, probes ONLY along her own deck (±X / ±Z at deckY ± DRILL_DECK_DY, stopping at deck edges/ramps); returns null if none. */
-  private drillSpot(ctx: SimContext, P: Vec3, onDeck = false): Vec3 | null {
+  private drillSpot(ctx: SimContext, P: Vec3, onDeck = false, deckStep = 4): Vec3 | null {
     drillSpotStats.searches++;
     const taken: Vec3[] = [];
     if (this.squad) {
@@ -2825,7 +2830,7 @@ export class ArcherActor implements EnemyActor, PressureArcher {
       let bestD = Infinity;
       const dirs: readonly [number, number][] = [[1, 0], [-1, 0], [0, 1], [0, -1]];
       for (const [dx, dz] of dirs) {
-        for (let step = 4; step <= 60; step += 4) {
+        for (let step = deckStep; step <= 60; step += deckStep) {
           const x = this.pos.x + dx * step;
           const z = this.pos.z + dz * step;
           drillSpotStats.groundProbes++;
@@ -3213,7 +3218,8 @@ export class ArcherActor implements EnemyActor, PressureArcher {
 
     // DRILL YARD ORDERS (Lead d1ff1f07 / 7e35cd34): undefined outside the drill yard's battle (0 effect anywhere else).
     const drill = drillOrder(this);
-    if (!drill || hasShotHere) this.drillNoShotT = 0;
+    const onRoomDeck = !drill && this.roomBat && this.deckY !== null;
+    if ((!drill && !onRoomDeck) || hasShotHere) this.drillNoShotT = 0;
     else this.drillNoShotT += ctx.dt;
     if (drill) {
       if (this.deckY !== null) {
@@ -3277,6 +3283,44 @@ export class ArcherActor implements EnemyActor, PressureArcher {
         this.wantYaw = facing;
         return;
       }
+    } else if (onRoomDeck) {
+      // Closed-room raised-deck archer (Lead 0c7c086a): same deck lock & 1 s no-shot clock as yard, with 2 m beam step.
+      const crowded = this.nearOtherBow(DRILL_DECK_MIN_SEP);
+      if (crowded) {
+        const away = this.deckStepAway(ctx.physics);
+        if (away) {
+          this.goal = null;
+          this.role = 'reposition';
+          this.moveTo(ctx, away, speed, ARCHER_AI.arrive, false);
+          this.wantYaw = facing;
+          return;
+        }
+      }
+      if (!hasShotHere) {
+        if (this.nextPlan <= 0 && takePlanTicket(ctx) && this.drillNoShotT >= DRILL_NO_SHOT_SEC) {
+          this.goal = this.drillSpot(ctx, P, true, DRILL_ROOM_DECK_STEP);
+          this.nextPlan = ARCHER_AI.replan;
+        }
+        if (this.goal) {
+          this.role = 'reposition';
+          const st = this.moveTo(ctx, this.goal, speed, ARCHER_AI.arrive, false);
+          if (st === 'blocked' || st === 'arrived') {
+            this.goal = null;
+            this.nextPlan = Math.max(this.nextPlan, ARCHER_AI.replan);
+          }
+        } else {
+          this.role = 'guard';
+          this.vel.x = 0;
+          this.vel.z = 0;
+        }
+      } else {
+        this.goal = null;
+        this.role = 'guard';
+        this.vel.x = 0;
+        this.vel.z = 0;
+      }
+      this.wantYaw = facing;
+      return;
     }
 
     // POSITION
@@ -4024,7 +4068,7 @@ export class ArcherActor implements EnemyActor, PressureArcher {
   }
   /** Distance (m) before the target where the friend check ends for small friends: 3 m for an elevated fodder archer, 0.5 m otherwise. */
   private smallStopShort(targetFeetY?: number, fromY = this.pos.y): number {
-    const highDelta = this.yardBat ? DRILL_FRIENDLY_HIGH_DELTA : ARCHER_AI.friendlyHighDelta;
+    const highDelta = this.yardBat || this.roomBat ? DRILL_FRIENDLY_HIGH_DELTA : ARCHER_AI.friendlyHighDelta;
     return this.fodder && targetFeetY !== undefined && fromY - targetFeetY >= highDelta
       ? ARCHER_AI.friendlyStopShortHigh : ARCHER_AI.friendlyStopShort;
   }

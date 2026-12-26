@@ -13,7 +13,7 @@ import type { EnemyActor } from '../shared/enemy';
 import { findAssassinationTarget, inPicture } from '../shared/perception';
 import { yawToward } from '../shared/targeting';
 import { HEAVY } from '../shared/tuning';
-import { HeavyActor, type HeavyAttack } from './heavy';
+import { HeavyActor, KNIGHTS_HALL, type HeavyAttack } from './heavy';
 import { at, flatLevel, setup, spawn } from './testkit';
 
 type B = any; // eslint-disable-line @typescript-eslint/no-explicit-any
@@ -60,6 +60,40 @@ function build(enemies: EnemySpawn[], he: Vec3, battles?: Battle[], runner = fal
   return f;
 }
 type Fight = ReturnType<typeof build>;
+
+it('knights’ hall: both on the alarm; optional second entry at 12 s or 90 HP lost, whichever is first', () => {
+  const pair = (room = true) => {
+    const f = build([heavy(3527, -3, 15, { groupId: 545 }), heavy(3528, 3, 15, { groupId: 545 })], at(0, 0, 3),
+      [{ groupId: 545, room, ground: [box3(-8, 0, 0, 8, 0, 20)], gap: 0.4 }], true);
+    f.wake();
+    f.step();
+    return f;
+  };
+  expect(KNIGHTS_HALL.SECOND_ENTRY).toBe(false);
+  const both = pair();
+  expect(both.h.map(h => h.awareness())).toEqual(['alert', 'alert']);
+  expect(both.h.every(h => !h.holdsOff() && h.hp() === HEAVY.hp)).toBe(true);
+  try {
+    KNIGHTS_HALL.SECOND_ENTRY = true;
+    expect(pair(false).h[1].holdsOff()).toBe(false);
+    for (const damage of [false, true]) {
+      const f = pair(), [first, second] = f.h;
+      const start = { ...second.pos };
+      first.health.hp -= 89;
+      const ticks = damage ? 120 : 719;
+      for (let i = 0; i < ticks; i++) {
+        f.step();
+        if (!second.holdsOff() || distXZ(second.pos, start) > 0.01) throw Error(`second left post at ${i + 1}`);
+      }
+      expect(f.tells(second.id)).toHaveLength(0);
+      if (damage) first.health.hp--;
+      f.step();
+      expect(second.holdsOff()).toBe(false);
+      expect(f.run(4, () => distXZ(second.pos, start) > 0.5)).toBe(true);
+    }
+    line('knights’ hall', `off: both alert at ${both.h.map(h => h.hp()).join('/')} HP; on: second held at 89 lost, released at 12.00s or 90 lost; 0 warnings while held`);
+  } finally { KNIGHTS_HALL.SECOND_ENTRY = false; }
+});
 
 describe('the open act, narrower than the battle', () => {
   function arena() {

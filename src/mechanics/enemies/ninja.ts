@@ -607,6 +607,8 @@ export class NinjaActor implements EnemyActor {
   // death / anim
   private dead = false;
   private assassinated = false;
+  private room = false;
+  private doorAlert = false;
   private deadTime = 0;
   private readonly drills: boolean;
   private anim: AnimState = 'idle';
@@ -701,7 +703,7 @@ export class NinjaActor implements EnemyActor {
   }
   openToApproach(attacker: Actor, contact = false): boolean {
     if (this.lurking && !contact) return false; // a distant cue must not give the ambush away
-    return this.alive() && !this.isDown() && ((!this.sprung && isUnawareForAssassination(this.awareness())) || isPhased(attacker));
+    return this.alive() && !this.isDown() && ((!this.doorAlert && !this.sprung && isUnawareForAssassination(this.awareness())) || isPhased(attacker));
   }
 
   debug(): NinjaDebug {
@@ -922,7 +924,16 @@ export class NinjaActor implements EnemyActor {
     this.becomeAlert(ctx, 'group', at, null, KNOW.relayed, observedAt);
   }
 
+  diedQuietly(): boolean { return this.assassinated; }
+
+  /** The player updates before the runner: returning through the door isn't a fresh backstab. */
+  waitAtDoor(ctx: SimContext): void {
+    this.standDown(ctx);
+    this.doorAlert = true;
+  }
+
   noticeAssassination(ctx: SimContext, at: Vec3): void {
+    if (battleOf(ctx.level, this.groupId)?.room) return;
     if (!this.lurking) return this.notice(ctx, at, 'noise');
     if (!this.admit(ctx) || this.dead) return;
     this.becomeSuspicious(ctx, at, 'noise');
@@ -1429,7 +1440,7 @@ export class NinjaActor implements EnemyActor {
   private guardThrowBack(ctx: SimContext): boolean {
     const squad = this.squad!;
     const p = ctx.player && ctx.player.alive() ? ctx.player : null;
-    const shot = !!p && this.seen && this.grounded && this.footingT <= 0 && ctx.time - this.guardHurtAt <= NINJA_AI.guardAnswer && distXZ(this.pos, p.pos) <= NINJA.throwRangeMax && ctx.physics.lineOfSight(chestOf(this), chestOf(p));
+    const shot = !!p && this.seen && !this.shortRoomThrow(p) && this.grounded && this.footingT <= 0 && ctx.time - this.guardHurtAt <= NINJA_AI.guardAnswer && distXZ(this.pos, p.pos) <= NINJA.throwRangeMax && ctx.physics.lineOfSight(chestOf(this), chestOf(p));
     const tell = this.throwWarning(ctx);
     if (shot && this.throwCooldown <= 0 && (squad.throwers.has(this.id) || squad.requestThrow(this.id)) && this.myTurn(ctx, tell, true)) {
       this.role = 'throw';
@@ -2067,6 +2078,7 @@ export class NinjaActor implements EnemyActor {
     this.steer.closed = closedGround(ctx.physics, this);
     const battle = battleOf(ctx.level, this.groupId);
     this.arena = battle?.ground && battle.acts?.length ? battle : undefined;
+    this.room = !!battle?.room;
     let sq = squadFor(ctx.physics, this.groupId);
     const holder = sq.members.get(this.id);
     // the PREDECESSOR holding this id in the squad: a blade removed from the sim without retire() (or superseded by
@@ -2257,6 +2269,8 @@ export class NinjaActor implements EnemyActor {
    * and a REAL death — never a retired instance or a rejected (inert) duplicate (E-SLEEP.5d).
    */
   private unseenBody(ctx: { readonly actors: readonly unknown[] }, a: SquadMember): boolean {
+    // A silent kill at the table does not become a shouted alarm on the next step.
+    if (this.room && a instanceof NinjaActor && a.assassinated) return false;
     const m = a as SquadMember & { groupId?: number; retired?: boolean; inert?: boolean };
     return a !== this && !m.retired && !m.inert && !a.alive() && m.groupId === this.groupId && isActorLike(a) && hasCorpse(a) && !a.corpseExpired() && !this.bodiesSeen.has(a) && ctx.actors.includes(a);
   }
@@ -2902,7 +2916,7 @@ export class NinjaActor implements EnemyActor {
     // PURSUIT (v3): the player is on a surface walking does not reach — follow by nav links
     const aim = target ?? (p ? this.lastKnown : null);
     if (this.guardBox !== null && aim && !this.guardReaches(ctx, aim, this.seen)) return this.holdGround(ctx, aim);
-    if (aim && indoorsOn(ctx, this.groupId) && this.goIndoors(ctx, aim)) return;
+    if (aim && !this.room && indoorsOn(ctx, this.groupId) && this.goIndoors(ctx, aim)) return;
     // Last reds at the well: the lid is a different walking surface, but a blade reaches across its lip.
     // Stop routing, not the footing, token, turn or warning checks below.
     if (p && this.seen && this.grounded && drillOrder(this)?.last
@@ -2946,7 +2960,7 @@ export class NinjaActor implements EnemyActor {
     const dxz = distXZ(this.pos, target);
     const dy = target.y - this.pos.y;
     const inMelee = dxz <= NINJA.meleeRange && Math.abs(dy) <= NINJA_AI.meleeLevel;
-    const clearShot = !!p && this.seen && ctx.physics.lineOfSight(chestOf(this), chestOf(p)) && this.guardMayThrow(ctx, p);
+    const clearShot = !!p && this.seen && !this.shortRoomThrow(p) && ctx.physics.lineOfSight(chestOf(this), chestOf(p)) && this.guardMayThrow(ctx, p);
 
     // role: keep a held token; else melee, else the throw token, else the ring (tokens are mutually exclusive)
     let role: NinjaRole;
@@ -4409,7 +4423,7 @@ export class NinjaActor implements EnemyActor {
     }
     const d = distXZ(this.pos, p.pos);
     // A blade waiting outside a full floor must not reserve one of its places.
-    const room = battleOf(ctx.level, this.groupId)?.indoorRooms?.find(b => boxContains(b, p.pos));
+    const room = this.room ? undefined : battleOf(ctx.level, this.groupId)?.indoorRooms?.find(b => boxContains(b, p.pos));
     const atDoor = room && boxContains(room, this.pos) && Math.abs(this.pos.y - p.pos.y) < INDOORS.floorTolerance && d <= (near ?? INDOORS.beside);
     if (!atDoor || room !== this.admittedRoom) this.admittedRoom = undefined;
     if (room && !this.admittedRoom && this.fullRoom(room, p.pos, near ?? INDOORS.beside, Math.max(1, (t.limit(ctx.time)?.max ?? TURN.pressing.max) - 1))) {
@@ -4455,6 +4469,10 @@ export class NinjaActor implements EnemyActor {
   }
   private throwWarning(ctx: SimContext): number {
     return Math.max(NINJA.throwTelegraph, (this.fodder ? this.squad?.turn?.behindWarning(this.id, ctx.time, this.arriving(ctx)) : null) ?? 0);
+  }
+  // Even a cornered guard has to respect the full band, both when he warns and when he lets go.
+  private shortRoomThrow(p: Actor): boolean {
+    return this.room && distXZ(this.pos, p.pos) < NINJA.throwRangeMin;
   }
   private startThrow(ctx: SimContext, p: Actor, tell: number): void {
     this.throwTell = tell;
@@ -4598,7 +4616,7 @@ export class NinjaActor implements EnemyActor {
         if (t >= this.throwTell) {
           // release needs a valid sighting NOW and a clear chest → chest line; spawn AT the chest
           const chest = chestOf(this);
-          if (!p || !this.seen || !ctx.physics.lineOfSight(chest, chestOf(p)) || (this.throwCornered && distXZ(this.pos, p.pos) < TACTICS.cornerThrowMin)) {
+          if (!p || !this.seen || this.shortRoomThrow(p) || !ctx.physics.lineOfSight(chest, chestOf(p)) || (this.throwCornered && distXZ(this.pos, p.pos) < TACTICS.cornerThrowMin)) {
             if (this.throwCornered) this.throwCooldown = NINJA_AI.throwAbortCooldown;
             this.abortThrow();
             return;

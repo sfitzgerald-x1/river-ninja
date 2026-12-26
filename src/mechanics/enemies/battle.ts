@@ -1584,6 +1584,8 @@ interface Run {
   cutOffSeen: Map<number, number>;
   /** (keeps) `on`: it has come to rest since it was last fought, and its wisps stay as they are; `fallen`: how many were down then */
   rested: { on: boolean; fallen: number };
+  /** A room remembers the alarm on retreat, until victory or restart. */
+  roomAlarm?: boolean;
   /** who stood by and has joined in this attempt: he does so no more */
   joined: Set<number>;
   ids: ReadonlySet<number>;
@@ -1734,15 +1736,18 @@ export class Battles {
       // (hp, not alive(): a white between two portals is there)
       const left = here.filter((a) => (a.hp ? a.hp() > 0 : a.alive()));
       drill?.listen(ctx, left);
+      let loudFall = false;
       for (const a of here) {
-        const fresh = (garden || drill) && !this.seenArrival.has(a);
+        const fresh = (garden || drill || spec.room) && !this.seenArrival.has(a);
         if (fresh) this.seenArrival.add(a);
         if (!left.includes(a) && (fresh || run.stood.has(a))) {
+          if (spec.room && !run.fallen.has(a.id) && !(isNinja(a) && a.diedQuietly())) loudFall = true;
           run.fallen.add(a.id);
           run.away.delete(a.id);
         }
       }
       for (const a of left) {
+        if (spec.room && spec.ground) this.keepInRoom(a, spec.ground);
         run.stood.add(a);
         run.fallen.delete(a.id); // (brought back: one who lives has not fallen, whatever else lies there under his id)
         run.away.delete(a.id);
@@ -1775,11 +1780,30 @@ export class Battles {
         }
         if (report.state === 'waiting') continue;
       }
+      if (spec.room && spec.ground && ctx.player?.alive() && left.length) {
+        // Unlike a boss sleep, the floor keeps its edge. A first blow through the door counts,
+        // but the survivors wait at their posts and will not offer another silent entrance.
+        const inside = this.on(run, ctx.player.pos);
+        const struck = !run.roomAlarm && (loudFall || left.some((a) => this.hurt(run, a)));
+        if (struck || (!run.roomAlarm && inside && this.meets(ctx, run, left))) {
+          run.roomAlarm = true;
+          setYardAlarm(ctx.physics, spec.groupId, true);
+        }
+        if (!inside) {
+          if (report.state === 'fighting' || struck) {
+            this.rest(ctx, run); // keep the wounds and the fallen until a death
+            squadFor(ctx.physics, spec.groupId).standDown();
+            for (const a of left) if (isNinja(a)) a.waitAtDoor(ctx);
+          }
+          continue;
+        }
+      }
       if (report.state === 'waiting') {
         // (after a rest its old dead are no new fall)
         const fell = run.rested.on ? run.fallen.size > run.rested.fallen : spec.ground && !garden ? left.length !== ids.size : here.some((a) => !left.includes(a) && run.stood.has(a));
         if (!spec.ground && run.again) for (const a of left) if (a.hp && !run.had.has(a.id)) run.had.set(a.id, a.hp());
-        const struck = fell || (!drill && left.some((a) => this.hurt(run, a)));
+        // Silent falls count towards the door but not the alarm; even a silent last kill wins.
+        const struck = spec.room ? run.roomAlarm || !left.length : fell || (!drill && left.some((a) => this.hurt(run, a)));
         // (one in acts begins as he steps on its floor, seen or not; one with a mark, `starts`, there and nowhere else, whatever was struck)
         if (drill) {
           if (!drill.alarm(ctx, spec, left, run.fallen)) continue;
@@ -2026,6 +2050,24 @@ export class Battles {
       setGroundPartOff(world, run.spec.groupId, i, true);
     });
   }
+  /** The entrance bars behind him only after this is true. Retreat does not lift the alarm. */
+  roomAlarm(groupId: number): boolean {
+    return this.runs.some((r) => r.spec.groupId === groupId && r.roomAlarm);
+  }
+  // Steering respects the edge. Knockback and separation can still carry someone through
+  // a door. Keep the last legal horizontal position, including on L floors and galleries.
+  private readonly roomFeet = new WeakMap<Member, Vec3>();
+  private keepInRoom(a: Member, floor: readonly Box3[]): void {
+    const last = this.roomFeet.get(a);
+    if (onGround(floor, a.pos.x, a.pos.z)) {
+      if (last) Object.assign(last, a.pos);
+      else this.roomFeet.set(a, { ...a.pos });
+    } else if (last) {
+      a.pos.x = last.x;
+      a.pos.z = last.z;
+      a.vel.x = a.vel.z = 0;
+    }
+  }
   /** Is this place on its ground? With companies: on that of one that has not fallen (a fallen one's is ordinary ground); in a battle with wisps, which
    *  roam all of it to the end, on that of any. */
   private on(run: Run, p: Vec3): boolean {
@@ -2255,7 +2297,8 @@ export class Battles {
     if (run.drill || run.fodderIds.size > 0) squadFor(world, run.spec.groupId).turn?.setFodderView(NOBODY, NOBODY, this.now);
     run.active = null;
     run.garden?.dismiss(world, this.now);
-    if (run.drill) setYardAlarm(world, run.spec.groupId, false);
+    if (run.spec.room && run.report.state === 'won') run.roomAlarm = false;
+    if (run.drill || (run.spec.room && !run.roomAlarm)) setYardAlarm(world, run.spec.groupId, false);
     run.drill?.dismiss(world, squadFor(world, run.spec.groupId).turn, this.now);
     if (!run.idle.size) return;
     const turn = squadFor(world, run.spec.groupId).turn;
@@ -2280,6 +2323,7 @@ export class Battles {
     for (const r of this.runs) if (r.spec.groupId === groupId && (r.report.state !== 'won' || !r.spec.ground)) {
       if (this.physics) setBattleAsleep(this.physics, groupId, false); // (a boss still in his fight puts it to sleep again on the next step)
       r.lost = false;
+      r.roomAlarm = false;
       r.fallen.clear();
       r.stood.clear();
       r.had.clear();

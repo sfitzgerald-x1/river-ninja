@@ -178,6 +178,9 @@ const climbPlanner = (phys: SimContext['physics'], floors: 1 | 2): WayPlanner =>
 };
 
 export type HeavyAttack = 'cleave' | 'sweep' | 'thrust' | 'shove';
+
+/** Palace only, independent of the Watch. Both fight immediately unless the count calls for a stagger. */
+export const KNIGHTS_HALL = { first: 3527, second: 3528, SECOND_ENTRY: false, seconds: 12, lostHp: 90 };
 /**
  * HEAVY-GUARD (user: "its combat mechanics suck, its really easy to just sit in front of and attack without much
  * risk"; the lead's design, approved by the captain): HIS FRONT IS ARMOUR, HIS BACK IS NOT. Within ± arcDeg of his facing
@@ -559,6 +562,8 @@ export class HeavyActor implements EnemyActor {
   private keeps = false;
   private gallery: Gallery | null = null;
   private gallerySince: number | null = null;
+  private hallAlarm: number | null = null;
+  private hallWaiting = false;
   private galleryEntered = false;
   private frontFlank = false;
   // Tower watch follows stand-by. Fighting on the terrace pauses the clock without releasing him.
@@ -1402,6 +1407,14 @@ export class HeavyActor implements EnemyActor {
     if (!arrivedInAct(ctx.physics, this)) this.arenaFoot = null;
     else if (this.grounded && this.inPlay(ctx, from)) this.arenaFoot = from;
     this.keeps = !this.dead && standsBy(ctx.physics, this);
+    if (KNIGHTS_HALL.SECOND_ENTRY && this.id === KNIGHTS_HALL.second && !this.dead && !this.keeps &&
+        this.aware === 'alert' && battleOf(ctx.level, this.groupId)?.room) {
+      this.hallAlarm ??= ctx.time;
+      const first = this.squad?.members.get(KNIGHTS_HALL.first);
+      this.hallWaiting = ctx.time - this.hallAlarm < KNIGHTS_HALL.seconds - 1e-9 && first instanceof HeavyActor &&
+        first.alive() && first.maxHp() - first.hp() < KNIGHTS_HALL.lostHp;
+      this.keeps = this.hallWaiting;
+    }
     if (this.gallery && !this.dead && !this.keeps && !this.galleryEntered && this.squad?.turn && this.aware === 'alert' && ctx.player?.alive()) {
       this.gallerySince ??= ctx.time;
       if (this.gallery.ready(ctx, this.id, ctx.time - this.gallerySince, SECOND_ENTRY)) {
@@ -1428,7 +1441,7 @@ export class HeavyActor implements EnemyActor {
 
   /** The battle runner must not reserve the keeper's place for a spectator. */
   holdsOff(): boolean {
-    return this.towerWatching;
+    return this.towerWatching || this.hallWaiting;
   }
 
   private resetTower(): void {
@@ -1825,7 +1838,8 @@ export class HeavyActor implements EnemyActor {
     this.dropAll(ctx);
     this.gallery?.forget(this.id, ctx.time);
     this.galleryEntered = this.frontFlank = false;
-    this.gallerySince = null;
+    this.gallerySince = this.hallAlarm = null;
+    this.hallWaiting = false;
     this.resetPost(ctx);
     this.health.reset();
     this.poiseIdle = Infinity;

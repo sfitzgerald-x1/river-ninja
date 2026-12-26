@@ -3202,14 +3202,15 @@ export class BanditActor implements EnemyActor, HoldMember {
   protected railBetween(ctx: SimContext, t: { actor: Actor; at: Vec3 }, d: number): boolean {
     return this.deckRule && d > BANDIT_AI.swingStart && this.walksWays() && this.onDeck(ctx, t, t.at) && this.barredAhead(ctx, t.at, d);
   }
-  /** IN THE DRILL YARD'S BATTLE (`yard`) a planner of his own is told which ground is not his: beyond the battle's edge. Else the shortest way might lead over it, and a
+  /** IN THE DRILL YARD'S BATTLE (`yard`) AND IN A CLOSED ROOM'S (`room`) a planner of his own is told which ground is not his: beyond the battle's edge. Else the shortest way might lead over it, and a
    *  way that does is none for him (askWay). Everywhere else nothing is asked: the garden's seasons are counted without it, and ten of spring's twelve fights moved. */
   protected keepsGround(ctx: SimContext, g: GroundPlanner): GroundPlanner {
-    g.off = this.steer.closed && this.inYard(ctx) ? (x, z, y) => this.notHis(ctx, { x, y, z }) : null;
+    g.off = this.steer.closed && this.closedIn(ctx) ? (x, z, y) => this.notHis(ctx, { x, y, z }) : null;
     return g;
   }
-  private inYard(ctx: SimContext): boolean {
-    return !!battleOf(ctx.physics.level, this.groupId)?.yard;
+  private closedIn(ctx: SimContext): boolean {
+    const b = battleOf(ctx.physics.level, this.groupId);
+    return !!(b?.yard || b?.room);
   }
   private notHis(ctx: SimContext, q: Readonly<Vec3>): boolean {
     return this.barred(q.x, q.z) || this.leavesArena(ctx, q.x, q.z, q.y);
@@ -3886,8 +3887,8 @@ export class BanditActor implements EnemyActor, HoldMember {
     const path: WayPoint[] = [];
     for (let k = r.length - 2; k >= -1; k--) this.addWayPoint(ctx, path, k >= 0 ? r[k] : from);
     const off = path.findIndex((q, k) => this.offLimits(ctx, q, k ? path[k - 1] : this.pos));
-    // (in the drill yard, over ground that is not his: from another place there may be a way round it, so he asks again once he stands elsewhere)
-    if (off >= 0) return this.refuseWay(from, gen, this.inYard(ctx) && this.notHis(ctx, path[off]) ? { ...this.pos } : null, high);
+    // (in the drill yard and in a closed room, over ground that is not his: from another place there may be a way round it, so he asks again once he stands elsewhere)
+    if (off >= 0) return this.refuseWay(from, gen, this.closedIn(ctx) && this.notHis(ctx, path[off]) ? { ...this.pos } : null, high);
     for (let k = path.length - 2; k >= 0; k--) path[k].rest = path[k + 1].rest + distXZ(path[k], path[k + 1]);
     // it has walked on while the search ran: in at the nearest point of the open ground before the first tight one
     let i = 0;
