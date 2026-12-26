@@ -5,7 +5,7 @@
 //            (runSave.ts: `HeldBattles`, the one question of a load, a death and a save point)
 //   drunk    one heart more and full hearts, once a run, and saved in that step. Like a find it is no part of the save point
 // A level without battles: `any` is false and nothing here need be asked, but what a save from another map has won stays in it.
-import type { Action, Actor, BattleView, EnemySpawn, GameEvents, HudView, InputState, Level, SimContext, Solid } from '../core/contract';
+import type { Action, Actor, BattleView, CharacterView, EnemySpawn, GameEvents, HudView, InputState, Level, SimContext, Solid } from '../core/contract';
 import { BOSS_NAMES } from '../core/contract';
 import type { Box3, Vec3 } from '../core/math';
 import type { Sim } from '../core/sim';
@@ -13,6 +13,7 @@ import { forgetSquad } from '../mechanics/enemies';
 import { Battles, type BattleStep } from '../mechanics/enemies/battle';
 import { forgetWhites } from '../mechanics/phantom';
 import { isBossActor } from '../mechanics/shared/enemy';
+import { bodily, hiding, markOver } from './gateKeepers';
 import { replaceGroups } from './resume';
 import { heldBattles, wonBattles, type HeldBattles, type RunSave } from './runSave';
 
@@ -35,8 +36,19 @@ const FOOT_M = 0.3;
 /** m under the top of his head: his second line starts there (as in finds.ts). */
 const HEAD_DROP = 0.1;
 
+/** At most so many of a shut well's guardians are marked at once. */
+export const WELL_MARKS = 4;
+/** Those who make up a squad: marked after everybody who leads one or stands alone. */
+const RANKS: ReadonlySet<string | undefined> = new Set([undefined, 'blade', 'archer', 'bandit', 'phantom']);
+
 type Line = NonNullable<HudView['keepers']>;
 type Body = Pick<Actor, 'pos' | 'alive' | 'bounds'>;
+/** WHO STILL KEEPS THE WELL SHUT (the user: "if the user gets up there and approaches it, it should highlight her as a required kill"): of those left, the
+ *  leaders first, then the nearest. Whoever lies in ambush isn't given away, unless he is the last one: the number counts him all the same. */
+export function marked(left: readonly Actor[], from: Vec3): Actor[] {
+  const rank = (a: Actor) => (RANKS.has(a.view().ninjaClass) ? 1 : 0), far = (a: Actor) => Math.hypot(a.pos.x - from.x, a.pos.y - from.y, a.pos.z - from.z);
+  return left.filter((a) => bodily(a) && (left.length === 1 || !hiding(a))).sort((a, b) => rank(a) - rank(b) || far(a) - far(b)).slice(0, WELL_MARKS).sort((a, b) => a.id - b.id);
+}
 type Drinker = Body & Pick<Actor, 'hp' | 'maxHp' | 'view'> & { heal?(pips: number): number };
 interface Well {
   groupId: number;
@@ -258,13 +270,14 @@ export class HeartBattles {
 
   // ---------------------------------------------------------------- for this frame
   /** The one line to show: the well's he stands at, or `gate` (GateKeepers.view: a gate's or a seal's) if that is nearer. */
-  line(p: Body, gate: Line | null): Line | null {
+  line(p: Body, gate: Line | null, views: readonly CharacterView[] = []): Line | null {
     const well = p.alive() ? this.wellAt(p) : null;
     if (!well || (gate && gateDistance(this.level, gate.gateId, p.pos) <= well.d)) return gate;
     const { groupId } = well;
     const ids = this.held.groups.get(groupId)!;
-    const members = this.won.has(groupId) ? 0 : this.host.sim.actors.filter((a) => ids.has(a.id) && a.hp() > 0).length;
-    return { gateId: groupId, says: this.says(groupId, members || this.wispsLeft(groupId), p), total: ids.size, fallen: ids.size - members, living: [], open: false };
+    const guards = this.won.has(groupId) ? [] : this.host.sim.actors.filter((a) => ids.has(a.id) && a.hp() > 0), members = guards.length;
+    const says = this.says(groupId, members || this.wispsLeft(groupId), p);
+    return { gateId: groupId, says, total: ids.size, fallen: ids.size - members, living: says.kind === 'well' ? marked(guards, p.pos).map((a) => markOver(a, views)) : [], open: false };
   }
   /** Its wisps still to fall, those yet to rise included: with all members down they are what keeps the well locked. */
   private wispsLeft(groupId: number): number {

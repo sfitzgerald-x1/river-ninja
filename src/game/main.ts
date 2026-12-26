@@ -1193,7 +1193,7 @@ const hooks: LoopHooks = {
     hv.secrets = finds.secrets(battles.wellsFound); // (the pause menu's count)
     if (keepers.any) hv.keepers = runEnded || entering ? null : keepers.view(views);
     if (battles.any && !runEnded && !entering) {
-      hv.keepers = battles.line(player, hv.keepers ?? null); // (one line: the nearest of gate, seal and well)
+      hv.keepers = battles.line(player, hv.keepers ?? null, views); // (one line: the nearest of gate, seal and well)
       hv.battleAway = battles.away(); // (takes precedence over `keepers` in the UI while outside an active battle's ground)
       if (seasons) hv.battleReturn = seasons.returnToSealFor(cam.position, worldT); // ("Return to the seal", from a restart while he lives until he steps on the mark)
     }
