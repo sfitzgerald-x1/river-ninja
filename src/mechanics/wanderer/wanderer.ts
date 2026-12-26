@@ -33,6 +33,7 @@ import { admitId, BoundsMemo, clearContact, contactAllowed, GONE_BOX, hazardFor,
 import { GroundPlanner, isPartial, PENDING } from '../bandit/groundPath';
 import { JUMP_CLEARANCE, squadFor, Steering, type Squad, type SteerResult } from '../enemies';
 import { keepOnSide } from '../enemies/edge';
+import { watchGallery, type Gallery } from '../heavy/gallery';
 import { navFor, supportAt } from '../enemies/nav';
 import { battleOf, closedGround, edgeBetween, heldGround, inArena, nearestInArena, onGround as inBoxes, standsBy, struckStandingBy, wrongSide } from '../shared/battle';
 import { deliverHit, EVADED, Health, isThrownHit, makeHit, NO_HIT, scaledHp, type HitResultEx, type MechanicsHitInfo } from '../shared/damage';
@@ -305,6 +306,8 @@ export class WandererActor implements EnemyActor {
   // ---- IN A BATTLE (each stays as it is here without one)
   /** The battle's ground while it takes the place of his leash (heldGround), read once a step. */
   private held: readonly Box3[] | null = null;
+  /** Watch gallery containment (group 245 while either knight lives; null once both fall or in any other fight). */
+  private gallery: Gallery | null = null;
   /** He may be near the player on foot (turn.mayPress), asked once a step. */
   private mayClose = true;
   /** The shuriken of his present turn: the turn lasts until it is past the player. */
@@ -454,7 +457,11 @@ export class WandererActor implements EnemyActor {
     purgeStale(sq, ctx.actors);
     this.neverSleeps = (ctx.level.forts ?? []).some((f) => boxContains(f.courtyard, this.post));
     this.squad = sq;
-    this.steer.closed = closedGround(ctx.physics, this);
+    this.gallery = watchGallery(ctx, this.groupId, true);
+    const baseClosed = closedGround(ctx.physics, this);
+    this.steer.closed = this.gallery
+      ? (from, x, z) => (this.gallery ? !this.gallery.inside(x, z) : false) || (baseClosed ? baseClosed(from, x, z) : false)
+      : baseClosed;
     sq.join(this);
     const offSwipe = ctx.events.on('swipe', (e) => {
       if (e.ownerId === this.playerId) {
@@ -718,6 +725,8 @@ export class WandererActor implements EnemyActor {
   receiveHit(hit: HitInfo, ctx: SimContext): HitResultEx {
     if (this.entrance) return NO_HIT;
     if (!this.admit(ctx) || this.dead) return NO_HIT;
+    this.gallery = watchGallery(ctx, this.groupId, true);
+    if (this.gallery?.unanswered(ctx, hit, this.pos)) return { ...NO_HIT, deflected: true };
     this.squad?.wake();
     const p = ctx.player;
     const byPlayer = !!p && p.id === hit.attackerId;
@@ -961,7 +970,8 @@ export class WandererActor implements EnemyActor {
       this.runEntrance(ctx);
       return;
     }
-    if (!ctx.level.battles) {
+    this.gallery = watchGallery(ctx, this.groupId, true);
+    if (!ctx.level.battles && !this.gallery) {
       this.step(ctx);
       this.showSign(ctx);
       return;
@@ -1134,8 +1144,10 @@ export class WandererActor implements EnemyActor {
   // ---- the shared turn (shared/turn.ts); each returns at its first line without one
   /** One warning at a time: may his begin now? The last check before one. */
   private myTurn(ctx: SimContext, warning: number, owed = false): boolean {
+    if (this.gallery && (!ctx.player?.alive() || !this.gallery.target(ctx.player.pos, this.pos) || !this.wholeInView(ctx))) return false;
     const t = this.squad?.turn;
-    // (the first warning of one who stood by shows his whole figure, feet and all: not a close cut without them, nor a throw by its arrow)
+    // (the first warning of one who stood by shows his whole figure, feet and all: not a close cut without them, nor a throw by its arrow;
+    //  on the Watch gallery, EVERY warning requires his whole figure in view)
     return !t || ((!this.fresh || this.wholeInView(ctx)) && t.ask(this.id, ctx.time, owed, warning));
   }
   /** His warning begins, and its last hit is over at most `secs` from now. */
@@ -1162,6 +1174,7 @@ export class WandererActor implements EnemyActor {
   private askPlace(ctx: SimContext): void {
     const t = this.squad?.turn, p = ctx.player, could = this.mayClose;
     this.mayClose = true;
+    if (this.gallery && this.id === this.gallery.keeper) return;
     if (!t || !this.alive() || !p?.alive() || this.aware !== 'alert' || this.keeps || this.fury || this.respect.state() !== 'none' || this.cover || this.aside) return;
     this.mayClose = t.mayPress(this.id, ctx.time, distXZ(this.pos, p.pos));
     if (could && !this.mayClose) this.foot.left = 0; // (what his feet were doing belonged to the nearer ring)
@@ -1377,7 +1390,7 @@ export class WandererActor implements EnemyActor {
     if (this.shoutIn !== null && (this.shoutIn -= dt) <= 0) this.shout(ctx);
     this.dodgeBolt(ctx);
     if (this.action !== 'none' || this.fury || this.hop) this.path = null;
-    const marks = wandererMarksFor(ctx, this.groupId, this.id);
+    const marks = this.gallery ? null : wandererMarksFor(ctx, this.groupId, this.id);
     if (this.leaper?.inMotion()) {
       const canGo = this.action === 'none' && !this.keeps && !this.aside && this.respect.state() === 'none' && !this.fury && playerAlive && this.aware === 'alert';
       this.leaper.stepMotion(ctx, this.leapHost(), canGo, marks);
@@ -1394,6 +1407,7 @@ export class WandererActor implements EnemyActor {
     }
     if (this.action !== 'none') this.runAction(ctx);
     else if (this.keeps && playerAlive) this.keepPost(ctx, ctx.player!);
+    else if (this.gallery && this.aware !== 'unaware' && playerAlive && !this.gallery.target(ctx.player!.pos, this.pos)) this.keepPost(ctx, ctx.player!);
     else if (this.aside && playerAlive) this.goAside(ctx, this.whereHe(ctx) ?? this.lastKnown ?? this.pos);
     else if (this.held && this.comeIn(ctx)) this.path = null;
     else if (this.flourish > 0) {
@@ -1644,6 +1658,7 @@ export class WandererActor implements EnemyActor {
    *  he waits. False: the cover is over (time is up, or he sees the player where he can fight him). */
   /** Off HIS GROUND: out of his boxes, or without any past the limit from his post, or too near a post of another living group. */
   private offGround(ctx: SimContext, q: Vec3): boolean {
+    if (this.gallery && !this.gallery.inside(q.x, q.z)) return true;
     const C = W.chase;
     if (this.steer.closed) {
       // A LEVEL WITH BATTLES: nobody crosses the edge of an unwon one. In his own, its ground takes the place of the limit and of the circles
@@ -2644,7 +2659,7 @@ export class WandererActor implements EnemyActor {
   }
   /** The player is where no shuriken may be thrown at him: near a resume shrine, or in a hunt's lantern glade. */
   private sheltered(ctx: SimContext, at: Vec3): boolean {
-    if (inShrineQuiet(ctx.level, at, W.flee.shrineClear)) return true;
+    if (inShrineQuiet(ctx.level, at, W.flee.shrineClear, 6)) return true;
     return (ctx.level.hunts ?? []).some((h) => (h.glades ?? []).some((g) => distXZ(g.pos, at) <= g.radius));
   }
   private mayThrow(ctx: SimContext, at: Vec3): boolean {

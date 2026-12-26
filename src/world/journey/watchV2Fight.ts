@@ -17,7 +17,7 @@
 //
 // IDS ARE FIXED: a save names its dead by id, and the battle AND its well by the group (a well has no number of its own). Never count them up.
 // Last of the Watch's jobs (leg4.ts): on the ground, the tower and the woods as they stand.
-import type { Battle, Decor, EnemySpawn, Level, NinjaClass, Solid } from '../../core/contract';
+import type { Battle, Checkpoint, Decor, EnemySpawn, Level, NinjaClass, Solid } from '../../core/contract';
 import { box3, yawOf, type Box3, type Vec3 } from '../../core/math';
 import { riverSample } from '../../core/physics';
 import { Heightfield } from '../../core/terrain';
@@ -33,6 +33,10 @@ export const WATCH_V2_FIGHT = {
   leg: 3,
   /** the battle's, and with it the well's number in the save */
   group: 245,
+  /** separate battle for the sorceress and the four camp reds on the meadow before the tower */
+  meadowGroup: 246,
+  /** Watch foot shrine inside the ring, NE wall beside flight 1's mouth (unused id 95) */
+  shrine: { id: 95, name: 'Watch foot shrine', at: [120.0, 521.0] as P2, faces: [104.4, 523.8] as P2, lantern: { id: -4990, at: [121.3, 519.7] as P2 } }, // (its lantern half behind him, out of his way)
   /** solids and decor share these numbers, no number twice */
   firstId: -4900,
   lastId: -4999,
@@ -62,11 +66,15 @@ export const WATCH_V2_FIGHT = {
    *  he on the landing, on the side the stair comes up and clear of the rubble on the fourth. `room`: their boxes end at the cover's inner face. `flight`: how far m up and down the stair he follows.
    *  `wakes`: m of the stair below his landing on which the player's feet make him join */
   bays: { archers: [2144, 2145, 2146, 2147, 2148, 2149], reds: [2150, 2151, 2152, 2153, 2154, 2155], archer: { out: 1.35, v: 0 }, red: { out: -1.2, v: -0.6 }, room: { out: 1.9, v: 2.0 }, flight: 6, wakes: 6 },
-  /** on the gallery, m from the tower's middle. He stands beside the well, clear of the roof's posts; the sorcerer outside the eaves, so that
-   *  nothing is over him as he takes off */
+  /** ordinary sorceress guarding the open meadow in front of the tower (no sorceressSeason; 26 m south of tower face, 33 m north of campfire) */
+  meadow: {
+    sorceress: { id: 2158, at: [101.5, 490] as P2, faces: [100, 430] as P2 },
+    zSplit: 498, // meadow ground z 424..498 (ends 4 m south of tower face & 16 m south of landing 1; disjoint from #2149 at z=498.45); tower ground z 498..530
+  },
+  /** Gallery offsets from the axis. The ronin at the well; the knights beside the two rear roof posts. */
   top: {
     ronin: { id: 2156, at: [3.5, 2] as P2 },
-    sorcerer: { id: 2157, at: [-6.25, 6.25] as P2 },
+    knights: [{ id: 2159, at: [-4, 6.8] as P2 }, { id: 2160, at: [4, 6.8] as P2 }],
     well: { bodyId: -4906, roofId: -4907, markId: -4908 },
   },
   /** at most three blades near him, one warning among the blades and one among the bows and the sorcerer, no two hits within `sep` s */
@@ -149,89 +157,57 @@ export function watchV2GalleryBox(): Box3 {
   return box3(r3(W.x - r), y, r3(W.z - r), r3(W.x + r), y, r3(W.z + r));
 }
 
-/** Who stands by, and what makes him join (top of the file): the six reds from the lowest up, then the ronin and the sorcerer */
-export function watchV2StandBy(): NonNullable<Battle['standBy']> {
-  const { bays: B, top: { ronin, sorcerer } } = F, posts = watchV2BayPosts(), top = [posts[posts.length - 1].landingBox, watchV2GalleryBox()];
+/** The one data-only lever (Captain ce86eb26): when true, the 2 lowest lookouts' archers stand by until the stair and only the 4 upper wake with #2158. */
+export const WATCH_V2_UPPER_FOUR_ONLY = false;
+export function watchV2StandBy(upperFourOnly = WATCH_V2_UPPER_FOUR_ONLY): NonNullable<Battle['standBy']> {
+  const { bays: B, top: { ronin, knights } } = F, posts = watchV2BayPosts(), top = [posts[posts.length - 1].landingBox, watchV2GalleryBox()];
+  // Hitting any of the three on the gallery wakes the other two.
+  const gallery = [ronin.id, ...knights.map(k => k.id)];
   return [
     ...posts.map((q, i) => ({ id: B.reds[i], on: [q.landingBox, q.stairBox], handsOn: [q.hangBox], also: [B.archers[i]] })),
-    { id: ronin.id, on: top, also: [sorcerer.id] },
-    { id: sorcerer.id, on: top, also: [ronin.id] },
+    ...(upperFourOnly ? posts.slice(0, 2).map((q, i) => ({ id: B.archers[i], on: [q.landingBox, q.stairBox], handsOn: [q.hangBox], also: [B.reds[i]] })) : []),
+    ...gallery.map(id => ({ id, on: top, also: gallery.filter(other => other !== id) })),
   ];
 }
 
-/** The battle's ground on this level (`F.ground`): rows that share their whole edge with the next, so nothing lies between two */
-export function watchV2Ground(level: Pick<Level, 'terrain' | 'rivers' | 'zones'>): Box3[] {
+function watchV2GroundRange(level: Pick<Level, 'terrain' | 'rivers' | 'zones'>, zMin: number, zMax: number, rows: number, yTop: number): Box3[] {
   const G = F.ground, hf = new Heightfield(level.terrain), deepAt = (x: number, z: number): boolean =>
     level.rivers.some((r) => {
       const s = riverSample(r, x, z);
       return !!s && s.dist <= s.halfWidth && s.surfaceY - hf.height(x, z) > G.deep;
     });
-  const edge = (k: number): number => r3(G.z0 + ((G.z1 - G.z0) * k) / G.rows);
-  return Array.from({ length: G.rows }, (_, k): Box3 => {
+  const edge = (k: number): number => r3(zMin + ((zMax - zMin) * k) / rows);
+  return Array.from({ length: rows }, (_, k): Box3 => {
     const [z0, z1] = [edge(k), edge(k + 1)];
-    const x1 = z1 > G.wide.z ? G.wide.x1 : G.x1;
+    const x1 = z0 < 525 && z1 > 517 ? 119 : (z1 > G.wide.z ? G.wide.x1 : G.x1);
     let x0: number = G.x0;
     const [from, to] = [z0 - G.off, z1 + G.off];
     for (let z = from; z <= to + 1e-9; z += G.scan)
-      // (from the bank toward the river: the first deep place is the nearest. Whatever is further west than this matters to nobody)
       for (let x: number = G.bank; x > x0 - G.off - G.more; x -= G.scan) if (deepAt(x, z)) { x0 = r3(x + G.off + G.more); break; }
     for (const { kind, box: q, returnOnly } of level.zones)
       if (kind === 'deepWater' && !returnOnly && q.min.z <= to && q.max.z >= from && q.min.x < G.bank && q.max.x > x0 - G.off) x0 = r3(q.max.x + G.off + G.more);
-    return box3(x0, W.ground - G.under, z0, x1, W.gallery.y + G.over, z1);
+    return box3(x0, W.ground - G.under, z0, x1, yTop, z1);
   });
 }
-
-/** Low plants, drawn only: they may go without a trunk being left behind */
-const lowPlant = (d: Decor): boolean => d.kind === 'grass' || d.kind === 'reeds' || d.tag === 'shrub' || d.tag === 'moss';
-
-/** m in plan from a place to a solid's side */
-const toSolid = ({ shape, box: { min, max } }: Solid, x: number, z: number): number =>
-  shape === 'cylinder'
-    ? Math.max(0, Math.hypot(x - (min.x + max.x) / 2, z - (min.z + max.z) / 2) - (max.x - min.x) / 2)
-    : Math.hypot(Math.max(min.x - x, 0, x - max.x), Math.max(min.z - z, 0, z - max.z));
-
-/** Where a tent meant for `at` stands: there, or on the nearest free place (`camp.tents`). None free: there after all, and the test names what it touches */
-function tentPlace(at: P2, others: readonly P2[], solids: readonly Solid[], hf: Heightfield): P2 {
-  const { fire, reds, tents: T } = F.camp, reach = T.half + T.clear;
-  const near = solids.filter((s) => toSolid(s, at[0], at[1]) < reach + T.nudge);
-  const slope = Math.max(T.slope, hf.slopeDeg(at[0], at[1]));
-  const off = ([x, z]: P2, p: P2): number => Math.hypot(x - p[0], z - p[1]);
-  const free = (p: P2): boolean => off(fire.at, p) >= T.half + T.fire && others.every((q) => off(q, p) >= 2 * T.half) && reds.every((q) => off(q.at, p) >= T.half + T.man)
-    && hf.slopeDeg(p[0], p[1]) <= slope && near.every((s) => toSolid(s, p[0], p[1]) >= reach);
-  if (free(at)) return at;
-  for (let k = 1; k <= T.nudge * 10; k++) for (let a = 0; a < 48; a++) {
-    const p: P2 = [r3(at[0] + (k / 10) * Math.cos((a * Math.PI) / 24)), r3(at[1] + (k / 10) * Math.sin((a * Math.PI) / 24))];
-    if (free(p)) return p;
-  }
-  return at;
+/** Meadow battle ground (z 424..498, river excluded, ends 6 m south of tower face & 18 m south of landing 1). */
+export function watchV2MeadowGround(level: Pick<Level, 'terrain' | 'rivers' | 'zones'>): Box3[] {
+  return watchV2GroundRange(level, F.ground.z0, F.meadow.zSplit, 10, W.ground + 18);
 }
-
+/** Tower battle ground (z 498..530, river excluded). */
+export function watchV2Ground(level: Pick<Level, 'terrain' | 'rivers' | 'zones'>): Box3[] {
+  return watchV2GroundRange(level, F.ground.z0, F.ground.z1, 15, W.gallery.y + F.ground.over);
+}
 export const watchV2FightAfterStretch: PostStretchJob = (level, _parts, stretch) => {
   // (its place is the stretched valley's, as the tower's)
   if (!WATCH_V2_ON.on || !stretch) return;
   const replaced = (stretch.replaced ??= []);
   const hf = new Heightfield(level.terrain);
   const h = (x: number, z: number): number => hf.height(x, z);
-  const { camp: C, bays: B, top: O, leg } = F;
+  const { bays: B, top: O, leg } = F;
   const toward = (a: { x: number; z: number }, b: { x: number; z: number }): number => r3(yawOf({ x: b.x - a.x, y: 0, z: b.z - a.z }));
   const solids: Solid[] = [], decor: Decor[] = [], enemies: EnemySpawn[] = [];
 
-  // 1. THE CAMP
-  const [fx, fz] = C.fire.at;
-  const near = ([x, z]: P2, d: Decor): number => Math.hypot(d.pos.x - x, d.pos.z - z);
-  for (const { id, at: [x, z], size, on } of C.crates) {
-    const e = size / 2, under = solids.find((s) => s.id === on);
-    const land = [-e, 0, e].flatMap((dx) => [-e, 0, e].map((dz) => h(x + dx, z + dz)));
-    const [y0, y1] = under ? [under.box.max.y, under.box.max.y + size] : [Math.min(...land) - 0.4, Math.max(...land) + size];
-    solids.push({ id, leg, box: box3(r3(x - e), r3(y0), r3(z - e), r3(x + e), r3(y1), r3(z + e)), material: 'wood', tag: 'crate', climbable: false });
-  }
-  // (the tents after the crates: they keep clear of these too)
-  const tents: P2[] = [...C.tents.at];
-  tents.forEach((at, i) => { tents[i] = tentPlace(at, tents.filter((_, k) => k !== i), [...level.solids, ...solids], hf); });
-  const gone = new Set(level.decor.filter((d) => lowPlant(d) && (near(C.fire.at, d) < C.bare.fire
-    || tents.some((q) => near(q, d) < C.tents.half + C.bare.tent) || C.crates.some((q) => near(q.at, d) < q.size * Math.SQRT1_2 + C.bare.crate))));
-  decor.push({ id: C.fire.id, leg, kind: 'campfire', pos: feet(h, fx, fz), yaw: 0, scale: C.fire.scale, seed: 1 });
-  tents.forEach(([x, z], i) => decor.push({ id: C.tents.ids[i], leg, kind: 'house', pos: feet(h, x, z), yaw: toward({ x, z }, { x: fx, z: fz }), scale: C.tents.scale, seed: i + 1, tag: C.tents.tag }));
+  // 1. OPEN MEADOW (camp fire, tents, crates & reds 2140-2143 removed per Captain 3b92bfad — sorceress #2158 alone guards the Watch).
 
   // 2. THE WELL on the gallery, inside the low stone ring the tower has there; its open side to the way in from the last landing
   const well: Vec3 = { x: W.x, y: W.gallery.y, z: W.z };
@@ -239,28 +215,34 @@ export const watchV2FightAfterStretch: PostStretchJob = (level, _parts, stretch)
   pieces.solids.forEach((s, i) => solids.push({ ...s, id: [O.well.bodyId, O.well.roofId][i], leg }));
   decor.push({ ...pieces.mark, id: O.well.markId, leg });
 
-  // 3. THE EIGHTEEN
-  const add = (id: number, cls: NinjaClass, pos: Vec3, to: { x: number; z: number }, more: Partial<EnemySpawn> = {}): void =>
-    void enemies.push({ id, leg, kind: 'ninja', class: cls, pos, yaw: toward(pos, to), groupId: F.group, ...more });
-  for (const { id, at: [x, z], faces, sits } of C.reds) add(id, 'blade', feet(h, x, z), { x: faces[0], z: faces[1] }, sits ? { rest: 'sit' } : {});
+  // 3. One in the meadow, twelve on the stairs and three on the gallery.
+  const add = (id: number, cls: NinjaClass, pos: Vec3, to: { x: number; z: number }, more: Partial<EnemySpawn> = {}, groupId: number = F.group): void =>
+    void enemies.push({ id, leg, kind: 'ninja', class: cls, pos, yaw: toward(pos, to), groupId, ...more });
+  const meadowBoxes = watchV2MeadowGround(level);
+  add(F.meadow.sorceress.id, 'sorceress', feet(h, F.meadow.sorceress.at[0], F.meadow.sorceress.at[1]), { x: F.meadow.sorceress.faces[0], z: F.meadow.sorceress.faces[1] }, { ground: meadowBoxes, sorceressTune: { first: 3.0, stallClock: true, keepsToGround: true, alarmsGroup: true } });
   const posts = watchV2BayPosts();
   posts.forEach((q, i) => add(B.archers[i], 'archer', q.archer, q.faces, { watch: q.watch, guardBox: q.archerBox, tightFriendArc: true }));
   posts.forEach((q, i) => add(B.reds[i], 'blade', q.red, q.faces, { guardBox: q.redBox }));
   /** where he comes onto the gallery: from the last landing, in the south */
   const entry = { x: W.x, z: W.z - W.gallery.r };
-  for (const [q, cls] of [[O.ronin, 'wanderer'], [O.sorcerer, 'sorcerer']] as const) add(q.id, cls, { x: W.x + q.at[0], y: W.gallery.y, z: W.z + q.at[1] }, entry);
+  add(O.ronin.id, 'wanderer', { x: W.x + O.ronin.at[0], y: W.gallery.y, z: W.z + O.ronin.at[1] }, entry);
+  for (const k of O.knights) add(k.id, 'heavy', { x: W.x + k.at[0], y: W.gallery.y, z: W.z + k.at[1] }, entry);
 
-  // 4. THE BATTLE
+  // 4. The whole Watch shares one battle.
   const battle: Battle = {
     groupId: F.group,
     gap: F.rules.gap,
     pressing: { ...F.rules.pressing },
-    lanes: { far: [...B.archers, O.sorcerer.id], sep: F.rules.sep },
+    lanes: { far: [...B.archers], sep: F.rules.sep },
     ground: watchV2Ground(level),
     standBy: watchV2StandBy(),
     wandererLeaps: { id: O.ronin.id, marks: [{ low: { x: 106.2, y: 68.5, z: 523.4 }, high: { x: 97.8, y: 73.0, z: 515.5 } }] },
     well,
   };
+
+  // (the foot shrine's own lantern, as beside every save point: it marks the place, and `lanternBodies.ts` makes it solid)
+  const lamp = feet(h, F.shrine.lantern.at[0], F.shrine.lantern.at[1]);
+  decor.push({ id: F.shrine.lantern.id, kind: 'stoneLantern', tag: 'resume-shrine', leg, pos: lamp, yaw: toward(lamp, { x: F.shrine.faces[0], z: F.shrine.faces[1] }), scale: 1, seed: F.shrine.id });
 
   // 5. INTO THE LEVEL, where nobody has these numbers yet
   const taken = (what: string, id: number): never => { throw new Error(`the watch's fight: ${what} ${id} is taken or out of its range`); };
@@ -268,12 +250,25 @@ export const watchV2FightAfterStretch: PostStretchJob = (level, _parts, stretch)
   const [solidIds, decorIds, enemyIds] = [idsOf(level.solids), idsOf(level.decor), idsOf(level.spawns.enemies)];
   for (const { id } of [...solids, ...decor]) if (id > F.firstId || id < F.lastId || solidIds.has(id) || decorIds.has(id)) taken('id', id);
   for (const { id } of enemies) if (enemyIds.has(id)) taken('enemy', id);
-  if (level.spawns.enemies.some((e) => e.groupId === F.group) || level.battles?.some((b) => b.groupId === F.group)) taken('group', F.group);
-  replaced.push(...[...gone].map((d) => ({ kind: 'decor' as const, id: d.id, by: F.by, removed: true })));
-  level.decor = [...level.decor.filter((d) => !gone.has(d)), ...decor];
+  for (const g of [F.group]) if (level.spawns.enemies.some((e) => e.groupId === g) || level.battles?.some((b) => b.groupId === g)) taken('group', g);
+  level.decor = [...level.decor, ...decor];
   // (before the level's last solid, which stays the last)
   level.solids.splice(Math.max(0, level.solids.length - 1), 0, ...solids);
   level.spawns.enemies.push(...enemies);
+  const shPos = feet(h, F.shrine.at[0], F.shrine.at[1]);
+  const shrine95: Checkpoint = {
+    id: F.shrine.id,
+    name: F.shrine.name,
+    shrine: true,
+    pos: shPos,
+    yaw: toward(shPos, { x: F.shrine.faces[0], z: F.shrine.faces[1] }),
+    quiet: [box3(119, 49, 517, 125, 55, 525)],
+  };
+  // Insert shrine #95 in route order right after #15 ("Gorge shrine") so order (#15 -> #95 -> #93 -> #18) holds identically with boss exits on or off.
+  const after15 = level.checkpoints.findIndex((c) => c.id === 15);
+  level.checkpoints = after15 >= 0
+    ? [...level.checkpoints.slice(0, after15 + 1), shrine95, ...level.checkpoints.slice(after15 + 1)]
+    : [...level.checkpoints, shrine95];
   level.battles = [...(level.battles ?? []), battle];
   const record = (kind: 'solid' | 'decor' | 'enemy', list: readonly { id: number }[]): void => void replaced.push(...list.map(({ id }) => ({ kind, id, by: F.by, added: true })));
   record('solid', solids);
