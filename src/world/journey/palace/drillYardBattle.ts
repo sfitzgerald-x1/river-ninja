@@ -15,8 +15,8 @@ export const YARD_GROUP = 501;
 const FLOOR = 68, SOUTH = yawOf({ x: 0, y: 0, z: 1 });
 
 interface Block {
-  /** `hpMul`: his health in the garden (berserker 400, knight 270) */
-  leader: { id: number; class: NinjaClass; at: [number, number]; hpMul?: number };
+  /** (each leader with his class's own health: the user, of the yard's people, "they should have normal health") */
+  leader: { id: number; class: NinjaClass; at: [number, number] };
   men: { class: NinjaClass; ids: number[] };
   /** where the men's columns (x) and rows (z) stand; `ids` go row by row */
   x: number[]; z: number[];
@@ -26,14 +26,14 @@ interface Block {
 const from = (id: number, n: number): number[] => Array.from({ length: n }, (_, i) => id + i);
 export const YARD_BLOCKS: Record<'A' | 'C' | 'D', Block> = {
   // (each archer 10 m before a round target: every other of the seven posts, `render/world/drillYard.ts`)
-  A: { leader: { id: 3400, class: 'berserker', at: [37.5, 813.4], hpMul: 2 }, men: { class: 'archer', ids: from(3401, 4) }, x: DRILL_YARD.posts.xs.filter((_, i) => i % 2 === 0), z: [802], y: FLOOR, yaw: SOUTH },
-  C: { leader: { id: 3416, class: 'heavy', at: [13.9, 813.2], hpMul: 1.5 }, men: { class: 'blade', ids: [3004, 3005, 3006, ...from(3417, 5)] }, x: [11.2, 13, 14.8, 16.6], z: [809.2, 811], y: FLOOR, yaw: SOUTH },
+  A: { leader: { id: 3400, class: 'berserker', at: [37.5, 813.4] }, men: { class: 'archer', ids: from(3401, 4) }, x: DRILL_YARD.posts.xs.filter((_, i) => i % 2 === 0), z: [802], y: FLOOR, yaw: SOUTH },
+  C: { leader: { id: 3416, class: 'heavy', at: [13.9, 813.2] }, men: { class: 'blade', ids: [3004, 3005, 3006, ...from(3417, 5)] }, x: [11.2, 13, 14.8, 16.6], z: [809.2, 811], y: FLOOR, yaw: SOUTH },
   // (the lieutenant keeps his 130)
   D: { leader: { id: 3422, class: 'lieutenant', at: [-16, 808.6] }, men: { class: 'bandit', ids: from(3423, 8) }, x: [-18.7, -16.9, -15.1, -13.3], z: [804.5, 806.3], y: FLOOR, yaw: SOUTH },
 };
 
 export const YARD_POSTS: readonly GarrisonPost[] = Object.values(YARD_BLOCKS).flatMap(({ leader: l, men, x, z, y, yaw }): GarrisonPost[] => [
-  { id: l.id, space: 'KD', group: YARD_GROUP, class: l.class, at: [l.at[0], y, l.at[1]], yaw, rest: 'drill', ...(l.hpMul ? { hpMul: l.hpMul } : {}) },
+  { id: l.id, space: 'KD', group: YARD_GROUP, class: l.class, at: [l.at[0], y, l.at[1]], yaw, rest: 'drill' },
   ...men.ids.map((id, i): GarrisonPost => ({ id, space: 'KD', group: YARD_GROUP, class: men.class, at: [x[i % x.length], y, z[Math.floor(i / x.length)]], yaw, rest: 'drill', fodder: true })),
 ]);
 
