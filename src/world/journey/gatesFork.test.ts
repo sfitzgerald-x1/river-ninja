@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import { FIXED_DT, type Level } from '../../core/contract';
+import { FIXED_DT, type Level, type Solid } from '../../core/contract';
 import { emptyInput } from '../../core/input';
-import { Rng } from '../../core/math';
+import { box3, Rng } from '../../core/math';
 import { PhysicsWorld } from '../../core/physics';
 import { Sim } from '../../core/sim';
 import { createPlayer } from '../../mechanics/player';
@@ -281,18 +281,26 @@ describe('the fork in the thousand gates', () => {
     const cells = (L: Level) => {
       // (from outside only: never from her exit behind the seal, and red if it begins nowhere — reachPins.testkit.ts, `reachFrom`)
       const cl = reachFrom(L, dom, [...(f.gate ? [f.gate] : []), ...(f.seal ?? [])]);
-      return new Set(cl.nodes.filter((_, i) => cl.reached[i]).map((n) => `${Math.floor(n.x)},${Math.floor(n.z)},${n.y.toFixed(2)},${n.solid?.id ?? -1}`));
+      // (a place by where it is and what it is on, by the KIND of that piece: without the fork the pieces built after it have other numbers, and the summer village's back wall,
+      //  the same on both, came out as 54 new places)
+      return new Set(cl.nodes.filter((_, i) => cl.reached[i]).map((n) => `${Math.floor(n.x)},${Math.floor(n.z)},${n.y.toFixed(2)},${n.solid?.tag ?? 'ground'}`));
     };
     const was = { ...CLOSURE_OPTS };
     CLOSURE_OPTS.phase = 'never';
     try {
       const [a, b] = [cells(off), cells(on)];
       const spots = [...missing(off.solids, on.solids), ...missing(on.solids, off.solids)].map((q) => [(q.box.min.x + q.box.max.x) / 2, (q.box.min.z + q.box.max.z) / 2]);
-      const fresh = [...b].filter((k) => !a.has(k)).map((k) => k.split(',').map(Number));
-      const stray = fresh.filter(([x, z]) => !spots.some(([p, q]) => Math.hypot(x + 0.5 - p, z + 0.5 - q) < 2.6));
+      const news = (now: Set<string>) => [...now].filter((k) => !a.has(k)).map((k) => k.split(',')).map(([x, z, y, on]): [number, number, number, string] => [Number(x), Number(z), Number(y), on]);
+      const away = (of: [number, number, number, string][]) => of.filter(([x, z]) => !spots.some(([p, q]) => Math.hypot(x + 0.5 - p, z + 0.5 - q) < 2.6));
+      const fresh = news(b), stray = away(fresh);
       console.log(`FORK reach round fort 2: ${a.size} → ${b.size}; new ${fresh.length}: ${fresh.slice(0, 12).map((q) => q.join('/')).join('  ')}; away from any change ${stray.length}`);
       expect(stray).toEqual([]);
       expect(fresh.filter(([x, z]) => x > f.bounds.min.x && x < f.bounds.max.x && z > f.bounds.min.z && z < f.bounds.max.z)).toEqual([]);
+      // the control: one block more on the road past the village, far from the fork: its top is a new place, and the row must say so
+      const block: Solid = { id: 990_001, box: box3(-28, 20, 180, -26, new PhysicsWorld(on).groundHeight(-27, 181).y + 2, 182), material: 'stone', tag: 'control-block' };
+      const told = away(news(cells({ ...on, solids: [...on.solids, block] })));
+      console.log(`FORK reach, the control: ${told.length} new places away from any change, on ${[...new Set(told.map((q) => q[3]))].join(', ')}`);
+      expect(told.some(([x, z, , kind]) => kind === 'control-block' && x >= -29 && x <= -26 && z >= 179 && z <= 182), 'a place that is really new is told').toBe(true);
     } finally {
       Object.assign(CLOSURE_OPTS, was);
     }
