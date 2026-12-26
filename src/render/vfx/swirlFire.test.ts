@@ -35,7 +35,7 @@ function setup(mobile = false) {
 
 it('charges on the blade as well as at the feet, scaling with level; ordinary releases have no fire', () => {
   const { aura, draw, mesh, player } = setup();
-  aura.releaseWave({ pos: player.pos, radius: 3.8 });
+  aura.releaseWave({ ownerId: 1, charge: 1, pos: player.pos, radius: 3.8 });
   expect(draw(0.01)).toBe(0);
   const a = draw(0.01, 1),
     b = draw(0.01, 2),
@@ -50,7 +50,7 @@ it('charges on the blade as well as at the feet, scaling with level; ordinary re
 
 it.each([5, 6.5, 8])('moves to the %s m rim in a quarter second then holds the floor and fades', (radius) => {
   const { aura, draw, player, radii, fire } = setup();
-  aura.releaseWave({ pos: player.pos, radius: 3.8, groundY: 1, fireLevel: 3, fireRadius: radius, fireDuration: 0.9 });
+  aura.releaseWave({ ownerId: 1, charge: 1, pos: player.pos, radius: 3.8, groundY: 1, fireLevel: 3, fireRadius: radius, fireDuration: 0.9 });
   player.pos.x = 22;
   draw(0.125);
   expect(Math.max(...radii)).toBeCloseTo(radius / 2, 0);
@@ -75,7 +75,7 @@ it('shares the held ball batch and stays within the phone burst triangle count',
   aura.finish();
   const burst = mesh.geometry.drawRange.count;
   aura.clear();
-  aura.releaseWave({ pos: player.pos, radius: 3.8, groundY: 1, fireLevel: 3, fireRadius: 8, fireDuration: 0.9 });
+  aura.releaseWave({ ownerId: 1, charge: 1, pos: player.pos, radius: 3.8, groundY: 1, fireLevel: 3, fireRadius: 8, fireDuration: 0.9 });
   expect(draw(0.25)).toBeLessThanOrEqual(burst);
   expect(fire.count).toBe(0);
   aura.clear();

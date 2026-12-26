@@ -1,6 +1,6 @@
 import type { LowFire } from './lowFire';
 import * as T from 'three';
-import type { CharacterView, GroundSampler, HudView, ProjectileView } from '../../core/contract';
+import type { CharacterView, GameEvents, GroundSampler, HudView, ProjectileView } from '../../core/contract';
 import type { Vec3 } from '../../core/math';
 
 // Fire gathered at the raised palm, clear of the scarf.
@@ -314,14 +314,7 @@ export class BreathAura {
     }
   }
 
-  releaseWave(e: {
-    pos: Vec3;
-    radius: number;
-    fireLevel?: number;
-    fireRadius?: number;
-    fireDuration?: number;
-    groundY?: number;
-  }) {
+  releaseWave(e: GameEvents['chargeRelease']) {
     if (!e.fireLevel || !e.fireRadius || !e.fireDuration || e.groundY === undefined) return;
     this.waveOrigin.set(e.pos.x, e.groundY, e.pos.z);
     this.waveRadius = e.fireRadius;
@@ -333,7 +326,7 @@ export class BreathAura {
   // Appended after projectiles, in the held fireball's existing draw and buffer budget.
   swordFire(
     dt: number,
-    player: (CharacterView & { swirlFire?: number }) | undefined,
+    player: CharacterView | undefined,
     blade?: { grip: Vec3; tip: Vec3 },
     sample?: GroundSampler,
     fire?: LowFire,
