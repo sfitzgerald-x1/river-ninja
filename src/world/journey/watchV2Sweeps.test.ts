@@ -32,7 +32,7 @@ const GROUP = 245, RONIN = 2156;
 const ARCHERS = [2144, 2145, 2146, 2147, 2148, 2149];
 const REDS = [2150, 2151, 2152, 2153, 2154, 2155];
 const TOP = [RONIN];
-const ALL = [...ARCHERS, ...REDS, RONIN];
+const ALL = [2158, ...ARCHERS, ...REDS, RONIN];
 const DECK = W.gallery.y;
 /** he has come down: under this he is off the gallery and most of the sixth flight */
 const DOWN = 74.5;

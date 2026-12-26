@@ -157,10 +157,13 @@ export function watchV2GalleryBox(): Box3 {
 }
 
 /** Who stands by, and what makes him join (top of the file): the six reds from the lowest up, then the ronin and the sorcerer */
-export function watchV2StandBy(): NonNullable<Battle['standBy']> {
+/** The one data-only lever (Captain ce86eb26): when true, the 2 lowest lookouts' archers stand by until the stair and only the 4 upper wake with #2158. */
+export const WATCH_V2_UPPER_FOUR_ONLY = false;
+export function watchV2StandBy(upperFourOnly = WATCH_V2_UPPER_FOUR_ONLY): NonNullable<Battle['standBy']> {
   const { bays: B, top: { ronin } } = F, posts = watchV2BayPosts(), top = [posts[posts.length - 1].landingBox, watchV2GalleryBox()];
   return [
     ...posts.map((q, i) => ({ id: B.reds[i], on: [q.landingBox, q.stairBox], handsOn: [q.hangBox], also: [B.archers[i]] })),
+    ...(upperFourOnly ? posts.slice(0, 2).map((q, i) => ({ id: B.archers[i], on: [q.landingBox, q.stairBox], handsOn: [q.hangBox], also: [B.reds[i]] })) : []),
     { id: ronin.id, on: top },
   ];
 }

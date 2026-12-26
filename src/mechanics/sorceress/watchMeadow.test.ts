@@ -21,7 +21,7 @@ import { carryOver, currentEdition, MAP_EDITIONS, unseenEditions } from '../../g
 import { routeFacts } from '../../game/resume';
 import type { RunSave } from '../../game/runSave';
 import { buildJourney } from '../../world/ascent/journey';
-import { watchV2Ground, watchV2MeadowGround } from '../../world/journey/watchV2Fight';
+import { watchV2Ground, watchV2MeadowGround, watchV2StandBy } from '../../world/journey/watchV2Fight';
 import { createArcher } from '../archer';
 import { createCombatKit } from '../combat';
 import { createNinja } from '../enemies';
@@ -96,6 +96,28 @@ describe('Watch-foot Sorceress #2158 — no-ward Arm (iii) single battle 245 (Le
     expect(alertArchersOnStep).toEqual(ARCHERS);
     expect(awakeStandByOnStep).toEqual([]);
     expect(groupAlarms).toBe(1);
+  });
+
+
+  it('2b. data-only lever watchV2StandBy(true) (Captain ce86eb26): upper 4 archers alert in #2158 step, lowest 2 (2144, 2145) stay asleep', () => {
+    const lv = LV;
+    const keep = new Set(ALL14);
+    const b245 = { ...lv.battles!.find((b) => b.groupId === 245)!, standBy: watchV2StandBy(true) };
+    const sub = { ...lv, spawns: { ...lv.spawns, enemies: lv.spawns.enemies.filter((e) => keep.has(e.id)) }, battles: [b245] };
+    const sim = new Sim(sub);
+    const kit = createCombatKit();
+    const player = createPlayer({ spawn: { x: 101.5, y: sim.physics.terrainHeight(101.5, 480), z: 480 }, yaw: 0, combat: kit.combat, maxHp: 5000 });
+    sim.add(player);
+    const actors = spawnEnemies(sub, { ninja: byClass({ blade: createNinja, archer: createArcher, sorceress: createSorceress, wanderer: createWanderer }) }, { shuriken: kit.shuriken }, (a) => sim.add(a));
+    const battles = new Battles(sub);
+    const sorc = actors.find((a) => a.id === SORCERESS)!;
+    battles.step(sim.context(scriptedInput(), FIXED_DT));
+    sorc.notice(sim.context(scriptedInput(), FIXED_DT), player.pos, 'hit');
+    const upper = [2146, 2147, 2148, 2149].filter((id) => actors.find((a) => a.id === id)!.awareness() === 'alert');
+    const lower = [2144, 2145].filter((id) => actors.find((a) => a.id === id)!.awareness() !== 'unaware');
+    console.log(`[watchNoWard] 2b. upperFourOnly lever: upperAlert=[${upper.join(',')}], lowerAwake=[${lower.join(',')}]`);
+    expect(upper).toEqual([2146, 2147, 2148, 2149]);
+    expect(lower).toEqual([]);
   });
 
   it('3. Arm (iii) 60 s meadow fight: >= 6 casts/min, 0 pairs < 1 s, prints maxNoWarnGap & when it occurred', () => {
@@ -315,10 +337,10 @@ describe('Watch-foot Sorceress #2158 — no-ward Arm (iii) single battle 245 (Le
     const orderA = testOrder(SORCERESS);
     const orderB = testOrder(RONIN);
     console.log(`[watchNoWard] 6. well ownership: sorceress-last=(line="${orderA.beforeLine}", opened ${orderA.openedBefore}->${orderA.openedAfter}), ronin-last=(line="${orderB.beforeLine}", opened ${orderB.openedBefore}->${orderB.openedAfter})`);
-    expect(orderA.beforeLine).toContain('1 left');
+    expect(orderA.beforeLine).toContain('"left":1');
     expect(orderA.openedBefore).toBe(0);
     expect(orderA.openedAfter).toBe(1);
-    expect(orderB.beforeLine).toContain('1 left');
+    expect(orderB.beforeLine).toContain('"left":1');
     expect(orderB.openedBefore).toBe(0);
     expect(orderB.openedAfter).toBe(1);
   });
