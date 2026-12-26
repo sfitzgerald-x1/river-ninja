@@ -1,7 +1,6 @@
 // THE BANDITS AND THE LIEUTENANT KEEP TO THE OPEN ACT'S ARENA (shared/battle.ts `inArena`): the act's ground and the strip round it. Two acts side by side,
 // so that the battle's own edge lies 20 m farther out on that side: whatever stops them at the line is the arena. The stub player, put on his place before
 // every step and whole; no runner: the act is opened and who has arrived is told by hand.
-import { createHash } from 'node:crypto';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { FIXED_DT, type CharacterView, type EnemySpawn, type Level } from '../../core/contract';
 import { box3, type Vec3 } from '../../core/math';
@@ -9,6 +8,13 @@ import { arena, flatLevel } from '../archer/testkit';
 import { setActiveActGround, setArrivedInAct, type GardenBattleV2 } from '../shared/battle';
 import { yawToward } from '../shared/targeting';
 import type { BanditActor } from './bandit';
+
+/** A short fingerprint for the log (FNV-1a, 32 bits); the rows compare the fights themselves. */
+const fnv = (s: string): string => {
+  let h = 0x811c9dc5;
+  for (let i = 0; i < s.length; i++) h = Math.imul(h ^ s.charCodeAt(i), 0x01000193);
+  return (h >>> 0).toString(16).padStart(8, '0');
+};
 
 /** `on` false: every place is in the arena, for everybody (the classes as they were). */
 const guard = vi.hoisted(() => ({ on: true }));
@@ -242,7 +248,7 @@ describe('e. held to no arena', () => {
     // RED IF: a condition of the arena's holds without inArena saying no
     const now = fight(true, o), was = fight(false, o);
     // (its fingerprint: the same with the classes as they were before the arena)
-    console.log(`[bandit arena] ${name}: ${createHash('sha1').update(JSON.stringify(now.path) + now.log).digest('hex').slice(0, 12)}`);
+    console.log(`[bandit arena] ${name}: ${fnv(JSON.stringify(now.path) + now.log)}`);
     expect(now.warnings).toBeGreaterThan(0);
     expect(now.path).toEqual(was.path);
     expect(now.log).toBe(was.log);
