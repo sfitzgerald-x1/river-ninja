@@ -107,7 +107,8 @@ function built(): Level {
 describe("the temple garden's building blocks, alone on level ground", () => {
   const L = built(), ph = new PhysicsWorld(L);
   const tagged = (tag: string) => L.solids.filter((s) => s.tag === tag);
-  const ofBridge = (s: Solid) => s.tag === 'garden-bridge' || s.tag === 'garden-bridge-rail';
+  const isAbutment = (s: Solid) => s.tag === 'outcrop' && s.shape === 'cylinder' && s.box.min.x >= P.bridge.x0 && s.box.max.x <= P.bridge.x1 && s.box.min.z >= P.bridge.z0 && s.box.max.z <= P.bridge.z1;
+  const ofBridge = (s: Solid) => s.tag === 'garden-bridge' || s.tag === 'garden-bridge-rail' || isAbutment(s);
   /** how far a solid rises over the floor */
   const rise = (s: Solid) => s.box.max.y - P.floor;
 
@@ -163,13 +164,16 @@ describe("the temple garden's building blocks, alone on level ground", () => {
     expect(bad).toEqual([]);
   });
 
-  it('free ice under the bridge: nothing of it stands in the lake', () => {
+  it('free ice under the bridge: nothing stands in the open middle, only the two rounded abutments close the low ends', () => {
     const bad: string[] = [];
     let over = 0;
     for (let x: number = P.bridge.x0; x <= P.bridge.x1; x += 0.5) for (let z: number = P.bridge.z0; z <= P.bridge.z1; z += 0.25) {
       if (inLake(P.lake, x, z) >= 1) continue;
       over++;
-      for (const s of ph.querySolids(box3(x - 0.01, P.lake.ice - 0.5, z - 0.01, x + 0.01, P.floor, z + 0.01))) bad.push(`(${x}, ${z}): ${show(s)}`);
+      for (const s of ph.querySolids(box3(x - 0.01, P.lake.ice - 0.5, z - 0.01, x + 0.01, P.floor, z + 0.01))) {
+        if (isAbutment(s) && (z <= 869.5 + EPS || z >= 877.0 - EPS)) continue;
+        bad.push(`(${x}, ${z}): ${show(s)}`);
+      }
     }
     expect(over).toBeGreaterThan(300);
     expect(bad).toEqual([]);
@@ -530,8 +534,8 @@ for (const where of ['alone', 'in the finished level'] as const) describe(`on hi
     const z0 = free[0], z1 = free[free.length - 1];
     expect(z1 - z0, 'how wide the way under it is').toBeGreaterThanOrEqual(6);
     console.log(`UNDER THE BRIDGE, ${where}: free from z ${f2(z0)} to ${f2(z1)}`);
-    // (THE CONTROL: where the bank carries his head against the planks, there is no room. The ends of the arch are such places wherever the bank runs)
-    expect([z0 - 0.5, z1 + 0.5].map((z) => Array.from({ length: 41 }, (_, k) => inHisWay(ph, B.x0 + ((B.x1 - B.x0) * k) / 40, z)?.tag).some((tag) => tag === 'garden-bridge')), 'just beside the way').toEqual([true, true]);
+    // (THE CONTROL: where the abutments or low planks close the ends of the arch, there is no room)
+    expect([z0 - 0.5, z1 + 0.5].map((z) => Array.from({ length: 41 }, (_, k) => inHisWay(ph, B.x0 + ((B.x1 - B.x0) * k) / 40, z)?.tag).some((tag) => tag === 'garden-bridge' || tag === 'outcrop')), 'just beside the way').toEqual([true, true]);
     expect(free.length, 'one way, not two').toBe(Math.round((z1 - z0) / 0.25) + 1);
     for (const east of [true, false]) for (let n = 0; n < 10; n++) {
       const z = z0 + ((z1 - z0) * n) / 9, [x0, x1] = east ? [B.x0 - before, B.x1 + before] : [B.x1 + before, B.x0 - before];
@@ -549,6 +553,56 @@ for (const where of ['alone', 'in the finished level'] as const) describe(`on hi
       }
       const why = [k >= 180 && 'too late', jumps && 'he jumped', back && 'put back', low && 'he ducked', held && `held for ${held} steps`, highest > P.floor + up && `up at ${f2(highest)}`].filter(Boolean);
       if (why.length) bad.push(`${east ? 'east' : 'west'} on z ${f2(z)}: ${why.join(', ')}, at ${at3(p.pos)}`);
+    }
+    expect(bad).toEqual([]);
+  }, T);
+
+  it('out from under the bridge: old wedges are closed; from Sakura’s lines straight at either bank in <= 2 s (max still <= 0.3 s), 0/16 directions stuck, seal in <= 2 s', () => {
+    stands();
+    const B = P.bridge, bad: string[] = [];
+    // The three old wedged spots under the low ends are now closed by the rounded stone abutments
+    for (const [nm, x, z] of [['decent 5', 6.19, 867.85], ['ordinary 0', 6.08, 867.88], ['decent 0', 5.55, 878.37]] as const) {
+      if (!inHisWay(ph, x, z)) bad.push(`old wedge ${nm} (${x}, ${z}) is still open`);
+    }
+    const spots: readonly [string, number, number][] = [
+      ['decent 5 line', 6.19, 869.8],
+      ['ordinary 0 line', 6.08, 869.8],
+      ['decent 0 line', 5.55, 876.6],
+      ['west side', 3.65, 876.5],
+    ];
+    const clear = (x: number, z: number) => x < B.x0 || x > B.x1 || z < B.z0 || z > B.z1;
+    // Straight at either bank with the ordinary run: open ground within 2 s, never still > 0.3 s, never put back
+    for (const [nm, x, z] of spots) for (const [dir, yaw] of [['south', Math.PI], ['north', 0]] as const) {
+      const { sim, p } = world(L, { x, y: ph.terrainHeight(x, z), z }, yaw);
+      let back = 0, outAt = -1, still = 0, maxStill = 0;
+      sim.events.on('playerReturned', () => void back++);
+      for (let k = 0; k < Math.round(2.5 / FIXED_DT); k++) {
+        const bx = p.pos.x, bz = p.pos.z;
+        sim.step(toward(p.pos, p.pos.x + Math.sin(yaw) * 10, p.pos.z + Math.cos(yaw) * 10, 'run'), FIXED_DT);
+        if (Math.hypot(p.pos.x - bx, p.pos.z - bz) < 0.01) { still++; maxStill = Math.max(maxStill, still * FIXED_DT); } else still = 0;
+        if (outAt < 0 && clear(p.pos.x, p.pos.z)) { outAt = (k + 1) * FIXED_DT; break; }
+      }
+      if (back || outAt < 0 || outAt > 2 || maxStill > 0.3) bad.push(`${nm} -> ${dir}: outAt=${outAt < 0 ? 'never' : f2(outAt)}s maxStill=${f2(maxStill)}s back=${back} at ${at3(p.pos)}`);
+    }
+    // Sixteen directions (steps of 22.5°): sticks (< 0.5 m moved in 3 s) in 0 of 16
+    for (const [nm, x, z] of spots) for (let k = 0; k < 16; k++) {
+      const yaw = (k * Math.PI) / 8, { sim, p } = world(L, { x, y: ph.terrainHeight(x, z), z }, yaw);
+      let back = 0;
+      sim.events.on('playerReturned', () => void back++);
+      const from = { ...p.pos };
+      for (let n = 0; n < Math.round(3 / FIXED_DT); n++) sim.step(toward(p.pos, p.pos.x + Math.sin(yaw) * 10, p.pos.z + Math.cos(yaw) * 10, 'run'), FIXED_DT);
+      if (back || Math.hypot(p.pos.x - from.x, p.pos.z - from.z) < 0.5) bad.push(`${nm} yaw ${k * 22.5}°: stuck at ${at3(p.pos)} back=${back}`);
+    }
+    // Straight at the seal (31, 866): clears the bridge within 2 s
+    for (const [nm, x, z] of spots.slice(0, 3)) {
+      const { sim, p } = world(L, { x, y: ph.terrainHeight(x, z), z }, 0);
+      let back = 0, outAt = -1;
+      sim.events.on('playerReturned', () => void back++);
+      for (let k = 0; k < Math.round(2.5 / FIXED_DT); k++) {
+        sim.step(toward(p.pos, 31, 866, 'run'), FIXED_DT);
+        if (outAt < 0 && clear(p.pos.x, p.pos.z)) { outAt = (k + 1) * FIXED_DT; break; }
+      }
+      if (back || outAt < 0 || outAt > 2) bad.push(`${nm} -> seal: outAt=${outAt < 0 ? 'never' : f2(outAt)}s back=${back} at ${at3(p.pos)}`);
     }
     expect(bad).toEqual([]);
   }, T);
@@ -581,8 +635,8 @@ for (const where of ['alone', 'in the finished level'] as const) describe(`on hi
       let ways = 0;
       for (let k = 0; k < 8; k++) {
         const dx = Math.sin((k * Math.PI) / 4), dz = Math.cos((k * Math.PI) / 4), s = blocked(O, x, z, dx, dz);
-        // (the arch's low ends and the lanterns beside them stand on the shore: straight at them there is no way out)
-        if (s) { if (s.tag !== 'garden-bridge' && s.tag !== 'garden-bridge-rail' && s.tag !== 'garden-lantern') bad.push(`from (${f2(x)}, ${f2(z)}): ${show(s)} in his way`); continue; }
+        // (the arch's low ends, their stone abutments, and the lanterns beside them stand on the shore: straight at them there is no way out)
+        if (s) { if (s.tag !== 'garden-bridge' && s.tag !== 'garden-bridge-rail' && s.tag !== 'garden-lantern' && s.tag !== 'outcrop') bad.push(`from (${f2(x)}, ${f2(z)}): ${show(s)} in his way`); continue; }
         ways++;
         const why = runsOut(O, x, z, dx, dz);
         if (why) bad.push(why);
