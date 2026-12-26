@@ -949,7 +949,10 @@ export function squadFor(world: PhysicsWorld, groupId: number): Squad {
     const battle = battleOf(world.level, groupId);
     if (battle) {
       sq.turn = new SharedTurn(battle.room && !battle.pressing ? { ...battle, pressing: TURN.pressing } : battle);
-      if (battle.room) sq.turn.thereFirst(true);
+      if (battle.room) {
+        sq.turn.thereFirst(true);
+        sq.turn.openBlades(battle.lanes?.blades ?? 1);
+      }
       if (battle.yard) {
         sq.turn.nearFirst(true);
         sq.turn.thereFirst(true);

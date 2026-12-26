@@ -1826,6 +1826,10 @@ export class Battles {
       if (spec.lanes && (left.length || coven)) {
         // Give the far lane one chance to draw. Changing pose cannot buy another: only a warning buys time.
         const turn = squadFor(ctx.physics, spec.groupId).turn;
+        if (spec.room && (spec.lanes.blades ?? 1) > 1 && !run.lost && ctx.player?.alive()) {
+          const p = ctx.player.pos;
+          for (const a of left) if (!spec.lanes.far.includes(a.id)) turn?.bladeAt(a.id, a.pos.x - p.x, a.pos.z - p.z);
+        }
         const eligible = spec.lanes.far.some((id) => {
           const m = left.find((a) => a.id === id);
           return !!m && !standsBy(ctx.physics, m) && m.awareness?.() !== 'unaware';
