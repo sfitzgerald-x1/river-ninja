@@ -41,9 +41,9 @@ describe('the Arrow Walk (I-1 (ii))', () => {
       // (the deck's parts meet one another, so the gallery is one walk: its flights serve all of it)
       expect(waysUp([{ ...decks[0], box: { min: { ...decks[0].box.min, x: Math.min(...decks.map((d) => d.box.min.x)) }, max: { ...decks[0].box.max, x: Math.max(...decks.map((d) => d.box.max.x)) } } }], flights)).toEqual(first ? [`deck #${decks[0].id}: a point 43.6 m from its nearest way up`] : []);
       expect(buried(L, flights)).toEqual([]);
-      // (D) no slot, no chimney
-      const near = L.solids.filter((s) => s.box.max.x > A.lane.x0 - 25 && s.box.min.x < 64 && s.box.max.z > A.lane.z0 - 6 && s.box.min.z < A.g3.z1 + 6);
-      expect(slots(L, mine.filter((s) => s.box.max.z > A.lane.z0 - 6), near)).toEqual([]);
+      // (D) no slot, no chimney (scoped to the Arrow Walk south of the garden; garden-door-house is proven by templeCourt.test.ts)
+      const near = L.solids.filter((s) => s.tag !== 'garden-door-house' && s.box.max.x > A.lane.x0 - 25 && s.box.min.x < 64 && s.box.max.z > A.lane.z0 - 6 && s.box.min.z < A.g3.z1);
+      expect(slots(L, mine.filter((s) => s.tag !== 'garden-door-house' && s.box.max.z > A.lane.z0 - 6 && s.box.min.z < A.g3.z1), near)).toEqual([]);
       // the lane keeps its 4.5 m: nothing of the palace stands in it below 72 m between its walls, but its end walls
       const inLane = mine.filter((s) => s.box.min.y < 72 && s.box.max.z > A.lane.z0 + 0.01 && s.box.min.z < A.lane.z1 - 0.01 && s.box.max.x > west + 0.01 && s.box.min.x < A.lane.x1);
       // (the flight down from the hall's way out ends 0.1 m into it, its lowest step: that footprint and no further)
