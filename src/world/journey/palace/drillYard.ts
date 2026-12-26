@@ -7,6 +7,7 @@
 // drill posts, the racks and five low walls. Nothing here stands over 71.8 inside the yard: every barrier is 8.2 m over it.
 import type { Level, Solid } from '../../../core/contract';
 import { box3 } from '../../../core/math';
+import { AUTUMN_WIDER, AUTUMN_WIDER_ON } from './autumnWider';
 import { INNER_MAZE_ON } from './innerMaze';
 import { LADDER, PalaceBuilder } from './kit';
 import { TUNNEL_OUTER, YARD_TUNNEL, YARD_TUNNEL_ON } from './yardTunnel';
@@ -59,11 +60,30 @@ export function closeW1Bowl(level: Level): void {
 const bowlEnd = () => DRILL_YARD.w1.z0 + DRILL_YARD.w1Door.treads * DRILL_YARD.w1Door.tread;
 /** the top of its `k`-th tread from the door: equal risers from the sill to the deck */
 const treadTop = (k: number) => DRILL_YARD.w1Door.landing + ((LADDER.deck - DRILL_YARD.w1Door.landing) * k) / (DRILL_YARD.w1Door.treads + 1);
+/** THE STONE BEFORE THE YARD's NORTH WALL with the wider autumn behind it (`autumnWider.ts`), as high as that wall, and nobody stands on it: its last 0.3 m sheds him, in strips no wider than the slide-off fence.
+ *  THE OLD GATEHOUSE G-D is one such mass. AUTUMN's GATE TOWER is the other: closed toward the yard, and in it the room, open only to the north, where `gateOpenings` (gardenDoors.ts) cuts the wall */
+function northMasses(b: PalaceBuilder): void {
+  const { gate: Q, northTop: top } = AUTUMN_WIDER, { gd: G, lane } = DRILL_YARD, cut = top - 0.3, strips = 3, wide = (lane.z0 - G.z0) / strips, r3 = (v: number) => Math.round(v * 1000) / 1000;
+  const shed = (x0: number, x1: number) => {
+    for (let i = 0; i < strips; i++) b.slab(x0, cut, r3(G.z0 + i * wide), x1, top, r3(G.z0 + (i + 1) * wide), 'stone', 'court-coping').slideTop = true;
+  };
+  b.block(G.x0, G.z0, G.x1, lane.z0, cut, 'stone', 'court-wall');
+  shed(G.x0, G.x1);
+  // (the room's two sides and its back, and over its ceiling one piece)
+  b.block(Q.x0, Q.z0, Q.open[0], lane.z0, Q.head, 'stone', 'court-wall');
+  b.block(Q.open[1], Q.z0, Q.x1, lane.z0, Q.head, 'stone', 'court-wall');
+  b.block(Q.open[0], Q.z0, Q.open[1], Q.back, Q.head, 'stone', 'court-wall');
+  b.slab(Q.x0, Q.head, Q.z0, Q.x1, cut, lane.z0, 'stone', 'court-wall');
+  shed(Q.x0, Q.x1);
+}
+
 /** `lowLanding` false: the landing before W1's door at the deck's own height (a comparison build). `tunnel`: gate 2 opens into the tunnel to the garden */
 export function buildDrillYard(level: Level, lowLanding = true, tunnel = YARD_TUNNEL_ON.on): Solid[] {
   const D = DRILL_YARD;
   const b = new PalaceBuilder(level);
   const W = LADDER.barrier, S = LADDER.barrierSpine, deck = LADDER.deck;
+  /** autumn lies right behind the yard's north wall (only with the tunnel, which closes it in the east) */
+  const wider = tunnel && AUTUMN_WIDER_ON.on;
 
   // THE NORTH LINE (the shell's `yard-wall` runs at z 787.8 … 788.6) to 80; the two 1 m slots over W0's sides closed
   const north = level.solids.filter((s) => s.tag === 'yard-wall' && Math.abs(s.box.min.z - D.northLine.z0) < 0.05 && Math.abs(s.box.max.z - D.northLine.z1) < 0.05);
@@ -123,14 +143,22 @@ export function buildDrillYard(level: Level, lowLanding = true, tunnel = YARD_TU
   let wx = D.gd.x0;
   // (its west run as high as the west wall it meets: 1 m lower, whoever came down on it at x -40 had no way off)
   const L = LADDER.barrierLane, lane = L;
-  while (wx > D.lane.x0 && !ends(b, wx - 1, D.lane.z0, D.lane.z1, lane)) wx -= 1;
-  b.block(wx, D.lane.z0, D.gd.x0, D.lane.z1, lane, 'stone', 'court-wall');
+  if (!wider) {
+    while (wx > D.lane.x0 && !ends(b, wx - 1, D.lane.z0, D.lane.z1, lane)) wx -= 1;
+    b.block(wx, D.lane.z0, D.gd.x0, D.lane.z1, lane, 'stone', 'court-wall');
+  }
   const G = D.gd;
   if (tunnel) {
     // THE TUNNEL TO THE GARDEN (`yardTunnel.ts`): the old gatehouse is plain wall, and the lane's wall opens at gate 2, under its lintel. (The tunnel's own
     // side walls stand between the opening and the wall's ends)
-    b.block(G.x0, G.z0, G.x1, G.z1, L, 'stone', 'court-wall');
-    b.block(G.x1, D.lane.z0, TUNNEL_OUTER.x0, D.lane.z1, L, 'stone', 'court-wall');
+    if (wider) {
+      // (one wall from the garden's west wall to the tunnel: autumn's gate is cut into it)
+      b.block(AUTUMN_WIDER.west.x0, D.lane.z0, TUNNEL_OUTER.x0, D.lane.z1, AUTUMN_WIDER.northTop, 'stone', 'court-wall');
+      northMasses(b);
+    } else {
+      b.block(G.x0, G.z0, G.x1, G.z1, L, 'stone', 'court-wall');
+      b.block(G.x1, D.lane.z0, TUNNEL_OUTER.x0, D.lane.z1, L, 'stone', 'court-wall');
+    }
     b.block(TUNNEL_OUTER.x1, D.lane.z0, E.x0, D.lane.z1, S, 'stone', 'court-wall');
     b.slab(YARD_TUNNEL.x0, YARD_TUNNEL.head, YARD_TUNNEL.gateZ0, YARD_TUNNEL.x1, S, YARD_TUNNEL.gateZ1, 'stone', 'lintel');
   } else {
@@ -168,9 +196,13 @@ export function buildDrillYard(level: Level, lowLanding = true, tunnel = YARD_TU
   for (const [x0, x1] of [w1.west, w1.east]) for (const s of b.merlons(true, x0, x1, w1.z1 - 0.4, w1.z1, deck, heads)) s.slideTop = true;
   // W2, THE YARD's NORTH RAMPART (70.5) from G-D's east face: its rubble ramp at x −28 and its stair at x 52
   const w2 = D.w2;
-  // (the tunnel's mouth cuts it in two, deck and merlons alike)
-  const mouth: [number, number][] = tunnel ? [[TUNNEL_OUTER.x0, TUNNEL_OUTER.x1]] : [];
-  for (const [x0, x1] of tunnel ? [[w2.x0, TUNNEL_OUTER.x0], [TUNNEL_OUTER.x1, w2.x1]] : [[w2.x0, w2.x1]]) b.block(x0, w2.z0, x1, w2.z1, deck, 'stone', 'walk-deck');
+  // (the tunnel's mouth and autumn's gate tower cut it, deck and merlons alike)
+  const mouth: [number, number][] = [...(wider ? [[AUTUMN_WIDER.gate.x0, AUTUMN_WIDER.gate.x1] as [number, number]] : []), ...(tunnel ? [[TUNNEL_OUTER.x0, TUNNEL_OUTER.x1] as [number, number]] : [])];
+  let from = w2.x0;
+  for (const [x0, x1] of [...mouth, [w2.x1, w2.x1]]) {
+    b.block(from, w2.z0, x0, w2.z1, deck, 'stone', 'walk-deck');
+    from = x1;
+  }
   b.stair('+z', w2.z0 - 5.3, w2.z0, w2.ramp - 1.25, w2.ramp + 1.25, deck, 'rubble');
   b.stair('+z', w2.z0 - 4.2, w2.z0, w2.stair - 1.25, w2.stair + 1.25, deck, 'walk-stair');
   // (0.8 m, not 1.2: the drill yard's archers stand up there, and over 1.2 m two of the eight had a line to the middle of the yard)

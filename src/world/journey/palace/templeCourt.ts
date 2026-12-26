@@ -8,6 +8,9 @@
 // The last call of the palace's build, so no built id moves. The pagoda is built in courtPagoda.ts, the battle's edge and the berserker's house in gardenEdge.ts, the
 // trees and rocks in gardenLayouts.ts and gardenParts.ts; the posts, the gate and the shrines are lists in courtKeepers.ts.
 //
+// WITH THE WIDER AUTUMN (`AUTUMN_WIDER_ON`, autumnWider.ts) THE HALL IS GONE: `oldHall` takes its walls out, the west wall runs on south to the drill yard's north wall, and that wall closes the garden in the
+// south as far as the tunnel. What follows about the hall holds with that switch off.
+//
 // WHAT THE WALLS FOLLOW IN THE BUILT LEVEL (the audience hall comes before the lane, `hallFirst.ts`: without that this file builds nothing and throws):
 //  - the audience hall stands in the garden's south-west corner. Its own walls close it: the east wall up to z 853, whose garden side gives no hold (`westIce`, a
 //    switch of its own in `COURT.ice`), and the wall across it (z 852 to 853). West of it a wall goes on along the same line;
@@ -23,6 +26,7 @@ import { PhysicsWorld } from '../../../core/physics';
 import { SLIDE_TOP_MAX_WIDTH } from '../../slideTop';
 import { STRETCH_OF } from '../../stretchRecord';
 import { ARROW_WALK } from './arrowWalk';
+import { AUTUMN_WIDER, AUTUMN_WIDER_ON, NARROW_AUTUMN } from './autumnWider';
 import { copeWalls, COPING, COPINGS_OF, POCKET } from './copings';
 import { pagoda } from './courtPagoda';
 import { GARDEN } from './garden';
@@ -184,8 +188,9 @@ export { courtStands, MAINS };
 export const r3 = (v: number) => Math.round(v * 1000) / 1000;
 export const mid = (b: Box3) => ({ x: (b.min.x + b.max.x) / 2, z: (b.min.z + b.max.z) / 2 });
 const within = (b: Box3, r: Rect) => { const c = mid(b); return c.x > r.x0 && c.x < r.x1 && c.z > r.z0 && c.z < r.z1; };
-/** inside the garden's outer walls: in the bounds' south-west corner stands the audience hall, which stays as it is */
-const inGarden = (x: number, z: number) => x > GROUND.x0 && x < GROUND.x1 && z > GROUND.z0 && z < GROUND.z1 && !(x < CORNER.x && z < CORNER.z);
+/** inside the garden's outer walls. In the bounds' south-west corner stood the audience hall: with the wider autumn the garden runs over it and on to the drill yard's north wall, without it the hall stays as it is */
+const inGarden = (x: number, z: number) => x > GROUND.x0 && x < GROUND.x1 && z < GROUND.z1
+  && (AUTUMN_WIDER_ON.on ? z > (x < AUTUMN_WIDER.x1 ? AUTUMN_WIDER.z0 : GROUND.z0) : z > GROUND.z0 && !(x < CORNER.x && z < CORNER.z));
 const near = (a: number, b: number) => Math.abs(a - b) < 1e-6;
 
 /** What every building function works on. */
@@ -313,6 +318,17 @@ function clearBox(S: Site, side: keyof typeof OLD): void {
   removeSolids(S, (s) => gone.has(s));
 }
 
+/** THE AUDIENCE HALL's WALLS, what `clearBox` left of them south of z 853: both side walls with their copings, the wall walk's door in the east one, and the strip of floor along it. (Its landing and flight are the old
+ *  garden's pieces and go with those, `clearSite`) */
+const HALL_TAGS = new Set(['court-wall', COPING.tag, 'lintel', 'door-sill', 'hall-edge']);
+function oldHall(S: Site): void {
+  if (!AUTUMN_WIDER_ON.on) return;
+  const { west: [x0], east: [, x1] } = GARDEN.hall, R: Rect = { x0, z0: GROUND.z0, x1, z1: CORNER.z }, caps = COPINGS_OF.get(S.level);
+  const gone = new Set(S.level.solids.filter((s) => HALL_TAGS.has(s.tag ?? '') && within(s.box, R)));
+  for (const s of gone) caps?.delete(s.id);
+  removeSolids(S, (s) => gone.has(s));
+}
+
 /** THE HILLSIDE's STRIP BESIDE THE HALL (`HILLSIDE`) gave him back as far as the hall reached, z 869. It ends at the garden's walls: behind them is winter now. The next one, beside the storehouses, begins north of the
  *  room behind winter's gate; what it loses behind that room is one of `COURT.pockets`. */
 function hillside(S: Site): void {
@@ -321,8 +337,16 @@ function hillside(S: Site): void {
   const over = all.filter(({ box: q }) => q.max.x > GROUND.x0 && q.min.z < CORNER.z && q.max.z > CORNER.z);
   if (over.length !== 1) throw new Error(`the temple's garden: ${over.length} of the hillside's return zones reach over its west, not one`);
   const [q] = over, { min, max } = q.box, rec = STRETCH_OF.get(S.level);
-  q.box = box3(min.x, min.y, min.z, max.x, max.y, STEP_OUT);
+  q.box = box3(min.x, min.y, min.z, AUTUMN_WIDER_ON.on ? AUTUMN_WIDER.west.x0 : max.x, max.y, STEP_OUT);
   if (rec) (rec.replaced ??= []).push({ kind: 'zone', id: q.id, by: PALACE_BY });
+  // (the wider autumn: this strip and the lane's south of it end at the new west wall's outer face, in line with winter's, or they would lie on the court's own floor)
+  if (AUTUMN_WIDER_ON.on) {
+    const lane = all.filter(({ box: p }) => p.max.x > GROUND.x0 && near(p.max.z, GROUND.z0));
+    if (lane.length !== 1) throw new Error(`the temple's garden: ${lane.length} of the hillside's return zones lie beside the old lane, not one`);
+    const [l] = lane, { min: p, max: r } = l.box;
+    l.box = box3(p.x, p.y, p.z, AUTUMN_WIDER.west.x0, r.y, r.z);
+    if (rec) (rec.replaced ??= []).push({ kind: 'zone', id: l.id, by: PALACE_BY });
+  }
 
   const beside = all.filter(({ box: p }) => near(p.max.x, WEST.west.x0) && near(p.min.z, WEST.west.z0));
   if (beside.length !== 1) throw new Error(`the temple's garden: ${beside.length} of the hillside's return zones lie behind winter's gate, not one`);
@@ -396,9 +420,14 @@ function innerWall(S: Site): void {
 function westWall(S: Site): void {
   const { top, ...r } = COURT.west;
   if (!near(r.x1, GROUND.x0)) throw new Error(`the temple's garden: the storehouses' west wall ends at x ${r.x1}, the garden begins at ${GROUND.x0}`);
-  wall(S, r, top);
+  if (!AUTUMN_WIDER_ON.on) return wall(S, r, top);
+  // (autumn's, as far as the drill yard's north wall, whose west end is the corner)
+  const A = AUTUMN_WIDER.west;
+  wall(S, { ...r, z0: A.z1 }, top);
+  wall(S, { x0: A.x0, z0: AUTUMN_WIDER.z0, x1: A.x1, z1: A.z1 }, A.top);
 }
 function stepAtHall(S: Site): void {
+  if (AUTUMN_WIDER_ON.on) return;
   const { top, ...r } = COURT.step;
   wall(S, r, top);
 }
@@ -457,6 +486,7 @@ function terrace(S: Site): void {
 /** THE WALL WALK's DOOR INTO THE HALL, over its whole height, in one piece from its sill's foot: the sill goes. The opening over it is shut already
  *  (`hallFirst.ts`): that piece grows down. */
 function hallDoor(S: Site): void {
+  if (AUTUMN_WIDER_ON.on) return;
   const { level } = S, [x0, x1] = GARDEN.hall.east, G = GARDEN.w4Door, at = (s: Solid) => near(s.box.min.x, x0) && near(s.box.max.x, x1) && near(s.box.min.z, G.z0) && near(s.box.max.z, G.z1);
   const sill = level.solids.find((s) => s.tag === 'door-sill' && at(s)), shut = level.solids.find((s) => s.tag === 'court-wall' && at(s) && near(s.box.max.y, G.head));
   if (!sill || !shut) throw new Error(`the temple's garden: the wall walk's door into the hall has no ${sill ? 'filling' : 'sill'}`);
@@ -467,7 +497,7 @@ function hallDoor(S: Site): void {
 /** THE ICE ON THE HALL's EAST WALL (`COURT.ice`). Found by place, after `hallDoor`: the wall in its pieces and what fills its doorway. Each ends half a metre
  *  earlier, its coping with it, and the layer stands in that half metre from the same foot to the same top: no face moves, nothing is hollow behind it. */
 function westIce(S: Site): void {
-  if (!COURT.ice.on) return;
+  if (!COURT.ice.on || AUTUMN_WIDER_ON.on) return;
   const { level, b } = S, I = COURT.ice, cut = r3(I.x - I.deep), [z0, z1] = I.z;
   const TAGS = new Set(['court-wall', 'lintel']), caps = COPINGS_OF.get(level);
   const pieces = level.solids.filter((s) => TAGS.has(s.tag ?? '') && !s.slideTop && near(s.box.max.x, I.x) && s.box.min.z > z0 - 1e-6 && s.box.max.z < z1 + 1e-6);
@@ -543,7 +573,8 @@ export interface GardenDescent { name: string; /** whose way down it is: spring 
  *  THE WALLS' TOPS SHED (`slideTop`): nobody can be set down there as on a floor, whoever stands up there has to be held by the wave itself. */
 export function gardenDescents(level: Level): GardenDescent[] {
   const ph = new PhysicsWorld(level), d = COURT.descent;
-  return GARDEN_PLAN.descents.map(({ name, group, at: [x, z], into: way }) => {
+  return GARDEN_PLAN.descents.map(({ name, group, at, into: way }) => {
+    const [x, z] = (AUTUMN_WIDER_ON.on ? undefined : NARROW_AUTUMN.descents[name]) ?? at;
     const into: Vec3 = { x: way === '+x' ? 1 : 0, y: 0, z: way === '+z' ? 1 : way === '-z' ? -1 : 0 };
     const tx = x - into.x * d, tz = z - into.z * d, fx = x + into.x * d, fz = z + into.z * d;
     const top = Math.max(...level.solids.filter(({ box: q }) => tx > q.min.x && tx < q.max.x && tz > q.min.z && tz < q.max.z).map((s) => s.box.max.y));
@@ -576,6 +607,7 @@ const PARTS: [string, (S: Site) => void][] = [
   ['remains in the west', (S) => clearBox(S, 'west')],
   ['remains in the east', (S) => clearBox(S, 'east')],
   ['forecourt remains', clearSite],
+  ['old hall', oldHall],
   ['hillside', hillside],
   ['gatehouse', gatehouse],
   ['great stair', greatStair],

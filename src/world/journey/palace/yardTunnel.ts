@@ -1,5 +1,5 @@
 // THE TUNNEL FROM THE DRILL YARD TO THE GARDEN (`YARD_TUNNEL_ON`): one straight, lantern-lit way, 18 m deep, from gate 2 onto the garden's terrace. It takes the
-// place of the Arrow Walk with its gallery (`arrowWalk.ts`) and of the audience hall (`hallFirst.ts`): both are solid stone now, and gates 3, 5 and 13 are gone.
+// place of the Arrow Walk with its gallery (`arrowWalk.ts`) and of the audience hall (`hallFirst.ts`): both are part of autumn's court now (`autumnWider.ts`), and gates 3, 5 and 13 are gone.
 // Stretched coordinates, at the heights the palace is built at.
 //
 // TWO STEPS, for the temple's garden is built between them. `layGardenSouth` first: the garden's south wall, which its gates are cut into, and what else
@@ -9,6 +9,7 @@
 // The graph imports this file, and with it the shipped game: nothing of the level builder's (copings.ts, templeCourt.ts) may be imported here.
 import type { Level, Solid } from '../../../core/contract';
 import { box3, type Box3 } from '../../../core/math';
+import { AUTUMN_WIDER, AUTUMN_WIDER_ON } from './autumnWider';
 import { ARROW_WALK } from './courtData';
 import { GARDEN } from './garden';
 import { GARDEN_PLAN } from './gardenPlan';
@@ -16,6 +17,7 @@ import { HALL_FIRST, onPlan } from './hallIsFirst';
 import { LADDER, PalaceBuilder } from './kit';
 
 export const YARD_TUNNEL_ON = { on: true };
+export { AUTUMN_WIDER_ON };
 
 export const YARD_TUNNEL = { x0: 29.5, x1: 34.5, z0: 818.5, z1: 836.5, floor: 68.0, head: 73.5, gateZ0: 822, gateZ1: 823.5, stairZ0: 828, stairZ1: 831.5, terraceY: 69.5 };
 
@@ -36,19 +38,34 @@ const middleIn = ({ box: { min, max } }: Solid, x0: number, z0: number, x1: numb
   return x > x0 && x < x1 && z > z0 && z < z1;
 };
 
-/** BEFORE THE GARDEN IS BUILT. Returns the pieces of its south wall, which still need their copings (`cope`). */
+/** what grows, lies or is drawn there goes */
+const clearLand = (b: PalaceBuilder, x0: number, z0: number, x1: number, z1: number): void => {
+  b.clearAround(x0, z0, x1, z1, 0.01, 0.01);
+  b.removeDecor((d) => d.kind !== 'mist' && d.pos.x > x0 && d.pos.x < x1 && d.pos.z > z0 && d.pos.z < z1);
+};
+
+/** BEFORE THE GARDEN IS BUILT. Returns the pieces of its south wall, which still need their copings (`cope`).
+ *  WITH THE WIDER AUTUMN there is no such wall west of the tunnel: the court runs on to the drill yard's own north wall (drillYard.ts), over the ground of the lane and the hall. The hall's walls go while the garden is
+ *  built (`oldHall`, templeCourt.ts), which first counts what stands there. */
 export function layGardenSouth(level: Level): Solid[] {
   const b = new PalaceBuilder(level), { z0, z1 } = WALL, [hallWest] = GARDEN.hall.west, [e0, e1] = GARDEN.hall.east, door = GARDEN.w4Door, M = HALL_FIRST.mark;
   // the hall's north gallery with its flight goes (the garden's west lies there)
   const [g0, g1] = GARDEN.w5.north;
   for (const s of level.solids.filter((q) => (q.tag === 'walk-deck' || q.tag === 'walk-stair') && middleIn(q, HALL.x0, g0, HALL.x1, g1))) b.remove(s);
+  const wider = AUTUMN_WIDER_ON.on;
   // the wall walk's door into the hall is walled up
-  b.solid(box3(e0, LADDER.deck, door.z0, e1, door.head, door.z1), 'stone', 'court-wall');
+  if (!wider) b.solid(box3(e0, LADDER.deck, door.z0, e1, door.head, door.z1), 'stone', 'court-wall');
   // THE SOUTH WALL: west of the hall to where the rock is as high, along hall and garden to the tunnel, and from the tunnel to the x 62 wall
   let rim = hallWest;
-  while (rim > WALL.x0 && b.low(rim - 1, z0, rim, z1) < LADDER.barrierPagoda - 0.5) rim -= 1;
-  const runs: [number, number, number][] = [[rim, hallWest, LADDER.barrierPagoda], [hallWest, e1, LADDER.barrierLane], [e1, O.x0, LADDER.barrierLane], [O.x1, WALL.x1, LADDER.barrierSpine]];
+  while (!wider && rim > WALL.x0 && b.low(rim - 1, z0, rim, z1) < LADDER.barrierPagoda - 0.5) rim -= 1;
+  const runs: [number, number, number][] = [[rim, hallWest, LADDER.barrierPagoda], [hallWest, e1, LADDER.barrierLane], [e1, O.x0, LADDER.barrierLane], [O.x1, WALL.x1, LADDER.barrierSpine]].slice(wider ? 3 : 0) as [number, number, number][];
   const walls = runs.filter(([x0, x1]) => x1 > x0).map(([x0, x1, top]) => b.block(x0, z0, x1, z1, top, 'stone', 'court-wall'));
+  if (wider) {
+    // (before the garden is laid out, so that nothing of its own goes)
+    clearLand(b, AUTUMN_WIDER.x0, AUTUMN_WIDER.z0, AUTUMN_WIDER.x1, z1);
+    clearLand(b, AUTUMN_WIDER.x0, z1, e1, HALL.z1);
+    level.drawn = level.drawn?.filter((d) => d.tag !== 'palace-hall-roof');
+  }
   // THE MARK by which `buildTempleCourt` knows that the way no longer leads through the garden's west: a stand-in, `buildYardTunnel` takes it out again
   b.solid(box3(M.x[0], FOOT, M.z[0], M.x[1], LADDER.deck, M.z[1]), 'stone', M.tag);
   return walls;
@@ -57,11 +74,6 @@ export function layGardenSouth(level: Level): Solid[] {
 /** AFTER THE GARDEN, before the gates are placed. */
 export function buildYardTunnel(level: Level): Solid[] {
   const b = new PalaceBuilder(level), S = LADDER.barrierSpine;
-  /** what grows, lies or is drawn there goes */
-  const clear = (x0: number, z0: number, x1: number, z1: number) => {
-    b.clearAround(x0, z0, x1, z1, 0.01, 0.01);
-    b.removeDecor((d) => d.kind !== 'mist' && d.pos.x > x0 && d.pos.x < x1 && d.pos.z > z0 && d.pos.z < z1);
-  };
   /** a wall whose last 0.3 m sheds him, as every court wall's does */
   const coped = ({ min, max }: Box3, tag: string) => {
     b.solid(box3(min.x, min.y, min.z, max.x, max.y - CAP, max.z), 'stone', tag);
@@ -69,7 +81,7 @@ export function buildYardTunnel(level: Level): Solid[] {
   };
 
   // ---- the tunnel
-  clear(O.x0, T.z0, O.x1, T.z1);
+  clearLand(b, O.x0, T.z0, O.x1, T.z1);
   coped(box3(O.x0, FOOT, T.z0, T.x0, S, WALL.z1), 'tunnel-wall');
   coped(box3(T.x1, FOOT, T.z0, O.x1, S, WALL.z1), 'tunnel-wall');
   // (its ceiling, but for the lintel over gate 2, which is the drill yard's; a coped lip, 1 m deep, at either end)
@@ -99,10 +111,11 @@ export function buildYardTunnel(level: Level): Solid[] {
   for (const [z, y] of [[824.5, T.floor], [828.5, 68.4], [832.5, T.terraceY]])
     for (const x of [29.9, 34.1]) b.addDecor({ kind: 'stoneLantern', tag: 'yard-tunnel', leg: 4, pos: { x, y, z }, yaw: 0, scale: 1, seed: Math.round(z * 10 + x) });
 
-  // ---- the lane and hall stay shut off behind the tunnel and perimeter walls (not filled; `rn/autumn-wider` opens both into autumn)
+  // ---- the lane east of the tunnel stays shut off behind its walls (not filled). West of it lane and hall are autumn's; with that switch off they are shut off too
   for (const s of level.solids.filter((q) => onPlan(q, HALL_FIRST.mark))) b.remove(s);
-  clear(-40.5, T.gateZ1, O.x0, WALL.z0);
-  clear(O.x1, T.gateZ1, WALL.x1, WALL.z0);
+  clearLand(b, O.x1, T.gateZ1, WALL.x1, WALL.z0);
+  if (AUTUMN_WIDER_ON.on) return b.added;
+  clearLand(b, -40.5, T.gateZ1, O.x0, WALL.z0);
   const H = HALL, inHall = new Set(['walk-deck', 'walk-stair', 'merlon', 'hall-edge']);
   for (const s of level.solids.filter((q) => inHall.has(q.tag ?? '') && middleIn(q, H.x0, H.z0, H.x1, H.z1))) b.remove(s);
   return b.added;

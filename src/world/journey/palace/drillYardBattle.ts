@@ -8,6 +8,7 @@
 // It begins with the alarm, not on a mark. The three who stood here before the 36 keep their ids (3004-3006 among C's reds).
 import type { Battle, NinjaClass } from '../../../core/contract';
 import { box3, yawOf, type Box3 } from '../../../core/math';
+import { AUTUMN_WIDER, AUTUMN_WIDER_ON } from './autumnWider';
 import { DRILL_YARD } from './drillYard';
 import type { GarrisonPost } from './garrison';
 
@@ -39,10 +40,12 @@ export const YARD_POSTS: readonly GarrisonPost[] = Object.values(YARD_BLOCKS).fl
 
 /** THE DOORSTEP: the ground before the sanmon with the shrine, outside the battle */
 export const YARD_DOORSTEP = { x0: 24, x1: 33, z1: 799 };
-/** The battle's ground: the yard's floor but for the doorstep, and both wall-walks, so that nobody steps out of it by going up there. */
+/** The battle's ground: the yard's floor but for the doorstep, and both wall-walks, so that nobody steps out of it by going up there.
+ *  The south walk but for autumn's gate tower, which cuts it in two: the room in there is the garden's. */
 export function yardGround(): Box3[] {
-  const { floor: F, w1, w2 } = DRILL_YARD, S = YARD_DOORSTEP, box = (x0: number, z0: number, x1: number, z1: number): Box3 => box3(x0, 60, z0, x1, 95, z1);
-  return [box(F.x0, w1.z0, S.x0, F.z1), box(S.x0, S.z1, S.x1, F.z1), box(S.x1, w1.z0, F.x1, F.z1), box(w2.x0, w2.z0, w2.x1, w2.z1)];
+  const { floor: F, w1, w2 } = DRILL_YARD, S = YARD_DOORSTEP, Q = AUTUMN_WIDER.gate, box = (x0: number, z0: number, x1: number, z1: number): Box3 => box3(x0, 60, z0, x1, 95, z1);
+  return [box(F.x0, w1.z0, S.x0, F.z1), box(S.x0, S.z1, S.x1, F.z1), box(S.x1, w1.z0, F.x1, F.z1),
+    ...(AUTUMN_WIDER_ON.on ? [box(w2.x0, w2.z0, Q.x0, w2.z1), box(Q.x1, w2.z0, w2.x1, w2.z1)] : [box(w2.x0, w2.z0, w2.x1, w2.z1)])];
 }
 /** The first alarm wakes everybody; four press him at once (the runner: the Enemies coder's). The other blocks turn to him and raise their weapons for 1.5 s before they run. */
 export const yardBattle = (): Battle => ({

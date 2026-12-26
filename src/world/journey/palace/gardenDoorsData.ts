@@ -1,5 +1,6 @@
 // Data-only exports shared by world drawing (index.ts, gardenCues.ts, keepersWash.ts) and the garden doors builder,
 // so render/world never pulls copings/templeCourt/stretch into the startup bundle (guarded by levelImports.test.ts).
+import { AUTUMN_WIDER_ON, NARROW_AUTUMN } from './autumnWider';
 import { GARDEN_PLAN, type Rect } from './gardenPlan';
 
 const r3 = (v: number) => Math.round(v * 1000) / 1000;
@@ -8,7 +9,7 @@ export type GardenGroup = 1 | 2 | 3 | 4;
 /** the tag of a door's two shut leaves, the only solids that have it: whoever opens the door takes them out. (Spring's keeps the one the renderer knows, `COURT.berserker.tag`) */
 export const doorTag = (group: GardenGroup): string => (group === 1 ? 'berserker-gate' : `garden-door-${group}`);
 export const DOOR_PARTS = {
-  /** a room's own walls and ceiling (autumn's has none: it lies in the wall's mass) */
+  /** a room's own walls and ceiling (autumn's has none: it lies in a mass of stone, the drill yard's gate tower) */
   tag: 'garden-door-house',
   /** what closes the berserker's niche behind the wall */
   niche: 'garden-door-niche',
@@ -34,13 +35,13 @@ const behind = ({ into, face }: Pick<DoorPlace, 'into' | 'face'>, u0: number, u1
 
 export function doorPlaces(): DoorPlace[] {
   const { half, shell, places, stone: Q } = GARDEN_PLAN.doors, K = DOOR_PARTS, G = GARDEN_PLAN.berserkerGate;
-  /** (`leaf`: how far before the face the leaves' front stands, `deep`: how far the room reaches behind it, `back`: the wall behind that) */
-  const gate = (group: GardenGroup, into: DoorPlace['into'], face: number, mid: number, leaf: number, deep: number, back: number = shell): DoorPlace => {
+  /** (`leaf`: how far before the face the leaves' front stands, `deep`: how far the room reaches behind it, `back`: the wall behind that, `side`: those beside it) */
+  const gate = (group: GardenGroup, into: DoorPlace['into'], face: number, mid: number, leaf: number, deep: number, back: number = shell, side: number = shell): DoorPlace => {
     const at = { into, face }, wide = group === 4 ? Q.mouth : half, thick = group === 2 ? K.stone : group === 4 ? Q.thick : K.leaf, a = mid - wide, c = mid + wide;
-    return { group, into, face, mid, leaf: r3(into === '-x' ? face - leaf : face + leaf), room: behind(at, a, c, 0, deep), inside: behind(at, a, c, Math.max(0, thick - leaf), deep), house: behind(at, a - shell, c + shell, 0, deep + back) };
+    return { group, into, face, mid, leaf: r3(into === '-x' ? face - leaf : face + leaf), room: behind(at, a, c, 0, deep), inside: behind(at, a, c, Math.max(0, thick - leaf), deep), house: behind(at, a - side, c + side, 0, deep + back) };
   };
-  return [gate(1, '-x', G.x, G.z, 0, G.back - G.x), ...places.map(({ group, at: [x, z], into, leaf, room, back, forward }): DoorPlace => {
-    const D = into === '+z' ? gate(group, into, z, x, leaf, room, back) : gate(group, into, x, z, leaf, room, back);
+  return [gate(1, '-x', G.x, G.z, 0, G.back - G.x), ...places.map((p) => (p.group === 3 && !AUTUMN_WIDER_ON.on ? NARROW_AUTUMN.door : p)).map(({ group, at: [x, z], into, leaf, room, back, side, forward }): DoorPlace => {
+    const D = into === '+z' ? gate(group, into, z, x, leaf, room, back, side) : gate(group, into, x, z, leaf, room, back, side);
     return forward ? { ...D, forward } : D;
   })];
 }

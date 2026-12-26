@@ -17,8 +17,9 @@ export interface EdgeRun { along: 'x' | 'z'; line: number; from: number; to: num
 
 export const GARDEN_PLAN = {
   floor: 68,
-  /** the whole garden inside its outer walls. South of z 853 it ends at x -28 in the west: the audience hall stands there */
+  /** the whole garden inside its outer walls, but for what autumn has won in the south-west: x -57 to 28.5 from z 823.5 on (`autumnWider.ts`). The other walls and the drawing go by these bounds */
   bounds: { x0: -57, z0: 833, x1: 112, z1: 897 } as Rect,
+  /** the corner of the audience hall, which stood south-west of it: open now, but the drawn seasons' line and the beds are still reckoned from it (`render/world`) */
   hallCorner: { x: -28, z: 853 },
   /** THE BATTLE's GROUND, with the berserker's avenue; round it runs the edge */
   ground: { x0: -26, z0: 833, x1: 64, z1: 897 } as Rect,
@@ -73,7 +74,9 @@ export const GARDEN_PLAN = {
   grounds: {
     1: [{ x0: 15, z0: 853, x1: 47, z1: 885 }, { x0: 47, z0: 862, x1: 112, z1: 885 }, { x0: 31, z0: 885, x1: 112, z1: 897 }], // spring
     2: [{ x0: 15, z0: 853, x1: 47, z1: 885 }, { x0: 31, z0: 833, x1: 112, z1: 853 }, { x0: 47, z0: 853, x1: 112, z1: 866.5 }], // summer (over the river's arm to its far bank: the small bridge is one season's whole, with the bank it ends on; the Mechanics Lead, 25 Dec)
-    3: [{ x0: 15, z0: 853, x1: 47, z1: 885 }, { x0: -28, z0: 833, x1: 31, z1: 853 }, { x0: -28, z0: 853, x1: 15, z1: 857 }, { x0: -22, z0: 857, x1: 15, z1: 859 }, { x0: -10.7, z0: 859, x1: 15, z1: 861 }, { x0: 0.9, z0: 861, x1: 15, z1: 863 }, { x0: -37, z0: 853, x1: -28, z1: 855.5 }], // autumn
+    3: [{ x0: 15, z0: 853, x1: 47, z1: 885 }, { x0: -28, z0: 833, x1: 31, z1: 853 }, { x0: -28, z0: 853, x1: 15, z1: 857 }, { x0: -22, z0: 857, x1: 15, z1: 859 }, { x0: -10.7, z0: 859, x1: 15, z1: 861 }, { x0: 0.9, z0: 861, x1: 15, z1: 863 }, { x0: -37, z0: 853, x1: -28, z1: 855.5 },
+      // (the old hall with the strip west of it, and the old lane, out to its gate; beside the way in it keeps `terrace.off` from the shrine's quiet)
+      { x0: -57, z0: 823.5, x1: -28, z1: 853 }, { x0: -28, z0: 823.5, x1: 28.5, z1: 832.4 }, { x0: -28, z0: 832.4, x1: 23.9, z1: 833 }], // autumn
     4: [{ x0: 15, z0: 853, x1: 47, z1: 885 }, { x0: -57, z0: 864, x1: 15, z1: 885 }, { x0: -57, z0: 885, x1: 31, z1: 897 }, { x0: -57, z0: 862, x1: 6.7, z1: 864 }, { x0: -57, z0: 860, x1: -4.9, z1: 862 }, { x0: -57, z0: 858, x1: -16.4, z1: 860 }, { x0: -57, z0: 856, x1: -28, z1: 858 }, { x0: -57, z0: 853, x1: -39, z1: 856 }], // winter
   } as Record<1 | 2 | 3 | 4, readonly Rect[]>,
 
@@ -83,8 +86,8 @@ export const GARDEN_PLAN = {
     { name: 'F2', group: 1, at: [85, 897] as P2, into: '-z' },
     { name: 'S1', group: 2, at: [64.5, 833] as P2, into: '+z' },
     { name: 'S2', group: 2, at: [70.5, 833] as P2, into: '+z' },
-    { name: 'A1', group: 3, at: [4, 833] as P2, into: '+z' },
-    { name: 'A2', group: 3, at: [22.6, 839] as P2, into: '+z' }, // (on the stretch of wall that steps forward round autumn's gate)
+    { name: 'A1', group: 3, at: [4, 823.5] as P2, into: '+z' },
+    { name: 'A2', group: 3, at: [22.6, 823.5] as P2, into: '+z' }, // (both on the drill yard's north wall, either side of autumn's gate)
     { name: 'W1', group: 4, at: [-17, 897] as P2, into: '-z' },
     { name: 'W2', group: 4, at: [-57, 881.6] as P2, into: '+x' },
     { name: 'W3', group: 4, at: [16, 897] as P2, into: '-z' }, // (onto the lake's north-east shore)
@@ -115,19 +118,19 @@ export const GARDEN_PLAN = {
   wispsRise: [[8.9, 864.6], [13.2, 867.2], [16.4, 872], [15, 877.4]] as readonly P2[],
 
   /** THE GATES OF SUMMER, AUTUMN AND WINTER (spring's is `berserkerGate`): `at` the middle of the face, `half` half the clear opening and `high` its height. ALL FOUR LIE FLUSH IN THE GARDEN's OUTER WALL
-   *  (the user: "make sure all spawn gates are flush with walls"), with a closed room behind, whose own walls, back and ceiling are `shell` thick. Round autumn's the wall itself steps forward. (`wide` and `deep`: how much
+   *  (the user: "make sure all spawn gates are flush with walls"), with a closed room behind, whose own walls, back and ceiling are `shell` thick. (`wide` and `deep`: how much
    *  the planting keeps free round each) */
   doors: {
     half: 3, high: 3.9, wide: 9, deep: 4.5, shell: 1,
-    /** `leaf`: from the gate's face to the shut leaves' front, less than nothing: behind the face. `room`: how far the room reaches behind the face, `back`: how thick the wall behind it is, if not `shell`. SUMMER is a cave with
+    /** `leaf`: from the gate's face to the shut leaves' front, less than nothing: behind the face. `room`: how far the room reaches behind the face, `back` and `side`: how thick the wall behind it and those beside it are, if not `shell`. SUMMER is a cave with
      *  a stone door at its end, AUTUMN a passage with a double door at its end, WINTER a round stone that rolls aside. What stops him is always something he sees.
-     *  `forward`: THE WALL STEPS FORWARD to the gate's face from x0 to x1, in its full height, one solid mass but for the gate (the user must not see a house in front of a wall again): x0 a plain corner, x1 where it meets the
-     *  way in's landing (`terrace.floor`). Its front keeps 3 m from the pagoda's balcony. Autumn's room reaches 1 m into the old south wall; 0.5 m of that stay behind it, for there runs the archers' gallery of the lane */
+     *  AUTUMN's lies in the drill yard's north wall, its room in a closed mass of stone that cuts the yard's rampart in two (`autumnWider.ts`, built with the yard).
+     *  `forward`: THE WALL STEPS FORWARD to the gate's face from x0 to x1, in its full height, one solid mass but for the gate (the user must not see a house in front of a wall again). No gate has it now but autumn's old one (`NARROW_AUTUMN`) */
     places: [
       { group: 2, at: [54, 833], into: '+z', leaf: -4.1, room: 6.5 },
-      { group: 3, at: [15.5, 839], into: '+z', leaf: -4.5, room: 7, back: 0.5, forward: { x0: 7, x1: 26 } },
+      { group: 3, at: [15.5, 823.5], into: '+z', leaf: -1.3, room: 4.4, back: 0.6, side: 0.5 },
       { group: 4, at: [-57, 873], into: '+x', leaf: 0.9, room: 6 },
-    ] as readonly { group: 2 | 3 | 4; at: P2; into: '+z' | '+x'; leaf: number; room: number; back?: number; forward?: { x0: number; x1: number } }[],
+    ] as readonly { group: 2 | 3 | 4; at: P2; into: '+z' | '+x'; leaf: number; room: number; back?: number; side?: number; forward?: { x0: number; x1: number } }[],
     /** THE EDGES HE CATCHES beside the gates, one on either side: where each begins along the wall. Clear of leaves, trunks and the stone's whole way: winter's southern one lies against the pier behind the place
      *  where the stone comes to rest. Only winter has them still */
     ledges: { 1: [], 2: [], 3: [], 4: [] } as Record<1 | 2 | 3 | 4, readonly number[]>, // (winter's went last, 25 Dec: on one of them nobody pressed him for 4.25 s. Autumn's went too: from both of them he leapt onto the pagoda's balcony, flown 24 Dec. Spring's and summer's have none, the Mechanics Lead, 24 Dec: a place he can reach is a place to fight or it is not there. On spring's nobody pressed him, on summer's not the knight once he was alone)
