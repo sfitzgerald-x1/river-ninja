@@ -52,7 +52,8 @@ const BERSERKER = 2511, WHITES = [2512, 2513], THREE = [BERSERKER, ...WHITES], G
 const DEN = 271;
 const ROSTERS = [first, second, third, fourth, fifth, sixth, seventh] as unknown as Row[][];
 /** the edition the saves are from */
-const BEFORE = 7, SEVENTH = ROSTERS[BEFORE - 1];
+// (the two reds behind the door by the brook, group 520, left for good with edition 14; no switch brings them back)
+const BEFORE = 7, SEVENTH = ROSTERS[BEFORE - 1].filter((r) => r[2] !== 520);
 
 const NEXT: MapEdition = MAP_EDITIONS.find((e) => e.changed.groups?.includes(G)) ?? { edition: currentEdition(MAP_EDITIONS) + 1, news: 'the campfire', changed: { groups: [G] } };
 const EDITIONS: readonly MapEdition[] = [...MAP_EDITIONS.filter((e) => e.edition < NEXT.edition), NEXT];
