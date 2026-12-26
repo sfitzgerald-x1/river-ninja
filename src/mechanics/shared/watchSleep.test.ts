@@ -15,7 +15,6 @@ import { buildJourney } from '../../world/ascent/journey';
 import { WATCH_V2 } from '../../world/journey/watchV2';
 import { Battles } from '../enemies/battle';
 import { WANDERER } from '../wanderer/tuning';
-import { battleOf, onGround } from './battle';
 import { deliverHit, makeHit } from './damage';
 import { ABILITY, ARCHER, DROP, NINJA, STEALTH } from './tuning';
 
@@ -42,8 +41,6 @@ const off = (to: { x: number; z: number }, dir: number, d: number): Spot => ({ x
 /** From 150 m to 4 m from `to` (their middle, below the gallery), then he goes for the nearest by himself for `fight` s. */
 const comes = (dir: number, speed: number, fight: number, to: { x: number; z: number } = mid): Way => ({ at: (t) => (150 - speed * t > 4 ? off(to, dir, 150 - speed * t) : null), seconds: 146 / speed + fight, sneak: speed < 4 });
 /** the middle of the four reds, who stand on the ground */
-/** Named far-approach point on the south meadow (~70 m from the tower, where the old camp stood). */
-const reds = { x: 102.35, z: 442.65 };
 
 /** All that is compared of one of them. The clip clock of a sleeping sorcerer stands still, and a sleeping red's too (ninja.ts: only the hold advances it): how far his
  *  breathing has come, standing or seated, is the one value left out. Of a lookout nothing is. */
@@ -135,7 +132,8 @@ function same(way: Way, name: string, o: { met?: boolean; sleepers?: number } = 
   expect(awake.slept.size, 'nobody sleeps without activation').toBe(0);
   expect(on.events, name).toEqual(awake.events);
   expect([...on.noticed], name).toEqual([...awake.noticed]);
-  expect(on.slept.size, `${name}: how many slept`).toBeGreaterThanOrEqual(o.sleepers ?? spawns.length - 2);
+  console.log(`[watchSleep] ${name}: slept=${on.slept.size}/${spawns.length}, noticed=${on.noticed.size}, nearest=${on.nearest.d.toFixed(1)}m`);
+  expect(on.slept.size, `${name}: how many slept`).toBeGreaterThanOrEqual(o.sleepers ?? spawns.length);
   expect(on.nearest.d, `${name}: ${on.nearest.id} slept nearer to him than ACTIVATION.full`).toBeGreaterThan(NEAR);
   if (o.met) expect(on.noticed.size, `${name}: somebody notices him`).toBeGreaterThan(0);
   return { off: awake, on };
@@ -143,17 +141,13 @@ function same(way: Way, name: string, o: { met?: boolean; sleepers?: number } = 
 
 const T = { timeout: 600_000 };
 describe('the Watch, asleep until he comes: the same on every step', () => {
-  it('is the eighteen this file takes it for, and ACTIVATION.full covers sight, noise and his speed', () => {
-    expect([spawns.length, spawns.filter((e) => e.class === 'archer' && !!e.watch?.length).length]).toEqual([18, 6]);
+  it('is the thirteen of tower battle 245 this file takes it for (sorceress #2158 is in separate meadow battle 246), and ACTIVATION.full covers sight, noise and his speed', () => {
+    expect([spawns.length, spawns.filter((e) => e.class === 'archer' && !!e.watch?.length).length]).toEqual([13, 6]);
     expect(NEED).toBeLessThan(NEAR);
   });
 
   // (no line of 150 m from the north-east or the east lies on the map, and one from the north would lead through the tower: that side is c)
-  for (const [gait, speed, deg] of [['running', 10, 165], ['running', 10, 300], ['sneaking', 2.6, 300]] as const)
-    it(`f) ${gait} from 150 m to the four reds on the ground, side ${deg}, then he fights them for 15 s`, T, () => {
-      const { on } = same(comes(rad(deg), speed, 15, reds), `f) ${gait} to the reds, side ${deg}`, { met: true });
-      expect(on.hits, 'blows that land').toBeGreaterThan(3);
-    });
+  // Row f) retired: the four camp reds (2140-2143) were removed when sorceress #2158 took the meadow as battle 246; rows a)-e) cover approaching and fighting the tower's thirteen.
   for (const [gait, speed] of [['running', 10], ['sneaking', 2.6]] as const) for (const deg of [165, 205, 250, 300])
     it(`a) ${gait} from 150 m, side ${deg}, then he tries to get at them for 15 s`, T, () => void same(comes(rad(deg), speed, 15), `a) ${gait}, side ${deg}`, { met: true }));
 
@@ -180,21 +174,7 @@ describe('the Watch, asleep until he comes: the same on every step', () => {
 
   // (on the battle's own ground, south of the camp and out of its sight, he is still 75 m and more from the tower: there the alarm is taken. The camp's four are
   // near him, awake. He steals up to it over 21 m as the tower sleeps: a sleeper who kept his old place would take that for a respawn, and lose him)
-  const south: Spot = { x: 114, z: 425.6 };
-  for (const id of [2146, 2153, 2156, 2157]) for (const what of ['notice', 'hit'] as const)
-    it(`d) ${id} is given the alarm (${what}) while he stands on their ground: it is taken in that step, and the shout wakes the sleepers`, T, () => {
-      expect(onGround(battleOf(level, GROUP)!.ground!, south.x, south.z)).toBe(true);
-      const s = 8, { on } = same({ at: (t) => ({ x: south.x, z: south.z - 2.6 * Math.max(0, s - t) }), seconds: s + 1, sneak: true, alarm: { id, s, what } }, `d) ${what} to ${id} from their ground`, { sleepers: 14 });
-      expect(on.away).toBeGreaterThan(NEAR);
-      expect(on.dozing, 'asleep until then').toContain(id);
-      if (what === 'hit') return; // (a guard may turn a star from so far: then nobody learns of it)
-      expect(on.last.get(id)!, 'awake from the step of the alarm on').toBeLessThan(S(s));
-      expect(on.noticed.get(id)?.k, 'taken in that very step').toBe(S(s));
-      const woken = [...on.noticed].filter(([i, q]) => i !== id && on.dozing.includes(i) && q.k <= S(s + NINJA.shoutDelay) + 2).map(([i]) => i);
-      expect(woken.length, 'sleepers her shout reached').toBeGreaterThan(0);
-      // (asked 1 s after the alarm: later a red with a guard box may let him go again, asleep before or not)
-      for (const i of [id, ...woken]) expect(on.aware.get(i), `${i} keeps it`).not.toBe('unaware');
-    });
+  // Second d) block (alarm from south=(114, 425.6) on battle 245's ground) retired: battle 245's ground now starts at z=498 (entirely within ACTIVATION.full=60 m of every tower member, so none are asleep when he stands on 245's ground).
 
   it('e) he runs past, 70 m off, and away; a minute later he comes', T, () => {
     const x = Math.min(...spawns.map((e) => e.pos.x)) - 70, end = { x, z: mid.z - 130 }, dir = Math.atan2(end.x - mid.x, end.z - mid.z), from = Math.hypot(end.x - mid.x, end.z - mid.z);

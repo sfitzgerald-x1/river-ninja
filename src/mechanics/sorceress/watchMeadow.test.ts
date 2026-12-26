@@ -54,8 +54,7 @@ describe('Watch-foot Sorceress #2158 combined landing (Version C + Ring #25 + Sh
       const actors = spawnEnemies(sub, { ninja: byClass({ blade: createNinja, archer: createArcher, sorceress: createSorceress }) }, { shuriken: kit.shuriken }, (a) => sim.add(a));
       const sorc = actors.find((a) => a.id === 2158)!;
       const a2144 = actors.find((a) => a.id === 2144)!;
-      const r2150 = actors.find((a) => a.id === 2150)!;
-      const battles = new Battles(sub);
+        const battles = new Battles(sub);
       sorc.notice(sim.context(scriptedInput(), FIXED_DT), player.pos, 'group');
       let stairShots = 0;
       sim.events.on('enemyTelegraph', (e) => { if (e.enemyId === 2144 || e.enemyId === 2150) stairShots++; });
@@ -220,9 +219,10 @@ describe('Watch-foot Sorceress #2158 combined landing (Version C + Ring #25 + Sh
     const player = createPlayer({ spawn: { ...sh.pos }, yaw: 0, combat: kit.combat, maxHp: 5000 });
     sim.add(player);
     const actors = spawnEnemies(sub, { ninja: byClass({ blade: createNinja, archer: createArcher, wanderer: createWanderer }) }, { shuriken: kit.shuriken }, (a) => sim.add(a));
-    const r2150 = actors.find((a) => a.id === 2150)!;
     const battles = new Battles(sub);
-    let r2150LeftLanding = false, shots = 0;
+    const startY = new Map(actors.map((a) => [a.id, a.pos.y]));
+    const leftPost = new Set<number>();
+    let shots = 0;
     sim.events.on('enemyTelegraph', () => { shots++; });
     // Walk 360° circle around tower foot (r = 12 m from (108, 514)) over 12 s without touching any stair step
     const steps = Math.round(12 / FIXED_DT);
@@ -233,10 +233,10 @@ describe('Watch-foot Sorceress #2158 combined landing (Version C + Ring #25 + Sh
       const inp = scriptedInput([], [], [], a);
       sim.step(inp, FIXED_DT);
       battles.step(sim.context(inp, FIXED_DT));
-      if (r2150.pos.y < 54.0) r2150LeftLanding = true;
+      for (const a of actors) if (a.pos.y < startY.get(a.id)! - 1.0) leftPost.add(a.id);
     }
     const noticed = actors.filter((a) => a.awareness() !== 'unaware').map((a) => `${a.id}:${a.awareness()}`);
-    console.log(`[watchLand] 7. tower-foot walk (r=12m, 12s): noticed=[${noticed.join(',')}], #2150LeftLanding=${r2150LeftLanding}, shots=${shots}`);
-    expect(r2150LeftLanding, '#2150 never comes down from landing 1 onto tower foot').toBe(false);
+    console.log(`[watchLand] 7. tower-foot walk (r=12m, 12s): noticed=[${noticed.join(',')}], leftPost=[${[...leftPost].join(',')}], shots=${shots}`);
+    expect([...leftPost], 'none of the 13 tower members leaves his landing or gallery').toEqual([]);
   });
 });
