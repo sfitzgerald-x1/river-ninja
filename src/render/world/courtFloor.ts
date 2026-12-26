@@ -16,6 +16,13 @@ export function courtFloor(level: Level, terrain: T.ShaderMaterial, forms: T.Sha
   // hip, but the two pairs stop short of one another at the outer corners.
   const ends = half.clone(), sides = half.clone();
   const porch = new T.Vector2(), gilt = new T.Vector2();
+  // The wind packs snow into the west corner beside the swept flags.
+  // Keep the eaves themselves intact for flakes, contacts and props.
+  const patio = level.drawn?.find(d => d.tag === 'forecourt-patio' && d.kind === 'paving')?.box;
+  if (patio) {
+    terrain.defines.FORECOURT_DRIFT = 1;
+    terrain.uniforms.westFlags = { value: new T.Vector3(patio.min.x, patio.max.y, patio.min.z) };
+  }
   for (const material of [terrain, forms]) {
     material.defines.SHOGUN_HALL = 1;
     material.uniforms.hallCeiling = { value: ceiling };
@@ -32,6 +39,9 @@ export const hallWash = `
 #ifdef SHOGUN_HALL
   uniform vec3 hallCeiling;
   uniform vec2 hallHalf, hallEnds, hallSides, hallPorch, hallGilt;
+  #ifdef FORECOURT_DRIFT
+    uniform vec3 westFlags;
+  #endif
   bool sheltered(vec3 point) {
     vec2 q=abs(point.xz-hallCeiling.xz);
     return point.y < hallCeiling.y && (
