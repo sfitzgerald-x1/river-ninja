@@ -5367,6 +5367,7 @@ export class NinjaActor implements EnemyActor {
     // (set, not spread: the same key in the same place, without a throwaway object per view)
     if (this.action === 'windup') v.telegraph = 'slash';
     else if (this.action === 'throwWindup') v.telegraph = 'throw';
+    if (v.telegraph && this.squad?.turn?.beganUnseen(this.id)) v.signHidden = true;
     // COMMIT CUE (`CharacterView.telegraphCommitted`): true exactly while a light hit would no longer interrupt the
     // slash wind-up (renderers key the "now unstoppable" flash on it)
     v.telegraphCommitted = this.commitCue();
