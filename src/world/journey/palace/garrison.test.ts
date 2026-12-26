@@ -82,15 +82,15 @@ describe("the palace fortress's garrison (seed 1)", () => {
     const LATE = new Set([GATEKEEPERS.group, 271, 272, 273, 345, 7701, 245]), four = (es: EnemySpawn[]) => es.filter((e) => LATE.has(e.groupId)), rest = (es: EnemySpawn[]) => es.filter((e) => !LATE.has(e.groupId));
     expect(rest(L.spawns.enemies), 'the build posts the same garrison').toEqual(rest(bare.spawns.enemies).map((e) => byHand.get(e.id) ?? e));
     expect(four(L.spawns.enemies), 'the four gatekeepers, the den\'s five, the campfire\'s three and the Watch\'s eighteen are the same').toEqual(four(bare.spawns.enemies));
-    expect(ours.length).toBe(25);
-    expect(count).toEqual({ blade: 16, heavy: 2, archer: 2, phantom: 5 });
+    expect(ours.length).toBe(23);
+    expect(count).toEqual({ blade: 14, heavy: 2, archer: 2, phantom: 5 });
     expect(ours.every((e) => e.kind === 'ninja' && e.leg === 4)).toBe(true);
     const ids = L.spawns.enemies.map((e) => e.id);
     expect(new Set(ids).size).toBe(ids.length);
-    for (const id of [...RETIRED, 3003, 3022, 3039]) expect(ids).not.toContain(id);
-    expect(ours.map((e) => e.id).sort((a, b) => a - b)).toEqual([2212, 3000, 3001, 3002, 3004, 3005, 3006, 3007, 3008, 3009, 3010, 3011, 3012, 3013, 3020, 3021, 3033, 3034, 3035, 3036, 3037, 3044, 3045, 3048, 3049]);
-    // (whoever stood in what the garden took is posted nowhere: the old garden's, the stair's, the alleys', the last stairwell's, the upper ward's and the yard's)
-    for (const g of [505, 506, 507, 509, 510, 511, 512, 516, 517, 519, 522]) expect(L.spawns.enemies.filter((e) => e.groupId === g).map((e) => e.id), `group ${g}`).toEqual([]);
+    for (const id of [...RETIRED, 3003, 3022, 3039, 3048, 3049]) expect(ids).not.toContain(id);
+    expect(ours.map((e) => e.id).sort((a, b) => a - b)).toEqual([2212, 3000, 3001, 3002, 3004, 3005, 3006, 3007, 3008, 3009, 3010, 3011, 3012, 3013, 3020, 3021, 3033, 3034, 3035, 3036, 3037, 3044, 3045]);
+    // (whoever stood in what the garden took — plus 520 by the removed brook door — is posted nowhere)
+    for (const g of [505, 506, 507, 509, 510, 511, 512, 516, 517, 519, 520, 522]) expect(L.spawns.enemies.filter((e) => e.groupId === g).map((e) => e.id), `group ${g}`).toEqual([]);
     const mine = new Set([...ours, ...L.spawns.enemies.filter(inGarden)].map((e) => e.id));
     const others = (es: EnemySpawn[]) => es.filter((e) => !mine.has(e.id) && !RETIRED.includes(e.id));
     // (the Shogun's first stage has a tenth more health — he alone, and nothing else of his changed)
@@ -100,7 +100,7 @@ describe("the palace fortress's garrison (seed 1)", () => {
     expect(ours.find((e) => e.id === 2212)!.patrol).toBeUndefined();
     // (the stretch's record lists every one of them, so its own test can count them)
     const recs = (STRETCH_OF.get(L)!.replaced ?? []).filter((r) => r.kind === 'enemy' && r.by === 'the palace');
-    expect([recs.filter((r) => r.added).length, recs.filter((r) => r.removed).map((r) => r.id), recs.filter((r) => !r.added && !r.removed).map((r) => r.id)]).toEqual([24 + COURT_POSTS.length, [2210, 2211], [2212, boss]]);
+    expect([recs.filter((r) => r.added).length, recs.filter((r) => r.removed).map((r) => r.id), recs.filter((r) => !r.added && !r.removed).map((r) => r.id)]).toEqual([22 + COURT_POSTS.length, [2210, 2211], [2212, boss]]);
     const once = structuredClone(L.spawns.enemies);
     placeGarrison(L);
     expect(L.spawns.enemies).toEqual(once);
