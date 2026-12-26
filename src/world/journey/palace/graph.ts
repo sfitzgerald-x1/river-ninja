@@ -15,6 +15,7 @@ import { FORECOURT } from './forecourt';
 import { GARDEN, GARDEN_COURT } from './garden';
 import { HALL_FIRST, hallIsFirst } from './hallIsFirst';
 import { LADDER } from './kit';
+import { GARDEN_PLAN } from './gardenPlan';
 import { COURT_GATE, COURT_SPACE, courtStands } from './templeCourt';
 import { WEST } from './westWing';
 
@@ -214,8 +215,12 @@ export function fortGraph(level: Level): FortGraph {
  *  before the lane; the room before the stair, S3 and the alleys come back when their doorway from the court is opened. */
 const SHUT_BY_COURT = ['STAIRHALL', 'S3', 'TERRACE', 'K6', 'NW', 'K7', 'K9', 'W4'];
 function withCourt(g: FortGraph, hallFirst: boolean): FortGraph {
-  const C = COURT_SPACE, bar = COURT_GATE.bar[0], shut = new Set(hallFirst ? SHUT_BY_COURT : [...SHUT_BY_COURT, 'HALL', 'W5']);
-  const court: FortSpace = { id: 'K5', name: "the temple's court", kind: 'court', box: box3(C.x0, C.y0, C.z0, C.x1, C.y1, C.z1) };
+  const C = COURT_SPACE, B = GARDEN_PLAN.berserkerGate, bar = COURT_GATE.bar[0], shut = new Set(hallFirst ? SHUT_BY_COURT : [...SHUT_BY_COURT, 'HALL', 'W5']);
+  const court: FortSpace = {
+    id: 'K5', name: "the temple's court", kind: 'court',
+    box: box3(C.x0, C.y0, C.z0, C.x1, C.y1, C.z1),
+    parts: [box3(C.x0, C.y0, C.z0, B.x, C.y1, C.z1), box3(B.x, C.y0, B.yard.z0, B.yard.x1, C.y1, B.yard.z1)],
+  };
   const open = (id: string) => !shut.has(id), way = (ids: string[]) => ids.filter(open);
   return {
     spaces: g.spaces.filter((s) => open(s.id)).map((s) => (s.id === 'K5' ? court : s.id === 'EW' ? { ...s, box: box3(s.box.min.x, s.box.min.y, s.box.min.z, s.box.max.x, s.box.max.y, Math.min(s.box.max.z, C.z0)) } : s)),
