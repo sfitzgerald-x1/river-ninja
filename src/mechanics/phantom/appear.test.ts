@@ -10,7 +10,8 @@ import { bodyBox, PhysicsWorld } from '../../core/physics';
 import { Sim } from '../../core/sim';
 import { buildRiverValley } from '../../world';
 import { inPlayerView } from '../shared/perception';
-import { StubPlayer } from '../shared/testing/stubs';
+import { StubPlayer, TrainingDummy } from '../shared/testing/stubs';
+import { bodyInHazard, landingOk, landingPoseFree, leapBodyContact, leapBodyFree, leapClear, leapSweep, sweptSolidsFree } from './appear';
 import { MOVE, PHANTOM } from '../shared/tuning';
 import { APPEAR, bestFirst, checkAppear, landingFor, leapPoint, searchAppearPoint, type AppearFilter, type AppearSearch } from './appear';
 import { flatLevel, solid, zone } from './testkit';
@@ -190,6 +191,51 @@ function runSituations(list: Situation[]) {
   }
   return { found, checks, ms, bad, byCat };
 }
+
+it('leap checks agree with the full roster when bodies move at the margin, above the arc and across the path', () => {
+  const sim = new Sim(flatLevel()), from = { x: -3, y: 0.001, z: 0 }, to = { ...from, x: 3 };
+  const far = new TrainingDummy({ id: 2, pos: { x: 20, y: 0, z: 0 } });
+  const wide = new TrainingDummy({ id: 3, kind: 'shogun', pos: { x: 0, y: 0, z: 0 } });
+  const player = new StubPlayer({ spawn: { x: 0, y: 0, z: 4 } });
+  sim.add(far); sim.add(wide); sim.add(player);
+  const ctx = sim.context(emptyInput(), FIXED_DT), exclude = [player];
+  let reads = 0;
+  const bounds = far.bounds.bind(far);
+  far.bounds = () => { reads++; return bounds(); };
+  // The previous planner: every substep against the complete roster, including the player for contact.
+  const full = () => {
+    let prev = from;
+    for (const s of leapSweep(from, to)) {
+      if (!sweptSolidsFree(ctx, prev, s, prev === from) || !leapBodyFree(ctx, s, exclude) || leapBodyContact(ctx, s, [], prev, prev === from) || bodyInHazard(ctx, s)) return false;
+      prev = s;
+    }
+    return landingOk(ctx, to) && landingPoseFree(ctx, to, []);
+  };
+  const check = (expected: boolean) => {
+    reads = 0;
+    expect(full()).toBe(expected);
+    const before = reads;
+    reads = 0;
+    expect(leapClear(ctx, from, to, exclude)).toBe(expected);
+    expect(reads).toBeLessThanOrEqual(2); // one shortlist, one full landing check
+    return `${before}→${reads}`;
+  };
+  const edge = R + BODY_SIZE.shogun.radius + APPEAR.bodyMargin;
+  wide.pos.z = edge + 0.001;
+  console.log(`[leap] clear 6 m, far actor bounds reads ${check(true)}`);
+  wide.pos.z = edge - 0.001;
+  check(false);
+  wide.pos.z = 0;
+  wide.pos.y = H + 0.25; // above both ends, but not the apex
+  check(false);
+  wide.pos.y = H + 1;
+  player.pos.z = 0;
+  check(false);
+  player.dodgeInvulnerable = true;
+  check(true);
+  player.pos.x = to.x; // a rolling player still occupies the landing
+  check(false);
+});
 
 describe('appear-point search: every chosen point is valid (independent checker)', () => {
   it('8 hand-built settings × 20 situations (meadow, forest, village street, roof, fort courtyard, river, terrace, thicket)', () => {

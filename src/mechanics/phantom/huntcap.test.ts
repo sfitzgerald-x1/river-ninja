@@ -5,12 +5,42 @@
 import { describe, expect, it } from 'vitest';
 import { scriptedInput } from '../../core/input';
 import { box3 } from '../../core/math';
-import { BODY_SIZE } from '../../core/contract';
+import { BODY_SIZE, FIXED_DT, type SimContext } from '../../core/contract';
 import { isSlideTop, onCapAt } from '../shared/kinematics';
-import { at, huntField, huntWorldReal } from './huntkit';
+import { HUNT } from './hunt';
+import { at, huntField, huntWorld, huntWorldReal, Puppet } from './huntkit';
 
 type B = any; // eslint-disable-line @typescript-eslint/no-explicit-any
 const R = BODY_SIZE.ninja.radius, H = BODY_SIZE.ninja.height;
+
+describe('THE HUNT: the led leap (a stated rule)', () => {
+  it('holds a stale led portal inside the close ring and retries without spending a warning', () => {
+    const { level } = huntField({ spacing: 0, nest: false, pair: false, lone: [at(6, 0, -10)] });
+    const pl = new Puppet(at(0, 0, -60));
+    const w = huntWorld(level, pl, { activation: true });
+    const h = w.hunters[0];
+    // Hold the slash slot while he runs up to the led place, then stops. The lead can't be refreshed at rest.
+    const gate = (h as B).huntTellOk.bind(h);
+    let stop = Infinity;
+    (h as B).huntTellOk = (ctx: SimContext) => {
+      if (!Number.isFinite(stop) && (h as B).huntLed) stop = (h as B).appearAt.z - 2.28;
+      return pl.pos.z >= stop && gate(ctx);
+    };
+    pl.plan = () => {
+      const z = Math.min(stop, pl.pos.z + 10 * FIXED_DT);
+      return { pos: at(0, 0, z), vel: at(0, 0, z < stop ? 10 : 0) };
+    };
+    w.run(10, undefined, () => pl.pos.z === stop);
+    expect(Number.isFinite(stop)).toBe(true);
+    expect(w.ev('enemyTelegraph')).toHaveLength(0);
+    expect(w.ev('teleport', (e) => e.phase === 'appear')).toHaveLength(0);
+    expect(h.perchWait).toBe(true);
+    expect(w.ctl()?.waveStarts).toBe(0);
+    w.run(3, undefined, () => w.ev('enemyTelegraph').length > 0);
+    expect(w.ev('enemyTelegraph')).toHaveLength(1);
+    expect(Math.hypot(h.pos.x - pl.pos.x, h.pos.z - pl.pos.z)).toBeGreaterThanOrEqual(HUNT.closeRing[0] - 1e-6);
+  });
+});
 
 describe('a hunter and a slide-off cap', () => {
   for (const activation of [true, false])
