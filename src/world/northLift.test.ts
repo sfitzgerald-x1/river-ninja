@@ -13,6 +13,7 @@ import { buildJourney } from './ascent/journey';
 import { longForm } from './journey/mode';
 import { Heightfield } from '../core/terrain';
 import { NORTH_LIFT, NORTH_LIFT_OF, northLift, walked } from './northLift';
+import { cliffSurface } from './northLift.testkit';
 import { gorgeEast, inGorge, VALLEY_GORGE } from './valleyGorge';
 
 const SEEDS = longForm() ? [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12] : [1];
@@ -76,11 +77,10 @@ describe('the new valley', () => {
       const worst: Record<string, { m: number; x: number; face: number }> = {};
       // (everything he walks on south of the line on the FINISHED ground, the climb's foot included: the movement audit's find)
       const stand = walked(new Heightfield(L.terrain), L.terrain, NORTH_LIFT.z - 2).filter((p) => p.z > NORTH_LIFT.z - NORTH_LIFT.edge.reach - 4);
-      const t = L.terrain;
-      const H = (x: number, z: number) => t.heights[Math.round((z - t.originZ) / t.cellSize) * t.cols + Math.round((x - t.originX) / t.cellSize)];
+      const cliff = cliffSurface(L);
       for (const q of R.edge) {
         if (inGorge(q.x, NORTH_LIFT.z)) continue; // (no edge there: `valleyGorge.test`)
-        const e = { ...q, y: H(q.x, NORTH_LIFT.z), top: Math.max(...stand.filter((p) => Math.hypot(p.x - q.x, p.z - (NORTH_LIFT.z - 2)) <= NORTH_LIFT.edge.reach).map((p) => p.y)) };
+        const e = { ...q, y: cliff.height(q.x, NORTH_LIFT.z), top: Math.max(...stand.filter((p) => Math.hypot(p.x - q.x, p.z - (NORTH_LIFT.z - 2)) <= NORTH_LIFT.edge.reach).map((p) => p.y)) };
         // (only where the foot is floor: beyond it the valley's own walls stand)
         if (e.foot > e.top + 4) continue;
         const k = part(e.x);

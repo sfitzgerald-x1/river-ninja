@@ -20,6 +20,7 @@ import { MOAT_FRONTS } from './ascent/moatFronts';
 import { searched } from './ascent/reachPins.testkit';
 import { RELIEF_OF } from './ascent/build';
 import { BANDIT_MOAT, BANDIT_MOAT_FACES, BANDIT_MOAT_LAST, BANDIT_MOAT_ON, banditMoatTargets, hasBanditMoat } from './banditMoat';
+import { LANTERN_BODIES_ON } from './journey/lanternBodies';
 import { longForm } from './journey/mode';
 import { reliefFeatures, sheerFaces } from './relief';
 import { SAKURA_MAZE_ON } from './journey/sakuraMaze';
@@ -75,13 +76,16 @@ function ringWater(): River[] {
   ];
 }
 function journey(seed: number, moat: boolean): { level: Level; cells: number; cleared: Cleared | null } {
-  const was = BANDIT_MOAT_ON.on;
+  // (without the lanterns' bodies: they come last of all and take their lanterns' numbers, which differ with the moat)
+  const was = BANDIT_MOAT_ON.on, bodies = LANTERN_BODIES_ON.on;
   BANDIT_MOAT_ON.on = moat;
+  LANTERN_BODIES_ON.on = false;
   try {
     const level = buildJourney(seed);
     return { level, cells: BANDIT_MOAT_LAST.cells, cleared: BANDIT_MOAT_LAST.cleared };
   } finally {
     BANDIT_MOAT_ON.on = was;
+    LANTERN_BODIES_ON.on = bodies;
   }
 }
 const cache = new Map<number, Made>();

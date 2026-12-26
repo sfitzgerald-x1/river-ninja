@@ -249,7 +249,8 @@ describe("the journey, HEAD 2: the Ronin's court live", () => {
       // Backed by Movement Audit's real-player flights on 5700bfb15 (10.7 m gallery, 95.5 m cliff: 0/20,000 past, 20.13 m west /
       // 24.68 m east margin) + 570e98f8 (0/4,861 launched red, 0/5,000 waterfall cleft); 52311c67 + #816 only flipped climbable: true -> false
       // on plain rocks (Mechanics Lead 904ae91c & aa5f28ec: flight stands, same 348 solids). Any change to a solid within 60 m of seal 3 trips the fingerprint.
-      const SEAL3_NEAR60: Record<number, string> = { 1: '7c931e077ccbd060:348', 2: '94ee5a22e2c89231:344', 3: 'ddf68f279f34ee0c:348' };
+      // (with the solid torii and lanterns, 2026-12-26: the search of cee0f40e again on this level, 0 past seal 3 on seeds 1-3, up to 1,121 tops touched; on seed 1 the real player over the torii 0 of 4,100 and 0 of 1,920 (toriiGates.test.ts), out of the Ronin's shut court 0 of 3,280 (lanternGates.test.ts))
+      const SEAL3_NEAR60: Record<number, string> = { 1: '39f189278a2113a7:360', 2: '2d8f525e5a3c5917:356', 3: 'b68ee2304d3face0:360' };
       const gap = (a0: number, a1: number, b0: number, b1: number) => Math.max(0, a0 - b1, b0 - a1);
       const near60List = level.solids
         .filter(({ box: b }) => Math.hypot(gap(b.min.x, b.max.x, exitSeal.min.x, exitSeal.max.x), gap(b.min.z, b.max.z, exitSeal.min.z, exitSeal.max.z)) <= 60)

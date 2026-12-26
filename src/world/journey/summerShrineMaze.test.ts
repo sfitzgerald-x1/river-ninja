@@ -10,6 +10,7 @@ import { Sim } from '../../core/sim';
 import { components } from '../../game/registry';
 import { denseDepth } from '../../mechanics/shared/growth';
 import { buildJourney } from '../ascent/journey';
+import { ownLanternBody } from './lanternBodies';
 import { SUMMER_KEEPERS, TOWN_FIGHTS } from './summerFights';
 import { TOWN_ROAD } from './summerRoad';
 import { SUMMER_TOWN } from './summerTown';
@@ -30,8 +31,9 @@ describe('the River shrine', () => {
     undo.push(summerSwitches(true));
     keep.on = false;
     const l = buildJourney(seed);
-    const ph = new PhysicsWorld(l);
     const c = l.checkpoints.find((q) => q.name === S.name)!;
+    // (the ground and the sight lines without the shrine's own lantern, by its number; the player below has it)
+    const own = ownLanternBody(l, c), ph = new PhysicsWorld({ ...l, solids: l.solids.filter((q) => q.id !== own) });
     expect([c.pos.x, c.pos.z, c.shrine]).toEqual([...S.at, true]);
     const trail = TOWN_ROAD.map(([x, z]) => ({ x, z }));
     const off = Math.min(...trail.map((p) => far(p, c.pos)));

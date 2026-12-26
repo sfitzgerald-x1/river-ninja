@@ -394,7 +394,14 @@ export const feetOfThrow = (from: Vec3): Vec3 => ({ x: from.x, y: from.y - THROW
  *  Everything else, ground he left burning too, belongs to where he stands as it lands. */
 export const hitCrossesEdge = (ctx: SimContext, target: Actor, attackerId: number, from?: Vec3): boolean =>
   !!ctx.level.battles && !!ctx.player && attackerId === ctx.player.id && target.faction === 'enemy'
-  && edgeBetween(ctx, target, from ? { id: attackerId, pos: feetOfThrow(from) } : ctx.player);
+  && (edgeBetween(ctx, target, from ? { id: attackerId, pos: feetOfThrow(from) } : ctx.player) || notBegun(ctx.physics, target));
+/** A battle that begins on a mark (`starts`) and has not. TODAY THAT IS THE GARDEN'S ALONE (the four seasons): from everywhere else its edge turns his blows already, and on the mark they do nothing either
+ *  until it has begun (one step). Nobody notices anything by this. (Whoever gives another battle a mark decides whether a first star from afar shall count there.) */
+function notBegun(world: PhysicsWorld, target: object): boolean {
+  // (asked for every candidate of a throw or a lock: a battle without a mark is passed over at the first look)
+  for (const b of world.level.battles!) if ((b as GardenBattleV2).starts && b.groupId === groupOf(target)) return unbegun(world, b) && !WON.get(world)?.has(b.groupId);
+  return false;
+}
 /** For Steering.closed: a step that would take this enemy over to the wrong side (one that is there may walk back). Undefined: no battles. */
 export function closedGround(world: PhysicsWorld, enemy: object): ((from: Vec3, x: number, z: number) => boolean) | undefined {
   return world.level.battles && ((from, x, z) => wrongSide(world, enemy, x, z) && !wrongSide(world, enemy, from.x, from.z));

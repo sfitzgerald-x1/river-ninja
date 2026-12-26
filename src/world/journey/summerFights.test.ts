@@ -6,6 +6,7 @@ import { box3 } from '../../core/math';
 import { PhysicsWorld } from '../../core/physics';
 import { ARCHER } from '../../mechanics/shared/tuning';
 import { buildJourney } from '../ascent/journey';
+import { ownLanternBody } from './lanternBodies';
 import { CAMP_ALARM } from './summerAlarm';
 import { SUMMER_KEEPERS, TOWN_FIGHTS } from './summerFights';
 import { TOWN_ROAD } from './summerRoad';
@@ -96,7 +97,9 @@ describe("the walled village's fights, as placed", () => {
       const c = l.checkpoints.find((q) => q.name === s.name)!;
       expect(c.shrine).toBe(true);
       if (ph.waterAt(c.pos.x, c.pos.z)) bad.push(`${s.name} stands in water`);
-      if (!ph.isFree(box3(c.pos.x - 1, c.pos.y + 0.5, c.pos.z - 1, c.pos.x + 1, c.pos.y + 1.9, c.pos.z + 1))) bad.push(`${s.name} is not clear`);
+      // (but for its own lantern, by its number: that he gets away from it is played in saveLanterns.test.ts)
+      const own = ownLanternBody(l, c), clear = new PhysicsWorld({ ...l, solids: l.solids.filter((q) => q.id !== own) });
+      if (!clear.isFree(box3(c.pos.x - 1, c.pos.y + 0.5, c.pos.z - 1, c.pos.x + 1, c.pos.y + 1.9, c.pos.z + 1))) bad.push(`${s.name} is not clear`);
       for (const e of leg2) for (const p of [e.pos, ...(e.patrol ?? [])]) if (far(p, c.pos) < 16) bad.push(`${e.id} within 16 m of ${s.name} at (${p.x}, ${p.z})`);
       if (!l.decor.some((d) => d.tag === 'resume-shrine' && far(d.pos, c.pos) < 4)) bad.push(`${s.name} has no lantern`);
     }

@@ -72,7 +72,9 @@ describe('the forecourt (I-1 (v))', () => {
       // THE FIGHTING FLOOR AND THE PATIO (x −11 … 11, z 911 … 935): no solid but the named pieces (the gate's piers and posts, the
       // screens) and the walls beside the stair
       const inFloor = L.solids.filter((s) => s.box.max.x > -11 && s.box.min.x < 11 && s.box.max.z > 911 && s.box.min.z < 934.9 /* (his hall's face, untouched) */ && s.box.max.y > F.floor + 0.05 && s.box.min.y < F.floor + 3);
-      expect(inFloor.filter((s) => !NAMED_ON_FLOOR.has(s.tag ?? '') && !stairSide.has(s.id)).map((s) => `#${s.id} ${s.tag}`)).toEqual([]);
+      // (and the save point's own lantern, by its number)
+      const own = ownLanternBody(L, L.checkpoints.find((c) => c.id === COURT_HEAD_SHRINE.id)!);
+      expect(inFloor.filter((s) => s.id !== own && !NAMED_ON_FLOOR.has(s.tag ?? '') && !stairSide.has(s.id)).map((s) => `#${s.id} ${s.tag}`)).toEqual([]);
       // THE PATIO (drawn paving, flush) and the hall's roof: the drawn records' claims
       const ph = new PhysicsWorld(L);
       expect((L.drawn ?? []).map((d) => d.tag).sort()).toEqual(['forecourt-patio', 'palace-hall-roof']);
@@ -96,7 +98,6 @@ describe('the forecourt (I-1 (v))', () => {
       expect(L.spawns.enemies.filter((e) => e.groupId === 513 || e.groupId === 514).map((e) => [e.pos.x, e.pos.z])).toEqual(posts);
       expect(Math.min(...posts.map(([x, z]) => Math.hypot(x - sh.x, z - sh.z)))).toBeGreaterThanOrEqual(16);
       expect(Math.min(...L.spawns.enemies.filter((e) => e.groupId === 513).map((e) => Math.hypot(e.pos.x - sh.x, e.pos.z - sh.z)))).toBeGreaterThanOrEqual(19);
-      const own = ownLanternBody(L, placed); // (its own lantern stands beside it, by its number: saveLanterns.test.ts)
       const atBody = L.solids.filter((s) => s.id !== own && s.box.max.y > F.floor + 0.4 && s.box.min.y < F.floor + 1.7);
       const plan = (s: Solid, x: number, z: number) => Math.hypot(Math.max(s.box.min.x - x, x - s.box.max.x, 0), Math.max(s.box.min.z - z, z - s.box.max.z, 0));
       expect(atBody.filter((s) => plan(s, sh.x, sh.z) < 1.5).map((s) => `#${s.id} ${s.tag}`)).toEqual([]);

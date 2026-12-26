@@ -69,7 +69,7 @@ export const SORCERESS = {
   owed: { time: 1.0, retry: 0.1 }, // s for which a warp that found no place is still tried, and between two tries
   calm: 0.5, // s from the end of his Berserk to her next charge at the soonest
   hider: { unseen: 3.0, quiet: 1.0, retry: 0.5 }, // s without seeing him; s in which she begins nothing after arriving; s between two looks for a place
-  down: { time: 2.0, most: 8, ease: 0.5 }, // s from the balcony to her ground, and m/s she never comes faster than: on a longer way the time grows (both ruled); * s of it each to start and to stop
+  down: { time: 2.0, most: 8, ease: 0.5, clear: 4.5 }, // s from the balcony to her ground, and m/s she never comes faster than: on a longer way the time grows (both ruled); * s of it each to start and to stop
   sight: 44, // * m she sees him from, once roused
   perch: { range: 40 }, // m: from up there she casts no farther
   flees: { beyond: 40, after: 2.0 }, // m, s: whom she lets go

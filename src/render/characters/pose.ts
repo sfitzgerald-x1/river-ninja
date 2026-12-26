@@ -6,6 +6,7 @@ import { TempleDraw } from './draw';
 import { meditate } from './meditation';
 import { PlayerAbilities } from './abilities';
 import { CampSeat } from './camp';
+import { Drill, practise, practises } from './drill';
 import { BerserkerPose } from './berserkerPose';
 import { LieutenantPose } from './lieutenantPose';
 import { GroundFit } from './ground';
@@ -752,6 +753,10 @@ export class Rig {
     // He teleports between poses; never crossfade a seated pelvis into the gate guard.
     if (seal || (this.variant === 'shogun' && v.height > 2 && changed && this.blendFromSeat)) this.fade = 1;
     this.blendFromSeat = seal;
+    if (a === 'drill' && this.drill) {
+      this.fade = 1;
+      seconds = 0; // Absolute yard clock, not a second idle loop under the plants.
+    }
     if (leaning) this.fade = 1; // the lean supplies its own transition from the planted idle
     if (this.fall?.active) this.fade = this.fall.weight;
     if (this.executed) {
@@ -1346,7 +1351,36 @@ export class Rig {
     this.berserker?.releaseFootLocks();
     this.lieutenant?.releaseFootLocks();
   }
+  private drill?: Drill;
   pose(view: CharacterView, dt: number, clothDt = dt, time?: number) {
+    const kind = view.ninjaClass ?? 'blade';
+    // Only a former trainee can be holding for the yard alarm. The struck
+    // block may instead go directly into hurt, a chase or an actual tell.
+    // Some classes still send 'drill' on the first alert tick, then
+    // 'alerted' and/or 'idle'. Treat that sequence as a single raise.
+    const ready = !!this.drill && view.awareness === 'alert' &&
+      (view.anim === 'alerted' || view.anim === 'idle' || view.anim === 'drill') &&
+      !view.telegraph && !view.footwork && !view.starEvade && view.vel.x === 0 && view.vel.z === 0;
+    if ((view.anim === 'drill' || ready) && view.kind === 'ninja' && practises(kind)) {
+      const drill = this.drill ??= new Drill(this.lib, this, kind);
+      drill.transition(this, ready ? 'raise' : 'drill');
+      const clock = time ?? view.animTime;
+      this.starCatch = undefined;
+      this.yaw = view.yaw;
+      this.drawn = kind !== 'archer' && (kind !== 'wanderer' || ready);
+      if (!drill.sample(clock)) {
+        this.poseOne(ready ? { ...view, anim: 'drill' } : view, dt, clothDt, clock);
+        drill.publish(clock);
+      }
+      if (ready) drill.fade(this, dt, false);
+      return;
+    }
+    this.drill?.transition(this, 'leave');
+    this.poseOne(view, dt, clothDt, time);
+    if (this.drill?.fade(this, dt, view.anim !== 'suspicious' && view.anim !== 'idle'))
+      this.drill = undefined;
+  }
+  private poseOne(view: CharacterView, dt: number, clothDt: number, time?: number) {
     if (this.wisp) {
       this.yaw = view.yaw;
       this.drawn = true;
@@ -1362,7 +1396,7 @@ export class Rig {
     if (step) step.sample(view, dt, this);
     else stride?.reset(view);
     const v: CharacterView = step ? { ...view, anim: 'idle', animTime: 0, vel: { x: 0, y: 0, z: 0 } } : this.abilities?.base(view) ?? view;
-    if ((this.variant === 'shogun' || this.king || this.berserker || this.lieutenant) && this.heldStep(v, dt)) return;
+    if (v.anim !== 'drill' && (this.variant === 'shogun' || this.king || this.berserker || this.lieutenant) && this.heldStep(v, dt)) return;
     // A repeated hit-stop sample must not spend another frame of catch-up.
     if (dt === 0 && (this.upper?.held(v) || this.fall?.held(v))) return;
     // Snapshot *before* undoing the previous frame's IK, parkour bank,
@@ -1468,6 +1502,13 @@ export class Rig {
     this.scene.scale.setScalar(this.scale);
     if (a !== 'dead') this.executed = a === 'finished';
     this.animate(v, dt, right);
+    if (a === 'drill' && this.drill) {
+      this.tilt(0, 0); // save the mixer spine and head before posing
+      practise(this, this.contacts, this.drill.kind, time ?? v.animTime, this.drill.raising);
+      this.berserker?.ties(this, false);
+      if (this.variant === 'bandit' || this.lieutenant) this.fitCord();
+      return;
+    }
     if (this.blendFromSeat) {
       this.drawn = false;
       this.tilt(0, 0); // save the mixer spine and head before posing

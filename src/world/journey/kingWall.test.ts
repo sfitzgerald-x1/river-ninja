@@ -1,5 +1,5 @@
 // NOBODY GETS OVER THE KING'S WALL AND UP THE SLOPE BEHIND IT, past his shut seal. The touch search (cee0f40e, 2026-12-26) hops over this wall at (23.5, 16.3, -67.5) and up to
-// (20.5, 21.1, -62.5) on seeds 2 and 3; on seed 1, the map that is played, it finds no way. So here the real player tries that very place with his best chains of moves, on the
+// (20.5, 21.1, -62.5) on seeds that nobody plays; on seed 1, the map that is played, it finds no way. So here the real player tries that very place with his best chains of moves, on the
 // finished map of seed 1, built once: from both sides of the wall, at it and along it, and dropped onto its top, which sheds him. (The wall butts into a cliff, 8.4 to 21.0 m;
 // its top is at 16.25 m.)
 import { beforeAll, describe, expect, it } from 'vitest';

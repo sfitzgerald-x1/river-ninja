@@ -11,6 +11,7 @@ import { Sim } from '../core/sim';
 import type { createPlayer } from '../mechanics/player';
 import { PLAYER } from '../mechanics/shared/tuning';
 import { buildJourney } from '../world';
+import { LANTERN_BODIES_ON } from '../world/journey/lanternBodies';
 import { inShort, levelDiff } from '../world/featureOnly.testkit';
 import { WAYSTATION_SHRINE_GONE } from '../world/journey/leg3';
 import { BossPowers } from './bossPowers';
@@ -32,13 +33,15 @@ const FORMER: FormerPoint[] = (rows as unknown as [number, string, number, numbe
 const FALL_BEAT = 2.2;
 type Player = ReturnType<typeof createPlayer>;
 
-const build = (seed: number, gone = true): Level => {
-  const was = WAYSTATION_SHRINE_GONE.on;
+/** `bodies`: the lanterns' bodies, which take their lanterns' numbers; off where two levels are compared */
+const build = (seed: number, gone = true, bodies = true): Level => {
+  const was = [WAYSTATION_SHRINE_GONE.on, LANTERN_BODIES_ON.on];
   WAYSTATION_SHRINE_GONE.on = gone;
+  LANTERN_BODIES_ON.on = bodies;
   try {
     return buildJourney(seed);
   } finally {
-    WAYSTATION_SHRINE_GONE.on = was;
+    [WAYSTATION_SHRINE_GONE.on, LANTERN_BODIES_ON.on] = was;
   }
 };
 const cache = new Map<number, Level>();
@@ -182,7 +185,7 @@ describe('the Waystation shrine is gone', () => {
     });
 
     it(`seed ${seed}: with the switch off it stands again under its number, and nothing else differs but decor numbers`, T, () => {
-      const on = journey(seed), was = build(seed, false);
+      const on = build(seed, true, false), was = build(seed, false, false);
       const shrine = was.checkpoints.find((c) => c.id === GONE)!;
       expect([shrine.name, shrine.shrine]).toEqual(['Waystation shrine', true]);
       expect(off(shrine.pos, OLD)).toBeLessThan(0.01);

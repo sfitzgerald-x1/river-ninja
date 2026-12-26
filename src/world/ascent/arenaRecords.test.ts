@@ -180,6 +180,13 @@ describe("the arenas' records on the stretched journey (Sol on #481)", () => {
       },
     },
   };
+  // KNOWN, AND LEFT (the captain, 2026-12-26: only seed 1 is played). On these seeds the touch search gets past the King's shut seal in ONE place, over the top of the wall by his
+  // court, which sheds him, and up the cliff behind it. On seed 1 it finds no way, and there the real player is played at that very wall: kingWall.test.ts, 0 of 3,840. The search
+  // is not on main, so this row cannot look for other ways by itself; it holds the place: any change to the solids round it, or round the seal, asks for the search again.
+  const KNOWN_TOUCH: Record<number, { past: number; over: string; at: [number, number]; r: number; near: string }> = {
+    2: { past: 1, over: '(23.5, 16.3, -80.5) king-wall, up to (27.5, 21.0, -65.5)', at: [24, -71], r: 25, near: 'b83a29ca3ad3d9ed:88' },
+    3: { past: 1, over: '(23.5, 16.3, -67.5) king-wall, up to (20.5, 21.1, -62.5)', at: [24, -71], r: 25, near: 'dda59d896ea7c5e4:92' },
+  };
   /** FNV-1a over the whole list, in its own order (z, x, y) */
   const print = (ways: OrderPoint[]) => {
     let h1 = 0x811c9dc5, h2 = 0x01000193;
@@ -194,16 +201,16 @@ describe("the arenas' records on the stretched journey (Sol on #481)", () => {
   // THIS COMES OUT, WITH THE OPTION, WHEN THE NEWER SEARCH IS ON MAIN.
   const TOUCHED: Record<number, { past: number; run: string; near: string; r?: number }[]> = {
     1: [
-      { past: 1, run: 'cee0f40e, moat and campfire on, 55ae844f (seed 1: 21,272 places, 385 tops touched, 0 past the seal; the control gets past)', near: '6c089fddbb7739c8:93' /* #816 TOR_NO_CRAWL: rock #35 can no longer be crawled up, 0 places added, 0 past seal 1 */ },
-      { past: 3, r: 60, run: 'cee0f40e on 7536113b (seed 1: 99,299 places, 1,156 tops touched, 0 past seal 3; standControl pastAll=58,483); Movement Audit with Watch standing on 5700bfb15 (0/20,000 west/east, 20.13 m / 24.68 m margin) & 570e98f8 (0/24,861 + 0/5,000 waterfall cleft, 3.99 m margin)', near: '6683e0935b5bdcc8:348' },
+      { past: 1, run: 'cee0f40e, moat and campfire on, 55ae844f (seed 1: 21,272 places, 385 tops touched, 0 past the seal; the control gets past); again with the solid torii and lanterns, the search of cee0f40e on this level, 2026-12-26 (seed 1: 24,911 places, 410 tops touched, 0 past the seal; the control, the King’s seal lowered to 3 m, gets past); on seed 1 the real player over the torii 0 of 4,100 and 0 of 1,920 (toriiGates.test.ts), out of the Ronin’s shut court 0 of 3,280 (lanternGates.test.ts)', near: '5230628653f091e3:101' /* #816 TOR_NO_CRAWL: rock #35 can no longer be crawled up, 0 places added, 0 past seal 1 */ },
+      { past: 3, r: 60, run: 'cee0f40e on 7536113b (seed 1: 99,299 places, 1,156 tops touched, 0 past seal 3; standControl pastAll=58,483); Movement Audit with Watch standing on 5700bfb15 (0/20,000 west/east, 20.13 m / 24.68 m margin) & 570e98f8 (0/24,861 + 0/5,000 waterfall cleft, 3.99 m margin); again with the solid torii and lanterns, the search of cee0f40e on this level, 2026-12-26 (seed 1: 99,257 places, 1,121 tops touched, 0 past the seal; the control, the King’s seal lowered to 3 m, gets past); on seed 1 the real player over the torii 0 of 4,100 and 0 of 1,920 (toriiGates.test.ts), out of the Ronin’s shut court 0 of 3,280 (lanternGates.test.ts)', near: '38e52747d14a1463:360' },
     ],
     2: [
-      { past: 1, run: 'cee0f40e, moat and campfire on, 55ae844f (seed 2: 21,436 places, 371 tops touched, 0 past the seal; the control gets past)', near: 'e1d46f3c7c5511d0:96' },
-      { past: 3, r: 60, run: 'cee0f40e on 7536113b (seed 2: 99,402 places, 1,139 tops touched, 0 past seal 3; standControl pastAll=58,490); Movement Audit with Watch standing on 5700bfb15 & 570e98f8', near: '7fecbb16418b8f7d:344' },
+      { past: 1, run: 'cee0f40e, moat and campfire on, 55ae844f (seed 2: 21,436 places, 371 tops touched, 0 past the seal; the control gets past); again with the solid torii and lanterns, the search of cee0f40e on this level, 2026-12-26 (seed 2: 62,468 places, 890 tops touched, past the seal in one place, over the King’s wall by his court (KNOWN_TOUCH); the control, the King’s seal lowered to 3 m, gets past); on seed 1 the real player over the torii 0 of 4,100 and 0 of 1,920 (toriiGates.test.ts), out of the Ronin’s shut court 0 of 3,280 (lanternGates.test.ts)', near: 'a46e182538883f35:104' },
+      { past: 3, r: 60, run: 'cee0f40e on 7536113b (seed 2: 99,402 places, 1,139 tops touched, 0 past seal 3; standControl pastAll=58,490); Movement Audit with Watch standing on 5700bfb15 & 570e98f8; again with the solid torii and lanterns, the search of cee0f40e on this level, 2026-12-26 (seed 2: 99,355 places, 1,103 tops touched, 0 past the seal; the control, the King’s seal lowered to 3 m, gets past); on seed 1 the real player over the torii 0 of 4,100 and 0 of 1,920 (toriiGates.test.ts), out of the Ronin’s shut court 0 of 3,280 (lanternGates.test.ts)', near: 'fc1dc87d7a078bdf:356' },
     ],
     3: [
-      { past: 1, run: 'cee0f40e, moat and campfire on, 55ae844f (seed 3: 21,267 places, 374 tops touched, 0 past the seal; the control gets past)', near: '8df96582efeccda:92' },
-      { past: 3, r: 60, run: 'cee0f40e on 7536113b (seed 3: 99,376 places, 1,141 tops touched, 0 past seal 3; standControl pastAll=58,500); Movement Audit with Watch standing on 5700bfb15 & 570e98f8', near: '1258cc889eb1fa46:348' },
+      { past: 1, run: 'cee0f40e, moat and campfire on, 55ae844f (seed 3: 21,267 places, 374 tops touched, 0 past the seal; the control gets past); again with the solid torii and lanterns, the search of cee0f40e on this level, 2026-12-26 (seed 3: 62,772 places, 892 tops touched, past the seal in one place, over the King’s wall by his court (KNOWN_TOUCH); the control, the King’s seal lowered to 3 m, gets past); on seed 1 the real player over the torii 0 of 4,100 and 0 of 1,920 (toriiGates.test.ts), out of the Ronin’s shut court 0 of 3,280 (lanternGates.test.ts)', near: '4a854af5090bc915:100' },
+      { past: 3, r: 60, run: 'cee0f40e on 7536113b (seed 3: 99,376 places, 1,141 tops touched, 0 past seal 3; standControl pastAll=58,500); Movement Audit with Watch standing on 5700bfb15 & 570e98f8; again with the solid torii and lanterns, the search of cee0f40e on this level, 2026-12-26 (seed 3: 99,320 places, 1,106 tops touched, 0 past the seal; the control, the King’s seal lowered to 3 m, gets past); on seed 1 the real player over the torii 0 of 4,100 and 0 of 1,920 (toriiGates.test.ts), out of the Ronin’s shut court 0 of 3,280 (lanternGates.test.ts)', near: 'a017284f003874ae:360' },
     ],
   };
   /** every solid within `r` m (plan) of the seal: its box, its shape and what a player can do on it; no ids, they change with other pieces */
@@ -216,6 +223,8 @@ describe("the arenas' records on the stretched journey (Sol on #481)", () => {
     for (const c of list.join('|')) h = ((h ^ BigInt(c.charCodeAt(0))) * 0x100000001b3n) & 0xffffffffffffffffn;
     return `${h.toString(16)}:${list.length}`;
   };
+  /** the same print for the solids within `r` m of a place */
+  const nearPlace = (l: Level, [x, z]: [number, number], r: number): string => nearSeal({ ...l, forts: [{ id: -1, seal: [{ min: { x, y: 0, z }, max: { x, y: 0, z } }] }] as unknown as Level['forts'] }, -1, r);
   /** takes the seals judged without those tops out of the default search's findings, once each has been judged */
   const withoutTouched = (seed: number, l: Level, o: ReturnType<typeof ascentOrder>): ReturnType<typeof ascentOrder> => {
     const ks = TOUCHED[seed];
@@ -224,6 +233,8 @@ describe("the arenas' records on the stretched journey (Sol on #481)", () => {
       const r = K.r ?? 30;
       expect(nearSeal(l, K.past, r), `seed ${seed}: the solids within ${r} m of seal ${K.past} have changed: run the touch search (${K.run}) on this level again, and enter the new fingerprint only if it finds nothing past the seal`).toBe(K.near);
     }
+    const W = KNOWN_TOUCH[seed];
+    if (W) expect(nearPlace(l, W.at, W.r), `seed ${seed}: the solids round the known way past seal ${W.past}, ${W.over}, have changed: run the touch search on this level again`).toBe(W.near);
     const was = CLOSURE_OPTS.slideTops;
     let strict: ReturnType<typeof ascentOrder>;
     CLOSURE_OPTS.slideTops = 'none';
