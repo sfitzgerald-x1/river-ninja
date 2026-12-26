@@ -106,7 +106,7 @@ const STONES: [number, number, number, number][] = [
 const MARGIN = 3;
 const BODY = 0.35;
 /** what the step takes away: [rocks and trees that are solids, plants and stones that are only drawn] */
-const REMOVED: Record<number, [number, number]> = { 1: [1, 160], 2: [0, 143], 3: [0, 141], 100: [1, 122] };
+const REMOVED: Record<number, [number, number]> = { 1: [1, 160], 2: [0, 140], 3: [0, 141], 100: [1, 122] };
 /** where the REAL player stands (the movement coder's rule, `motor.ts`): the ground within the walk limit, or a rounded lip — a
  *  steeper centre whose ground one body radius uphill is within it and level with the footprint's support */
 function stands(hf: Heightfield, x: number, z: number, margin = 0): boolean {
