@@ -15,9 +15,9 @@ export function untargetableNow(a: Actor): boolean {
 }
 
 const phantomClassOf = new WeakMap<Actor, boolean>();
+/** by his class alone: a red ninja can lie in ambush too, and stays markable as ever */
 function isPhantomActor(a: Actor): boolean {
   if (a.kind !== 'ninja') return false;
-  if (typeof (a as { inAmbush?: unknown }).inAmbush === 'function') return true;
   let ph = phantomClassOf.get(a);
   if (ph === undefined) phantomClassOf.set(a, (ph = a.view().ninjaClass === 'phantom'));
   return ph;
