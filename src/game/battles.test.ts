@@ -13,7 +13,7 @@ import type { Player } from '../mechanics/player';
 import { deliverHit, makeHit } from '../mechanics/shared/damage';
 import { inFrame } from '../mechanics/shared/perception';
 import { PLAYER } from '../mechanics/shared/tuning';
-import { DRINK_ALERT_M, DRINK_S, DRINK_STILL_M, HeartBattles, LID_S, WELL_M } from './battles';
+import { DRINK_ALERT_M, DRINK_S, DRINK_STILL_M, HeartBattles, LID_S, marked, WELL_M } from './battles';
 import mainText from './main.ts?raw';
 import { Finds } from './finds';
 import { HEARTS_MAX, HeartTracker, enterWithHearts } from './hearts';
@@ -282,6 +282,19 @@ describe('not won', () => {
     expect([q.living(), q.whole(), q.state(), q.line()]).toEqual([[201, ...THREE], [true, true, true], 'waiting', null]);
     q.go(BY_WELL);
     expect(q.line()?.says).toEqual({ kind: 'well', left: 3 });
+    expect(q.line()?.living.map((m) => m.id), 'each of its guardians is marked').toEqual(THREE);
+  });
+
+  it('the marks at a shut well: leaders before the ranks, then the nearest, four at most; one in ambush only as the last', () => {
+    const at = (id: number, x: number, ninjaClass?: string, more: { ambush?: boolean; presence?: number } = {}) =>
+      ({ id, pos: { x, y: 0, z: 0 }, alive: () => true, hp: () => 10, inAmbush: () => !!more.ambush, view: () => ({ ninjaClass, presence: more.presence ?? 1 }) }) as unknown as Actor;
+    const from = { x: 0, y: 25, z: 0 }, ids = (...left: Actor[]) => marked(left, from).map((a) => a.id);
+    const squad = [at(1, 2), at(2, 3, 'archer'), at(3, 4), at(4, 5, 'archer'), at(5, 6)];
+    expect(ids(...squad, at(9, 60, 'sorceress')), 'she is far below, and marked before the nearer ranks').toEqual([1, 2, 3, 9]);
+    expect(ids(at(9, 60, 'sorceress'))).toEqual([9]);
+    expect(ids(at(6, 1, 'phantom', { ambush: true }), at(1, 2))).toEqual([1]);
+    expect(ids(at(6, 1, 'phantom', { ambush: true }))).toEqual([6]);
+    expect(ids(at(7, 1, 'wanderer', { presence: 0 })), 'nobody is there to be marked').toEqual([]);
   });
 
   it('a reset by 10 s outside: all back and whole, no second heal in the same life; after a death it heals again', { timeout: 120_000 }, () => {
@@ -842,10 +855,13 @@ describe('the line', () => {
     p.go(IN);
     p.kill(781);
     p.go(BY_WELL);
-    expect(p.line()).toEqual({ gateId: G, says: { kind: 'well', left: 2 }, total: 3, fallen: 1, living: [], open: false });
+    expect(p.line()).toMatchObject({ gateId: G, says: { kind: 'well', left: 2 }, total: 3, fallen: 1, open: false });
+    const seen = p.line()!.living;
+    expect(seen.map((m) => m.id), 'the two who are left are marked').toEqual(THREE.filter((id) => id !== 781));
+    for (const m of seen) expect(m.pos.y - p.enemy(m.id)!.pos.y, `${m.id}: over his head`).toBeGreaterThan(1.2);
     p.king.on = true;
     p.step();
-    expect(p.line()?.says).toEqual({ kind: 'wellShut', name: 'the Bandit King' });
+    expect(p.line()).toMatchObject({ says: { kind: 'wellShut', name: 'the Bandit King' }, living: [] });
     p.king.on = false;
     p.step();
     expect([p.state(), p.line()?.says], 'he has let go of him, and it still sleeps').toEqual(['asleep', { kind: 'well', left: 3 }]);

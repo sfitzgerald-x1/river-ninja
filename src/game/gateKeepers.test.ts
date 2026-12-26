@@ -1037,8 +1037,8 @@ describe('the palace’s own gates', () => {
   it('a real white assassin, the last one of the forecourt and still in hiding: no mark for HIDDEN_S, then his (Sol)', { timeout: 240_000 }, () => {
     const level = buildJourney(1);
     const gate = level.barredGates!.find((g) => g.id === 8)!;
-    // (at the court's far end, well out of the whites' trigger)
-    const x = (gate.court.min.x + gate.court.max.x) / 2, z = gate.court.min.z + 1.5;
+    // (well out of the whites' trigger, and nearer to this gate than to the one behind him, at the head of the garden's great stair)
+    const x = (gate.court.min.x + gate.court.max.x) / 2, z = gate.bar[0].min.z - 12;
     const sim = new Sim(level);
     level.spawns.player = { x, y: sim.physics.groundHeight(x, z, gate.court.min.y + 2).y, z };
     const barred = new BarredGates(sim, { warn: () => undefined });

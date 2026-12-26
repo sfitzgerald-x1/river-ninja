@@ -792,7 +792,8 @@ export class PlaceFinder {
   /** A barred gate that gatekeepers hold, the widest first: 5.5 to 9.5 m before it, on the side its court lies if that is free. (Only their
    *  gate needs nothing but their fall; the others also ask how the court's floor hangs together.) */
   bars = (): Place | null => {
-    const gates = (this.level.barredGates ?? []).filter((g) => g.keepers && !g.shutsBehind && g.bar.length).map((g) => ({ g, box: around(g.bar) }));
+    // (not the temple garden's, the only grille with keepers: it falls and lifts with sounds of its own, listen.ts)
+    const gates = (this.level.barredGates ?? []).filter((g) => g.keepers && !g.shutsBehind && g.look !== 'portcullis' && g.bar.length).map((g) => ({ g, box: around(g.bar) }));
     const width = (b: Box3): number => Math.max(b.max.x - b.min.x, b.max.z - b.min.z);
     for (const { g, box } of gates.sort((a, b) => width(b.box) - width(a.box) || a.g.id - b.g.id)) {
       const inner = inward(box, g.court);

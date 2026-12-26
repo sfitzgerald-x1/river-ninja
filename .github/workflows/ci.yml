@@ -200,7 +200,7 @@ jobs:
       !cancelled() && ((github.event_name == 'pull_request' && needs.pr-inputs.result == 'success')
       || github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'))
     runs-on: ubuntu-latest
-    timeout-minutes: 40
+    timeout-minutes: 55 # the full run on main took more than 40 on 26 Dec; back to 40 once the long files are on the slow list
     strategy:
       fail-fast: false
       matrix:
@@ -235,7 +235,7 @@ jobs:
     needs: [pr-inputs, types-build]
     if: needs.types-build.outputs.sentinels != '' && needs.types-build.outputs.sentinels != '[]'
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 15 # the palace's two proofs take six minutes on a slow runner, and once ran past ten
     strategy:
       fail-fast: false
       max-parallel: 2
