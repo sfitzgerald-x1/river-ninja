@@ -36,7 +36,7 @@ export const WATCH_V2_FIGHT = {
   /** separate battle for the sorceress and the four camp reds on the meadow before the tower */
   meadowGroup: 246,
   /** Watch foot shrine inside the ring, NE wall beside flight 1's mouth (unused id 95) */
-  shrine: { id: 95, name: 'Watch foot shrine', at: [120.0, 521.0] as P2, faces: [104.4, 523.8] as P2 },
+  shrine: { id: 95, name: 'Watch foot shrine', at: [120.0, 521.0] as P2, faces: [104.4, 523.8] as P2, lantern: { id: -4990, at: [121.3, 519.7] as P2 } }, // (its lantern half behind him, out of his way)
   /** solids and decor share these numbers, no number twice */
   firstId: -4900,
   lastId: -4999,
@@ -239,6 +239,10 @@ export const watchV2FightAfterStretch: PostStretchJob = (level, _parts, stretch)
     wandererLeaps: { id: O.ronin.id, marks: [{ low: { x: 106.2, y: 68.5, z: 523.4 }, high: { x: 97.8, y: 73.0, z: 515.5 } }] },
     well,
   };
+
+  // (the foot shrine's own lantern, as beside every save point: it marks the place, and `lanternBodies.ts` makes it solid)
+  const lamp = feet(h, F.shrine.lantern.at[0], F.shrine.lantern.at[1]);
+  decor.push({ id: F.shrine.lantern.id, kind: 'stoneLantern', tag: 'resume-shrine', leg, pos: lamp, yaw: toward(lamp, { x: F.shrine.faces[0], z: F.shrine.faces[1] }), scale: 1, seed: F.shrine.id });
 
   // 5. INTO THE LEVEL, where nobody has these numbers yet
   const taken = (what: string, id: number): never => { throw new Error(`the watch's fight: ${what} ${id} is taken or out of its range`); };
