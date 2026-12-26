@@ -360,7 +360,10 @@ const verdict = (failures: readonly string[]): void => {
 
 describe('the list of shrine lines (shrineLines.ts)', () => {
   it('names an archer and a shrine of the journey in every entry, and no entry twice', { timeout: 120_000 }, () => {
-    for (const l of SHRINE_LINES) {
+    // When the garden is on, old palace posts 3012 & 3013 (over the Arrow Walk) are replaced by the garden's own archers.
+    const retiredByGarden = new Set([3012, 3013]);
+    const active = SHRINE_LINES.filter((l) => !retiredByGarden.has(l.archer) || journey().spawns.enemies.some((e) => e.id === l.archer));
+    for (const l of active) {
       expect(spawnOf(l.archer).class, `${l.archer}`).toBe('archer');
       expect(shrineOf(l.shrine).shrine, l.shrine).toBe(true);
     }
