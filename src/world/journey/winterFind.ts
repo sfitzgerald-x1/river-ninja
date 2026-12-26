@@ -1,6 +1,6 @@
-// THE FOURTH HIDDEN SHURIKEN (id 704, winter — Captain 3dfdda53): a natural snow-dusted stone spur projecting from the
+// The fourth hidden shuriken now lies inside D5. Keep the snow-dusted parkour spur projecting from the
 // west valley cliff beside the snowy brook road (x -10.5..-3.0, z 659.5..668.5), north of Forest Hunt 1 (z <= 658), south
-// of the stables cart (z >= 671.1) and fortress seal (z >= 683). Visible glinting from the snowy road; climbed via two
+// of the stables cart (z >= 671.1) and fortress seal (z >= 683). Climbed via two
 // clean ledges and one short wall run along its +x stone face, with no jutting edges and zero fall damage. Uses its own
 // negative solid IDs (-3400..-3403) so no existing solid ID moves.
 import type { Level } from '../../core/contract';
@@ -9,6 +9,8 @@ import { Heightfield } from '../../core/terrain';
 import type { PostStretchJob } from '../ascent/journey';
 import type { StretchRecord } from '../stretch';
 
+import { cutWinterCave, WINTER_CAVE } from './winterCave';
+
 export const WINTER_FIND_ON = { on: true };
 
 export const WINTER_FIND = {
@@ -16,8 +18,7 @@ export const WINTER_FIND = {
   group: 2610,
   firstId: -3400,
   ids: 20,
-  /** Shuriken resting spot on the overlook top (near the east lip so its glint reads clearly from forest-trail-L0-X1). */
-  findXZ: [-6.2, 666.9] as readonly [number, number],
+  findXZ: [WINTER_CAVE.stone.x, WINTER_CAVE.stone.z] as const,
   /** Clean monolithic stone blocks: 2 ledges + 1 wall-run face (+x, slideTop) + 1 flat overlook top. Heights are over base ground. */
   blocks: [
     { tag: 'winter-find-ledge-1', x0: -5.4, z0: 659.5, x1: -3.0, z1: 661.9, h: 1.85 },
@@ -65,12 +66,10 @@ export const winterFindAfterStretch: PostStretchJob = (level: Level, _parts, str
   });
 
   // Lay the 4 clean stone blocks with disjoint negative IDs (-3400..-3403)
-  let topY = baseY;
   W.blocks.forEach((b, i) => {
     const id = W.firstId - i;
     if (used.has(id)) throw new Error(`winter-find: solid id ${id} is already taken`);
     const y1 = r3(baseY + b.h);
-    if (b.tag === 'winter-find-top') topY = y1;
     level.solids.push({
       id,
       leg: 4,
@@ -85,8 +84,8 @@ export const winterFindAfterStretch: PostStretchJob = (level: Level, _parts, str
     replaced.push({ kind: 'solid', id, by: 'winter-find', added: true });
   });
 
-  // Place hidden shuriken 704 on the overlook top
-  const [fx, fz] = W.findXZ;
+  if (!level.hunts?.some(h => h.id === 1)) return;
+  cutWinterCave(level, stretch);
   if ((level.finds ?? []).some((f) => f.id === W.id)) throw new Error(`winter-find: find id ${W.id} is already taken`);
-  level.finds = [...(level.finds ?? []), { id: W.id, kind: 'shuriken', pos: { x: fx, y: topY, z: fz } }];
+  level.finds = [...(level.finds ?? []), { id: W.id, kind: 'shuriken', pos: { ...WINTER_CAVE.stone } }];
 };
