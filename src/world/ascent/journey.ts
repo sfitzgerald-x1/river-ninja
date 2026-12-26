@@ -12,7 +12,7 @@ import { box3, type Box3 } from '../../core/math';
 import { applyLeg, idsAbove } from '../journey/apply';
 import { removeLesson } from '../journey/lesson';
 import { fortressStructure, splitInnerGate2 } from './fortressKit';
-import { journeyLeg2 } from '../journey/leg2';
+import { journeyLeg2, raiseLeapFace } from '../journey/leg2';
 import { journeyLeg3, WAYSTATION_SHRINE_GONE } from '../journey/leg3';
 import { journeyLeg4 } from '../journey/leg4';
 import { clearCrowns } from '../journey/sakuraBlend';
@@ -208,6 +208,8 @@ export function buildJourney(seed = 1, o: { arenas?: readonly string[] } = {}): 
   // coder's to fill; `jz` maps their old numbers). LAST.
   if (P) for (const s of P.legs) for (const job of (s as LegStructures & { postStretch?: PostStretchJob[] }).postStretch ?? []) job(level, P, STRETCH_OF.get(level));
   clearCrowns(level); // (no cane inside a cherry's crown: after the post-stretch jobs, which plant too)
+  // THE RUN FACE AT THE LEAP past the summer village, 1.5 m taller (`journey/leg2.ts`): one box's top, after everything that plants or clears
+  raiseLeapFace(level, P?.legs.find((s) => s.leg === 2));
   // (the King's wall's last piece, at the river: after every other solid, before what only the moat adds)
   if (SAKURA_MAZE_ON.on) closeKingWall(level);
   // (and the ledges up the outside of its watchtower, with numbers of their own below nought too)
