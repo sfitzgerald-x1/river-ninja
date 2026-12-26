@@ -29,7 +29,7 @@ export interface GarrisonPost {
   /** x, the floor's nominal height, z: `placeGarrison` sets the feet on the built floor there */
   at: [number, number, number];
   yaw: number;
-  rest?: 'sit';
+  rest?: 'sit' | 'drill';
   /** a gallery's or a roof's post: never one of a gate's floor groups */
   walk?: true;
 }

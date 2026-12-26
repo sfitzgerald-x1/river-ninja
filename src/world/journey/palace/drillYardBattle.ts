@@ -33,8 +33,8 @@ export const YARD_BLOCKS: Record<'A' | 'B' | 'C' | 'D', Block> = {
 };
 
 export const YARD_POSTS: readonly GarrisonPost[] = Object.values(YARD_BLOCKS).flatMap(({ leader: l, men, x, z, y, yaw }): GarrisonPost[] => [
-  { id: l.id, space: 'KD', group: YARD_GROUP, class: l.class, at: [l.at[0], y, l.at[1]], yaw: l.yaw ?? yaw, ...(l.hpMul ? { hpMul: l.hpMul } : {}) },
-  ...men.ids.map((id, i): GarrisonPost => ({ id, space: 'KD', group: YARD_GROUP, class: men.class, at: [x[i % x.length], y, z[Math.floor(i / x.length)]], yaw, fodder: true, ...(men.class === 'phantom' ? { snowAssassin: true } : {}) })),
+  { id: l.id, space: 'KD', group: YARD_GROUP, class: l.class, at: [l.at[0], y, l.at[1]], yaw: l.yaw ?? yaw, rest: 'drill', ...(l.hpMul ? { hpMul: l.hpMul } : {}) },
+  ...men.ids.map((id, i): GarrisonPost => ({ id, space: 'KD', group: YARD_GROUP, class: men.class, at: [x[i % x.length], y, z[Math.floor(i / x.length)]], yaw, rest: 'drill', fodder: true, ...(men.class === 'phantom' ? { snowAssassin: true } : {}) })),
 ]);
 
 /** THE DOORSTEP: the ground before the sanmon with the shrine, outside the battle */
