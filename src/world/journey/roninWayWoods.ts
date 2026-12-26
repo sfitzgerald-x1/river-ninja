@@ -90,15 +90,15 @@ export const RONIN_WAY_WOODS = {
     ] as readonly (readonly P2[])[],
     /** Organic cluster centres along the lower bends and slopes (groups & sunny gaps, not a uniform street). */
     clusters: [
-      { x: 52, z: 397, r: 6.5 },
-      { x: 34, z: 397, r: 6.5 },
+      { x: 58, z: 396.5, r: 6.5 },
+      { x: 30, z: 397, r: 6.5 },
       { x: 17, z: 398, r: 6.0 },
       { x: 19, z: 407, r: 6.5 },
       { x: 38, z: 407.5, r: 7.5 },
-      { x: 56, z: 408, r: 6.5 },
+      { x: 58.5, z: 408, r: 6.5 },
       { x: 12, z: 417.5, r: 6.0 },
       { x: 29, z: 419, r: 6.5 },
-      { x: 49, z: 419.5, r: 7.0 },
+      { x: 56, z: 419.5, r: 7.0 },
       { x: 65, z: 412, r: 5.5 },
     ] as readonly { x: number; z: number; r: number }[],
     /** Keep squad K3's fight ground around (36, 414.1) completely clear of solid trunks. */
@@ -131,6 +131,12 @@ export const RONIN_WAY_WOODS = {
   ] as readonly { x: number; z: number; yaw: number }[],
 };
 
+/** Sun corridor from the waystation yard (47.5, 384) along sunDir (-0.2, 0.38, 0.9) so golden sun patches still reach the yard. */
+const inWaystationSun = (x: number, z: number) => {
+  if (z < 391 || z > 432) return false;
+  const cx = 47.5 - 0.222 * (z - 384);
+  return Math.abs(x - cx) < 7.2;
+};
 const inRect = (r: Rect, x: number, z: number) => x >= r.x0 && x <= r.x1 && z >= r.z0 && z <= r.z1;
 const segD = (p: P2, a: P2, b: P2) => {
   const ex = b.x - a.x, ez = b.z - a.z;
@@ -304,7 +310,7 @@ export const roninWayWoodsAfterStretch: PostStretchJob = (level, _parts, stretch
   for (const pt of pathSpots) {
     if (placedUpper >= R.most) break;
     const { x, z } = pt;
-    if (R.keepOuts.some((k) => inRect(k, x, z))) continue;
+    if (R.keepOuts.some((k) => inRect(k, x, z)) || inWaystationSun(x, z)) continue;
     const y = hf.height(x, z);
     if (y < R.minY || y > R.maxY || hf.slopeDeg(x, z) > R.maxSlope) continue;
     if (shrines.some((s) => Math.hypot(s.x - x, s.z - z) < R.shrine)) continue;
@@ -424,7 +430,7 @@ export const roninWayWoodsAfterStretch: PostStretchJob = (level, _parts, stretch
   for (const pt of lowerSpots) {
     if (lowerSolids >= LO.mostSolids && lowerSlope >= LO.mostSlope) break;
     const { x, z } = pt;
-    if (inRect(LO.k3KeepOut, x, z)) continue;
+    if (inRect(LO.k3KeepOut, x, z) || inWaystationSun(x, z)) continue;
     const y = hf.height(x, z);
     const slope = hf.slopeDeg(x, z);
     if (y < LO.minY || y > LO.maxY || slope > LO.maxSlope) continue;
