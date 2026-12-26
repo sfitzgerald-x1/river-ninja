@@ -259,7 +259,7 @@ describe('the fight for the watch (seed 1)', () => {
       const hearts = HeartTracker.of(PLAYER.hearts, from, () => 0, { wells: () => battles.hearts });
       const removed = from ? applySaveToLevel(level, from) : [];
       const hp = new Map(level.spawns.enemies.map((e) => [e.id, 1]));
-      const body = (p: Vec3) => ({ kind: 'ninja' as const, pos: { ...p }, vel: { x: 0, y: 0, z: 0 }, yaw: 0, bounds: () => box3(p.x - 0.35, p.y, p.z - 0.35, p.x + 0.35, p.y + 1.7, p.z + 0.35), update: () => undefined });
+      const body = (p: Vec3) => ({ kind: 'ninja' as const, pos: { ...p }, vel: { x: 0, y: 0, z: 0 }, yaw: 0, bounds: () => box3(p.x - 0.35, p.y, p.z - 0.35, p.x + 0.35, p.y + 1.7, p.z + 0.35), update: () => undefined, view: () => ({}) });
       for (const e of level.spawns.enemies)
         sim.actors.push({ ...body(e.pos), id: e.id, faction: 'enemy', groupId: GROUP, hp: () => hp.get(e.id)!, maxHp: () => 1, alive: () => hp.get(e.id)! > 0, awareness: () => 'unaware' } as unknown as Actor);
       const stance = { grounded: true };
