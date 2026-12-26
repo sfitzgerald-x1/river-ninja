@@ -1312,6 +1312,12 @@ export interface Battle {
       | { kind: 'fallenCount'; ids: number[]; count: number; orAll?: { ids: number[]; afterSec: number }; orStruck?: number }
       | { kind: 'healthAt'; id: number; fraction: number }
     }[];
+    /** TIDES (the user, 25 Dec: "recurring tides of ninja enemies"; "they should instantly fan out"; "a fourth member that is either a white ninja or an archer").
+     *  Fours of fodder that come one after the other in a chain. `of[k]`: tide k's members (three blades and a fourth), who come whole or not at all out of the hiding place `from[k]` (Battle.hides).
+     *  The first `opening` tides (absent = 1) come as the act opens. Tide k + 1 shows its sign when one of tide k is left, and comes out when the last has fallen and the sign is over; or after
+     *  `lastManSec` (absent = 10) in which that last one has neither opened a warning nor been hit. From tide `half.from` (zero-based) on they wait until all of `half.allFallen` are down, and `half.after` s more:
+     *  a season's second half, whose leader comes out with that tide. A tide that is due has first claim on `maxAlive`. As they appear its members fan out round the player (mechanics). Absent = none. */
+    tides?: { of: number[][]; from: string[]; opening?: number; lastManSec?: number; half?: { from: number; allFallen: number[]; after?: number } };
     /** Stair heads, bridges and feet of climbs (feet positions): blade fodder off its turn takes them and stands there in his view, at most 3 at once, one always left free. Absent = none. */
     holds?: Vec3[];
     /** Holds `caster` (far-lane turn.hold): he begins nothing while `whileAlive` lives and the player's last grounded floor lies inside `box` (a jump on the top keeps the hold; hanging at the rim does not). Absent = none. */
