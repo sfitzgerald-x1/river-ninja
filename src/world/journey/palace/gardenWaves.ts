@@ -102,23 +102,34 @@ export function springCrowd(level: Level): GardenCrowd | null {
  *  tower's top; the terraces lie under its corners, so its floor counts. `hold`: the knight and his guards keep the tower until the player's feet are in it (the Mechanics Lead: 40 m* about the tower, in the west only 30: the
  *  ground before summer's door stays outside, or whoever watches the entrance there would wake him). `leaps`: the knight's three, up and down, and no others; he comes in over them, from the foot to `stand`: he stays where he lands on the top, at its edge toward the seal, in sight from there */
 /** `terrace`: the platform below the top; the two are the knight's while he holds his tower. `anywhere`: he is engaged wherever a blow falls, and the sorcerer is silent wherever the player is while the knight lives */
-export interface SiegeCrowd { mains: number[]; caster: number; guards: CrowdPost[]; siege: { reds: number[]; bows: number[]; whites: number[] }; refill: { reds: number[]; bows: number[]; whites: number[]; ids: number[]; for: number[]; from: string[] }; hides: CrowdHide[]; bowsFrom: string[]; leaps: { low: Vec3; high: Vec3 }[]; stand: Vec3; top: Box3; terrace: Box3; anywhere: Box3; hold: Box3; /** s after summer has opened the siege comes wherever the player stands: no resting place at the tower's foot (the captain, 25 Dec) */ anywaySec: number; maxAlive: number; batch: number }
+export interface SiegeCrowd { mains: number[]; caster: number; guards: CrowdPost[]; /** the eight tides (SUMMER_TIDES), and their archers */ tides: { of: number[][]; from: string[]; or: string[]; /** s in which a tide's last man has neither warned nor been hit, and the next comes without waiting for him: less than the 4 s nobody may be left alone (the Mechanics Lead) */ lastManSec: number; half: { from: number; allFallen: number[] } }; bows: number[]; hides: CrowdHide[]; leaps: { low: Vec3; high: Vec3 }[]; stand: Vec3; top: Box3; terrace: Box3; anywhere: Box3; hold: Box3; /** s after summer has opened the siege comes wherever the player stands: no resting place at the tower's foot (the captain, 25 Dec) */ anywaySec: number; maxAlive: number }
 export interface CrowdPost { id: number; from: Vec3; post: Vec3; yaw: number }
 const run = (a: number, n: number): number[] => Array.from({ length: n }, (_, i) => a + i);
 export const SIEGE_IDS = {
   guards: run(3222, 2), reds: run(3224, 12), whites: run(3236, 2), bows: run(3238, 2),
   back: { reds: run(3240, 12), whites: run(3252, 2), bows: run(3254, 2) },
 } as const;
-/** THE SIX HIDING PLACES, on every side of the tower but the south, where it stands too near to the wall. SEARCHED on the built level: level, dry, room for three abreast there and all the 3 m out toward the tower, off the paths; of
- *  those the ones with the most trunks and canes round them, on each side */
-const SIEGE_HIDES: readonly { id: string; at: P2; sign: 'wood' | 'bamboo' }[] = [
-  { id: 'summer-west', at: [65.5, 844], sign: 'bamboo' }, { id: 'summer-southwest', at: [80.5, 836], sign: 'bamboo' }, { id: 'summer-north', at: [82, 858.5], sign: 'bamboo' },
-  { id: 'summer-southeast', at: [99.75, 836.5], sign: 'wood' }, { id: 'summer-east', at: [106.5, 844], sign: 'wood' }, { id: 'summer-northeast', at: [104.25, 856.5], sign: 'wood' },
+/** THE SIX HIDING PLACES, on every side of the tower but the south, where it stands too near to the wall. SEARCHED on the built level (25 Dec, for tides of four): level, dry, off the paths, at least three trunks and canes within 4 m, and
+ *  room for all four, with a hand's breadth to spare, there and for the first 4 m toward the tower; of those the nearest to where the threes came out. `apart`: m from one to the next beside him, where 1.6 finds no room; `pairs`: two behind
+ *  two (southwest: of the whole side the only spot where all four stand dry) */
+const SIEGE_HIDES: readonly { id: string; at: P2; sign: 'wood' | 'bamboo'; apart?: number; pairs?: true }[] = [
+  { id: 'summer-west', at: [64.5, 845.25], sign: 'bamboo' }, { id: 'summer-southwest', at: [80.75, 835.5], sign: 'bamboo', apart: 1.2, pairs: true }, { id: 'summer-north', at: [82, 858.5], sign: 'bamboo' },
+  { id: 'summer-southeast', at: [100.5, 836.5], sign: 'wood', apart: 1.3 }, { id: 'summer-east', at: [105, 843.75], sign: 'wood' }, { id: 'summer-northeast', at: [107.5, 854.5], sign: 'wood', apart: 1.3 },
 ];
 
-/** WHERE THE SIEGE's TWO ARCHERS COME FROM: nobody shoots him on the top from below while he cannot see them (the Mechanics Lead). At a player's chest there one sees of the top 8 % from the west, 3 % from the north, 1 % from the
- *  north-east, and nothing measurable from these two. The refill has one list for everybody, archers too, so it comes from the tower's east side alone */
-const BOWS_FROM = ['summer-southeast', 'summer-east'], BACK_FROM = [...BOWS_FROM, 'summer-northeast'];
+/** SUMMER's EIGHT TIDES (the user, 25 Dec: "for all of the seasons, there should be recurring tides of ninja enemies"; "when the 3 ninjas appear, they should instantly fan out so they cant be easily soloed - and add a fourth
+ *  member that is either a white ninja or an archer"; the table is the Mechanics Lead's, garden-tides.md). Nobody new: the wood's 24 reds, and the whites and archers who used to come apart from them, as fourths in turn. Each tide
+ *  out of another hiding place than the one before, THE ARCHERS' FROM THE SIDES WITH A LINE TO THE TOWER's TOP (measured, the best spot within 12 m: west 20 % of it, north 16, northeast 12; southwest 10, southeast and east 4); one after the other (`Battle.acts[].tides`), and from the fifth on (SUMMER_HALF) only once the knight has fallen */
+export const SUMMER_TIDES: readonly { reds: readonly number[]; fourth: number; from: string; or: string }[] = [
+  { reds: SIEGE_IDS.reds.slice(0, 3), fourth: SIEGE_IDS.whites[0], from: 'summer-southeast', or: 'summer-north' }, { reds: SIEGE_IDS.reds.slice(3, 6), fourth: SIEGE_IDS.bows[0], from: 'summer-west', or: 'summer-northeast' },
+  { reds: SIEGE_IDS.reds.slice(6, 9), fourth: SIEGE_IDS.whites[1], from: 'summer-southwest', or: 'summer-east' }, { reds: SIEGE_IDS.reds.slice(9, 12), fourth: SIEGE_IDS.bows[1], from: 'summer-north', or: 'summer-west' },
+  { reds: SIEGE_IDS.back.reds.slice(0, 3), fourth: SIEGE_IDS.back.whites[0], from: 'summer-east', or: 'summer-southwest' }, { reds: SIEGE_IDS.back.reds.slice(3, 6), fourth: SIEGE_IDS.back.bows[0], from: 'summer-northeast', or: 'summer-west' },
+  { reds: SIEGE_IDS.back.reds.slice(6, 9), fourth: SIEGE_IDS.back.whites[1], from: 'summer-southeast', or: 'summer-north' }, { reds: SIEGE_IDS.back.reds.slice(9, 12), fourth: SIEGE_IDS.back.bows[1], from: 'summer-west', or: 'summer-northeast' },
+];
+/** (`or`: the other place, if he stands within 12 m of her own exit as the sign goes up; in 29 of 40 fights the second tide came out on top of him. As far from her own as there is one, never a neighbour's own or other place, and the archers' again
+ *  only from the west, the north or the northeast) */
+/** the first tide of the second half, from 0 */
+const SUMMER_HALF = 4;
 
 /** SUMMER's FIRST WAVE, THE EIGHT OUT OF ITS GATE (the user, 25 Dec, of the entrance's film with four: "Even more of them", "yes this is it, but have it be 8 ninjas out the gate"). As in autumn's room (AUTUMN_ROOM): `u` beside the
  *  gate's middle line, `back` m behind the room's middle, `through` where he passes the opening, `to` [beside, before the face] where he stops, `after` s from the opening. The four added to the first four are crowd (`fodder`) */
@@ -133,9 +144,9 @@ export function summerCrowd(level: Level): SiegeCrowd | null {
   if (!level.solids.some((s) => s.tag === doorTag(2))) return null;
   const up = palaceLift(level), ph = new PhysicsWorld(level), I = SIEGE_IDS, [TX, TZ] = P.tower.at, top = P.tower.platforms[2], [cx, cz] = top.at;
   const ground = (x: number, z: number): Vec3 => ({ x, y: ph.groundHeight(x, z, P.floor + up + 1.2).y, z });
-  const hides = SIEGE_HIDES.map(({ id, at: [x, z], sign }): CrowdHide => {
+  const hides = SIEGE_HIDES.map(({ id, at: [x, z], sign, ...form }): CrowdHide => {
     const d = Math.hypot(TX - x, TZ - z);
-    return { id, at: ground(x, z), exit: ground(x + ((TX - x) / d) * 3, z + ((TZ - z) / d) * 3), maxAtOnce: 3, sign };
+    return { id, at: ground(x, z), exit: ground(x + ((TX - x) / d) * 3, z + ((TZ - z) / d) * 3), maxAtOnce: 4, sign, ...form };
   });
   // (where they land beside him in the entrance; a step in from there they stand guard)
   const guards = P.tower.leaps[2].reds.map(([x, z], i): CrowdPost => {
@@ -144,11 +155,10 @@ export function summerCrowd(level: Level): SiegeCrowd | null {
   });
   /** a platform, for feet on it: its floor counts, a leap over it too, the one below it not */
   const on = (k: 1 | 2): Box3 => { const { at: [x, z], r, top: y } = P.tower.platforms[k]; return { min: { x: x - r, y: y + up - 0.5, z: z - r }, max: { x: x + r, y: y + up + 3, z: z + r } }; };
-  const siege = { reds: [...I.reds], bows: [...I.bows], whites: [...I.whites] }, back = { reds: [...I.back.reds], bows: [...I.back.bows], whites: [...I.back.whites] };
   const leaps = P.tower.leaps.map(({ from, to }, i) => ({ low: { x: from[0], y: (i ? P.tower.platforms[i - 1].top : P.floor) + up, z: from[1] }, high: { x: to[0], y: P.tower.platforms[i].top + up, z: to[1] } }));
   return {
-    mains: [3110, 3105], caster: 3105, guards, siege, hides, bowsFrom: [...BOWS_FROM], anywaySec: 35, maxAlive: 16, batch: 3,
-    refill: { ...back, ids: [...back.reds, ...back.bows, ...back.whites], for: [...siege.reds, ...siege.bows, ...siege.whites], from: [...BACK_FROM] },
+    mains: [3110, 3105], caster: 3105, guards, hides, anywaySec: 35, maxAlive: 16,
+    tides: { of: SUMMER_TIDES.map((t) => [...t.reds, t.fourth]), from: SUMMER_TIDES.map((t) => t.from), or: SUMMER_TIDES.map((t) => t.or), lastManSec: 3, half: { from: SUMMER_HALF, allFallen: [3110] } }, bows: [...I.bows, ...I.back.bows],
     leaps,
     stand: { ...leaps[2].high },
     hold: { min: { x: TX - 30, y: P.floor + up - 1, z: TZ - 40 }, max: { x: TX + 40, y: top.top + up + 10, z: TZ + 40 } },

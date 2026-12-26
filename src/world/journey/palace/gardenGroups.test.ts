@@ -19,7 +19,7 @@ import { PAGODA } from './courtPagoda';
 import { DOOR_PARTS, doorPlaces, doorTag } from './gardenDoors';
 import { GARDEN_PLAN } from './gardenPlan';
 import { classOfGroups, GARDEN_COMPANY as C, GARDEN_GROUP, GARDEN_GROUPS_ON, GARDEN_IDS, groupStage, placeGardenGroups, seasonOfGroups, type GardenCome, type GardenGroups } from './gardenGroups';
-import { AUTUMN_GHOST_AREAS, AUTUMN_IDS, SIEGE_IDS, SPRING_REDS, SUMMER_ROW, springCrowd, type CrowdMember } from './gardenWaves';
+import { AUTUMN_GHOST_AREAS, AUTUMN_IDS, SIEGE_IDS, SPRING_REDS, springCrowd, type CrowdMember } from './gardenWaves';
 import { HALL_FIRST_ON } from './hallIsFirst';
 import { palaceLift } from './courtData';
 import { TEMPLE_COURT_ON } from './templeCourt';
@@ -88,13 +88,14 @@ describe('the four groups of the garden', () => {
     const eight = S.arrivals[2].filter((c) => c.class === 'blade' && c.id !== 3222 && c.id !== 3223), after = eight.map((c) => c.after).sort((a, b) => a - b);
     expect([eight.length, after.every((t, i) => !i || t - after[i - 1] >= 0.09), after[7] - after[0] <= 1.01], 'in a stream, not in a clump').toEqual([8, true, true]);
     const siege: Record<string, number> = {};
-    for (const id of B.acts![1].later!.flatMap((l) => l.ids)) siege[classOfGroups(id)!] = (siege[classOfGroups(id)!] ?? 0) + 1;
-    expect(siege, 'the user: "2 more archers, and 2 white ninjas"').toEqual({ blade: 12, archer: 2, phantom: 2, sorcerer: 1 });
-    expect(B.acts![1].later!.filter((l) => l.when.kind !== 'fallenCount').every((l) => l.when.kind === 'engagedOn' && l.when.id === 3110), 'all but the reds in threes come as the knight is engaged').toBe(true);
+    for (const id of [...B.acts![1].tides!.of.flat(), ...B.acts![1].later!.flatMap((l) => l.ids)]) siege[classOfGroups(id)!] = (siege[classOfGroups(id)!] ?? 0) + 1;
+    // (the user, 25 Dec: "recurring tides of ninja enemies", each three with "a fourth member that is either a white ninja or an archer": the same people who came in the wood's threes and in their return)
+    expect(siege, 'eight tides of four, and the sorcerer').toEqual({ blade: 24, archer: 4, phantom: 4, sorcerer: 1 });
+    expect(B.acts![1].later!.every((l) => l.when.kind === 'engagedOn' && l.when.id === 3110), 'he comes as the knight is engaged').toBe(true);
     // (behind her wave, the Mechanics Lead's table; with her wisps, four at most, they are sixteen, the most who may live at once; the second white comes as the first has fallen)
     expect(count(3)).toEqual({ sorceress: 1, phantom: 1, blade: 6, archer: 4 });
     expect(count(4), 'the two blades alone; the wraith and all the others come later (winterWaves.test.ts)').toEqual({ wanderer: 2 });
-    const ids = B.acts!.flatMap((a, i) => [...(a.keeper === undefined ? [] : [a.keeper]), ...a.company!, ...B.waves![i].ids, ...(a.later ?? []).flatMap((q) => q.ids)]);
+    const ids = B.acts!.flatMap((a, i) => [...(a.keeper === undefined ? [] : [a.keeper]), ...a.company!, ...B.waves![i].ids, ...(a.tides?.of ?? []).flat(), ...(a.later ?? []).flatMap((q) => q.ids)]);
     expect(new Set(ids).size).toBe(ids.length);
     // whoever is in an act's company and neither casts nor rises has a way in
     for (const g of GROUPS) expect(all(g).map((c) => c.id).sort()).toEqual([...C[g].keepers, ...C[g].door, ...C[g].posted].sort());
@@ -285,40 +286,46 @@ describe('the four groups of the garden', () => {
     // (spring's small archers, and nobody else, ask for friends along the arrow's own arc: the Mechanics Lead, after six starts with it and without)
     expect([...S.arrivals[1], ...S.returns[1]!].filter((c) => !!c.tightFriendArc !== (c.class === 'archer')).map((c) => c.id)).toEqual([]);
     expect(B.hides!.map((h) => h.id).filter((id) => id.startsWith('spring'))).toEqual(R.from);
-    expect(B.hides!.map((h) => h.id).filter((id) => id.startsWith('summer')), 'summer’s are the siege’s').toEqual(B.acts![1].later![0].from);
+    expect(B.hides!.map((h) => h.id).filter((id) => id.startsWith('summer')).sort(), 'summer’s are its tides’').toEqual([...new Set(B.acts![1].tides!.from)].sort());
   });
 
-  it('summer’s act: the siege comes as the knight is engaged, wherever, or after 5 s on his top; he holds his two platforms with his guards, and the sorcerer is silent while he lives', () => {
-    const [whites, bows, caster] = B.acts![1].later!.filter((l) => l.when.kind === 'engagedOn'), threes = B.acts![1].later!.filter((l) => l.when.kind === 'fallenCount');
-    expect([whites.ids.map(classOfGroups), bows.ids.length, caster.ids], 'with the knight, the whites first in line').toEqual([['phantom', 'phantom'], 2, [3105]]);
-    // THE TIMETABLE (the user, 25 Dec: "Yes, a few of them already"): the wood's first three reds as six of the gate's eight have fallen, three more each time three have fallen; as the first main falls, whoever of the first six has fallen comes back
-    const eight = SUMMER_ROW.map((r) => r.id), W = SIEGE_IDS;
-    expect(threes.map((l) => l.ids)).toEqual([0, 3, 6, 9].map((i) => W.reds.slice(i, i + 3)));
-    expect(threes.map((l) => (l.when as { count: number }).count)).toEqual([6, 9, 12, 15]);
-    expect(threes.map((l) => [...(l.when as { ids: readonly number[] }).ids])).toEqual([0, 3, 6, 9].map((n) => [...eight, ...W.reds.slice(0, n)]));
-    // (every three at once, the user: "No, at once as before"; what gives him air is the second and a half between two different attackers' hits, in this act alone)
-    expect(threes.map((l) => l.after)).toEqual([undefined, undefined, undefined, undefined]);
+  it('summer’s act: eight tides of four, one after the other, each out of another hiding place; he holds his two platforms with his guards, and the sorcerer is silent while he lives', () => {
+    const X = B.acts![1], [caster, ...more] = X.later!, D = X.tides!, W = SIEGE_IDS, at = (id: string) => B.hides!.find((h) => h.id === id)!;
+    expect([caster.ids, more.length, X.refill], 'only the sorcerer comes apart from them').toEqual([[3105], 0, undefined]);
+    // THE TIDES (the user, 25 Dec: "recurring tides of ninja enemies", "add a fourth member that is either a white ninja or an archer"): three reds and a fourth, a white and an archer in turn; the second four of them once the knight has fallen
+    expect(D.of.map((t) => t.map(classOfGroups))).toEqual(Array.from({ length: 8 }, (_, i) => ['blade', 'blade', 'blade', i % 2 ? 'archer' : 'phantom']));
+    expect(D.half).toEqual({ from: 4, allFallen: [3110] });
+    // (nobody new: exactly the wood's people as they were, each once)
+    expect(D.of.flat().sort()).toEqual([...W.reds, ...W.whites, ...W.bows, ...W.back.reds, ...W.back.whites, ...W.back.bows].sort());
+    expect([D.opening, D.lastManSec], 'a last man who presses nobody holds nothing up: under the 4 s in which he may be left alone').toEqual([undefined, 3]);
     expect(B.acts!.map((a) => (a as GardenAct & { laneSep?: number }).laneSep)).toEqual([undefined, 1.5, undefined, undefined]);
-    // EACH THREE OUT OF ANOTHER PLACE than the one before (with one list for all he stood at the only door: 28 of 60 threes fell before one of them could begin anything), and every place is open to it if the first is taken
-    const doors = threes.map((l) => l.from![0]), at = (id: string) => B.hides!.find((h) => h.id === id)!.exit;
-    expect(doors).toEqual(['summer-west', 'summer-southwest', 'summer-north', 'summer-west']);
-    for (const [i, d] of doors.slice(1).entries()) expect(Math.hypot(at(d).x - at(doors[i]).x, at(d).z - at(doors[i]).z), `${doors[i]} to ${d}`).toBeGreaterThan(14);
-    for (const l of threes) expect([...l.from!].sort()).toEqual(B.hides!.map((h) => h.id).filter((id) => id.startsWith('summer')).sort());
-    const R = B.acts![1].refill!, again = R.ids.filter((id) => classOfGroups(id) === 'blade');
-    expect([again, again.map((id) => R.for![R.ids.indexOf(id)]), R.to], 'each for one of the first six').toEqual([W.back.reds.slice(0, 6), W.reds.slice(0, 6), R.ids.length]);
-    expect([...eight, 3222, 3223, ...threes.flatMap((l) => l.ids), ...again].length, 'the reds of the season at most, 27 to 30 in the first count').toBe(28);
+    // EACH OUT OF ANOTHER PLACE than the one before (with one list for all he stood at the only door: 28 of 60 threes fell before one of them could begin anything), all four at once
+    expect(D.from.length).toBe(D.of.length);
+    for (const [k, id] of D.from.entries()) {
+      expect(at(id).maxAtOnce, id).toBeGreaterThanOrEqual(D.of[k].length);
+      if (k) expect(Math.hypot(at(id).exit.x - at(D.from[k - 1]).exit.x, at(id).exit.z - at(D.from[k - 1]).exit.z), `${D.from[k - 1]} to ${id}`).toBeGreaterThan(9);
+    }
+    expect(new Set(D.from).size, 'all six places').toBe(6);
+    // THE OTHER PLACE, if he stands where they would come out: a real one, no neighbour's own and no neighbour's other, at least 19 m from her own, and for the archers' tides one with a line to the tower's top
+    expect(D.or!.length).toBe(D.of.length);
+    for (const [k, id] of D.or!.entries()) {
+      expect([D.from[k], D.from[k - 1], D.from[k + 1], D.or![k - 1], D.or![k + 1]], `tide ${k + 1}: ${id}`).not.toContain(id);
+      expect(at(id!).maxAtOnce).toBeGreaterThanOrEqual(4);
+      expect(Math.hypot(at(id!).exit.x - at(D.from[k]).exit.x, at(id!).exit.z - at(D.from[k]).exit.z), `${D.from[k]} or ${id}`).toBeGreaterThan(19);
+      if (k % 2) expect(['summer-west', 'summer-north', 'summer-northeast'], `an archer's from ${id}`).toContain(id);
+    }
     expect(B.acts![1].casterHold, 'the sorcerer is silent wherever the player is while the knight lives').toMatchObject({ caster: 3105, whileAlive: 3110 });
     // WON as the knight, the sorcerer and every other blade are down but two: only its archers break off (the Mechanics Lead, 25 Dec). Spring: nobody of the walk, nor who comes back for them
-    const A = B.acts![1] as GardenAct, F = B.acts![0] as GardenAct, everybody = [...A.company!, ...A.later!.flatMap((l) => l.ids), ...A.refill!.ids];
+    const A = B.acts![1] as GardenAct, F = B.acts![0] as GardenAct, everybody = [...A.company!, ...A.later!.flatMap((l) => l.ids), ...A.tides!.of.flat()];
     expect([A.ends, [...A.mains!].sort(), [...A.leaves!].sort()]).toEqual(['all', [3105, 3110], [...new Set(everybody)].filter((id) => classOfGroups(id) === 'archer').sort()]);
     expect([F.ends, [...F.leaves!].sort()]).toEqual(['all', [...F.refill!.for!, ...F.refill!.ids].sort()]);
     const K = B.towerHold!, up = S.mark.min.y + 0.5 - GARDEN_PLAN.floor, [, mid, top] = GARDEN_PLAN.tower.platforms, stands = (b: Box3, y: number) => y > b.min.y && y < b.max.y;
     expect([K.id, K.belowSec, stands(K.top, top.top + up), stands(K.terrace, mid.top + up), stands(K.terrace, top.top + up), stands(K.top, mid.top + up)], 'THE KNIGHT HOLDS HIS TWO PLATFORMS, and sets out after 18 s of a player who stays below: the eight out of the gate have fallen by 22 to 24 s, and nobody was after him until he landed at 31 (the Lead, 25 Dec)').toEqual([3110, 18, true, true, false, false]);
-    for (const l of [whites, bows, caster]) { const w = l.when; if (w.kind !== 'engagedOn') throw new Error('not engagedOn'); expect([w.fallbackBox, (w as { anywaySec?: number }).anywaySec], 'five seconds on the top, or 35 s wherever he is (the captain)').toEqual([K.top, 35]); for (const g of S.grounds[2]) expect([w.box.min.x < g.min.x, w.box.max.x > g.max.x, w.box.min.z < g.min.z, w.box.max.z > g.max.z, w.box.min.y < g.min.y, w.box.max.y > g.max.y], 'a blow anywhere').toEqual(Array(6).fill(true)); }
+    { const w = caster.when; if (w.kind !== 'engagedOn') throw new Error('not engagedOn'); expect([w.fallbackBox, (w as { anywaySec?: number }).anywaySec], 'five seconds on the top, or 35 s wherever he is (the captain)').toEqual([K.top, 35]); for (const g of S.grounds[2]) expect([w.box.min.x < g.min.x, w.box.max.x > g.max.x, w.box.min.z < g.min.z, w.box.max.z > g.max.z, w.box.min.y < g.min.y, w.box.max.y > g.max.y], 'a blow anywhere').toEqual(Array(6).fill(true)); }
     expect(B.standBy!.map((q) => [q.id, q.on!.length])).toEqual([[3110, 1], [3222, 2], [3223, 2]]);
     const [near] = B.standBy![0].on!;
     expect(S.grounds[2].every((g) => g.min.x >= near.min.x && g.max.x <= near.max.x && g.min.z >= near.min.z && g.max.z <= near.max.z), 'the knight joins wherever on summer’s ground the player is, so that his 18 s run').toBe(true);
-    expect([whites, bows, ...threes].every((l) => l.from!.length > 1) && caster.from === undefined, 'all out of hiding places but him').toBe(true);
+    expect(caster.from, 'he alone comes out of no hiding place').toBe(undefined);
   });
   it('autumn’s ghosts rise on its own ground: on the lawn before the pagoda, clear of every trunk and of the pagoda, and never at the pond’s shore', () => {
     const pagoda = S.pagoda.places, trunks = GARDEN_PLAN.trees.autumn;
