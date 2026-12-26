@@ -9,6 +9,7 @@ import { buildJourney } from '../../ascent/journey';
 import { STRETCH_OF } from '../../stretch';
 import { PALACE_BY } from './kit';
 import { asBuilt } from './lift.testkit';
+import { TEMPLE_COURT_ON } from './templeCourt';
 
 const T = { timeout: 1_800_000 };
 const R = 0.35, H = 1.7, LIP = 0.05, MOVED = 0.05;
@@ -44,13 +45,14 @@ describe('no proud lip on the palace’s pieces', () => {
       // corner of its east end. Its height is the hall's own floor (the hall's fights are measured on it), and no arrival of 52,812 in
       // the garden met it. OUT when arrivals ask the physics where a body rests: from then on this count must be 0
       const known = (q: string) => /^#\d+ bridge \(top 68\.000, 0\.[12] cm proud\)/.test(q);
-      expect(bad.filter(known).length, 'the drawbridge’s corner').toBe(10);
+      // (the drawbridge went with the old garden: with the Garden of the Four Seasons built there is none, and nothing is let through)
+      expect(bad.filter(known).length, 'the drawbridge’s corner').toBe(TEMPLE_COURT_ON.on ? 0 : 10);
       const all = bad.length;
       bad.splice(0, bad.length, ...bad.filter((q) => !known(q)));
       const byPiece = new Map<string, number>();
       const piece = (q: string) => q.slice(0, q.indexOf(' (top'));
       for (const q of bad) byPiece.set(piece(q), (byPiece.get(piece(q)) ?? 0) + 1);
-      console.log(`LIPS seed ${seed}: ${tried} places beside a lip of up to ${LIP * 100} cm, ${all} pushed over ${MOVED * 100} cm, ${bad.length} of them not named: ${[...byPiece].map(([k, n]) => `${k} ×${n}`).join(' | ')}`);
+      console.log(`LIPS seed ${seed}: ${L.solids.filter((s) => mine.has(s.id) && !s.slideTop).length} pieces, ${L.solids.filter((s) => mine.has(s.id) && s.box.min.z > 833 && s.box.max.z < 897 && !s.slideTop).length} of them in the garden (of ${L.solids.filter((s) => s.box.min.z > 833 && s.box.max.z < 897 && s.box.min.x > -70 && s.box.max.x < 124 && !s.slideTop).length} there); ${tried} places beside a lip of up to ${LIP * 100} cm, ${all} pushed over ${MOVED * 100} cm, ${bad.length} of them not named: ${[...byPiece].map(([k, n]) => `${k} ×${n}`).join(' | ')}`);
       expect([...byPiece.keys()], bad.slice(0, 3).join('; ')).toEqual([]);
     });
 });
