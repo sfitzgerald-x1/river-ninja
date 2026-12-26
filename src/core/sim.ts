@@ -28,7 +28,7 @@ export class Sim {
   private dormant = new WeakSet<Actor>();
   /** Reused per-actor context (only its dt differs from the step's). */
   private thinCtx: SimContext | null = null;
-  private readonly sleepers: Sleepers | null;
+  private sleepers: Sleepers | null;
   /** How often somebody has joined or left. */
   private changes = 0;
 
@@ -87,7 +87,7 @@ export class Sim {
   private updateActivated(ctx: SimContext): void {
     const pl = this.player;
     const end = this.time + ctx.dt; // every update this step simulates up to here
-    const sleepers = this.sleepers!;
+    const sleepers = (this.sleepers ??= new Sleepers(this.level, this.physics, this.events)); // (a test may turn activation on after the fact)
     sleepers.begin(pl, this.actors, this.changes);
     for (const a of this.actors) {
       const asks = pl !== null && a !== pl && a.faction !== 'player';
