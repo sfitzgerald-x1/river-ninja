@@ -168,7 +168,7 @@ describe('the Watch, asleep until he comes: the same on every step', () => {
       same({ at, seconds: 15.1 + 5 }, `c) down on ${id}`, { met: true });
     });
 
-  for (const id of [2158, 2146, 2156]) for (const what of ['notice', 'hit'] as const)
+  for (const id of [2144, 2146, 2156]) for (const what of ['notice', 'hit'] as const)
     it(`d) ${id} is given the alarm (${what}) at 130 m and at 80 m`, T, () => {
       // (he is off the battle's ground there: whoever keeps to its edge takes no word and no star of him, asleep or awake. The next rows are for that)
       for (const m of [130, 80]) {
