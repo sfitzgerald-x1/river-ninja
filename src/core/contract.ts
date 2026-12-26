@@ -2494,6 +2494,9 @@ export interface GameEvents {
   barredGateShut: { gateId: number; pos: Vec3; state: 'shutting' | 'shut' | 'open'; shutIn?: number; restored?: boolean };
   /** One of the temple garden's four season gates moved: 1 spring (wood), 2 summer (stone), 3 autumn (wood), 4 winter (rolling stone); `seconds` is how long the leaves move for `'open'` and `'closing'`. */
   gardenDoor: { group: 1 | 2 | 3 | 4; state: 'waiting' | 'open' | 'closing' | 'shut'; pos: Vec3; seconds?: number };
+  /** Ninjas are gathering in a hiding place of the garden (Battle.hides; a door has `gardenDoor`): `count` of them come out at `exit` in `seconds`. To be SEEN and HEARD there until then, so that nobody
+   *  is simply there. Sent anew for the same `hideId` while they have to wait: that prolongs the sign, it does not start it over. */
+  hidingSign: { hideId: string; sign: 'bamboo' | 'wood' | 'sand' | 'ice'; at: Vec3; exit: Vec3; seconds: number; count: number };
   /** Timed audio/VFX beat inside a boss entrance (fired on the entrance's own clock, never on load/reset; `'skipped'` fades out active cues on skip). */
   bossEntranceCue: { id: string; cue: 'leap' | 'land' | 'scrape' | 'roar' | 'run' | 'draw' | 'swipe' | 'slide' | 'wave' | 'skipped'; pos: Vec3; seconds?: number };
   /** The full heal at a barred gate's threshold (`BarredGate.heal`), emitted once after HP increases: `amount` = the whole

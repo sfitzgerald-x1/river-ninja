@@ -1630,6 +1630,7 @@ export function createGardenGroupsBattle(opts: GardenGroupsOptions): GardenGroup
       for (const { act } of opening) begin(asSeason(act), arrivals.filter((a) => a.act === act && a.hideId === undefined));
       if (opening.some((e) => e.act === 1)) springOpened = true;
       const direct = arrivals.filter((a) => a.hideId !== undefined || !opening.some((e) => e.act === a.act)), doorSigns = mine(out.hideSigns).filter((h) => h.sign === 'door');
+      for (const { hideId, sign, at, exit, ids, forSec } of mine(out.hideSigns)) if (sign !== 'door') ctx.events.emit('hidingSign', { hideId, sign, at: copy3(at), exit: copy3(exit), seconds: forSec, count: ids.length });
       // (spring's: those who come with its opening, or with the Butcher's leap)
       const spring = direct.filter((a) => a.act === 1 && a.hideId === undefined), leaps = spring.some((a) => a.ids.includes(butcher.id)), opens = !leaps && !springOpened && spring.length > 0;
       if (leaps) butcherLeaps(spring, doorSigns.filter((h) => h.ids.every((id) => seasonOf.get(id) === 1)), ctx);
