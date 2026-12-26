@@ -28,7 +28,7 @@ import { buriedUnder } from './stage.testkit';
 
 const T = { timeout: 1_800_000 };
 /** All active palace barred gates (gates 6 & 15 old alleys gone with the garden; gate 12 easy to strike later). */
-const GATE_IDS = [1, 2, 3, 4, 5, 8, 11, 12, 13];
+const GATE_IDS = [1, 2, 3, 4, 5, 8, 11, 13];
 /** the main gates in the order he meets them: the hall's (5) before the lane's (3); his doors' (8) comes after them */
 const ORDER = [1, 2, 5, 3, 4];
 const nameOf = (id: number) => (id === 4 ? 'G-COURT' : PALACE_GATES.find((g) => g.id === id)?.gate ?? (id === 8 ? 'G8' : `#${id}`));
@@ -107,7 +107,7 @@ describe('the barred gates (I-2)', () => {
     placeGates(L);
     expect(L.barredGates!.length).toBe(GATE_IDS.length);
     // a side door has its main gate's court and groups
-    for (const [side, main] of [[11, 1], [12, 1], [13, 2]]) expect([gate(side).court, gate(side).groups]).toEqual([gate(main).court, gate(main).groups]);
+    for (const [side, main] of [[11, 1], [13, 2]]) expect([gate(side).court, gate(side).groups]).toEqual([gate(main).court, gate(main).groups]);
     const today = buildAscent(1);
     placeGates(today);
     expect(today.barredGates ?? []).toEqual([]);
@@ -307,7 +307,7 @@ describe('the barred gates (I-2)', () => {
   it('(3) no bar overlaps a spawn post, and every group a gate names has its posts on the counted floor', T, () => {
     const out: string[] = [];
     for (const p of POSTS) for (const g of gates) for (const b of g.bar) if (touches(b, bodyAt(p, SIZE[p.kind].radius, SIZE[p.kind].height))) out.push(`${nameOf(g.id)}'s bar overlaps post ${p.id} ${show(p)}`);
-    expect(POSTS.length).toBe(25);
+    expect(POSTS.length).toBe(23);
     for (const g of gates) {
       // Gate 4's garden keepers are wave-spawned by gardenGroups.ts (checked in gardenGroups.test.ts), not static posts
       if (g.id === 4) continue;
@@ -454,7 +454,7 @@ describe('the barred gates (I-2)', () => {
     // Active static ambush white groups: 502 (drill yard) and 514 (forecourt). Old garden/upper-ward 507 & 517 were replaced by gardenGroups.ts.
     const upper: [string, number][] = [['the Forecourt shrine', shrine('Forecourt shrine')], ['gate 4', inside(4)]];
     const starts: Record<number, [string, number][]> = {
-      502: [['the Sanmon shrine', shrine('Sanmon shrine')], ['the sanmon', inside(1)], ["W1's door", inside(11)], ['the postern', before(12)], ["W2's door", before(13)]],
+      502: [['the Sanmon shrine', shrine('Sanmon shrine')], ['the sanmon', inside(1)], ["W1's door", inside(11)], ["W2's door", before(13)]],
       514: upper,
     };
     const groups = [...new Set(L.spawns.enemies.filter((e) => e.groupId >= 500 && e.groupId <= 522 && e.class === 'phantom' && e.ambush).map((e) => e.groupId))].sort();
@@ -551,7 +551,7 @@ describe('the barred gates (I-2)', () => {
     const names = gates.map((g) => [g.id, g.courtName] as const).sort((a, b) => a[0] - b[0]);
     expect(names).toEqual([
       [1, 'the outer court'], [2, 'the drill yard'], [3, 'the lane'], [4, undefined], [5, 'the audience hall'], [8, 'the forecourt'],
-      [11, 'the outer court'], [12, 'the outer court'], [13, 'the drill yard'],
+      [11, 'the outer court'], [13, 'the drill yard'],
     ]);
     for (const a of gates) for (const b of gates) if (a.groups.join() === b.groups.join()) expect(a.courtName, `gates ${a.id} and ${b.id}`).toBe(b.courtName);
   });

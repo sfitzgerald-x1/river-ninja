@@ -1098,7 +1098,7 @@
       "no gate opens with its whites alive, wherever he stands and they follow > gate 2: 60 s on every kind of place over or under its floor"
     ],
     "src/world/journey/palace/gatePress.test.ts": [
-      "every barred gate holds the real player > the palace has its nine",
+      "every barred gate holds the real player > the palace has its eight",
       "every barred gate holds the real player > gate 8: tries from both sides, none beyond it, none in it, none held",
       "every barred gate holds the real player > gate 1: tries from both sides, none beyond it, none in it, none held",
       "every barred gate holds the real player > gate 2: tries from both sides, none beyond it, none in it, none held",
@@ -1106,7 +1106,6 @@
       "every barred gate holds the real player > gate 4: tries from both sides, none beyond it, none in it, none held",
       "every barred gate holds the real player > gate 5: tries from both sides, none beyond it, none in it, none held",
       "every barred gate holds the real player > gate 11: tries from both sides, none beyond it, none in it, none held",
-      "every barred gate holds the real player > gate 12: tries from both sides, none beyond it, none in it, none held",
       "every barred gate holds the real player > gate 13: tries from both sides, none beyond it, none in it, none held",
       "every barred gate holds the real player > the control: a bar 0.8 m narrower than its opening lets him through, at every gate and either edge"
     ],
