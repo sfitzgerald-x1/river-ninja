@@ -1,5 +1,7 @@
 import { expect, it } from 'vitest';
 import { BarredGates } from '../../core/barredGates';
+import { FIXED_DT } from '../../core/contract';
+import { setup as setupMixed } from '../phantom/testkit';
 import { box3 } from '../../core/math';
 import { onGround } from '../shared/battle';
 import { deliverHit, makeHit } from '../shared/damage';
@@ -94,4 +96,55 @@ it('one guardroom: a silent entrance, its own alarm, four places and a door kept
   expect(entry.guards.filter(a => a.awareness() === 'alert' && a.alive())).toHaveLength(5);
   entry.b.restart(541);
   expect(entry.b.roomAlarm(541)).toBe(false);
+});
+
+it('two blades can warn together only in a room that asks for it; hits stay half a second apart', () => {
+  // Whites warn for 0.8 s. Ordinary reds warn for only 0.42 s, shorter than the separation itself.
+  for (const blades of [1, 2] as const) {
+    const level = flatLevel(), groupId = 542, spot = at(0, 0, 6);
+    level.battles = [{ groupId, room: true, gap: .5, ground: [box3(-6, 0, 0, 6, 5, 14)],
+      ...(blades === 2 ? { lanes: { far: [], sep: .5, blades } } : {}) }];
+    level.spawns.enemies = [[-1, 7], [1, 7], [-1, 10], [1, 10]].map(([x, z], i) =>
+      spawn(3506 + i, at(x, 0, z), Math.PI, { groupId, class: i < 2 ? 'blade' : 'phantom' }));
+    const w = setupMixed(level.spawns.enemies, { ...spot }, level), b = new Battles(level);
+    // Keep both flanks in the picture: a white cannot start a leap unseen in a room.
+    Object.assign(w.player, { camera: () => ({ pos: at(0, 2, 1), yaw: 0 }) });
+    w.step(); // Place the guards and register their squad before the alarm.
+    b.step(w.ctx());
+    const turn = squadFor(w.sim.physics, groupId).turn!;
+    for (const a of w.enemies) a.notice(w.ctx(), { ...spot }, 'group');
+    b.step(w.ctx());
+    expect(b.roomAlarm(groupId)).toBe(true);
+    let peak = 0, last = -Infinity, by = -1, closest = Infinity;
+    w.sim.events.on('hit', ({ attackerId, targetId }) => {
+      if (targetId !== w.player.id) return;
+      if (by !== -1 && by !== attackerId) closest = Math.min(closest, w.sim.time - last);
+      by = attackerId;
+      last = w.sim.time;
+    });
+    const pending = new Set<number>(), returned = new Set<number>();
+    for (let i = 0; i < 30 / FIXED_DT || (pending.size && i < 31 / FIXED_DT); i++) {
+      w.player.health.hp = w.player.health.max;
+      Object.assign(w.player.pos, spot);
+      w.step();
+      b.step(w.ctx());
+      let open = 0;
+      for (const a of w.enemies) {
+        if (!turn.mine(a.id)) {
+          if (pending.delete(a.id)) returned.add(a.id);
+        } else if (i < 30 / FIXED_DT && a.view().telegraph !== undefined) {
+          pending.add(a.id);
+          open++;
+        }
+      }
+      peak = Math.max(peak, open);
+    }
+    console.log('room blades', { blades, peak, closest, returned: returned.size, ...turn.stats });
+    expect(peak).toBe(blades);
+    expect(closest).toBeLessThan(Infinity);
+    expect(closest).toBeGreaterThanOrEqual(.5 - 1e-9);
+    expect(returned.size).toBe(w.enemies.length);
+    expect(pending.size).toBe(0);
+    expect(turn.stats).toMatchObject({ overran: 0, clashes: 0 });
+  }
 });
