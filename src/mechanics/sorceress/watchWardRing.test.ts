@@ -196,7 +196,7 @@ describe('Watch ward ring BarredGate #25 (peonyWard, openFrom=95) on 01c98d1d', 
     }
   });
 
-  it('5. edition 13 -> 14 old saves (Captain b2bfd8a1): before Watch = ward shut; at #93 / tower won = ward open & tower kills kept; mid-climb = shrine #95 with stair open', () => {
+  it('5. edition 13 -> 15 old saves (Captain b2bfd8a1): before Watch = ward shut; at #93 / tower won = ward open & tower kills kept; mid-climb = shrine #95 with stair open', () => {
     const lv = buildJourney(1);
     const sim = new Sim(lv);
     const route = routeFacts(lv, sim.physics);
@@ -206,7 +206,7 @@ describe('Watch ward ring BarredGate #25 (peonyWard, openFrom=95) on 01c98d1d', 
     // (a) Saved before the tower on edition 13 (shrine #15): finds #2158 & ward #25 shut, resumes at #15
     const sBefore = mk(15, [1, 31, 8, 10, 13, 15], [2140, 2141]);
     const before = carryOver(sBefore, unseenEditions(sBefore, MAP_EDITIONS), lv, route);
-    expect(before.edition).toBe(14);
+    expect(before.edition).toBe(15);
     expect(before.shrine).toBe(15);
     expect(before.killed).not.toContain(2158);
     expect(gatesPassed(lv, before)).not.toContain(25);
@@ -223,6 +223,6 @@ describe('Watch ward ring BarredGate #25 (peonyWard, openFrom=95) on 01c98d1d', 
     expect(mid.shrine).toBe(95);
     expect(mid.killed).toEqual([2144, 2150]);
     expect(gatesPassed(lv, mid)).toContain(25);
-    console.log(`[watchRing] 5. ed13->14 saves OK: before(#15) open=${gatesPassed(lv, before).includes(25)}, won(#93) open=${gatesPassed(lv, won).includes(25)} (kept ${won.killed.length} tower kills), mid(#95) open=${gatesPassed(lv, mid).includes(25)}`);
+    console.log(`[watchRing] 5. ed13->15 saves OK: before(#15) open=${gatesPassed(lv, before).includes(25)}, won(#93) open=${gatesPassed(lv, won).includes(25)} (kept ${won.killed.length} tower kills), mid(#95) open=${gatesPassed(lv, mid).includes(25)}`);
   });
 });
