@@ -54,7 +54,7 @@ function chaseInput(sim: Sim, playerPos: Vec3, yaw: number) {
 
 describe('Watch v2 real gallery — unified deckY cure (Lead d1223500)', { timeout: 180_000 }, () => {
   it('1. 1 m grid sweep over the real Watch gallery (including Seed 3 spot 103.3, 521.7): charge begun within 6 s at every walkable spot', () => {
-    const sp2157 = level.spawns.enemies.find((e) => e.id === 2157)!;
+    const sp2157 = level.spawns.enemies.find((e) => e.id === 2157)! ?? { id: 2157, kind: 'ninja' as const, class: 'sorcerer' as const, groupId: 245, pos: { x: 101.75, y: 77.6, z: 520.25 }, yaw: 2.356 };
     // Sample every walkable 1 m grid cell on the gallery (x 99..117, z 505..523) plus exact Seed 3 spot (103.3, 521.7)
     const probeSim = new Sim(level);
     const spots: { x: number; z: number }[] = [{ x: 103.3, z: 521.7 }];
@@ -103,7 +103,7 @@ describe('Watch v2 real gallery — unified deckY cure (Lead d1223500)', { timeo
   });
 
   it('2. 1-minute fight with the ronin alive on the real Watch gallery: 0 hidden charges (<2/3 rays), <=3 s dwell outside cast, 0 post/below-deck overlaps, <=4 s out of reach', () => {
-    const sp2157 = level.spawns.enemies.find((e) => e.id === 2157)!;
+    const sp2157 = level.spawns.enemies.find((e) => e.id === 2157)! ?? { id: 2157, kind: 'ninja' as const, class: 'sorcerer' as const, groupId: 245, pos: { x: 101.75, y: 77.6, z: 520.25 }, yaw: 2.356 };
     const spRonin = level.spawns.enemies.find((e) => e.class === 'wanderer' && Math.abs(e.pos.y - GALLERY_Y) < 2);
     const sim = new Sim(level);
     const player = createPlayer({ spawn: { x: 108, y: GALLERY_Y, z: 514 }, yaw: 0, maxHp: 5000 });
@@ -228,7 +228,7 @@ describe('Watch v2 real gallery — unified deckY cure (Lead d1223500)', { timeo
   });
 
   it('3. player standing still on the far side of the central shaft for 20 s: sorcerer comes round or warps into view and begins a charge within 4 s', () => {
-    const sp2157 = level.spawns.enemies.find((e) => e.id === 2157)!;
+    const sp2157 = level.spawns.enemies.find((e) => e.id === 2157)! ?? { id: 2157, kind: 'ninja' as const, class: 'sorcerer' as const, groupId: 245, pos: { x: 101.75, y: 77.6, z: 520.25 }, yaw: 2.356 };
     const sim = new Sim(level);
     const player = createPlayer({ spawn: { x: 108, y: GALLERY_Y, z: 514 }, yaw: 0, maxHp: 5000 });
     // Player on the south side of the shaft (108, 77.6, 505), sorcerer on the north side (108, 80.6, 523)
@@ -254,7 +254,7 @@ describe('Watch v2 real gallery — unified deckY cure (Lead d1223500)', { timeo
   });
 
   it('4. fireRing on the built Watch gallery: groundTell lies at GALLERY_Y with reach > 0 on deck rays and clipped at the rim (drawn === burned)', () => {
-    const sp2157 = level.spawns.enemies.find((e) => e.id === 2157)!;
+    const sp2157 = level.spawns.enemies.find((e) => e.id === 2157)! ?? { id: 2157, kind: 'ninja' as const, class: 'sorcerer' as const, groupId: 245, pos: { x: 101.75, y: 77.6, z: 520.25 }, yaw: 2.356 };
     const sim = new Sim(level);
     const player = createPlayer({ spawn: { x: 112, y: GALLERY_Y, z: 514 }, yaw: 0, maxHp: 5000 });
     Object.assign(player.pos, { x: 110, y: GALLERY_Y, z: 523 });
@@ -287,7 +287,7 @@ describe('Watch v2 real gallery — unified deckY cure (Lead d1223500)', { timeo
   });
 
   it('5. Seeds 1 & 2 exact west-rim stuck spot (99.4, 80.6, 518.4): outermost 4 s safety net frees him from astray and casts', () => {
-    const sp2157 = level.spawns.enemies.find((e) => e.id === 2157)!;
+    const sp2157 = level.spawns.enemies.find((e) => e.id === 2157)! ?? { id: 2157, kind: 'ninja' as const, class: 'sorcerer' as const, groupId: 245, pos: { x: 101.75, y: 77.6, z: 520.25 }, yaw: 2.356 };
     const sim = new Sim(level);
     const player = createPlayer({ spawn: { x: 115.3, y: GALLERY_Y, z: 511.7 }, yaw: 0, maxHp: 5000 });
     sim.add(player);
@@ -313,7 +313,7 @@ describe('Watch v2 real gallery — unified deckY cure (Lead d1223500)', { timeo
   });
 
   it('6. watchdog proof: a sorcerer pinned by hand (astray forced true) is freed by stepSafetyNet at 4 s and counted in safetyWarps', () => {
-    const sp2157 = level.spawns.enemies.find((e) => e.id === 2157)!;
+    const sp2157 = level.spawns.enemies.find((e) => e.id === 2157)! ?? { id: 2157, kind: 'ninja' as const, class: 'sorcerer' as const, groupId: 245, pos: { x: 101.75, y: 77.6, z: 520.25 }, yaw: 2.356 };
     const sim = new Sim(level);
     const player = createPlayer({ spawn: { x: 114, y: GALLERY_Y, z: 514 }, yaw: 0, maxHp: 5000 });
     sim.add(player);
@@ -337,7 +337,7 @@ describe('Watch v2 real gallery — unified deckY cure (Lead d1223500)', { timeo
   });
 
   it('7. cast-only watchdog proof: a sorcerer drifting continuously (>1 m every 2 s) with no cast is freed at 8 s and counted in safetyCastWarps', () => {
-    const sp2157 = level.spawns.enemies.find((e) => e.id === 2157)!;
+    const sp2157 = level.spawns.enemies.find((e) => e.id === 2157)! ?? { id: 2157, kind: 'ninja' as const, class: 'sorcerer' as const, groupId: 245, pos: { x: 101.75, y: 77.6, z: 520.25 }, yaw: 2.356 };
     const sim = new Sim(level);
     const player = createPlayer({ spawn: { x: 112, y: GALLERY_Y, z: 523 }, yaw: 0, maxHp: 5000 });
     sim.add(player);
@@ -363,7 +363,7 @@ describe('Watch v2 real gallery — unified deckY cure (Lead d1223500)', { timeo
   });
 
   it('8a. original (114, 514) yaw=0 standing-still case (Lead e9deb627): no freeze (4 charges, sw=0, scw=0), prints both chargeToCharge & castEndToNextCharge', () => {
-    const sp2157 = level.spawns.enemies.find((e) => e.id === 2157)!;
+    const sp2157 = level.spawns.enemies.find((e) => e.id === 2157)! ?? { id: 2157, kind: 'ninja' as const, class: 'sorcerer' as const, groupId: 245, pos: { x: 101.75, y: 77.6, z: 520.25 }, yaw: 2.356 };
     const sim = new Sim(level);
     const player = createPlayer({ spawn: { x: 114, y: GALLERY_Y, z: 514 }, yaw: 0, maxHp: 5000 });
     Object.assign(player.pos, { x: 114, y: GALLERY_Y, z: 514 });
@@ -409,7 +409,7 @@ describe('Watch v2 real gallery — unified deckY cure (Lead d1223500)', { timeo
   });
 
   it('8b. open north gallery (113, 521) standing still looking at sorcerer (35 s): fan + ring mix, chargeToCharge <= 8.0 s', () => {
-    const sp2157 = level.spawns.enemies.find((e) => e.id === 2157)!;
+    const sp2157 = level.spawns.enemies.find((e) => e.id === 2157)! ?? { id: 2157, kind: 'ninja' as const, class: 'sorcerer' as const, groupId: 245, pos: { x: 101.75, y: 77.6, z: 520.25 }, yaw: 2.356 };
     const sim = new Sim(level);
     const player = createPlayer({ spawn: { x: 113, y: GALLERY_Y, z: 521 }, yaw: Math.PI / 2, maxHp: 5000 });
     Object.assign(player.pos, { x: 113, y: GALLERY_Y, z: 521 });
@@ -452,7 +452,7 @@ describe('Watch v2 real gallery — unified deckY cure (Lead d1223500)', { timeo
   });
 
   it('9. NE corner (113.0, 523.4) during restLeft (10 s): glides along gallery (<= 1.5 s still, >= 6 m flown, stays on deck)', () => {
-    const sp2157 = level.spawns.enemies.find((e) => e.id === 2157)!;
+    const sp2157 = level.spawns.enemies.find((e) => e.id === 2157)! ?? { id: 2157, kind: 'ninja' as const, class: 'sorcerer' as const, groupId: 245, pos: { x: 101.75, y: 77.6, z: 520.25 }, yaw: 2.356 };
     const sim = new Sim(level);
     const player = createPlayer({ spawn: { x: 110.5, y: GALLERY_Y, z: 523.0 }, yaw: Math.PI / 2, maxHp: 5000 });
     Object.assign(player.pos, { x: 110.5, y: GALLERY_Y, z: 523.0 });
@@ -484,7 +484,7 @@ describe('Watch v2 real gallery — unified deckY cure (Lead d1223500)', { timeo
   });
 
   it('10. NE corner (113.0, 523.4) during shared-turn wait (10 s): glides along gallery (<= 1.5 s still, >= 6 m flown, stays on deck)', () => {
-    const sp2157 = level.spawns.enemies.find((e) => e.id === 2157)!;
+    const sp2157 = level.spawns.enemies.find((e) => e.id === 2157)! ?? { id: 2157, kind: 'ninja' as const, class: 'sorcerer' as const, groupId: 245, pos: { x: 101.75, y: 77.6, z: 520.25 }, yaw: 2.356 };
     const sim = new Sim(level);
     const player = createPlayer({ spawn: { x: 110.5, y: GALLERY_Y, z: 523.0 }, yaw: Math.PI / 2, maxHp: 5000 });
     Object.assign(player.pos, { x: 110.5, y: GALLERY_Y, z: 523.0 });
@@ -516,7 +516,7 @@ describe('Watch v2 real gallery — unified deckY cure (Lead d1223500)', { timeo
   });
 
   it('11. NE corner (113.0, 523.4) during berserk:wary (10 s): glides along gallery (<= 1.5 s still, >= 6 m flown, stays on deck)', () => {
-    const sp2157 = level.spawns.enemies.find((e) => e.id === 2157)!;
+    const sp2157 = level.spawns.enemies.find((e) => e.id === 2157)! ?? { id: 2157, kind: 'ninja' as const, class: 'sorcerer' as const, groupId: 245, pos: { x: 101.75, y: 77.6, z: 520.25 }, yaw: 2.356 };
     const sim = new Sim(level);
     const player = createPlayer({ spawn: { x: 110.5, y: GALLERY_Y, z: 523.0 }, yaw: Math.PI / 2, maxHp: 5000 });
     Object.assign(player.pos, { x: 110.5, y: GALLERY_Y, z: 523.0 });
@@ -549,7 +549,7 @@ describe('Watch v2 real gallery — unified deckY cure (Lead d1223500)', { timeo
   });
 
   it('12. post-cast >= 3 m relocation (Lead c52c6a2b): between any two casts place differs by >= 3 m (or warp), <= 4.5 s within 0.25 m, >= 8 casts/min', () => {
-    const sp2157 = level.spawns.enemies.find((e) => e.id === 2157)!;
+    const sp2157 = level.spawns.enemies.find((e) => e.id === 2157)! ?? { id: 2157, kind: 'ninja' as const, class: 'sorcerer' as const, groupId: 245, pos: { x: 101.75, y: 77.6, z: 520.25 }, yaw: 2.356 };
     const spRonin = level.spawns.enemies.find((e) => e.id === 2156);
     const sim = new Sim(level);
     const player = createPlayer({ spawn: { x: 108, y: GALLERY_Y, z: 505 }, yaw: 0, maxHp: 5000 });

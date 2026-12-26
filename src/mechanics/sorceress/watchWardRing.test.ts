@@ -6,7 +6,7 @@ import { BarredGates, barredGateProblems, LIFT_CLEAR_S } from '../../core/barred
 import { FIXED_DT, MAX_WALK_SLOPE_DEG } from '../../core/contract';
 import { scriptedInput } from '../../core/input';
 import { Sim } from '../../core/sim';
-import { carryOver, MAP_EDITIONS, unseenEditions } from '../../game/mapEdition';
+import { carryOver, currentEdition, MAP_EDITIONS, unseenEditions } from '../../game/mapEdition';
 import { routeFacts } from '../../game/resume';
 import { gatesPassed } from '../../game/resume';
 import type { RunSave } from '../../game/runSave';
@@ -206,7 +206,7 @@ describe('Watch ward ring BarredGate #25 (peonyWard, openFrom=95) on 01c98d1d', 
     // (a) Saved before the tower on edition 13 (shrine #15): finds #2158 & ward #25 shut, resumes at #15
     const sBefore = mk(15, [1, 31, 8, 10, 13, 15], [2140, 2141]);
     const before = carryOver(sBefore, unseenEditions(sBefore, MAP_EDITIONS), lv, route);
-    expect(before.edition).toBe(14);
+    expect(before.edition).toBe(currentEdition(MAP_EDITIONS));
     expect(before.shrine).toBe(15);
     expect(before.killed).not.toContain(2158);
     expect(gatesPassed(lv, before)).not.toContain(25);
