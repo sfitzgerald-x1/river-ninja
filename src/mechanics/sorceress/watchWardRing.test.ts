@@ -6,8 +6,10 @@ import { BarredGates, barredGateProblems, LIFT_CLEAR_S } from '../../core/barred
 import { FIXED_DT, MAX_WALK_SLOPE_DEG } from '../../core/contract';
 import { scriptedInput } from '../../core/input';
 import { Sim } from '../../core/sim';
-import { carryOver, MAP_EDITIONS, routeFacts, unseenEditions } from '../../game/mapEdition';
-import { gatesPassed, type RunSave } from '../../game/resume';
+import { carryOver, MAP_EDITIONS, unseenEditions } from '../../game/mapEdition';
+import { routeFacts } from '../../game/resume';
+import { gatesPassed } from '../../game/resume';
+import type { RunSave } from '../../game/runSave';
 import { buildJourney } from '../../world/ascent/journey';
 import { WATCH_V2_WARD, watchV2StairGate } from '../../world/journey/watchV2Fight';
 import { LEG_BUDGET } from '../../world/relief';
