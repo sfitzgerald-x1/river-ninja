@@ -33,9 +33,9 @@ export const PALACE_SLOPE = {
   z0: 794,
   z1: 910,
   ease: 8,
-  /** where a row starts, just outside the walls: south of `z`, and from there on */
-  from: { south: -42, z: 869, north: -60 },
-  limit: -90,
+  /** where a row starts, just outside the walls: south of `z`, and from there on (winter's west wall begins at z 853) */
+  from: { south: -42, z: 853, north: -60 },
+  limit: -98,
   /** what stands over `base` keeps `keep` of what it rises over it */
   base: 68.8,
   keep: 0.05,
@@ -57,25 +57,40 @@ export const PALACE_SLOPE_OF = new WeakMap<Level, PalaceSlopeRecord>();
 
 type Grid = { heights: { [i: number]: number; length: number }; originX: number; originZ: number; cellSize: number; cols: number; rows: number };
 /** the ground alone, in place: the vertices it changed, each row's last floor vertex, and rows with no hill steep enough inside `limit` */
-export function shapePalaceSlope(t: Grid): { changed: Uint8Array; floor: [number, number][]; open: number[] } {
+export function shapePalaceSlope(t: Grid, opts?: { fallback?: boolean }): { changed: Uint8Array; floor: [number, number][]; open: number[] } {
   const S = PALACE_SLOPE;
+  const fallback = opts?.fallback ?? true;
   const cs = t.cellSize;
   const was = Float64Array.from(t.heights as ArrayLike<number>);
   const changed = new Uint8Array(was.length);
   const floor: [number, number][] = [];
   const open: number[] = [];
   const at = (x: number, z: number) => Math.round((z - t.originZ) / cs) * t.cols + Math.round((x - t.originX) / cs);
-  for (let z = S.z0; z < S.z1 + S.ease; z += cs) {
-    const w = z <= S.z1 ? 1 : 1 - (z - S.z1) / S.ease;
+  // Two-pass floor edge `f(z)`: first find each row's natural steep face, then limit adjacent-row jumps to 1 cell (`cs`) so no step between two rows leaves a standable saddle (e.g. z 884/886 or 896/898).
+  const zs: number[] = [];
+  for (let z = S.z0; z < S.z1 + S.ease; z += cs) zs.push(z);
+  const x0s = zs.map((z) => (z >= S.from.z ? S.from.north : S.from.south));
+  const fs = zs.map((z, idx) => {
+    const x0 = x0s[idx];
     const h = (x: number) => was[at(x, z)];
-    const x0 = z >= S.from.z ? S.from.north : S.from.south;
     const low = (y: number) => (y <= S.base ? y : S.base + (y - S.base) * S.keep);
     let f = x0;
     while (f > S.limit && !(h(f - cs) - low(h(f)) >= S.first && h(f - 2 * cs) - h(f - cs) >= S.rise && h(f - 3 * cs) - h(f - 2 * cs) >= S.rise)) f -= cs;
-    if (f <= S.limit) {
+    return f <= S.limit ? (fallback ? Math.min(x0, -72) : S.limit) : f;
+  });
+  for (let i = 1; i < fs.length; i++) if (fs[i] > S.limit && fs[i - 1] > S.limit) fs[i] = Math.min(fs[i], fs[i - 1] + cs);
+  for (let i = fs.length - 2; i >= 0; i--) if (fs[i] > S.limit && fs[i + 1] > S.limit) fs[i] = Math.min(fs[i], fs[i + 1] + cs);
+  for (let i = 1; i < fs.length - 1; i++) if (fs[i] > S.limit && fs[i - 1] > S.limit && fs[i + 1] > S.limit && fs[i] < fs[i - 1] && fs[i] < fs[i + 1]) fs[i] = Math.min(fs[i - 1], fs[i + 1]);
+  for (let idx = 0; idx < zs.length; idx++) {
+    const z = zs[idx], x0 = x0s[idx];
+    const w = z <= S.z1 ? 1 : 1 - (z - S.z1) / S.ease;
+    const h = (x: number) => was[at(x, z)];
+    const low = (y: number) => (y <= S.base ? y : S.base + (y - S.base) * S.keep);
+    if (fs[idx] <= S.limit) {
       open.push(z);
       continue;
     }
+    const f = Math.max(S.limit + cs, fs[idx]);
     floor.push([z, f]);
     for (let x = f; x <= x0; x += cs) {
       const y = h(x) + (low(h(x)) - h(x)) * w;
@@ -92,6 +107,10 @@ export function shapePalaceSlope(t: Grid): { changed: Uint8Array; floor: [number
       t.heights[at(x, z)] = y;
       changed[at(x, z)] = 1;
     }
+    // Check the finished ground behind `f`: from the floor up to `S.top` (92 m), every step must rise steeply (`first`, then `rise` per cell); otherwise flag the row in `open`.
+    const g = (x: number) => t.heights[at(x, z)];
+    const wall = g(f - cs) - g(f) >= S.first && (g(f - cs) >= S.top || (g(f - 2 * cs) - g(f - cs) >= S.rise && (g(f - 2 * cs) >= S.top || g(f - 3 * cs) - g(f - 2 * cs) >= S.rise)));
+    if (!wall) open.push(z);
   }
   return { changed, floor, open };
 }
