@@ -3,6 +3,7 @@ import type { FireZoneView } from '../core/contract';
 import { Rng } from '../core/math';
 import { GLIDE, LASTING, type Heard, type Places } from './lasting';
 import type { Cue } from './listen';
+import { Calls, FILED, SEASONS, type Season } from './seasons';
 import type { SoundSettings } from './settings';
 import { SOUNDS, SOUND_NAMES, VERSIONS, dB, type LastingName, type SoundName, type Version } from './sounds';
 
@@ -34,6 +35,7 @@ const YIELDS = -6; // dB, of what gives way to a warning
 const EVERY = 0.1; // s: how often the lasting sounds are worked out
 const STEP = 0.01; // a smaller change is not sent
 const REST = 2; // s of silence, then a lasting voice is stopped
+const LATER = 30; // s after a season's file failed to come, it is asked for once more
 const GONE = 0.001; // so near to its aim, a glide is over
 /** What says, beside every warning, that there is a fight: the places step back at once, and come back when nothing of it has been heard for so long. */
 const BLOWS: ReadonlySet<SoundName> = new Set<SoundName>(['blade-on-blade', 'hit-body', 'hit-body-heavy']);
@@ -59,6 +61,7 @@ interface Files {
   index: Record<string, unknown>;
   bin: ArrayBuffer;
 }
+type FileName = 'first' | 'loops' | Season;
 interface Bank extends Record<Version, Take[]> {
   /** The take played last, and the one before it; -1: none yet. */
   last: number;
@@ -133,6 +136,7 @@ export class Engine {
   private glidedAt = 0;
   private lost = false; // the level could not be read: not tried again
   private readonly rng: Rng;
+  private readonly calls: Calls;
   private ctx: AudioContext | null = null;
   private master: GainNode | null = null;
   /** Before the master: all that lasts and does not stay in a fight. */
@@ -150,6 +154,8 @@ export class Engine {
   private readonly banks = new Map<SoundName, Bank>();
   private files: Files | null = null;
   private loops: Files | null = null; // fetched after the others
+  /** Of each season's file: how often it was asked for, whether that is still on its way (or done), and not before when again. */
+  private readonly asks = SEASONS.map(() => ({ tries: 0, out: false, at: 0 }));
   private asked = false; // load() was called
   private decoded = false;
   private decoding: Promise<void> = Promise.resolve();
@@ -178,6 +184,7 @@ export class Engine {
     seed: number = anew(),
   ) {
     this.rng = new Rng(seed);
+    this.calls = new Calls(seed);
   }
 
   /** Opens the sound device, still suspended, and waits for a gesture. Starts nothing.
@@ -352,7 +359,7 @@ export class Engine {
     /** till when it has to be heard: a warning, as long as it warns */
     const needed = cue.ends === undefined ? now : now + cue.ends;
     if (sound.volley !== undefined && this.oneOfMany(cue.owner, begins)) level *= dB(sound.volley);
-    const loud = level * dB(sound.level);
+    const loud = sound.least ? 0 : level * dB(sound.level); // (0: it is louder than nobody, and everybody is louder)
 
     let free: Voice | null = null;
     let quietest: Voice | null = null;
@@ -648,6 +655,10 @@ export class Engine {
       const v = l.to + (at - l.to) * Math.exp(-dt / l.glide);
       this.lasting[l.name] = Math.abs(v - l.to) < GONE ? l.to : v;
     }
+    const at = me?.pos;
+    const x = at ? at.x : this.px, z = at ? at.z : this.pz;
+    const call = this.calls.step(dt, x, at ? at.y : this.py, z, places.shares, places.roof, this.back);
+    if (call) this.play(call);
     if (now < this.askAt) return;
     this.askAt = now + EVERY;
     try {
@@ -663,8 +674,30 @@ export class Engine {
     }
     for (let i = 0; i < this.longs.length; i++) {
       const l = this.longs[i];
-      this.aim(l, places.loud[l.name], places.side[l.name], now);
+      this.aim(l, this.here(l.name) ? places.loud[l.name] : 0, places.side[l.name], now);
     }
+    for (let i = 0; i < SEASONS.length; i++) if (FILED[i] && places.seasons.near(i, x, z)) this.need(i, now);
+  }
+
+  /** Is it there to be heard? A season's bed is silent until its file has come, and only then begins to rise. */
+  private here(name: LastingName): boolean {
+    return !SOUNDS[name].file || !!this.banks.get(name)?.a.length;
+  }
+
+  /** He comes near this season: its file is fetched, once, and once more if it did not come. */
+  private need(i: number, now: number): void {
+    const ask = this.asks[i];
+    if (ask.out || ask.tries > 1 || now < ask.at) return;
+    ask.out = true;
+    ask.tries++;
+    this.get(SEASONS[i]).then((files) => {
+      const { ctx } = this;
+      if (ctx) this.decoding = this.decoding.then(() => this.decodeAll(ctx, SEASONS[i], files)).catch((e) => this.complain(e));
+    }, (e) => {
+      ask.out = false;
+      ask.at = (this.ctx?.currentTime ?? 0) + LATER;
+      this.complain(e);
+    });
   }
 
   private aim(l: Long, want: number, side: number, now: number): void {
@@ -846,23 +879,24 @@ export class Engine {
 
   // ---------------------------------------------------------------- files
 
-  private async fetchFiles(): Promise<void> {
+  private async get(name: FileName): Promise<Files> {
     // a relative build shares one chunk between game.html and pages/*.html: from that chunk, not from the page
     const base = import.meta.env.BASE_URL;
     const dir = base === './' ? new URL(/* @vite-ignore */ '../sfx/', import.meta.url).href : `${base}sfx/`;
-    const get = async (name: string): Promise<Files> => {
-      const [index, bin] = await Promise.all([
-        fetch(`${dir}${name}.json`).then((r) => (r.ok ? (r.json() as Promise<unknown>) : Promise.reject(new Error(`${name}.json: ${r.status}`)))),
-        fetch(`${dir}${name}.bin`).then((r) => (r.ok ? r.arrayBuffer() : Promise.reject(new Error(`${name}.bin: ${r.status}`)))),
-      ]);
-      if (!index || typeof index !== 'object') throw new Error(`${name}.json: not a table`);
-      return { index: index as Record<string, unknown>, bin };
-    };
-    this.files = await get('first');
+    const [index, bin] = await Promise.all([
+      fetch(`${dir}${name}.json`).then((r) => (r.ok ? (r.json() as Promise<unknown>) : Promise.reject(new Error(`${name}.json: ${r.status}`)))),
+      fetch(`${dir}${name}.bin`).then((r) => (r.ok ? r.arrayBuffer() : Promise.reject(new Error(`${name}.bin: ${r.status}`)))),
+    ]);
+    if (!index || typeof index !== 'object') throw new Error(`${name}.json: not a table`);
+    return { index: index as Record<string, unknown>, bin };
+  }
+
+  private async fetchFiles(): Promise<void> {
+    this.files = await this.get('first');
     if (this.gone) return;
     this.decode();
     if (!SOUND_NAMES.some(lasts)) return;
-    this.loops = await get('loops');
+    this.loops = await this.get('loops');
     if (!this.gone) this.decode();
   }
 
@@ -876,10 +910,10 @@ export class Engine {
   }
 
   /** One after another, so that no frame has to take them all. */
-  private async decodeAll(ctx: AudioContext, file: 'first' | 'loops', { index, bin }: Files): Promise<void> {
+  private async decodeAll(ctx: AudioContext, file: FileName, { index, bin }: Files): Promise<void> {
     let any = false;
     for (const name of SOUND_NAMES) {
-      if (lasts(name) !== (file === 'loops')) continue;
+      if (fileOf(name) !== file) continue;
       const bank: Bank = { a: [], b: [], c: [], d: [], last: -1, before: -1 };
       for (const version of VERSIONS.slice(0, SOUNDS[name].versions)) {
         const rows = index[`${name}/${version}`];
@@ -890,7 +924,7 @@ export class Engine {
         for (const row of rows as unknown[]) {
           try {
             const [at, bytes, length] = row as [number, number, number?];
-            const round = file === 'loops' ? length : undefined;
+            const round = lasts(name) ? length : undefined;
             if (!(at >= 0 && bytes > 0 && at + bytes <= bin.byteLength)) throw new Error(`${name}/${version}: outside ${file}.bin`);
             const buffer = await decodeOne(ctx, bin.slice(at, at + bytes));
             if (this.gone) return;
@@ -917,6 +951,7 @@ function anew(): number {
 }
 
 const lasts = (n: SoundName): boolean => (LASTING as readonly SoundName[]).includes(n);
+const fileOf = (n: SoundName): FileName => SOUNDS[n].file ?? (lasts(n) ? 'loops' : 'first');
 
 /** Old Safari knows only the callbacks, newer browsers also return a promise: whichever comes first. */
 function decodeOne(ctx: AudioContext, bytes: ArrayBuffer): Promise<AudioBuffer> {

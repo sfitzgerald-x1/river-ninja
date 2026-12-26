@@ -7,18 +7,6 @@ All recordings are CC0 1.0 (https://creativecommons.org/publicdomain/zero/1.0/);
   Licence: CC0 1.0
   Used in: blade-on-blade/a
 
-"RPG Audio"
-  Author:  Kenney Vleugels (www.kenney.nl)
-  Address: https://kenney.nl/assets/rpg-audio
-  Licence: CC0 1.0
-  Used in: phase-out/a, phase-in/a
-
-"100 CC0 SFX"
-  Author:  rubberduck
-  Address: https://opengameart.org/content/100-cc0-sfx
-  Licence: CC0 1.0
-  Used in: phase-out/a, phase-in/a
-
 The voices of real men (cut and levelled, nothing else)
 "MaleAttacks_Medium"
   Author:  BaggoNotes
@@ -92,6 +80,37 @@ Real blades and armour (cut and levelled, nothing else)
   Address: https://freesound.org/people/IENBA/sounds/485421/
   Licence: CC0 1.0
   Used in: heavy-step-wood/a
+
+The seasons (cut and levelled, nothing else)
+"Dawn chorus Ashdown Forrest Distact Cuckoo.wav"
+  Author:  Simon Spiers
+  Address: https://freesound.org/people/Simon%20Spiers/sounds/344880/
+  Licence: CC0 1.0
+  Used in: season-spring/a, call-spring/a
+
+"Silencyo_COUNTRY_DAY_Birds_Cuckoo_Morning_6AM.aif"
+  Author:  silencyo
+  Address: https://freesound.org/people/silencyo/sounds/81720/
+  Licence: CC0 1.0
+  Used in: season-spring/a, call-spring/a, call-cuckoo/a
+
+"Rain and Japanese Nightingale"
+  Author:  hoshisato
+  Address: https://freesound.org/people/hoshisato/sounds/822518/
+  Licence: CC0 1.0
+  Used in: call-spring/a
+
+"bird-chirping-sounds"
+  Author:  syncopika
+  Address: https://opengameart.org/content/bird-chirping-sounds
+  Licence: CC0 1.0
+  Used in: call-spring/a
+
+"ambient-bird-sounds"
+  Author:  isaiah658
+  Address: https://opengameart.org/content/ambient-bird-sounds
+  Licence: CC0 1.0
+  Used in: call-spring/a
 
 Synthesised by the script
   Wholly:  none

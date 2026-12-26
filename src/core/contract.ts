@@ -1320,10 +1320,18 @@ export interface Battle {
     tides?: {
       of: number[][]; from: string[];
       /** `or[k]`: tide k's OTHER hiding place (null or absent: none). The place is chosen once, as the tide's sign goes up, and never after: its own if it passes,
-       *  else its other if that passes, else its own all the same. A place passes when the player's feet are `clear` m (absent 12) or more from its `exit` and,
-       *  if it has `cover`, he can see none of the four from where his camera is. Without `or` a tide's own place is not tested: as ever. */
-      or?: (string | null)[]; clear?: number;
+       *  else its other if that passes, else its own all the same. If it has `cover`, he must see none of the four from where his camera is.
+       *  Without `or` a tide's own place is not tested: as ever. */
+      or?: (string | null)[];
+      /** `clear` (m, default 12): a place passes only if the player's feet are at least so far, in plan, from where its four come into being: its `exit`, or, at a place with a `by` way, its `at`, for they run that way in the open and are seen coming. */
+      clear?: number;
       opening?: number; lastManSec?: number; half?: { from: number; allFallen: number[]; after?: number };
+      /** (with `half`) THE HALF's TIDES DON'T WAIT BEHIND THE TIDES BEFORE THEM. When `half.allFallen` have fallen (and `half.after` is over), the half's first tide
+       *  shows its sign at once, however many of the tide before it still stand. A tide already showing its sign comes out as signed; only tides of the earlier
+       *  half that have shown no sign yet move: they come after the half's own, out of `late` instead of their own place. And once every main of the act has fallen,
+       *  each tide still to come shows its sign as soon as the one before it is out, without waiting for anybody's fall. Never two signs at once; a tide still comes
+       *  whole, and `maxAlive` holds. Absent: one after the other, as ever. */
+      halfFirst?: { late: string };
       /** (with `opening`) The opening's tides come in WITH THE ACT's ENTRANCE: they are admitted as the act opens, without a sign; the shell's entrance leads them in, and
        *  their fan and its 1.5 s begin as it hands them back. Whoever of them has no room under `maxAlive` then follows the moment there is: only an opening with this
        *  switch may split a four for room, taking its ids in order (the gate keeps its lane order). Absent: the opening's tides show their sign as the act opens and come
@@ -2740,6 +2748,16 @@ export interface Actor {
    * Only read when activation is on.
    */
   canSleep?(ctx?: SimContext): boolean | 'hold';
+  /**
+   * ASLEEP AND NOT ASKED (optional; only with activation on). An actor that has it is not asked canSleep on every step while he is dormant, far
+   * from the player with everything that is his group's, and nothing has happened that could change his answer (src/core/sleepers.ts: at any such
+   * thing all are asked in that same step). On each step he is not asked the Sim calls this instead. It does what his canSleep does besides
+   * answering (a clip's clock, noting where the player is), so that his state is the same as if he had been asked, and says whether by HIS OWN
+   * fields he still sleeps: nobody has alerted, hit, called or moved him, and nothing of his is due by the clock. false: canSleep is asked in the
+   * same step, so doing both in one step must be the same as doing one. It looks at nobody else and allocates nothing.
+   * A class whose canSleep does more than that, and every boss, leaves it out and is asked on every step.
+   */
+  sleepsOn?(ctx: SimContext): boolean;
   /**
    * Called by the game just before it REMOVES a living actor from the sim (e.g. an unbeaten boss's group re-spawned on
    * a run resume). The actor must leave nothing behind: release every claim it holds (attack tokens, slots,

@@ -5272,15 +5272,29 @@ export class PhantomActor implements EnemyActor, Hunter {
     if (this.hunter && ctx) this.huntTick(ctx); // (THE HUNT) its controller's step, before any hunter acts
     this.watchBattle(ctx);
     const sleeps = this.hunter ? this.huntHold(ctx) : this.sleepNow(ctx);
+    if (sleeps) this.sleptStep(ctx);
+    return sleeps;
+  }
+  /** Not asked (Actor.sleepsOn). A hunter's question drives its hunt: it is asked on every step. */
+  sleepsOn(ctx: SimContext): boolean {
+    if (this.hunter) return false;
+    if (!this.retired) {
+      if (this.dead || this.findDue || !this.squad || this.squad.ambushAt !== null || !this.atRest()) return false;
+      this.squad.observe(ctx);
+    }
+    this.sleptStep(ctx);
+    return true;
+  }
+  /** What a step it sleeps through does. */
+  private sleptStep(ctx?: SimContext): void {
     // (view only) a step it sleeps through still runs its clip's clock, with that step's own dt — once (see animTime)
-    if (sleeps && ctx && this.animStep !== ctx.time) {
+    if (ctx && this.animStep !== ctx.time) {
       this.animStep = ctx.time;
       this.animTime += ctx.dt;
     }
     // (a lone guard) and keeps an eye on where he is, as each of its updates would: alerted out of its sleep, an old place would read
     // as a jump of his (perceive: a respawn), and it would give him up on the very next step. (One lying in wait does not look either way)
-    if (sleeps && ctx?.player?.alive() && !this.ambush && !this.dead) this.prevPlayerPos = Object.assign(this.prevPlayerPos ?? { x: 0, y: 0, z: 0 }, ctx.player.pos);
-    return sleeps;
+    if (ctx?.player?.alive() && !this.ambush && !this.dead) this.prevPlayerPos = Object.assign(this.prevPlayerPos ?? { x: 0, y: 0, z: 0 }, ctx.player.pos);
   }
   private sleepNow(ctx?: SimContext): boolean {
     if (this.retired) return true;

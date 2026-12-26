@@ -36,7 +36,7 @@ import { canHear, canSee, inPlayerView, stealthOf } from '../shared/perception';
 import { chestOf, yawToward } from '../shared/targeting';
 import { BANDIT_KING, COMBAT, MOVE, REWARD } from '../shared/tuning';
 import { BANDIT_AI, BanditActor, createBanditActor, H as BANDIT_H, isBandit, R as BANDIT_R } from './bandit';
-import { GRID, GroundPlanner, isPartial, PENDING, type PathResult } from './groundPath';
+import { AHEAD_SHAPES, type AheadGround, GRID, GroundPlanner, isPartial, PENDING, type PathResult, workAhead } from './groundPath';
 import { fireField } from '../shared/fire';
 import { addActor, searchSpot, admitId, clearContact, duplicateFound, eligibleOwner, GONE_BOX, KING_OF_SQUAD, purgeClaims, purgeEchoesOf, purgeStale, releaseId, BoundsMemo, contactAllowed, isBurnTick, hazardFor, gateProjectile, noteContact, SlashEchoes, standable, supportedAt, vaultArcClear, waterAtNear } from './common';
 
@@ -113,6 +113,10 @@ export const KING_AI = {
   asideNear: 1, // m
   warmRadius: 80, // m round his post the ground planner's grids are sampled while he waits (no hitch at his first chase)
   warmBudget: 60, // cells a step (≈ 1.4 ms at the measured 23 µs a cell on the real ascent)
+  // …and then, as many units a step of what a search asks between them, the passages and stairs (groundPath.ts, `workAhead`: a cell is 1, twelve passages, six stairs).
+  // About 40,000 in all, so a good minute; whatever is not ready when his fight begins is worked out in it, as before. (The captain, 26 Dec: right after loading a phone has the most to do)
+  aheadBudget: 10,
+  aheadRings: [25, 50, 80], // m round his post: one ring after the other, the inner one first, for what is ready first has to be where he needs it first (the last one: warmRadius)
   waterStop: 0.15, // m: OPEN CAMP — water at least this deep ahead ends a charge / a step-in (no stun: his recovery)
   wadeFrom: 0.2, // m: OPEN CAMP — he walks at pursuit.wadeMul in water at least this deep (deeper than wadeDepth: refused)
   // perception
@@ -292,6 +296,18 @@ const setV = (v: Vec3, x: number, y: number, z: number): Vec3 => {
   v.z = z;
   return v;
 };
+
+/** KING_AI.aheadRings as grounds. A ring begins one cell inside the one before it: the ways between the two are its own. */
+function ringsRound(name: string, { x, z }: Vec3): AheadGround[] {
+  return KING_AI.aheadRings.map((r, k) => {
+    const [x0, z0, x1, z1] = [x - r, z - r, x + r, z + r];
+    const q = k ? KING_AI.aheadRings[k - 1] - GRID.cell : 0;
+    const boxes = k
+      ? [{ x0, z0, x1, z1: z - q }, { x0, z0: z + q, x1, z1 }, { x0, z0: z - q, x1: x - q, z1: z + q }, { x0: x + q, z0: z - q, x1, z1: z + q }]
+      : [{ x0, z0, x1, z1 }];
+    return { name: `${name}, ${r} m`, boxes, shapes: [AHEAD_SHAPES.king, AHEAD_SHAPES.banditHome] };
+  });
+}
 
 export class BanditKing implements BossActor {
   readonly id: number;
@@ -908,6 +924,7 @@ export class BanditKing implements BossActor {
     }
     // OPEN CAMP: while he waits at his post the ground planner's grids (his body's and his henchmen's) round his camp are
     // sampled a little each step, so his first chase never pays for them in one frame
+    // (and then the ways between their cells; engaged, on his way home or dead: nothing of either)
     if (this.state === 'dormant' && !KING_TEST.legacyCamp) this.warmGrids(ctx);
     let kinematic = false;
     switch (this.state) {
@@ -1438,8 +1455,19 @@ export class BanditKing implements BossActor {
   private planner: GroundPlanner | null = null;
   private henchPlanner: GroundPlanner | null = null;
   private warmed = false;
+  /** The ground round his post whose answers are worked out ahead, in rings: in each his own planner's first, then his men's (`henchPlanner`: the numbers of `banditHome`). */
+  private aheadGrounds: readonly AheadGround[] = [];
   private warmGrids(ctx: SimContext): void {
-    if (this.warmed) return;
+    if (this.warmed) {
+      // (never in a step that has sampled cells; done, it costs next to nothing, until a gate moves. Asked for 0 units it only says whether that ring is done)
+      if (!this.aheadGrounds.length) this.aheadGrounds = ringsRound(`king ${this.id}`, this.post);
+      for (const ring of this.aheadGrounds) {
+        if (workAhead(ctx.physics, ring, ctx.time, 0)) continue;
+        workAhead(ctx.physics, ring, ctx.time, KING_AI.aheadBudget);
+        return;
+      }
+      return;
+    }
     if (!this.planner) this.planner = new GroundPlanner(ctx.physics, KING_R, KING_H, K.walkMaxDrop, K.pursuit.wadeDepth);
     if (!this.henchPlanner) this.henchPlanner = new GroundPlanner(ctx.physics, BANDIT_R, BANDIT_H, BANDIT_AI.maxDrop);
     const a = this.planner.warm(this.post, KING_AI.warmRadius, KING_AI.warmBudget);

@@ -111,7 +111,7 @@
   "db": -9.0
  },
  "phase-out/a": {
-  "db": -20.1
+  "db": -20.0
  },
  "phase-in/a": {
   "db": -20.0
@@ -217,5 +217,14 @@
  },
  "campfire/a": {
   "db": -32.0
+ },
+ "season-spring/a": {
+  "db": -34.0
+ },
+ "call-spring/a": {
+  "db": -16.0
+ },
+ "call-cuckoo/a": {
+  "db": -12.0
  }
 }

@@ -98,9 +98,11 @@ export const SLAM_IN_RAGE = 0.8;
 export const WAVE_WARNS = 1;
 /** Who roars as he goes for the player */
 const ROAR: Partial<Record<Who, SoundName>> = { berserker: 'berserker-roar', heavy: 'heavy-roar' };
-/** dB on top of the player's own, for everybody else's warp: as loud to the ear as a warning. A white ninja's begins in the moment he appears, and 6 dB under it the user heard
- *  no warp at all (25 December). They share no place: a warning is steel, over 2 kHz, a warp is wood and air, under it. */
-export const WARPS = 14;
+/** dB on the warp's own level, for everybody else's: a little over a warning to the ear. A white ninja's begins in the moment he appears, and 6 dB under it the user heard no warp at
+ *  all (25 December); without its wood he wanted it "slightly" louder (26 December). They share no place: a warning is steel, over 2 kHz, a warp is air, under it. */
+export const WARPS = 16.5;
+/** … and for his own step: it is told apart from what is round him, and stays softer than anybody else's. */
+export const OWN_WARP = 6;
 /** A knight's landing (m he fell). By himself he walks off no ledge, and nothing throws him up: he falls only in his leaps on summer's tower in the temple
  *  garden, 1.2 m onto a higher platform and some 4.7 m onto a lower one. From the first to the second it gets `HARDER` dB louder, and is under every warning even then. */
 const FELL = 0.5, LOW = 1.2, HIGH = 4.7, HARDER = 5;
@@ -488,12 +490,12 @@ export function createListener(o: { level: Level; physics: Pick<PhysicsWorld, 'r
       // everybody is heard at both ends: where he vanishes, when it is still quiet, and where he appears
       const his = e.actorId === o.playerId();
       if (e.phase === 'vanish') {
-        const c = cue('phase-out', e.from, e.actorId, false, his ? 0 : WARPS);
+        const c = cue('phase-out', e.from, e.actorId, false, his ? OWN_WARP : WARPS);
         c.his = his;
         return c;
       }
       if (!his) return cue('phase-in', e.to, e.actorId, false, WARPS);
-      const c = cue('phase-in', e.to, e.actorId, true);
+      const c = cue('phase-in', e.to, e.actorId, true, OWN_WARP);
       c.after = e.duration; // both are said at once; he is there when it is over
       return c;
     },

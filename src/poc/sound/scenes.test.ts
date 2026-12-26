@@ -6,6 +6,7 @@ import { DRAWN_AS_STONE, createFooting } from '../../audio/ground';
 import { LASTING, Places } from '../../audio/lasting';
 import { LISTENED, SLAM_IN_RAGE, WAVE_WARNS, createListener, type Listened } from '../../audio/listen';
 import { Rustle } from '../../audio/rustle';
+import { CALLS, SEASONS, Seasons } from '../../audio/seasons';
 import { hides } from './hides';
 import { memberIds } from '../../core/barredGates';
 import { FIXED_DT, type Action, type GameEvents, type HudView, type SolidMaterial } from '../../core/contract';
@@ -224,6 +225,16 @@ const strolls = (l: Seen[]): void => {
   expect(flat(seen.start, seen.end), 'm he walks').toBeGreaterThan(3.5);
   expect(flat(seen.start, seen.end), 'm he walks').toBeLessThan(9);
   expect(flat(seen.end, seen.later), 'he stands').toBeLessThan(0.1);
+};
+/** He is in this season alone, under the open sky, long enough for two of its calls at least. */
+const lives = (n: number) => (l: Seen[]): void => {
+  strolls(l);
+  const s = new Seasons(stage.level.paths);
+  for (const p of [seen.start, seen.end]) {
+    expect([...s.weights(p.x, p.z)]).toEqual(SEASONS.map((_, i) => (i === n ? 1 : 0)));
+    expect(stage.sim.physics.lineOfSight({ ...p, y: p.y + 1.5 }, { ...p, y: p.y + 13.5 }), 'no roof over him').toBe(true);
+  }
+  expect(stage.seconds, 's').toBeGreaterThanOrEqual(CALLS.find((c) => c.season === n)!.gap[1] + 1);
 };
 /** The weather goes with his view to the sound, in this scene only; he stands on dry land under the open sky. */
 const pours = (weather: Heard['weather']) => (l: Seen[]): void => {
@@ -526,17 +537,9 @@ const NEEDS: Record<string, (l: Seen[]) => void> = {
       expect(snowAt(stage.level, p.y), 'below the snow line').toBe(0);
     }
   },
+  spring: lives(0),
   rain: pours('rain'),
   storm: pours('storm'),
-  'wind-snow': (l) => {
-    dry(l);
-    const { level, sim } = stage, yaw = stage.place!.yaw, y = seen.end.y;
-    expect(flat(seen.start, seen.end), 'a few steps').toBeGreaterThan(2);
-    expect(flat(seen.end, seen.later), 'he stands').toBeLessThan(0.1);
-    if (level.backdrop.snow) expect(snowAt(level, y), 'above the snow line').toBeGreaterThan(0);
-    const low = sim.physics.groundHeight(seen.end.x + Math.sin(yaw) * 9, seen.end.z + Math.cos(yaw) * 9, y + 1).y;
-    expect(y - low, 'm down before him: a valley, not a ledge').toBeGreaterThan(18);
-  },
 };
 
 /** Where an enemy strikes, shoots or casts, what of it is his blow and no warning of one. */
@@ -565,6 +568,12 @@ it('the old Shogun announces the slam that costs two hearts for a shorter time t
 });
 
 describe('the scenes of the sound page', () => {
+  it('the journey’s seasons change where its legs do', () => {
+    const { borders } = new Seasons(stage.level.paths);
+    expect(borders).toHaveLength(3);
+    [-46, 246, 526].forEach((z, n) => expect(Math.abs(borders[n] - z), `border ${n + 1}: ${borders[n]}`).toBeLessThanOrEqual(15));
+  });
+
   it('the one on the stage stands in the level’s list, so that a heavy’s swing is heard as a heavy one; an empty stage has an empty list', () => {
     const classes = (id: string) => { stage.reset(SCENES.find((s) => s.id === id)!); return stage.level.spawns.enemies.map((e) => [e.id, e.class]); };
     expect(classes('steel')).toEqual([[9902, 'heavy']]);
@@ -579,10 +588,10 @@ describe('the scenes of the sound page', () => {
     expect(under.new ?? []).toEqual([]);
     expect(under.kept ?? []).toEqual([]);
     expect(under.waits ?? []).toEqual([]);
-    expect(under.game ?? []).toEqual(['bar-lift', 'gate', 'shrine', 'berserk', 'cry-king', 'phase-step', 'phase-still', 'breath-held', 'stream', 'river', 'waterfall', 'campfire', 'wind-bamboo', 'wind-leaves', 'wind-snow', 'foe-long', 'foe-short', 'foe-white', 'foe-above', 'foe-heavy', 'lands-earth', 'lands-stone', 'lands-wood', 'voice-knight', 'voice-berserker', 'knight-earth', 'knight-stone', 'knight-wood', 'bow', 'fan', 'lights', 'wave', 'breath', 'sneak', 'sneak-wood', 'sneak-stone', 'sneak-snow', 'brush-sneak', 'fire-ring', 'fire-rain', 'brush', 'jump', 'fall', 'roll', 'star-wood', 'star-stone', 'strike', 'charged', 'swing', 'charged-air', 'earth', 'wood', 'stone', 'snow', 'dense', 'water', 'skim', 'steel']);
+    expect(under.game ?? []).toEqual(['bar-lift', 'gate', 'shrine', 'berserk', 'cry-king', 'phase-step', 'phase-still', 'breath-held', 'stream', 'river', 'waterfall', 'campfire', 'wind-bamboo', 'wind-leaves', 'spring', 'foe-long', 'foe-short', 'foe-white', 'foe-above', 'foe-heavy', 'lands-earth', 'lands-stone', 'lands-wood', 'voice-knight', 'voice-berserker', 'knight-earth', 'knight-stone', 'knight-wood', 'bow', 'fan', 'lights', 'wave', 'breath', 'sneak', 'sneak-wood', 'sneak-stone', 'sneak-snow', 'brush-sneak', 'fire-ring', 'fire-rain', 'brush', 'jump', 'fall', 'roll', 'star-wood', 'star-stone', 'strike', 'charged', 'swing', 'charged-air', 'earth', 'wood', 'stone', 'snow', 'dense', 'water', 'skim', 'steel']);
     expect(under.next ?? []).toEqual(['rain', 'storm']);
     const there = new Set(SCENES.filter((s) => s.part !== 'next').flatMap((s) => s.sounds));
-    for (const n of Object.keys(SOUNDS) as (keyof typeof SOUNDS)[]) expect(there.has(n), n).toBe(SOUNDS[n].made);
+    for (const n of Object.keys(SOUNDS) as (keyof typeof SOUNDS)[]) if (!n.startsWith('call-') && n !== 'wind-snow') expect(there.has(n), n).toBe(SOUNDS[n].made); // (a season's calls come by chance, in its scene as in the game; the snow lies in winter, which is silent)
     // (the numbers on the buttons count through the list: it must run as the page does)
     expect(SCENES.map((s) => s.id)).toEqual(PARTS.flatMap(({ id }) => under[id]));
     expect(new Set(SCENES.map((s) => s.id)).size).toBe(SCENES.length);

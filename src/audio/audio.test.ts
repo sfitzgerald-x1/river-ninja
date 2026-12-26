@@ -10,6 +10,7 @@ import { makeTestLevel } from '../core/testLevel';
 import { createAudio, type GameAudio } from './index';
 import { LASTING, Places } from './lasting';
 import { FIGHT } from './listen';
+import { FILED, SEASONS, type Season } from './seasons';
 import { SOUNDS, SOUND_NAMES, VERSIONS, dB, type SoundName } from './sounds';
 
 type FS = { existsSync(p: URL): boolean; readFileSync(p: URL, e: string): string; readdirSync(p: URL): string[]; statSync(p: URL): { size: number } };
@@ -719,7 +720,7 @@ describe('public/sfx', () => {
   const made = existsSync(sfx('first.json')) && existsSync(sfx('first.bin'));
   const lasts = (n: SoundName) => (LASTING as readonly SoundName[]).includes(n);
   /** Every version of these sounds has its rows in the table, and the rows fill the file without a gap. Returns the rows. */
-  const fits = (file: 'first' | 'loops', names: SoundName[]) => {
+  const fits = (file: 'first' | 'loops' | Season, names: SoundName[]) => {
     const index = JSON.parse(readFileSync(sfx(`${file}.json`), 'utf8')) as Record<string, [number, number, number?][]>;
     expect(Object.keys(index).sort()).toEqual(names.flatMap((n) => VERSIONS.slice(0, SOUNDS[n].versions).map((v) => `${n}/${v}`)).sort());
     let end = 0;
@@ -735,25 +736,40 @@ describe('public/sfx', () => {
     return index;
   };
   it.skipIf(!made)(made ? 'first.json names every take and fits first.bin' : 'SKIPPED, the files are not made yet: python3 src/audio/tools/make.py <raw folder> public/sfx', () => {
-    fits('first', SOUND_NAMES.filter((n) => !lasts(n)));
+    fits('first', SOUND_NAMES.filter((n) => !lasts(n) && !SOUNDS[n].file));
   });
 
   it.skipIf(!made)('loops.json names every sound that lasts, each with the length of its round, and fits loops.bin', () => {
-    for (const [key, rows] of Object.entries(fits('loops', SOUND_NAMES.filter(lasts)))) {
+    for (const [key, rows] of Object.entries(fits('loops', SOUND_NAMES.filter((n) => lasts(n) && !SOUNDS[n].file)))) {
       expect(rows, key).toHaveLength(1);
       expect(rows[0][2], `${key}: s`).toBeGreaterThan(1); // (make.py takes none shorter: four times its MARGIN)
     }
   });
 
-  it.skipIf(!made)('the credits name what is made with OpenAI, and never among the CC0 recordings, but for the warp: it is mixed of both, and that is said', () => {
+  it.skipIf(!made)('each season that is heard has its bed and its calls in a file of its own, not over 220 kB, and the credits name them; the others have none', () => {
+    const cc0 = readFileSync(sfx('CREDITS.txt'), 'utf8').split('Made with OpenAI')[0].split(/[\s,]+/);
+    SEASONS.forEach((s, i) => {
+      expect(existsSync(sfx(`${s}.json`)), s).toBe(FILED[i]);
+      if (!FILED[i]) return;
+      const names = SOUND_NAMES.filter((n) => SOUNDS[n].file === s), index = fits(s, names);
+      for (const n of names) {
+        if (lasts(n)) expect(index[`${n}/a`].map((row) => row[2]), n).toEqual([20.48]);
+        else expect(index[`${n}/a`], n).toHaveLength(SOUNDS[n].takes);
+        expect(cc0, n).toContain(`${n}/a`);
+      }
+      expect(statSync(sfx(`${s}.bin`)).size, s).toBeLessThanOrEqual(220_000);
+    });
+  });
+
+  it.skipIf(!made)('the credits name what is made with OpenAI, and never among the CC0 recordings; of the warp they say that it is so only in part', () => {
     const text = readFileSync(new URL('../../public/sfx/CREDITS.txt', import.meta.url), 'utf8'), [cc0, rest] = text.split('Made with OpenAI'), MIXED = ['phase-out/a', 'phase-in/a'];
     const theirs = SOUND_NAMES.filter((n) => SOUNDS[n].openai).flatMap((n) => VERSIONS.slice(0, SOUNDS[n].versions).map((v) => `${n}/${v}`));
     expect(theirs).toHaveLength(61);
     for (const key of theirs) {
-      if (!MIXED.includes(key)) expect(cc0.split(/[\s,]+/), key).not.toContain(key);
+      expect(cc0.split(/[\s,]+/), key).not.toContain(key);
       expect(rest.split(/[\s,]+/), key).toContain(key);
     }
-    for (const pack of ['"RPG Audio"', '"100 CC0 SFX"']) for (const key of MIXED) expect(cc0.split(pack)[1]?.split('\n\n')[0], pack).toContain(key);
+    expect(text, 'the wood is out of the warp').not.toMatch(/RPG Audio|100 CC0 SFX/);
     expect(rest).toContain(`Only in part: ${MIXED.join(', ')}`);
   });
 
