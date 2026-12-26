@@ -82,7 +82,7 @@ export const SORCERER = {
     longer: 0.5, // s of warning more than `charge`: 2.2
     pause: 2, // other casts at least between two of them
     among: 3, // living members of his battle, himself counted
-    balls: 24,
+    balls: 16, // Captain/Lead 405b3c8f (Way A): 16 fireballs, >= 5 m apart, 4 near in 5.8..6.5 m
     climb: 1.2, // s from the first ball that leaves him until all of them hang …
     leaves: 0.7, // … s of it in which they leave him, one after the other …
     rises: 0.45, // … and s that the last of them has at least to climb in, also when a warp has held it up
@@ -93,8 +93,8 @@ export const SORCERER = {
     every: 0.4, // … s apart
     soonest: 1.5, // s after they stopped climbing, before which none hurts anybody (on level ground none is down before 2.3)
     within: 20, // m from the player: all of them
-    near: { many: 5, within: 6, from: 4.4, sway: 0.07 }, // so many within so many m of him, besides the one over him; laid evenly round him, from `from` m on, give or take `sway` rad
-    apart: 3.2, // m between any two spots: 0.8 m of free ground is left between their flames, so he is never walled in
+    near: { many: 4, within: 6.5, from: 5.8, sway: 0.07 }, // so many within so many m of him, besides the one over him; laid evenly round him, from `from` m on, give or take `sway` rad
+    apart: 5.0, // m between any two spots: 2.60 m of free ground between burning patches (body 0.80 m + 0.90 m spare each side; Captain/Lead 405b3c8f)
     settle: 0.25, // s before they hang from which no light looks for a new spot
     tries: 60, // at random for one spot, before it is given up
     life: 10, // s, longer than any of them flies

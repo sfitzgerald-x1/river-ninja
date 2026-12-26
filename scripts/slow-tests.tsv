@@ -402,3 +402,4 @@ src/world/watchCrags.test.ts	60	src/world/watchCrags.ts src/world/roninLedge.ts 
 src/core/barredGatesStill.test.ts	37	src/core/barredGates.ts src/core/walkAreas.ts src/core/physics.ts	pr	barred-gates
 src/world/gardenValley.test.ts	75	src/world/gardenValley.ts src/world/palaceGround.ts src/world/palaceRim.ts	nightly	garden-valley-ground
 src/world/templeCourtGround.test.ts	80	src/world/palaceGround.ts src/world/palaceRim.ts src/world/gardenValley.ts	nightly	temple-court-ground
+src/mechanics/wisp/bridgeRise.test.ts	55	src/mechanics/shared/stallClock.ts src/mechanics/wisp/wallRoute.ts src/mechanics/wisp/wisp.ts src/mechanics/wisp/wraith.ts	pr	wisp

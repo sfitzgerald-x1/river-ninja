@@ -757,8 +757,7 @@ export class InkWorldRenderer implements WorldRenderer {
       for(const mesh of this.village.meshes) if(mesh.instanceColor) mesh.material=tintedInstances ??= instanceWash();
       this.root.add(...this.village.meshes,...this.village.lights);
     }
-    const sites=this.village?.smoke.length?level.decor.concat(this.village.smoke):level.decor;
-    this.hearth = campfires(sites,field,camp,toll?.camp);
+    this.hearth = campfires(level.decor,field,camp,toll?.camp);
     if (this.hearth) this.root.add(this.hearth.mesh,this.hearth.lamp);
     const hall = shogunCourt(level);
     if (hall) {
@@ -852,8 +851,12 @@ export class InkWorldRenderer implements WorldRenderer {
         // Use the per-piece byte for the existing dither, not a second translucent pass.
         lacquer.uniforms={...formMaterial!.uniforms,sightPass:{value:0},groveChest:chest,groveFringe:fringe};
         Object.assign(lacquer.defaultAttributeValues,{sightFade:[0]});
-        lacquer.fragmentShader=treeSight+lacquer.fragmentShader.replace(/void main\s*\(\s*\)\s*\{/,`$&
-          if(groveChest.w>0. && vGhost>0. && treeCoverage(p-cameraPosition)<1.-(1.-groveThreshold())/vGhost) discard;`);
+        withNib(lacquer);
+        lacquer.uniforms.gateInkPass=lacquer.uniforms.inkPass;
+        lacquer.fragmentShader=treeSight+'\nuniform bool gateInkPass;\n'+lacquer.fragmentShader.replace(/void main\s*\(\s*\)\s*\{/,`$&
+          float gateCut=groveChest.w>0. && vGhost>0. ? vGhost*(1.-treeCoverage(p-cameraPosition)) : 0.;
+          if(gateCut>1.-groveThreshold()) discard;`).replace('#include <colorspace_fragment>',`if(gateInkPass) gl_FragColor.a*=1.-smoothstep(0.,.5/16.,gateCut);
+          $&`);
         mesh.name='Thousand gates';
         mesh.material=lacquer;
       } else if(mesh.geometry.hasAttribute('loose')) {
@@ -905,11 +908,12 @@ export class InkWorldRenderer implements WorldRenderer {
     }
     for (const mesh of this.grove.meshes) this.root.add(mesh);
     const cover=this.grove.bodyCover;
-    if(snow && stand) this.canes=forestCanes(level,snow,stand.roots,scene,this.root,this.cover,cover);
+    if(snow && stand) this.canes=forestCanes(level,snow,stand.roots,scene,this.root,this.cover,cover,this.grove.fade.fringe);
     if(memorial?.body) {
       const trunk=level.solids.find(s=>s.box===memorial.body)!;
       cover.stems.add(new Stem(trunk),memorial.tree.pos.x,memorial.tree.pos.z);
       memorial.strength=cover.strength;
+      memorial.fringe=this.grove.fade.fringe;
     }
     // Forms, including the last instanced roofs, have now recorded their eaves.
     if (b.snow) {
@@ -1100,7 +1104,7 @@ export class InkWorldRenderer implements WorldRenderer {
     this.gardenTrees?.(camera.position,dt,actors);
     this.gardenShake?.update(time);
     this.canes?.update(camera,dt,actors);
-    this.sight.update(camera,dt,actors);
+    this.sight.update(camera,dt,actors,this.grove?.fade.fringe.value);
     // After the gates and Sight: a panel that turns see-through on this frame shows the valley on this frame.
     this.sealed?.update(camera);
     this.gardenView?.update(camera, this.sealed?.inside);

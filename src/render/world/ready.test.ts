@@ -61,7 +61,7 @@ it('passes a hidden sorcerer landing from VFX to the intervening crate material'
   const material=crate.material as T.ShaderMaterial;
   const shader={vertexShader:material.vertexShader,fragmentShader:material.fragmentShader,uniforms:{...material.uniforms}};
   material.onBeforeCompile(shader as T.WebGLProgramParametersWithUniforms,{} as T.WebGLRenderer);
-  const opening=shader.uniforms.looseFeet.value as T.Vector4;
+  const opening=shader.uniforms.looseChest.value as T.Vector4;
   // Only the canvas for VFX's ink stamps is absent in Node.
   const ctx=new Proxy({canvas:{},createRadialGradient:()=>({addColorStop(){}})}, {get:(t,k)=>Reflect.get(t,k)??(()=>{})});
   vi.stubGlobal('Path2D',class {});vi.stubGlobal('document',{createElement:()=>({getContext:()=>ctx})});
@@ -245,10 +245,11 @@ it.each([1,4])('opens bent shafts and sprays in leg %i without translucent passe
     expect(shader.fragmentShader).toContain('flat varying float vCaneCoverage');
     openings.push(shader.uniforms.openCount);
     canes.push(shader.uniforms.openCane);
-    expect(shader.uniforms.openCount.value).toBe(1);
-    // This isolated, off-centre stalk is a candidate, not whole-body cover.
-    expect(shader.uniforms.openCane.value[0].w).toBe(1);
-    expect(shader.uniforms.openCane.value[0].y).toBeCloseTo(shaft?-.6:0);
+    // Player coverage is radial on both programs; the whole-stalk list
+    // is reserved for attacks and lens clearance, not the body corridor.
+    expect(shader.uniforms.openCount.value).toBe(0);
+    expect(shader.fragmentShader).toContain('roundOpening(ray,target,groveFringe)');
+    expect(shader.fragmentShader).toContain(shaft?'treeCoverage(p-cameraPosition)':'treeCoverage(-vViewPosition');
     expect(shader.uniforms.groveChest.value).toEqual(new T.Vector4(0,1.08,.5,1));
     if(mesh.name.endsWith('-near')) {
       expect(mesh.count).toBe(1);
@@ -268,13 +269,13 @@ it.each([1,4])('opens bent shafts and sprays in leg %i without translucent passe
     [[distant,{...distant,id:4,targetId:1}],1],
     [Array.from({length:27},(_,i)=>({...red,id:i+2,pos:{x:0,y:0,z:10+i}})),0],
   ];
-  // With the player behind the cane the whole plant clears. Step aside:
-  // now only the attacker's lane wants it open and waiting cover wins.
+  // The player never authorizes a whole-stalk opening. A guarded strike
+  // stays vetoed whether or not the disk crosses the same cane.
   const bandit:CharacterView={...red,id:99,ninjaClass:'bandit',awareness:'alert',targetId:player.id,anim:'attack',attackPhase:'active',pos:player.pos};
   const aside={...player,pos:{...player.pos,x:-3}};
   for(const [enemies,count] of states) {
     world.update(camera,1,1/60,[player,bandit,...enemies]);
-    for(const uniform of openings) expect(uniform.value).toBe(1);
+    for(const uniform of openings) expect(uniform.value).toBe(count);
     world.update(camera,1,1/60,[aside,bandit,...enemies]);
     for(const uniform of openings) expect(uniform.value).toBe(count);
   }

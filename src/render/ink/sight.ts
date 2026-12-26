@@ -6,15 +6,34 @@ import type { StaticCover } from './staticCover';
 // sight target. Reset on the cut, without opting into survey LOD or fog.
 export const chaseSight = (camera:T.PerspectiveCamera) => !camera.userData.overview && !camera.userData.cinematic;
 
+// Share the same samples across every foreground layer so the cuts line up.
+export const screenDoor = `
+  float groveThreshold() {
+    const mat4 ranks = mat4(0.,12.,3.,15., 8.,4.,11.,7., 2.,14.,1.,13., 10.,6.,9.,5.);
+    ivec2 pixel = ivec2(gl_FragCoord.xy) & 3;
+    return (ranks[pixel.x][pixel.y]+.5)/16.;
+  }`;
+
 // Test actual bent surfaces, not placement bounds. A pitched camera can
 // see a low bough on the near side in plan but beyond the runner in depth.
-// A veto only: keep each material's own fade curve exactly as painted.
+// Project each foreground sample onto the camera-facing plane at chest
+// depth. Distances there are isotropic in screen pixels, even off centre,
+// looking downhill or through multiple layers at different depths.
 export const bodySight=`
   #ifndef INK_BODY_SIGHT
   #define INK_BODY_SIGHT
   bool beforePlayer(vec3 ray, vec3 chest) {
     float along=dot(ray.xz,chest.xz);
     return along>0. && along<dot(chest.xz,chest.xz) && (mat3(viewMatrix)*(ray-chest)).z>0.;
+  }
+  float roundOpening(vec3 ray, vec3 chest, float fringe) {
+    vec3 sampleView=mat3(viewMatrix)*ray, centre=mat3(viewMatrix)*chest;
+    if(sampleView.z>=-.0001 || centre.z>=0.) return 0.;
+    float radius=length(sampleView.xy*(centre.z/sampleView.z)-centre.xy);
+    // Never shrink below a whole standing rig. A sentry may retract the
+    // extra fringe, but never notch it or leave only a narrow vertical slot.
+    float outer=max(1.52,2.4*fringe);
+    return 1.-smoothstep(mix(1.04,1.55,(outer-1.52)/.88),outer,radius);
   }
   #endif`;
 
@@ -62,8 +81,11 @@ export const sightAlpha=`
       #endif
       vec3 chest=sightBody.xyz-cameraPosition;
       if((sightPass>1.5)!=beforePlayer(sightRay,chest)) discard;
-      if(sightPass>1.5 && vGhost<=-1.) discard;
-      if(sightPass>1.5) gl_FragColor.a=1.-max(.82*vGhost,-vGhost);
+      if(sightPass>1.5) {
+        float cut=max(.82*vGhost,-vGhost)*roundOpening(sightRay,chest,sightBody.w);
+        if(cut>=1.) discard;
+        gl_FragColor.a=1.-cut;
+      }
     }
   #endif`;
 
@@ -183,7 +205,7 @@ export class Sight {
     this.batches.push({mesh,data,rows,slots,strength});
   }
 
-  update(camera:T.PerspectiveCamera,dt:number,actors?:readonly CharacterView[]) {
+  update(camera:T.PerspectiveCamera,dt:number,actors?:readonly CharacterView[],fringe=1) {
     let player:CharacterView|undefined;
     if(actors) for(let i=0;i<actors.length;i++) if(actors[i].kind==='player') {player=actors[i];break;}
     const eye=camera.position,d=this.delta;
@@ -192,7 +214,7 @@ export class Sight {
       if(!this.first) this.clear();
       return;
     }
-    this.body.value.set(eye.x+d.x,eye.y+d.y,eye.z+d.z,player.height);
+    this.body.value.set(eye.x+d.x,eye.y+d.y,eye.z+d.z,fringe);
     dt=this.first ? .1 : Math.min(.025,Math.max(0,dt));
     this.now+=dt;
     this.first=false;

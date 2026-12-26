@@ -10,8 +10,8 @@ import { createPlayer } from '../mechanics/player';
 import { inp } from '../mechanics/player/testkit';
 import { isUnstandableTop } from '../mechanics/shared/kinematics';
 import { MOVE } from '../mechanics/shared/tuning';
-import { Finds } from './finds';
-import { PICKUP_HEIGHT, PICKUP_RADIUS } from './pickups';
+import { FIND_RADIUS, Finds } from './finds';
+import { PICKUP_HEIGHT } from './pickups';
 import { chooseLevel } from './registry';
 
 /** The pages looked at, by their query (without the seed). A branch whose finds need another page adds its own: 'town=1&wood=1'. */
@@ -90,7 +90,7 @@ function wayBarred(ph: PhysicsWorld, { pos }: Find, start: Vec3): string | null 
     const n = ph.terrain.normal(x, z);
     const steep = !g.solid && ph.terrain.slopeDeg(x, z) > MAX_WALK_SLOPE_DEG;
     // (up it or along it he slides off; down it he comes. In the last metre he should have the find already)
-    if (steep && to > PICKUP_RADIUS && n.x * ux + n.z * uz < 0.7 * Math.hypot(n.x, n.z)) return 'too steep on the way';
+    if (steep && to > FIND_RADIUS && n.x * ux + n.z * uz < 0.7 * Math.hypot(n.x, n.z)) return 'too steep on the way';
     if (stood - footing(ph, x, z, y + MOVE.stepHeight, R - SPARE).y > FALL) return 'it falls away';
     if (wet(ph, x, g.y, z, MOVE.shallowDepth)) return 'water on the way';
     const inWay = ph.querySolids(bodyAt(x, g.y, z));
@@ -98,7 +98,7 @@ function wayBarred(ph: PhysicsWorld, { pos }: Find, start: Vec3): string | null 
     if (other) return `blocked by ${other.tag ?? other.material}`;
     if (thing && inWay.length) {
       if (thing.box.min.y > y + MOVE.stepHeight) return 'it lies over his head';
-      if (left > PICKUP_RADIUS) return 'what it lies on is too wide';
+      if (left > FIND_RADIUS) return 'what it lies on is too wide';
       // up to PICKUP_HEIGHT he had it before: that side counts, and is lost if he does not take it now
       return pos.y - y > PICKUP_HEIGHT ? 'what it lies on is too high' : null;
     }
@@ -142,10 +142,10 @@ function walk(level: Level, find: Find, start: Vec3, gait: Gait): Walk {
     if (!there) yaw = Math.atan2(pos.x - p.pos.x, pos.z - p.pos.z);
     sim.step(inp({ yaw, move: { x: 0, y: GAITS[gait] } }), FIXED_DT);
     const now = Math.hypot(pos.x - p.pos.x, pos.z - p.pos.z);
-    if (now <= PICKUP_RADIUS) over = Math.max(over, p.pos.y - pos.y);
+    if (now <= FIND_RADIUS) over = Math.max(over, p.pos.y - pos.y);
     if (raised.step(p, sim.physics, quiet)) tookRaised = true;
     if (!took && real.step(p, sim.physics, quiet)) [took, below, jumps] = [true, pos.y - p.pos.y, jumped];
-    if (took && now > PICKUP_RADIUS + 0.5) break; // past it
+    if (took && now > FIND_RADIUS + 0.5) break; // past it
   }
   const end = `${Math.hypot(pos.x - p.pos.x, pos.z - p.pos.z).toFixed(2)} m off, ${(pos.y - p.pos.y).toFixed(2)} m below it`;
   return { took, below, jumps, tookRaised: over > CONTROL_OVER ? null : tookRaised, end };

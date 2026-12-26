@@ -19,6 +19,7 @@ import { STRETCH_OF } from '../stretch';
 import { HEART_WELL } from './heartWell';
 import { WATCH_V2 as W, WATCH_V2_TAGS as T, watchV2Flights, watchV2Routes, watchV2Walk } from './watchV2';
 import { WATCH_V2_FIGHT as F, watchV2BayPosts, watchV2FightAfterStretch, watchV2GalleryBox, watchV2StandBy } from './watchV2Fight';
+import { RONIN_WAY_WOODS_ON } from './roninWayWoods';
 import { WATCH_V2_ON } from './watchV2On';
 
 const LONG = 600_000;
@@ -32,9 +33,10 @@ const FIRE = { x: 104, z: 443 };
 const DECK = 77.6;
 
 const build = (on: boolean): Level => {
-  const was = WATCH_V2_ON.on;
+  const [was, ronin] = [WATCH_V2_ON.on, RONIN_WAY_WOODS_ON.on];
   WATCH_V2_ON.on = on;
-  try { return buildJourney(1); } finally { WATCH_V2_ON.on = was; }
+  RONIN_WAY_WOODS_ON.on = false;
+  try { return buildJourney(1); } finally { WATCH_V2_ON.on = was; RONIN_WAY_WOODS_ON.on = ronin; }
 };
 const inRange = ({ id }: { id: number }) => id <= -4900 && id >= -4999;
 const flat = (a: XZ, b: XZ) => Math.hypot(a.x - b.x, a.z - b.z);

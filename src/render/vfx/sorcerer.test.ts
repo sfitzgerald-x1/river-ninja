@@ -40,6 +40,19 @@ function rig(palette?: string) {
   const small = (color: T.Color, x = 0, z = 0, R = 99, top = 1) => { const m = scene.getObjectByName('Ink stamps') as T.InstancedMesh, tile = m.geometry.getAttribute('params'), q = new T.Matrix4(), out: { x: number; y: number; z: number }[] = []; for (let i = 0; i < m.count; i++) { if (tile.getY(i) !== Stamp.Bead || !of(m.instanceColor!.getX(i), m.instanceColor!.getY(i), m.instanceColor!.getZ(i), color)) continue; m.getMatrixAt(i, q); const [px, py, pz] = [q.elements[12], q.elements[13], q.elements[14]]; if (py < top && Math.hypot(px - x, pz - z) < R) out.push({ x: px, y: py, z: pz }); } return out; };
   return { bus, vfx, scene, count, frame, low, small };
 }
+it('shows the crossed seal over him, without words, at the low spot alone: not on approach, during a spell or after departure', () => {
+  const { frame, scene, count } = rig(), light = flameOf(scene);
+  scene.userData.sorcererTips = new Map([[5, v3(0, 2, -5)]]);
+  const stamps = (): number => (scene.getObjectByName('Ink stamps') as T.InstancedMesh).count;
+  const charging = him({ castPhase: 'charge', castT: 0.9 }), low = { castPhase: 'land', exposed: true, exposedLeft: 1, castT: 0.5 } as const;
+  frame([charging]); expect(count(light.edge)).toBeGreaterThan(0);
+  const objects = scene.children.length;
+  frame([him(low)]); expect([stamps(), count(light.edge) + count(light.spark)], 'the seal in place of his three lights').toEqual([5, 0]);
+  expect(scene.children.length).toBe(objects);
+  expect((scene.getObjectByName('Ink ribbons') as T.InstancedMesh).count).toBe(0);
+  for (const gone of [{ hp: 0 }, { presence: 0 }, { hidden: true }]) { frame([him({ ...low, ...gone })]); expect(stamps(), JSON.stringify(gone)).toBe(0); }
+  frame([charging]); expect(count(light.edge)).toBeGreaterThan(0);
+});
 type At = { x: number; y: number; z: number };
 /** The places of a bolt's mark as its thrower sends them (contract.ts, `places`): a grid of 0.2 m over the disc at `a` and the strip from `b`, 5 cm within its edge; `on`: what he stands on there, NaN where it does not harm him. */
 const placesOf = (a: At, b: At | undefined, r: number, half: number, on: (x: number, z: number) => number) => { r -= 0.05; half -= 0.05; const out: number[] = [], long = b ? Math.hypot(a.x - b.x, a.z - b.z) : 0, ux = b ? (a.x - b.x) / long : 0, uz = b ? (a.z - b.z) / long : 1, side = Math.max(r, b ? half : 0); for (let u = -r; u <= long + 1e-6; u += 0.2) for (let v = -side; v <= side + 1e-6; v += 0.2) if (u * u + v * v <= r * r || (b && u >= 0 && Math.abs(v) <= half + 1e-6)) { const x = a.x - ux * u - uz * v, z = a.z - uz * u + ux * v, y = on(x, z); if (!Number.isNaN(y)) out.push(x, y, z); } return out; };

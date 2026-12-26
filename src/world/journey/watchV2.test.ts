@@ -15,15 +15,18 @@ import { STRETCH_OF } from '../stretch';
 import { BAND_STEP, WATCH_V2 as W, WATCH_V2_TAGS as T, WATCH_V2_WHEEL as WHEEL, watchV2BreakHolds, watchV2Flights, watchV2Gap, watchV2Routes, watchV2Walk, type WatchHold } from './watchV2';
 import { WATCH_V2_FIGHT } from './watchV2Fight';
 import { WATCH_V2_ON } from './watchV2On';
+import { RONIN_WAY_WOODS_ON } from './roninWayWoods';
 import { WATCH_V2_WOODS } from './watchV2Woods';
 
 const LONG = 600_000;
 type XZ = { x: number; z: number };
 
 const build = (on: boolean): Level => {
-  const was = WATCH_V2_ON.on;
+  // (the wood above the switchbacks plants round what stands there: held off, so that only the watch differs)
+  const [was, ronin] = [WATCH_V2_ON.on, RONIN_WAY_WOODS_ON.on];
   WATCH_V2_ON.on = on;
-  try { return buildJourney(1); } finally { WATCH_V2_ON.on = was; }
+  RONIN_WAY_WOODS_ON.on = false;
+  try { return buildJourney(1); } finally { WATCH_V2_ON.on = was; RONIN_WAY_WOODS_ON.on = ronin; }
 };
 const FALLEN = W.broken.flight;
 /** on lookout 4's side: `u` m out from the axis, `v` m along the stair's way (west, towards lookout 5) */

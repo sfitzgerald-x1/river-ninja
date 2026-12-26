@@ -33,7 +33,6 @@ it('takes only the stables, not another leg’s roofs or the palace stable posts
   expect(only('stable-hay').filter(s => !s.slideTop)).toHaveLength(3);
   const village = new Village({ ...level, solids: [...pieces], decor: [] }, new T.ShaderMaterial(), [], undefined, pieces);
   expect(village.meshes.map((m) => m.name)).toEqual(['village-shadow']);
-  expect(village.smoke).toHaveLength(0);
 });
 
 it('keeps each step flat, with clear air over the archer and the exact lookout, porch and rail tops', () => {

@@ -19,6 +19,7 @@ export class Stem {
   readonly legacyBox: boolean;
   visible = true;
   active = true;
+  plateau = false; // Backdrop above the switchbacks: keep the low sun on the waystation.
   bark = 0; // pine, maple, cherry, cedar; one instanced wash for all four
 
   get batch() { return this.bamboo ? (this.legacyBox ? 2 : 1) : this.forked ? 3 : 0; }
@@ -42,6 +43,7 @@ export class Stem {
   grow(seed:number, ground:number, yaw:number, scale:number, tag?:string) {
     const {min,max}=this.box;
     this.seed=seed;
+    this.plateau=tag==='plateau-wood';
     // Only the maze raises a short post to 2.2 m to screen a sightline.
     // Legacy valley cherries can have the same height at the crown base.
     if(this.climbable) return;
@@ -414,7 +416,7 @@ export class StemBatches {
           this.append(stem,stem.detailed);
         }
         // Do not use the view frustum for shadows; light can enter from behind.
-        if (inSun(stem.bounds,eye,sun)) {
+        if (!stem.plateau && inSun(stem.bounds,eye,sun)) {
           const proxy = this.proxies[slot];
           proxy.setMatrixAt(proxy.count++, stem.silhouette);
         }

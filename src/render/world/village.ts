@@ -61,7 +61,6 @@ interface Stamp { transform:T.Matrix4; key:string; caster:boolean; bound:T.Spher
 export class Village {
   readonly meshes:T.InstancedMesh[]=[];
   readonly lights:T.PointLight[]=[];
-  readonly smoke:Decor[]=[];
   private lamps=new Range<Vec3>(22);
   private range=new Range<Stamp>(275);
   private batches=new Map<string,T.InstancedMesh>();
@@ -121,9 +120,6 @@ export class Village {
       const yaw=front(s,porch,markers),p=center(s);
       if(s.group!==undefined) houses.set(houseKey(s),{yaw,straw:s.tag==='farm-thatch'});
       if(s.tag==='teahouse'||s.tag==='lodging') {
-        const roof=solids.filter(r=>r.tag==='village-roof'&&r.group===s.group&&r.leg===s.leg);
-        const y=Math.max(s.box.max.y,...roof.map(r=>r.box.max.y));
-        this.smoke.push({kind:'campfire',id:s.id,seed:s.id,scale:.82,yaw,tag:'kitchen',pos:{x:p.x,y:y-.56,z:p.z}});
         const w=(s.box.max.x-s.box.min.x),d=(s.box.max.z-s.box.min.z);
         for(const side of [-1,1]) {
           const bulb={x:p.x+w*(.577*Math.sin(yaw)+side*.385*Math.cos(yaw)),

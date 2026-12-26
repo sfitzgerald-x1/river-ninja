@@ -28,7 +28,7 @@ import type { Box3, Vec3 } from '../../core/math';
 import { clamp, distXZ, forwardFromYaw } from '../../core/math';
 import { emitGroundTellEnd, LIT_FLARE, padField, WEDGE_PAD } from '../boss/groundTells';
 import { squadFor, type Squad } from '../enemies';
-import { battleOf, edgeBetween, feetOfThrow, onGround, ownGround, standsBy } from '../shared/battle';
+import { battleOf, edgeBetween, feetOfThrow, inArena, nearestInArena, onGround, ownGround, standsBy } from '../shared/battle';
 import { deliverHit, makeHit, NO_HIT } from '../shared/damage';
 import type { AlertReason, EnemyActor, EnemyDeps } from '../shared/enemy';
 import { boxInWedge, facingWedge, hostileTo, swipePlaneNormal, targetsInWedge, type Wedge } from '../shared/hitbox';
@@ -36,6 +36,8 @@ import { inPicture, stealthOf } from '../shared/perception';
 import { yawToward } from '../shared/targeting';
 import { TURN, type SharedTurn } from '../shared/turn';
 import { BLOCKED_GATE, chargeIsClear, ghostMove, ghostSpotOk, WISP, wedgesProvablyApart, type WispHost } from './wisp';
+import { StallClock } from '../shared/stallClock';
+import { findLevelRiseSpot, GhostWallRouter } from './wallRoute';
 
 const TICK = FIXED_DT;
 
@@ -96,6 +98,17 @@ export class WraithActor implements EnemyActor {
   private unseenT = 0;
   private blockedSightT = 0;
   private sightTarget: Vec3 | null = null;
+  private readonly wallRouter = new GhostWallRouter();
+  get wallRouteUses(): number { return this.wallRouter.uses; }
+  /** Candidate places/steps refused by `inArena`. */
+  arenaRefused = 0;
+  private readonly stallClock = new StallClock(2.0, 4.0);
+  private stallRiseTarget: Vec3 | null = null;
+  private stallRisePending = false;
+  /** Counter: how many stall-rises onto the player's level this wraith has performed. */
+  stallRises = 0;
+  /** Physics probes spent by the last `findLevelRiseSpot` call (<= 400). */
+  lastRiseProbes = 0;
   private orbitDir: 1 | -1;
   private anim: AnimState = 'idle';
   private animTime = 0;
@@ -289,6 +302,9 @@ export class WraithActor implements EnemyActor {
   /** (a heart battle comes to rest, falls asleep or is won) An open warning is over in this step and the turn free. A cut
    *  whose contact tick has come still lands. */
   callOff(ctx: SimContext): void {
+    this.stallClock.reset();
+    this.stallRiseTarget = null;
+    this.stallRisePending = false;
     if (!this.a || this.struck || ctx.time >= this.contactAt - 1e-9) return;
     this.callOffTell(ctx);
     this.endTurn(ctx);
@@ -297,6 +313,10 @@ export class WraithActor implements EnemyActor {
 
   /** (Actor.retire) Taken out of a heart battle: no mark, no turn and no place in the squad stays behind. */
   retire(ctx: SimContext): void {
+    this.stallClock.reset();
+    this.stallRiseTarget = null;
+    this.stallRisePending = false;
+    this.wallRouter.clear();
     if (!this.battle || this.retired) return;
     this.callOffTell(ctx);
     this.cancelMarks(ctx);
@@ -369,6 +389,7 @@ export class WraithActor implements EnemyActor {
     const prev = { ...this.pos };
     const valid = (q: Vec3, min: number): Vec3 | null => {
       if (!this.inGround(q) || distXZ(q, p.pos) < min) return null;
+      if (!inArena(ctx.physics, this, q.x, q.z, q.y)) { this.arenaRefused++; return null; }
       const g = ctx.physics.groundHeight(q.x, q.z, Math.max(q.y, p.pos.y) + 2.0);
       if (!Number.isFinite(g.y)) return null;
       const spot = { x: q.x, y: g.y, z: q.z };
@@ -512,6 +533,8 @@ export class WraithActor implements EnemyActor {
           if (this.dead) {
             this.presence = 0;
             this.seq = 'gone';
+          } else if (this.stallRiseTarget) {
+            this.beginRise(ctx, p);
           } else if (this.battle && !this.pendingRiseToPost) {
             // (a heart battle: under the ground again, until a grave in his picture is free for it)
             this.setSeq('buried');
@@ -586,7 +609,9 @@ export class WraithActor implements EnemyActor {
   }
 
   private beginRise(ctx: SimContext, p: Actor | null): void {
-    const spot = this.pendingRiseToPost ? this.post : this.battle ? p && this.pickGrave(ctx, p) : this.pickRiseSpot(ctx, p);
+    const stallSpot = this.stallRiseTarget;
+    this.stallRiseTarget = null;
+    const spot = stallSpot ?? (this.pendingRiseToPost ? this.post : this.battle ? p && this.pickGrave(ctx, p) : this.pickRiseSpot(ctx, p));
     if (!spot) return; // (a heart battle, and no place in his picture: it asks again next step)
     const g = ctx.physics.groundHeight(spot.x, spot.z, spot.y + 1.0);
     this.pos.x = spot.x;
@@ -619,6 +644,7 @@ export class WraithActor implements EnemyActor {
     };
     const valid = (q: Vec3, requireDifferent: boolean): Vec3 | null => {
       if (!this.inGround(q)) return null;
+      if (!inArena(ctx.physics, this, q.x, q.z, q.y)) { this.arenaRefused++; return null; }
       if (distXZ(q, p.pos) < WRAITH.minRiseDist) return null;
       if (requireDifferent && distXZ(q, prev) < 2.0) return null;
       if (!ahead(q)) return null;
@@ -657,7 +683,7 @@ export class WraithActor implements EnemyActor {
 
     // 3. Last resort: any spot on spawn.ground >= 5 m from player
     for (const g of this.graves) {
-      if (this.inGround(g) && distXZ(g, p.pos) >= WRAITH.minRiseDist) return g;
+      if (this.inGround(g) && inArena(ctx.physics, this, g.x, g.z, g.y) && distXZ(g, p.pos) >= WRAITH.minRiseDist) return g;
     }
     return this.post;
   }
@@ -687,8 +713,18 @@ export class WraithActor implements EnemyActor {
     } else {
       this.unseenT = 0;
     }
+    if (!inArena(ctx.physics, this, this.pos.x, this.pos.z, this.pos.y)) {
+      const back = nearestInArena(ctx.physics, this, this.pos);
+      if (back) {
+        this.wallRouter.clear();
+        this.yaw = yawToward(this.pos, back);
+        this.drift(ctx, this.yaw, WRAITH.drift[this.stage()], back);
+        return;
+      }
+    }
     if (!p || !p.alive() || this.across(ctx, p)) return;
-    if (inPicture(ctx, this.pos)) this.inPictureT += ctx.dt;
+    const picPt = this.battle?.acts?.length ? { x: this.pos.x, y: this.pos.y + WISP.chest, z: this.pos.z } : this.pos;
+    if (inPicture(ctx, picPt)) this.inPictureT += ctx.dt;
 
     const d = distXZ(this.pos, p.pos);
     this.yaw = yawToward(this.pos, p.pos);
@@ -709,7 +745,33 @@ export class WraithActor implements EnemyActor {
         ring = mayCharge ? null : TURN.ring;
       }
     }
-    if (ready && mayCharge && this.tryWindup(ctx, p)) return;
+    if (ready && mayCharge && this.tryWindup(ctx, p)) {
+      this.stallClock.reset();
+      this.stallRisePending = false;
+      return;
+    }
+    if (this.battle?.acts?.length && onOwnGround) {
+      const due = this.cooldown <= 0 && mayCharge;
+      const offLevel = Math.abs(this.pos.y - p.pos.y) > 1.2;
+      const standing = offLevel || (!canSee && this.wallRouter.failed(ctx.time));
+      if (!standing) this.stallRisePending = false;
+      if (this.stallRisePending || this.stallClock.step(ctx.dt, due, standing, false)) {
+        const res = findLevelRiseSpot(ctx, this.host, this, p, Math.max(1, this.stallClock.attempt));
+        if (res.deferred) {
+          this.stallRisePending = true;
+        } else {
+          this.stallRisePending = false;
+          this.lastRiseProbes = res.probes;
+          if (res.spot) {
+            this.stallRiseTarget = res.spot;
+            this.stallRises++;
+            this.wallRouter.clear();
+            this.setSeq('dissolve');
+            return;
+          }
+        }
+      }
+    }
     const band = ring ? { min: ring.min, max: ring.max, ideal: (ring.min + ring.max) / 2 } : WISP.hover;
 
     const driftSpeed = WRAITH.drift[this.stage()];
@@ -717,6 +779,37 @@ export class WraithActor implements EnemyActor {
     const wantsLine = onOwnGround && (!canSee || (ready && mayCharge));
     if (wantsLine) this.blockedSightT += ctx.dt;
     else if (this.blockedSightT < 0.8 - 1e-9) this.blockedSightT = 0;
+    // Wall-bypass via shared ground planner (Lead e4be6b09 / 87cedf9d):
+    // ZERO extra ray or probe on open ground or outside a battle with acts!
+    if (this.battle?.acts?.length && onOwnGround) {
+      if (canSee && !this.wallRouter.active()) {
+        // open ground with sight: zero extra probes
+      } else if (canSee && this.wallRouter.active()) {
+        const routeTarget = this.sightTarget ?? p.pos;
+        const rYaw = yawToward(this.pos, routeTarget);
+        const rF = forwardFromYaw(rYaw);
+        const rProbe = Math.min(3.0, distXZ(this.pos, routeTarget));
+        if (ghostMove(ctx, this.host, this.pos, this.pos.x + rF.x * rProbe, this.pos.z + rF.z * rProbe)) {
+          this.wallRouter.clear();
+        } else {
+          const wp = this.wallRouter.step(ctx, this.pos, p.pos);
+          if (wp) { this.drift(ctx, yawToward(this.pos, wp), driftSpeed); return; }
+        }
+      } else if (this.blockedSightT >= 0.5 - 1e-9) {
+        const routeTarget = this.sightTarget ?? p.pos;
+        const rYaw = yawToward(this.pos, routeTarget);
+        const rF = forwardFromYaw(rYaw);
+        const rProbe = Math.min(3.0, distXZ(this.pos, routeTarget));
+        const straightFree = !!ghostMove(ctx, this.host, this.pos, this.pos.x + rF.x * rProbe, this.pos.z + rF.z * rProbe);
+        if (!straightFree || this.wallRouter.active()) {
+          const wp = this.wallRouter.step(ctx, this.pos, p.pos);
+          if (wp) {
+            this.drift(ctx, yawToward(this.pos, wp), driftSpeed);
+            return;
+          }
+        }
+      }
+    }
     if (onOwnGround && this.blockedSightT >= 0.8 - 1e-9) {
       if (
         !this.sightTarget ||
@@ -771,6 +864,7 @@ export class WraithActor implements EnemyActor {
         const rx = p.pos.x + f.x * r;
         const rz = p.pos.z + f.z * r;
         if (!this.inGround({ x: rx, y: p.pos.y, z: rz })) continue;
+        if (!inArena(ctx.physics, this, rx, rz, p.pos.y)) { this.arenaRefused++; continue; }
         // (how far off it is is known without asking the world: one that is no nearer than the best so far cannot be the one, and is not looked at)
         const d = Math.hypot(this.pos.x - rx, this.pos.z - rz);
         if (d >= bestDist) continue;
@@ -786,12 +880,17 @@ export class WraithActor implements EnemyActor {
     return null;
   }
 
-  private drift(ctx: SimContext, yaw: number, speed: number): boolean {
+  private drift(ctx: SimContext, yaw: number, speed: number, returnTo: Vec3 | null = null): boolean {
     const step = speed * ctx.dt;
+    const curBack = returnTo ? distXZ(this.pos, returnTo) : Infinity;
     for (const off of [0, 0.5, -0.5, 1.0, -1.0, 1.57, -1.57, 2.2, -2.2]) {
       const f = forwardFromYaw(yaw + off * this.orbitDir);
       const q = ghostMove(ctx, this.host, this.pos, this.pos.x + f.x * step, this.pos.z + f.z * step);
       if (!q) continue;
+      if (!inArena(ctx.physics, this, q.x, q.z, q.y) && !(returnTo && distXZ(q, returnTo) < curBack - 1e-4)) {
+        this.arenaRefused++;
+        continue;
+      }
       this.vel.x = (q.x - this.pos.x) / ctx.dt;
       this.vel.z = (q.z - this.pos.z) / ctx.dt;
       this.pos.x = q.x;
@@ -813,6 +912,7 @@ export class WraithActor implements EnemyActor {
       if (plan || !WISP.charge.leadAim) break;
     }
     if (!plan) return false;
+    if (!inArena(ctx.physics, this, plan.end.x, plan.end.z, plan.end.y)) { this.arenaRefused++; return false; }
     const { len, yaw, end } = plan;
     const dash = len / WISP.charge.speed;
     const dangerStart = Math.max(WISP.charge.windup + dash + WISP.charge.plantTicks * TICK, WISP.charge.minWarning);

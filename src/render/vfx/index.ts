@@ -1431,6 +1431,12 @@ export class InkVfx implements VfxSystem {
     const tumbles = isTumbling(v) && v.presence !== 0;
     if (!tumbles) this.tumbling.delete(v.id);
     if (v.hp <= 0 || v.presence === 0) return;
+    // Summer's lone caster: the descent itself isn't an opening. Only at his low spot
+    // replace all three lights with the existing crossed seal, without the boss's floor wash.
+    if (v.exposed && v.castPhase === 'land') {
+      if (!v.hidden && this.inSight(this.p.copy(v.pos).setY(v.pos.y + v.height + 0.35), v)) this.encounters!.strikeSeal(v.pos, v.height);
+      return;
+    }
     const fx = this.encounters!, f = flameOf(this.scene), palm = palmOf(this.scene, v, this.w);
     if (tumbles) {
       let at = this.tumbling.get(v.id);

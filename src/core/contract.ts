@@ -464,8 +464,11 @@ export interface EnemySpawn {
   /** Render a non-ambush phantom in the white snow-assassin look (white robe, dark scarf; Mourners' graveyard). */
   snowAssassin?: true;
   /** Unalerted idle: 'sit' = resting (e.g. around a camp fire, facing `yaw`); stands up when it becomes suspicious /
-   *  alerted. Absent = stand / patrol as usual. */
-  rest?: 'sit';
+   *  alerted. 'drill' = TRAINING AT HIS POST (the drill yard): he repeats his class's practice move on the spot, facing
+   *  `yaw`, on the sim's clock, so those of one squad move in time. A drill move HITS NOBODY, opens NO warning and emits
+   *  no attack event; his senses are those of a standing sentry, and he breaks off in the step he becomes suspicious or
+   *  alerted. A class without a practice move stands. Absent = stand / patrol as usual. */
+  rest?: 'sit' | 'drill';
   /** Class 'sorcerer' only, ignored by every other class: the middle of the ground he FIGHTS over, when he waits somewhere
    *  else (above a roof across a brook). His leash, his own bank and his no-cast rules are measured from here; `pos` stays the
    *  place where he waits and returns to, and may then hang in the air. Absent = `pos`, exactly as before. */
@@ -1511,6 +1514,7 @@ export type AnimState =
   | 'land'
   | 'crouch'
   | 'sit' // resting on the ground (enemies around a camp fire); 'standUp' plays on alert
+  | 'drill' // practising at his post, unalerted (`EnemySpawn.rest: 'drill'`): the class's practice clip in a loop; no hit, no warning
   | 'standUp'
   | 'sneak'
   | 'slide'

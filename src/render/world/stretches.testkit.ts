@@ -50,10 +50,10 @@ export function scalarForest(this:Forest,eye:T.Vector3,horizon:number,survey=sur
         if(!survey && (e[12]-eye.x)**2+(e[14]-eye.z)**2>forestReach**2) continue;
         const d = (e[12]-eye.x)**2 + (e[13]-eye.y)**2 + (e[14]-eye.z)**2;
         if(kind==='pine' && d>horizon*horizon) continue;
-        const casts=d<=TREE_NEAR*TREE_NEAR;
+        const casts=!stem.plateau && d<=TREE_NEAR*TREE_NEAR;
         // A low sun can carry the shadow of a tree behind the camera into
         // the shot. Only submit its proxy; paint follows the view frustum.
-        if(shadow && (this['sun'] ? inSun(stem.bounds,eye,this['sun'],1) : casts)) shadow.append(matrix);
+        if(shadow && !stem.plateau && (this['sun'] ? inSun(stem.bounds,eye,this['sun'],1) : casts)) shadow.append(matrix);
         if(!stem.visible && (shadow || !casts)) continue;
         let meshes=casts ? near : mid;
         if(far && (shadow || !casts)) {
@@ -97,7 +97,7 @@ export function scalarBark(this:StemBatches,eye:T.Vector3,overview?:boolean) {
         target.setMatrixAt(target.count++,stem.transform);
       }
       // Do not use the view frustum for shadows; light can enter from behind.
-      if (inSun(stem.bounds,eye,sun)) {
+      if (!stem.plateau && inSun(stem.bounds,eye,sun)) {
         const proxy = this['proxies'][slot];
         proxy.setMatrixAt(proxy.count++, stem.silhouette);
       }
