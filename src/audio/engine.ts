@@ -3,7 +3,7 @@ import type { FireZoneView } from '../core/contract';
 import { Rng } from '../core/math';
 import { GLIDE, LASTING, type Heard, type Places } from './lasting';
 import type { Cue } from './listen';
-import { Calls, FILED, SEASONS, type Season } from './seasons';
+import { Calls, FILES, type Season } from './seasons';
 import type { SoundSettings } from './settings';
 import { SOUNDS, SOUND_NAMES, VERSIONS, dB, type LastingName, type SoundName, type Version } from './sounds';
 
@@ -155,7 +155,7 @@ export class Engine {
   private files: Files | null = null;
   private loops: Files | null = null; // fetched after the others
   /** Of each season's file: how often it was asked for, whether that is still on its way (or done), and not before when again. */
-  private readonly asks = SEASONS.map(() => ({ tries: 0, out: false, at: 0 }));
+  private readonly asks = FILES.map(() => ({ tries: 0, out: false, at: 0 }));
   private asked = false; // load() was called
   private decoded = false;
   private decoding: Promise<void> = Promise.resolve();
@@ -331,7 +331,7 @@ export class Engine {
     const version = bank[wanted].length ? wanted : 'a';
     const takes = bank[version];
     if (!takes.length) return;
-    const n = this.another(bank, takes.length);
+    const n = this.another(bank, takes.length, sound.kin);
     const take = takes[n];
     const speed = cue.speed * (1 + sound.vary * (2 * this.rng.next() - 1));
     let from = take.from;
@@ -508,7 +508,7 @@ export class Engine {
     for (let i = 0; i < over; i++) this.cut(give[i], now);
     const id = this.starts + 1;
     cues.forEach((c, i) => {
-      const n = this.another(bank, bank[version].length);
+      const n = this.another(bank, bank[version].length, SOUNDS[name].kin);
       const speed = c.speed * (1 + sound.vary * (2 * this.rng.next() - 1));
       this.begin(places[i], c, version, n, speed, bank[version][n].from, now + after, whole / Math.sqrt(cues.length), loud);
       places[i].flock = id;
@@ -553,12 +553,13 @@ export class Engine {
     return more;
   }
 
-  /** Any take but the last one played; of plenty, also not the one before it. */
-  private another(bank: Bank, takes: number): number {
+  /** Any take but the last one played; of plenty, also not the one before it. `kin`: nor any of their kin. */
+  private another(bank: Bank, takes: number, kin = 1): number {
     if (takes < 2) return 0;
-    const { last } = bank;
-    const before = takes >= PLENTY ? bank.before : -1;
-    const barred = (n: number): boolean => n === last || n === before;
+    const of = (n: number): number => Math.floor(n / kin); // (-1 stays -1)
+    const last = of(bank.last);
+    const before = takes >= PLENTY * kin ? of(bank.before) : -1;
+    const barred = (n: number): boolean => of(n) === last || of(n) === before;
     let left = 0;
     for (let n = 0; n < takes; n++) if (!barred(n)) left++;
     let k = Math.floor(this.rng.next() * left);
@@ -657,7 +658,7 @@ export class Engine {
     }
     const at = me?.pos;
     const x = at ? at.x : this.px, z = at ? at.z : this.pz;
-    const call = this.calls.step(dt, x, at ? at.y : this.py, z, places.shares, places.roof, this.back);
+    const call = this.calls.step(dt, x, at ? at.y : this.py, z, places.shares, places.roof, this.back, places);
     if (call) this.play(call);
     if (now < this.askAt) return;
     this.askAt = now + EVERY;
@@ -676,7 +677,7 @@ export class Engine {
       const l = this.longs[i];
       this.aim(l, this.here(l.name) ? places.loud[l.name] : 0, places.side[l.name], now);
     }
-    for (let i = 0; i < SEASONS.length; i++) if (FILED[i] && places.seasons.near(i, x, z)) this.need(i, now);
+    for (let i = 0; i < FILES.length; i++) if (places.seasons.near(i, x, z)) this.need(i, now);
   }
 
   /** Is it there to be heard? A season's bed is silent until its file has come, and only then begins to rise. */
@@ -690,9 +691,9 @@ export class Engine {
     if (ask.out || ask.tries > 1 || now < ask.at) return;
     ask.out = true;
     ask.tries++;
-    this.get(SEASONS[i]).then((files) => {
+    this.get(FILES[i]).then((files) => {
       const { ctx } = this;
-      if (ctx) this.decoding = this.decoding.then(() => this.decodeAll(ctx, SEASONS[i], files)).catch((e) => this.complain(e));
+      if (ctx) this.decoding = this.decoding.then(() => this.decodeAll(ctx, FILES[i], files)).catch((e) => this.complain(e));
     }, (e) => {
       ask.out = false;
       ask.at = (this.ctx?.currentTime ?? 0) + LATER;

@@ -226,5 +226,14 @@
  },
  "call-cuckoo/a": {
   "db": -12.0
+ },
+ "season-summer/a": {
+  "db": -34.0
+ },
+ "call-summer/a": {
+  "db": -20.0
+ },
+ "call-leaves/a": {
+  "db": -23.0
  }
 }

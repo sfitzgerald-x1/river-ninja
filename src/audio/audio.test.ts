@@ -10,7 +10,7 @@ import { makeTestLevel } from '../core/testLevel';
 import { createAudio, type GameAudio } from './index';
 import { LASTING, Places } from './lasting';
 import { FIGHT } from './listen';
-import { FILED, SEASONS, type Season } from './seasons';
+import { FILES, type Season } from './seasons';
 import { SOUNDS, SOUND_NAMES, VERSIONS, dB, type SoundName } from './sounds';
 
 type FS = { existsSync(p: URL): boolean; readFileSync(p: URL, e: string): string; readdirSync(p: URL): string[]; statSync(p: URL): { size: number } };
@@ -746,18 +746,20 @@ describe('public/sfx', () => {
     }
   });
 
-  it.skipIf(!made)('each season that is heard has its bed and its calls in a file of its own, not over 220 kB, and the credits name them; the others have none', () => {
+  it.skipIf(!made)('each season that is heard has its bed and its calls in a file of its own, not over 360 kB, and the credits name them; the others have none', () => {
     const cc0 = readFileSync(sfx('CREDITS.txt'), 'utf8').split('Made with OpenAI')[0].split(/[\s,]+/);
-    SEASONS.forEach((s, i) => {
-      expect(existsSync(sfx(`${s}.json`)), s).toBe(FILED[i]);
-      if (!FILED[i]) return;
+    const ROUND: Partial<Record<Season, number>> = { spring: 20.48, summer: 24.48 };
+    expect(FILES).toEqual(['spring', 'summer']);
+    (['spring', 'summer', 'autumn', 'winter'] as const).forEach((s) => {
+      expect(existsSync(sfx(`${s}.json`)), s).toBe(FILES.includes(s));
+      if (!FILES.includes(s)) return;
       const names = SOUND_NAMES.filter((n) => SOUNDS[n].file === s), index = fits(s, names);
       for (const n of names) {
-        if (lasts(n)) expect(index[`${n}/a`].map((row) => row[2]), n).toEqual([20.48]);
+        if (lasts(n)) expect(index[`${n}/a`].map((row) => row[2]), n).toEqual([ROUND[s]]);
         else expect(index[`${n}/a`], n).toHaveLength(SOUNDS[n].takes);
         expect(cc0, n).toContain(`${n}/a`);
       }
-      expect(statSync(sfx(`${s}.bin`)).size, s).toBeLessThanOrEqual(220_000);
+      expect(statSync(sfx(`${s}.bin`)).size, s).toBeLessThanOrEqual(360_000);
     });
   });
 

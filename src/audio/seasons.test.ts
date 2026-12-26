@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } from 'vitest';
 import type { CharacterView, GameEvents, Level, LevelPath, Solid } from '../core/contract';
 import { EventBus } from '../core/events';
-import { box3, v3 } from '../core/math';
+import { Rng, box3, v3 } from '../core/math';
 import { PhysicsWorld } from '../core/physics';
 import { terrainFromFn } from '../core/terrain';
 import { makeTestLevel } from '../core/testLevel';
@@ -10,7 +10,7 @@ import { FakeContext, camera, fakeBrowser } from './fakeAudio.testkit';
 import { createAudio } from './index';
 import { Places } from './lasting';
 import type { Cue } from './listen';
-import { BACKGROUND, CALLS, Calls, FILED, SEASONS, Seasons, farLeft, windLeft } from './seasons';
+import { BACKGROUND, CALLS, Calls, FILES, STRETCHES, Seasons, farLeft, windLeft } from './seasons';
 import { createSettings } from './settings';
 import { SOUNDS, SOUND_NAMES, dB, type SoundName } from './sounds';
 
@@ -19,12 +19,17 @@ const DT = 1 / 60;
 /** Four legs of 240 m, 40 m between them: the borders are at 260, 540 and 820. */
 const legs = (): LevelPath[] => [1, 2, 3, 4].map((leg) => ({ id: `leg-${leg}`, leg, surface: 'earth', width: 3, points: [v3(0, 0, 280 * leg - 160), v3(0, 0, 280 * leg - 280), v3(0, 0, 280 * leg - 40)] }) as LevelPath);
 const BORDERS = [260, 540, 820];
-/** The middle of each season. */
+/** The middle of each season, and which stretch that is where summer has no village. */
 const MIDDLE = [100, 400, 680, 960];
+const ON = [0, 1, 3, 4];
+/** With this wall the village begins at 440 m; it is alone from there to 510. */
+const WALL: Solid = { id: 2, box: box3(30, 0, 440, 60, 12, 441), material: 'stone', tag: 'town-wall' };
 /** Over spring's road at 140 m. */
 const ROOF: Solid = { id: 1, box: box3(-5, 4, 135, 5, 5, 145), material: 'wood' };
 const level = (more: Partial<Level> = {}): Level => ({ ...makeTestLevel(), solids: [ROOF], zones: [], rivers: [], falls: [], decor: [], paths: legs(), terrain: terrainFromFn(-160, -160, 8, 41, 181, () => 0), ...more });
 const power = (w: readonly number[]): number => w.reduce((s, v) => s + v * v, 0);
+
+const only = (n: number): number[] => STRETCHES.map((_, i) => (i === n ? 1 : 0));
 
 describe('where the seasons lie', () => {
   it('a border is halfway between the end of one leg and the beginning of the next, whatever has no leg', () => {
@@ -45,11 +50,11 @@ describe('where the seasons lie', () => {
 
   it('one season alone from 30 m to each side of a border on, both as loud right at it, and no step between', () => {
     const s = new Seasons(legs());
-    MIDDLE.forEach((z, n) => expect([...s.weights(5, z)], SEASONS[n]).toEqual(SEASONS.map((_, i) => (i === n ? 1 : 0))));
+    MIDDLE.forEach((z, n) => expect([...s.weights(5, z)], STRETCHES[ON[n]]).toEqual(only(ON[n])));
     BORDERS.forEach((b, n) => {
-      for (const [d, one] of [[-60, n], [-30, n], [30, n + 1], [60, n + 1]]) expect(s.weights(0, b + d)[one], `${d} m`).toBeCloseTo(1, 9);
-      expect(s.weights(0, b)[n]).toBeCloseTo(Math.SQRT1_2);
-      expect(s.weights(0, b)[n + 1]).toBeCloseTo(Math.SQRT1_2);
+      for (const [d, one] of [[-60, ON[n]], [-30, ON[n]], [30, ON[n + 1]], [60, ON[n + 1]]]) expect(s.weights(0, b + d)[one], `${d} m`).toBeCloseTo(1, 9);
+      expect(s.weights(0, b)[ON[n]]).toBeCloseTo(Math.SQRT1_2);
+      expect(s.weights(0, b)[ON[n + 1]]).toBeCloseTo(Math.SQRT1_2);
     });
     let last = [...s.weights(0, -200)];
     for (let z = -199; z < 1200; z++) {
@@ -62,35 +67,64 @@ describe('where the seasons lie', () => {
   it('a level without paths of all four legs has none', () => {
     for (const paths of [undefined, [], legs().slice(1), legs().map(({ leg: _, ...p }) => p)]) {
       const s = new Seasons(paths);
-      expect([...s.weights(0, 400)]).toEqual([0, 0, 0, 0]);
-      expect(SEASONS.some((_, n) => s.near(n, 0, 400))).toBe(false);
+      expect([...s.weights(0, 400)]).toEqual([0, 0, 0, 0, 0]);
+      expect(FILES.some((_, n) => s.near(n, 0, 400))).toBe(false);
     }
   });
 
   it('the game’s own answer goes first, and beside the garden the legs do; with one, all four are near', () => {
     const own = [0, 0.6, 0.8, 0], s = new Seasons(legs(), (x) => (x > 50 ? own : null));
-    expect(s.weights(60, 960)).toEqual(own);
-    expect([...s.weights(40, 960)]).toEqual([0, 0, 0, 1]);
-    expect(SEASONS.map((_, n) => s.near(n, 60, 960))).toEqual([true, true, true, true]);
-    expect(SEASONS.map((_, n) => s.near(n, 40, 960))).toEqual([false, false, false, true]);
+    expect([...s.weights(60, 960)], 'its summer is as the village').toEqual([0, 0, 0.6, 0.8, 0]);
+    expect([...s.weights(40, 960)]).toEqual([0, 0, 0, 0, 1]);
+    expect(FILES.map((_, n) => s.near(n, 60, 960))).toEqual([true, true]);
+    expect(FILES.map((_, n) => s.near(n, 40, 960))).toEqual([false, false]);
+  });
+
+  it('the village is what lies within its walls and past the last of them: along their outside it is forest still, and a parapet or a wall of another season is none', () => {
+    const wall = (x0: number, z0: number, x1: number, z1: number, high = 12): Solid => ({ ...WALL, box: box3(x0, 0, z0, x1, high, z1) });
+    // its near side at 400 m, its side at 0 m, and the far one at 500 m; the road runs along at x = -20 and goes in at 460 m
+    const s = new Seasons(legs(), undefined, [ROOF, wall(0, 400, 80, 401), wall(0, 400, 1, 500), wall(-90, 500, 80, 501), wall(-15, 458, 0, 462, 2), wall(0, 100, 9, 101), wall(-99, 700, 9, 701)]);
+    expect(s.borders).toEqual(BORDERS);
+    for (const [x, z] of [[-20, 300], [40, 380], [-20, 400], [-20, 460], [-15, 480]]) expect([...s.weights(x, z)], `${x}, ${z}`).toEqual(only(1));
+    for (const [x, z] of [[1, 402], [40, 405], [2, 460], [40, 490], [-60, 505]]) expect([...s.weights(x, z)], `${x}, ${z}`).toEqual(only(2));
+    expect(s.weights(-7, 460)[1]).toBeCloseTo(Math.SQRT1_2);
+    expect(s.weights(-7, 460)[2]).toBeCloseTo(Math.SQRT1_2);
+    for (let z = -200; z < 1200; z += 0.7) for (const x of [-20, -5, 30]) expect(power(s.weights(x, z)), `${x}, ${z}`).toBeCloseTo(1, 9);
   });
 });
 
+const TREE = v3(14, 2, 25);
+const wood = (there: boolean) => ({ crown: () => (there ? TREE : null) });
 /** `seconds` of calls round (10, 3, 20): when each came, and what it was. */
-function calls(seed: number, seconds: number, shares: readonly number[], o: { fight?: boolean; roof?: boolean } = {}): (Cue & { at: number })[] {
+function calls(seed: number, seconds: number, shares: readonly number[], o: { fight?: boolean; roof?: boolean; tree?: boolean } = {}): (Cue & { at: number })[] {
   const c = new Calls(seed), list: (Cue & { at: number })[] = [];
   for (let i = 0; i < seconds / DT; i++) {
-    const cue = c.step(DT, 10, 3, 20, shares, o.roof ?? false, o.fight ?? false);
+    const cue = c.step(DT, 10, 3, 20, shares, o.roof ?? false, o.fight ?? false, wood(o.tree ?? false));
     if (cue) list.push({ ...cue, at: i * DT });
   }
   return list;
 }
-const only = (n: number): number[] => SEASONS.map((_, i) => (i === n ? 1 : 0));
 const gaps = (list: { at: number }[]): number[] => list.slice(1).map((c, i) => c.at - list[i].at);
 
 describe('the calls', () => {
   it('ten minutes of a season without any: none', () => {
-    for (const n of [1, 2, 3]) expect(calls(1, 600, only(n)), SEASONS[n]).toEqual([]);
+    for (const n of [3, 4]) expect(calls(1, 600, only(n), { tree: true }), STRETCHES[n]).toEqual([]);
+  });
+
+  it('in summer’s forest a bird now and then, in the village one every 6 to 12 s', () => {
+    for (const [n, a, b] of [[1, 20, 30], [2, 6, 12]]) {
+      const list = calls(1, 1800, only(n));
+      expect(new Set(list.map((c) => c.name)), STRETCHES[n]).toEqual(new Set(['call-summer']));
+      for (const v of gaps(list)) expect([v > a - 2 * DT, v < b + 2 * DT], `${STRETCHES[n]} ${v}`).toEqual([true, true]);
+    }
+  });
+
+  it('leaves stir only in the village and only in a tree that stands near him, and from there', () => {
+    const leaves = (n: number, tree: boolean) => calls(1, 600, only(n), { tree }).filter((c) => c.name === 'call-leaves');
+    expect([leaves(2, false), leaves(1, true)]).toEqual([[], []]);
+    const list = leaves(2, true);
+    expect(list.length).toBeGreaterThan(50);
+    for (const c of list) expect([c.x, c.z, c.y >= TREE.y + 2, c.y <= TREE.y + 5]).toEqual([TREE.x, TREE.z, true, true]);
   });
 
   it('spring: 0.7 to 2.4 s, and one in three is answered from the other side', () => {
@@ -118,26 +152,26 @@ describe('the calls', () => {
       const list = calls(3, 3600, only(n));
       for (const c of list) {
         const { far, up } = CALLS.find((k) => k.name === c.name)!, d = Math.hypot(c.x - 10, c.z - 20), h = c.y - 3;
-        expect([d >= far[0] - 1e-9, d <= far[1] + 1e-9, h >= up[0] - 1e-9, h <= up[1] + 1e-9], `${c.name} ${d} ${h}`).toEqual([true, true, true, true]);
+        expect([d >= far![0] - 1e-9, d <= far![1] + 1e-9, h >= up[0] - 1e-9, h <= up[1] + 1e-9], `${c.name} ${d} ${h}`).toEqual([true, true, true, true]);
       }
       for (const right of [list.filter((c) => c.x > 10), list.filter((c) => c.z > 20)]) {
-        expect(right.length / list.length, SEASONS[n]).toBeGreaterThan(0.42);
-        expect(right.length / list.length, SEASONS[n]).toBeLessThan(0.58);
+        expect(right.length / list.length, STRETCHES[n]).toBeGreaterThan(0.42);
+        expect(right.length / list.length, STRETCHES[n]).toBeLessThan(0.58);
       }
     }
   });
 
   it('none under a roof, none where the share is a half or less, but at its border', () => {
     expect(calls(1, 120, only(0), { roof: true })).toEqual([]);
-    expect(calls(1, 120, [0.5, 0.5, 0.5, 0.5])).toEqual([]);
-    expect(calls(1, 59, [Math.SQRT1_2, Math.SQRT1_2, 0, 0]).length).toBeGreaterThan(20);
+    expect(calls(1, 120, [0.5, 0.5, 0.5, 0.5, 0])).toEqual([]);
+    expect(calls(1, 59, [Math.SQRT1_2, Math.SQRT1_2, 0, 0, 0]).length).toBeGreaterThan(20);
   });
 
   it('in a fight half as often and 6 dB softer', () => {
     for (const n of [0]) {
       const calm = calls(5, 3000, only(n)), fight = calls(5, 3000, only(n), { fight: true });
-      expect(fight.length / calm.length, SEASONS[n]).toBeGreaterThan(0.44);
-      expect(fight.length / calm.length, SEASONS[n]).toBeLessThan(0.56);
+      expect(fight.length / calm.length, STRETCHES[n]).toBeGreaterThan(0.44);
+      expect(fight.length / calm.length, STRETCHES[n]).toBeLessThan(0.56);
       for (const c of calm) expect(c.gain).toBe(1);
       for (const c of fight) expect(c.gain).toBeCloseTo(dB(-6));
     }
@@ -145,8 +179,8 @@ describe('the calls', () => {
 
   it('a pause is no time: none is due because of it', () => {
     const c = new Calls(1);
-    expect(c.step(600, 0, 0, 0, only(0), false, false), 'the frame after it').toBeNull();
-    for (let i = 0; i < 5; i++) expect(c.step(DT, 0, 0, 0, only(0), false, false)).toBeNull();
+    expect(c.step(600, 0, 0, 0, only(0), false, false, wood(false)), 'the frame after it').toBeNull();
+    for (let i = 0; i < 5; i++) expect(c.step(DT, 0, 0, 0, only(0), false, false, wood(false))).toBeNull();
   });
 
   it('the same seed gives the same calls, another seed others', () => {
@@ -209,17 +243,19 @@ async function travel(o: { level?: Level; seed?: number; season?: (x: number, z:
   return { audio, ctx, asked, told, go, bed, warnHim };
 }
 const isCall = (n: SoundName): boolean => n.startsWith('call-');
-const seasonFiles = (asked: string[]): string[] => asked.filter((f) => SEASONS.some((s) => f.startsWith(s)));
+const seasonFiles = (asked: string[]): string[] => asked.filter((f) => /^(spring|summer|autumn|winter)/.test(f));
 
 describe('on the road', () => {
-  it('spring is fetched from 120 m before its border, and once; a season without a sound never', async () => {
+  it('a season is fetched from 120 m before its border, and once; one without a sound never', async () => {
     const { asked, go } = await travel();
     expect(asked, 'the first files first').toEqual(['first.json', 'first.bin', 'loops.json', 'loops.bin']);
     const next = async (z: number): Promise<string[]> => { const n = asked.length; await go(0.3, z); return asked.slice(n); };
-    for (const z of [960, 680, 381]) expect(await next(z), `${z}`).toEqual([]);
+    for (const z of [960, 680, 661]) expect(await next(z), `${z}`).toEqual([]);
+    expect(await next(659)).toEqual(['summer.json', 'summer.bin']);
+    expect(await next(381)).toEqual([]);
     expect(await next(379)).toEqual(['spring.json', 'spring.bin']);
     for (const z of [...MIDDLE, 379]) expect(await next(z), `${z}`).toEqual([]);
-    expect(FILED).toEqual([true, false, false, false]);
+    expect(FILES).toEqual(['spring', 'summer']);
     expect(warn).not.toHaveBeenCalled();
   });
 
@@ -240,18 +276,47 @@ describe('on the road', () => {
     await vi.waitFor(() => { frame(); expect(asked).toContain('spring.bin'); });
   });
 
-  it('spring has its bed and its birds, the others have nothing, and it fades out over the border', async () => {
-    const { go, bed } = await travel();
+  it('spring and summer have their bed and their birds, autumn and winter nothing, and spring fades out over the border', async () => {
+    const { audio, go, bed } = await travel();
     for (const [n, z] of MIDDLE.entries()) {
-      const heard = await go(30, z);
-      expect(bed(), SEASONS[n]).toBe(n === 0 ? 1 : 0);
-      expect([...new Set(heard.filter(isCall))], SEASONS[n]).toEqual(n === 0 ? ['call-spring'] : []);
+      const heard = await go(45, z);
+      expect([bed(), audio.lasting['season-summer']], STRETCHES[ON[n]]).toEqual([n === 0 ? 1 : 0, n === 1 ? 1 : 0]);
+      expect([...new Set(heard.filter(isCall))], STRETCHES[ON[n]]).toEqual([['call-spring'], ['call-summer'], [], []][n]);
     }
     await go(10, BORDERS[0]);
     expect(bed()).toBe(0.71);
   });
 
-  it('the wind is whole in spring, 6 dB softer in summer and autumn and gone in winter, in canes, in leaves and over snow; and no step at a border', () => {
+  it('the village hears the forest’s cicadas 14.5 dB softer, in one round that goes on, and no step on the way', async () => {
+    const { audio, ctx, go } = await travel({ level: level({ solids: [WALL] }) });
+    const loud = () => audio.lasting['season-summer'];
+    await go(10, 400);
+    expect(loud()).toBeCloseTo(1);
+    const rounds = ctx.sources.filter((s) => s.buffer && s.loop).length;
+    await go(10, 490);
+    expect(loud()).toBeCloseTo(dB(-14.5), 2);
+    expect(ctx.sources.filter((s) => s.buffer && s.loop)).toHaveLength(rounds);
+    const lv = level({ solids: [WALL] }), p = new Places(lv, new PhysicsWorld(lv));
+    let last = 1;
+    for (let z = 400; z < 500; z++) {
+      p.ask(camera(0, 2, z), z);
+      expect(Math.abs(p.loud['season-summer'] - last), `${z}`).toBeLessThan(0.12);
+      last = p.loud['season-summer'];
+    }
+  });
+
+  it('a tree near him is one within 10 m with leaves or needles, no shrub and no cane, and none behind a wall', () => {
+    const at = (kind: string, x: number, tag?: string) => ({ kind, pos: v3(x, 1, 490), tag });
+    const crown = (decor: unknown[], solids: Solid[] = []) => { const lv = level({ decor: decor as Level['decor'], solids }), p = new Places(lv, new PhysicsWorld(lv)); p.ask(camera(0, 2, 490), 0); return p.crown(0, 0, 490, new Rng(1)); };
+    expect(crown([at('maple', 9)])).toEqual(v3(9, 1, 490));
+    expect(crown([at('maple', 11), at('bamboo', 3), at('maple', 3, 'maple-shrub')])).toBeNull();
+    expect(crown([])).toBeNull();
+    const trunk: Solid = { id: 3, box: box3(8.5, 0, 489.5, 9.5, 8, 490.5), material: 'wood' }, wall: Solid = { id: 4, box: box3(5, 0, 480, 6, 6, 500), material: 'stone' };
+    expect(crown([at('maple', 9)], [trunk]), 'its own trunk hides it not').toEqual(v3(9, 1, 490));
+    expect(crown([at('maple', 9)], [trunk, wall]), 'the town’s wall does').toBeNull();
+  });
+
+  it('the wind is whole in spring, gone in summer and winter, and 6 dB softer in autumn, in canes, in leaves and over snow; and no step at a border', () => {
     const WINDS = ['wind-bamboo', 'wind-leaves', 'wind-snow'] as const;
     const at = (z: number, paths: LevelPath[] | undefined, more: Partial<Level> = {}): number[] => {
       const lv = level({ paths, solids: [], ...more }), p = new Places(lv, new PhysicsWorld(lv));
@@ -263,7 +328,7 @@ describe('on the road', () => {
     for (const more of [woods, { ...woods, ...snow }]) {
       const whole = at(100, undefined, more);
       expect(whole.filter((v) => v > 0).length).toBeGreaterThanOrEqual(2);
-      MIDDLE.forEach((z, n) => at(z, legs(), more).forEach((v, i) => expect(v, `${WINDS[i]} in ${SEASONS[n]}`).toBeCloseTo(whole[i] * [1, 0.5, 0.5, 0][n], 9)));
+      MIDDLE.forEach((z, n) => at(z, legs(), more).forEach((v, i) => expect(v, `${WINDS[i]} in ${STRETCHES[ON[n]]}`).toBeCloseTo(whole[i] * [1, 0, 0.5, 0][n], 9)));
     }
     const s = new Seasons(legs());
     let last = 1;
@@ -273,7 +338,7 @@ describe('on the road', () => {
       last = w;
     }
     expect(last).toBe(0);
-    expect([windLeft([0, 0, 0, 0]), farLeft([0, 0, 0, 0])], 'a level without seasons').toEqual([1, 1]);
+    expect([windLeft([0, 0, 0, 0, 0]), farLeft([0, 0, 0, 0, 0])], 'a level without seasons').toEqual([1, 1]);
     expect(BACKGROUND.winter).toEqual({ calls: [], wind: 0, within: 35 });
   });
 
@@ -283,7 +348,7 @@ describe('on the road', () => {
       const at = (d: number, paths: LevelPath[] | undefined): number[] => { const lv = level({ paths, solids: [], falls }), p = new Places(lv, new PhysicsWorld(lv)); p.ask(camera(150 - d, 2, z), 0); return [p.loud['waterfall-far'], p.loud['waterfall-near']]; };
       for (const d of [10, 20, 30, 34, 36, 41, 60, 100]) {
         const [far, near] = at(d, legs()), whole = at(d, undefined);
-        if (n < 3) expect([far, near], `${SEASONS[n]}, ${d} m`).toEqual(whole);
+        if (n < 3) expect([far, near], `${STRETCHES[ON[n]]}, ${d} m`).toEqual(whole);
         else {
           expect(far, `${d} m`).toBe(0);
           if (d > 35) expect(near, `${d} m`).toBe(0);
@@ -312,7 +377,7 @@ describe('on the road', () => {
     await go(12, 960);
     expect([bed(), seasonFiles(asked)]).toEqual([0, []]);
     await go(1, 960, { x: 60 });
-    expect(seasonFiles(asked)).toEqual(['spring.json', 'spring.bin']);
+    expect(seasonFiles(asked).sort()).toEqual(['spring.bin', 'spring.json', 'summer.bin', 'summer.json']);
     const heard = await go(25, 960, { x: 60 });
     expect(bed()).toBe(0.8);
     expect(new Set(heard.filter(isCall))).toEqual(new Set(['call-spring']));
@@ -472,6 +537,14 @@ describe('a call is the least of all', () => {
     e.play(cue(name, 5, { gain, own: name === 'sneak-earth' }));
     expect(all()).toHaveLength(25);
     expect(stopped(), 'the call, which was the first of them').toEqual([0]);
+  });
+
+  it('one bird is not heard twice running, though each has two calls', async () => {
+    const { e } = await engine(0, false), pick = e as unknown as { another(b: { last: number; before: number }, takes: number, kin?: number): number };
+    for (let last = 0; last < 14; last++) for (let i = 0; i < 40; i++) {
+      const before = (last + 2) % 14, n = pick.another({ last, before }, 14, SOUNDS['call-summer'].kin);
+      expect([last >> 1, before >> 1]).not.toContain(n >> 1);
+    }
   });
 
   it('nor does a fifth call take the place of another', async () => {

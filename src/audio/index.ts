@@ -62,7 +62,7 @@ export function createAudio(o: {
   seed?: number;
 }): GameAudio {
   const settings = createSettings();
-  const engine = new Engine(settings, new Places(o.level, o.physics, new Seasons(o.level.paths, o.season)), o.seed);
+  const engine = new Engine(settings, new Places(o.level, o.physics, new Seasons(o.level.paths, o.season, o.level.solids)), o.seed);
   const listener = createListener(o);
   /** Nothing that goes wrong with the sound may reach the game (the event bus rethrows). */
   const safely = (fn: () => void): void => {
