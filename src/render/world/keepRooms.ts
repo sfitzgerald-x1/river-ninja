@@ -131,9 +131,11 @@ function ceilingKit(j:Joinery, box:Box3, floor:number, masonry:Solid[], entry:bo
   // Leave the cut through the ground at the entry to the actual stair flight.
   const cut=entry?3:0;
   j.box(x,floor-.024,z+cut/2,w,.081,d-cut,0x976d5c,Finish.Boards);
-  j.box(x,top+.035,z,w,.078,d,root);
-  const n=Math.round(w/1.23);
-  for(let i=0;i<n;i++) j.box(box.min.x+(i+.5)*w/n,top-.041,z,.26,.112,d,cedar);
+  // Keep the lining clear of the shell at grazing angles. Across the long
+  // guardroom sightline use broad girders instead of a comb of thin slats.
+  j.box(x,top+.01,z,w,.078,d,root);
+  const guard=j.room===Room.Guard, n=Math.round(w/(guard?3.6:1.23));
+  for(let i=0;i<n;i++) j.box(box.min.x+(i+.5)*w/n,top-.041,z,guard?.46:.26,.112,d,cedar);
   const count=Math.round(d/3.9);
   for(let i=0;i<count;i++)j.box(x,top-.068,box.min.z+(i+.5)*d/count,w,.16,.38,oak);
   walls(j,box,floor,masonry);

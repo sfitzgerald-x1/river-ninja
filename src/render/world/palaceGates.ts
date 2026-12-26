@@ -94,10 +94,10 @@ class Bars {
     }
   }
 
-  private doors(imperial:boolean) {
+  private doors(imperial:boolean,alarm:boolean) {
     const {w,h,d}=this.f, count=Math.max(3,Math.ceil(w/.62));
     for(const s of sides) {
-      this.mode=s<0?2:3;
+      this.mode=(s<0?2:3)*(alarm?-1:1);
       const x=s*w*.25;
       this.beam(ink,x,h/2,0,w*.5,h,d*.42);
       for(let j=0;j<count;j++) this.beam(j%2?cedar:'#763324',s*w*(j+.5)/(2*count),h/2,0,w/(2*count)-.018,h,d*.53);
@@ -179,14 +179,14 @@ class Bars {
       this.bounds.expandByPoint(new T.Vector3(x-r,y-1,z-r));
       this.bounds.expandByPoint(new T.Vector3(x+r,y+h+1,z+r));
       switch(gate.look) {
-        case 'doors': this.doors('heal' in gate && !!gate.heal); break;
+        case 'doors': this.doors('heal' in gate && !!gate.heal,!!gate.shutsAtAlarm); break;
         case 'drawbridge': this.bridge(); break;
         case 'barricade': this.stakes(); break;
         default: this.grille(greatGrille(gate));
       }
       const size=Math.min(w*.61,h*.53,2.17)*(keeper?.88:1);
       for(const s of sides) {
-        this.mode=7;
+        this.mode=gate.shutsAtAlarm?-7:7;
         this.part(badge,ink,0,h*(keeper?.696:.46),s*(d*.55+.11),size,size,gate.look==='drawbridge'?2:1);
       }
     }
@@ -213,21 +213,46 @@ class Bars {
   }
 }
 
+// A way out and the next room's way in may be separate collision records
+// for the same physical pocket doors. Match cloned boxes, not IDs or order.
+function alarmDoors(gates:readonly BarredGate[]) {
+  const doors=new Map<number,{entry:number; exit?:number; locked:Set<number>; shutTime:number}>();
+  for(const g of gates) {
+    if(!g.shutsAtAlarm || g.look!=='doors' || !g.bar.length)continue;
+    const box=g.bar[0];
+    const exit=g.bar.length===1?gates.find(e=>e.look==='doors' && !e.shutsBehind && e.bar.length===1 &&
+      (['x','y','z'] as const).every(k=>e.bar[0].min[k]===box.min[k] && e.bar[0].max[k]===box.max[k])):undefined;
+    const door={entry:g.id,exit:exit?.id,locked:new Set<number>(),shutTime:g.shutTime??.9};
+    if(exit) {
+      door.locked.add(exit.id);
+      doors.set(exit.id,door);
+    }
+    doors.set(g.id,door);
+  }
+  return doors;
+}
+
 export class CourtBars {
   readonly mesh;
   private readonly unbind?:()=>void;
   constructor(gates:readonly BarredGate[],field:T.Texture,events?:EventBus<GameEvents>,eventTime?:()=>number,
               toll?:{bar:Box3;foot:number}) {
     const kit=new Bars(), spans=new Map<number,{start:number; end:number}>();
+    const doors=alarmDoors(gates);
     for(const gate of gates) {
+      if(doors.get(gate.id)?.exit===gate.id)continue;
       const start=kit.count;
       kit.add(gate,toll);
       if(kit.count>start) spans.set(gate.id,{start,end:kit.count});
     }
     // (0,0) locked; (simStart,duration) lifting; (0,-1) standing open;
-    // (frameStart,-1-duration) falling during a shot with frozen sim time.
+    // (start,-1-duration) closing: sim time for rooms, shot time for grilles.
     const clock=new T.InstancedBufferAttribute(new Float32Array(2*kit.count),2).setUsage(T.DynamicDrawUsage);
-    const falls=gates.some(fallingGrille);
+    for(const [id,door] of doors) {
+      const span=spans.get(id);
+      if(span && !door.locked.size)for(let i=span.start;i<span.end;i++)clock.setY(i,-1);
+    }
+    const falls=doors.size>0 || gates.some(fallingGrille);
     this.mesh=kit.mesh(clock,field,falls);
     if(!events) return;
     // The garden replaces G5's drawbridge with the temple portcullis. Only
@@ -237,12 +262,27 @@ export class CourtBars {
     // A reset writes the initial state, not a reverse animation. A restored
     // lift later in the same step can then settle an already-cleared court.
     const setClock=(id:number,duration:number)=>{
-      const span=spans.get(id);
+      const door=doors.get(id);
+      if(door) {
+        if(duration===0 || duration< -1)door.locked.add(id);
+        else door.locked.delete(id);
+        // A reset or snapshot for one side cannot unlock the other.
+        if(door.locked.size && !door.locked.has(id))return;
+        if(door.exit!==undefined && door.locked.has(door.exit))duration=0;
+      }
+      const span=spans.get(door?.entry??id);
       if(!span) return;
       const previous=clock.getY(span.start);
       if(duration>0 ? previous>=-1 && previous!==0 : Math.fround(duration)===previous) return;
       const {now,frameTime}=this.mesh.material.uniforms;
-      const start=duration< -1?frameTime.value:duration>0?(eventTime?.()??now.value):0;
+      let start=duration< -1 && !door?frameTime.value:duration>0 || duration< -1?(eventTime?.()??now.value):0;
+      // Reverse an aborted close at its current travel, including re-entry
+      // during the return stroke. smoothstep(1-x) = 1-smoothstep(x).
+      if(door && ((duration>0 && previous< -1) || (duration< -1 && previous>0))) {
+        const seconds=(d:number)=>d>0?d:-1-d;
+        const progress=T.MathUtils.clamp((start-clock.getX(span.start))/seconds(previous),0,1);
+        start-=(1-progress)*seconds(duration);
+      }
       const opening=id===temple && duration< -1 && previous===-1;
       for(let i=span.start;i<span.end;i++) {
         const hardware=opening && (anchor.getW(i)===chain || part.getW(i)===7);
@@ -255,7 +295,7 @@ export class CourtBars {
       setClock(gateId,!restored&&liftIn>0?liftIn:-1);
     });
     const offShut=falls?events.on('barredGateShut',({gateId,state,shutIn=0,restored})=>{
-      if(state==='open') setClock(gateId,-1);
+      if(state==='open') setClock(gateId,restored?-1:doors.get(gateId)?.shutTime??-1);
       else if(state==='shutting'&&!restored&&shutIn>0) setClock(gateId,-1-shutIn);
       else setClock(gateId,0);
     }):undefined;
@@ -294,7 +334,9 @@ function barMaterial(field:T.Texture,falls:boolean) {
         ${great(`// A fall can finish without a second event. At the sill it must
         // already look locked, never like a cleared court's green seal.
         bool falling=clock.y< -1.;
-        `)}float t=${great(`falling?1.-smoothstep(0.,-1.-clock.y,frameTime-clock.x):
+        // Negative modes are the room doors and their seal. They freeze
+        // with the battle, not the garden shot.
+        `)}float t=${great(`falling?1.-smoothstep(0.,-1.-clock.y,(part.w<0.?now:frameTime)-clock.x):
           `)}clock.y<0.?1.:(clock.y>0.?smoothstep(0.,clock.y,now-clock.x):0.);
         float w=frame.x,h=frame.y,d=frame.z;
         vec2 axis=abs(frame.w)>1.5?vec2(0.,sign(frame.w)):vec2(sign(frame.w),0.);
@@ -317,9 +359,10 @@ function barMaterial(field:T.Texture,falls:boolean) {
           // Lift into a slot, never up through the wall-walk floor.
           p.y+=h*t;
           margin=h-p.y;
-        } else if(part.w==2. || part.w==3.) {
-          float s=part.w==2.?-1.:1.;
-          p.x+=s*w*.51*t;
+        } else if(abs(part.w)==2. || abs(part.w)==3.) {
+          float s=abs(part.w)==2.?-1.:1.;
+          // A flush end stile stays visible inside the 6 cm jamb trim.
+          p.x+=s*(part.w<0.?w*.5-.04:w*.51)*t;
           margin=w*.5-s*p.x;
         } else if(part.w==4.) {
           // Pivot about the sill's court face, out toward the garden.
@@ -357,7 +400,7 @@ function barMaterial(field:T.Texture,falls:boolean) {
           if(clock.y<0.${great(` && !falling`)}) margin=0.;
           else if(clock.y>0.) margin=1.-smoothstep(0.,.5,now-clock.x-clock.y);
         }${great(`
-        if(falling && t>0. && (anchor.w==4. || part.w==7.)) margin=0.;`)}
+        if(falling && t>0. && (anchor.w==4. || abs(part.w)==7.)) margin=0.;`)}
         vec3 world=anchor.xyz+vec3(dot(p.xz,axis.yx),p.y,dot(p.xz,axis*vec2(-1.,1.)));
         vec4 mvPosition=modelViewMatrix*vec4(world,1.);
         gl_Position=projectionMatrix*mvPosition;
