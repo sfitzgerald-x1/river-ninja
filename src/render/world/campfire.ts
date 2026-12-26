@@ -97,8 +97,7 @@ export function campfires(decor: Decor[], field: T.Texture, camp = sakuraCamp(de
           p.x+=t*t*.21;
           float width=(.14+.08*sin(k*2.91))*(1.-t*t)*(.66+.31*sin(3.9*t));
           p+=right*(x*width+.235*t*sin(phase-5.*t));
-          if(instanceMatrix[2].z<0.) fade=0.;
-          else if(instanceMatrix[1].y>15.) {
+          if(instanceMatrix[1].y>15.) {
             // Keep the signal hearth legible under its plume from the
             // overlook. Broaden the same depth-tested strokes at distance;
             // ordinary cooking fires and the nearby light stay local.
@@ -147,7 +146,7 @@ export function campfires(decor: Decor[], field: T.Texture, camp = sakuraCamp(de
   // lights (and therefore the shader program) as the camera approaches.
   const lamp = new T.PointLight('#ff8b37',0,5);
   lamp.name='hearth-light';
-  let nearest = sites.find(d=>d.tag!=='kitchen');
+  let nearest = sites[0];
   return { mesh, lamp, update(camera: Vec3,time: number) {
     material.uniforms.time.value=time;
     windAt(time,air);
@@ -157,7 +156,7 @@ export function campfires(decor: Decor[], field: T.Texture, camp = sakuraCamp(de
       let count=0, best=Infinity;
       for(let i=0;i<sites.length;i++) {
         const site=sites[i], d=eye.distanceToSquared(site.pos);
-        if (d<best && site.tag!=='kitchen') { best=d; nearest=site; }
+        if (d<best) { best=d; nearest=site; }
         const range=heights[i]>15 ? 193 : 145;
         if (d>range*range) continue;
         let slot=count;
@@ -168,8 +167,6 @@ export function campfires(decor: Decor[], field: T.Texture, camp = sakuraCamp(de
         } else count++;
         distance[slot]=d;
         matrix.makeScale(site.scale,1,1).setPosition(site.pos.x,site.pos.y,site.pos.z);
-        // Steam from abandoned kitchens shares the strip, not the fire or light.
-        if(site.tag==='kitchen') matrix.elements[10]=-site.scale;
         matrix.elements[4]=(site.seed%373)*.017;
         matrix.elements[5]=heights[i];
         mesh.setMatrixAt(slot,matrix);

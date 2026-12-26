@@ -695,31 +695,32 @@ describe('8. the storm, at half his health: a rain out of the sky', () => {
         expect(w.events('enemyTelegraph').at(-1)!.p.duration).toBeCloseTo(2.2, 6);
         const { b, r, lamps } = rainOn(w, input);
         const [first, last] = [b.thrown[0].at, b.thrown.at(-1)!.at];
-        expect(b.thrown).toHaveLength(24);
+        expect(b.thrown).toHaveLength(SORCERER.storm.balls);
         expect(Math.abs(first - began - 2.2)).toBeLessThanOrEqual(3 * FIXED_DT);
         expect(last - first).toBeLessThanOrEqual(SORCERER.storm.climb);
-        expect(lamps).toHaveLength(24);
+        expect(lamps).toHaveLength(SORCERER.storm.balls);
         for (const q of lamps) {
           expect(q.at.y).toBeCloseTo(14, 5);
           expect(Math.abs(q.hung - first - 1.2)).toBeLessThanOrEqual(3 * FIXED_DT);
         }
         // (three eights, near ones and far ones in each)
         const fell = lamps.map((q) => q.fell).sort((x, y) => x - y);
-        for (let k = 0; k < 24; k++) expect(Math.abs(fell[k] - lamps[0].hung - 0.8 - 0.4 * Math.floor(k / 8))).toBeLessThanOrEqual(2 * FIXED_DT);
+        const waveSizes = [0, 1, 2].map((w) => Math.floor((fell.length + 2 - w) / 3));
+        for (let k = 0, wIdx = 0, acc = waveSizes[0]; k < fell.length; k++) { while (k >= acc) acc += waveSizes[++wIdx]; expect(Math.abs(fell[k] - lamps[0].hung - 0.8 - 0.4 * wIdx)).toBeLessThanOrEqual(2 * FIXED_DT); }
         const stood = r.stood()!;
         for (const k of [0, 1, 2]) {
           const eight = lamps.filter((q) => Math.abs(q.fell - lamps[0].hung - 0.8 - 0.4 * k) <= 2 * FIXED_DT).map((q) => distXZ(q.at, stood));
-          expect(Math.min(...eight)).toBeLessThanOrEqual(6);
-          expect(Math.max(...eight)).toBeGreaterThan(6);
+          expect(Math.min(...eight)).toBeLessThanOrEqual(SORCERER.storm.near.within);
+          expect(Math.max(...eight)).toBeGreaterThan(SORCERER.storm.near.within);
         }
         // (none is down, on the ground or on him, sooner than 1.5 s after it stopped)
         for (const e of w.events('projectileImpact', (p) => r.lamps.has(p.projectileId as number))) expect(e.time - r.lamps.get(e.p.projectileId as number)!.hung).toBeGreaterThanOrEqual(1.5 - 2 * FIXED_DT);
         // THE MAP: one over him, seven more within 6 m, all within 20 m, and a lane between any two
         const off = lamps.map((q) => distXZ(q.at, stood)).sort((x, y) => x - y);
         expect(off[0]).toBeLessThan(0.02);
-        expect(off.filter((d) => d <= 6 + 1e-6)).toHaveLength(1 + SORCERER.storm.near.many);
+        expect(off.filter((d) => d <= SORCERER.storm.near.within + 1e-6)).toHaveLength(1 + SORCERER.storm.near.many);
         expect(off.at(-1)!).toBeLessThanOrEqual(20 + 1e-6);
-        for (const [k, q] of lamps.entries()) for (const o of lamps.slice(k + 1)) expect(distXZ(q.at, o.at)).toBeGreaterThanOrEqual(3.2 - 1e-4);
+        for (const [k, q] of lamps.entries()) for (const o of lamps.slice(k + 1)) expect(distXZ(q.at, o.at)).toBeGreaterThanOrEqual(SORCERER.storm.apart - 1e-4);
         mostTwo(b);
         // (the lights are the mark: there is no other)
         expect(w.events('groundTell', (p) => p.ownerId === him(w).id)).toHaveLength(0);
@@ -937,9 +938,9 @@ describe('8b. the marks of the rain on the ground (CharacterView.rainMarks)', ()
     throwsOnly(() => {
       for (const i of [0, 1, 2]) {
         const { all } = marksOf(flat(), i);
-        expect(all).toHaveLength(24);
+        expect(all).toHaveLength(SORCERER.storm.balls);
         const landed = all.filter((q) => q.end);
-        expect(landed.length).toBeGreaterThanOrEqual(20); // (the one over him hits him)
+        expect(landed.length).toBeGreaterThanOrEqual(SORCERER.storm.balls - 2); // (the one over him hits him)
         for (const q of landed) exact(q);
         for (const q of all) expect(q.mark!.y).toBeCloseTo(0, 5);
       }

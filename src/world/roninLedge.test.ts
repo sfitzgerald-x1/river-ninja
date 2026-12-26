@@ -32,6 +32,7 @@ import { crestRock } from '../render/world/crestRock';
 import { RONIN_LEDGE, RONIN_LEDGE_OF } from './roninLedge';
 import { VALLEY_GORGE } from './valleyGorge';
 import { WATCH_CRAGS_ON } from './watchCrags';
+import { RONIN_WAY_WOODS_ON } from './journey/roninWayWoods';
 import { WATCH_V2_ON } from './journey/watchV2On';
 
 const PICK = ((globalThis as unknown as { process?: { env?: Record<string, string | undefined> } }).process?.env ?? {}).JOURNEY_SEEDS;
@@ -58,19 +59,22 @@ function builtLevel(seed: number, closed: boolean): Level {
   const key = `seed ${seed}, the ridge ${closed ? 'on' : 'off'}`;
   const kept = LEVELS.get(key);
   if (kept) return kept.level;
-  const was = R.on, wasC = WATCH_CRAGS_ON.on, wasW = WATCH_V2_ON.on;
+  const was = R.on, wasC = WATCH_CRAGS_ON.on, wasW = WATCH_V2_ON.on, wasR = RONIN_WAY_WOODS_ON.on;
   const t0 = Date.now();
   let level: Level;
   R.on = closed;
   // Watch v2 (tower, 95.5 m waterfall cliff & 96–101 m west crag) buries 42 of the 53 old 72–83 m ridge stones; test the #481 ridge itself with Watch v2 off (Watch + crag closure is proven in arenaRecords.test.ts & Movement Audit 5700bfb15/570e98f8).
+  // Ronin-way plateau wood plants decor-only (0 solids) on rim.river over the ridge, so hold it off during the on-vs-off decor comparison.
   WATCH_CRAGS_ON.on = false;
   WATCH_V2_ON.on = false;
+  RONIN_WAY_WOODS_ON.on = false;
   try {
     level = buildJourney(seed);
   } finally {
     R.on = was;
     WATCH_CRAGS_ON.on = wasC;
     WATCH_V2_ON.on = wasW;
+    RONIN_WAY_WOODS_ON.on = wasR;
   }
   console.log(`RONIN BUILD ${key}: ${((Date.now() - t0) / 1000).toFixed(1)} s`);
   // (without the ridge a seed that is not pinned is read by one row only: not kept, for the memory of the long form)

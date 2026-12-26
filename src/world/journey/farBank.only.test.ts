@@ -8,6 +8,7 @@ import { AUTUMN_PATCHES_ON } from './autumnPatches';
 import { FAR_BANK_ON } from './farBank';
 import { GATES_FORK_ON } from './gatesFork';
 import { AUTUMN_PATH_MAPLES_ON } from './autumnPathMaples';
+import { RONIN_WAY_WOODS_ON } from './roninWayWoods';
 import { GATE_TOPS_ON } from './gateTops';
 import { lateOwn, within, without } from './latePieces.testkit';
 import { WAYSTATION_VILLAGE_ON } from './waystationVillageOn';
@@ -18,7 +19,7 @@ const T = { timeout: 1_800_000 };
 const NINJAS = [2108, 2110, 2111, 2112, 2113, 2114, 2115];
 /** what is built on the far bank or after it, off in both levels: the fork vanishes with the far bank, and would be taken for its own;
  *  the waystation village clears what the far bank planted on its ground; Watch v2 woods avoid far-bank trunks when placing their own */
-const LATER = [GATES_FORK_ON, GATE_TOPS_ON, AUTUMN_PATCHES_ON, AUTUMN_PATH_MAPLES_ON, WAYSTATION_VILLAGE_ON, WATCH_V2_ON, WATCH_CRAGS_ON];
+const LATER = [GATES_FORK_ON, GATE_TOPS_ON, AUTUMN_PATCHES_ON, AUTUMN_PATH_MAPLES_ON, WAYSTATION_VILLAGE_ON, WATCH_V2_ON, WATCH_CRAGS_ON, RONIN_WAY_WOODS_ON];
 const make = (seed: number, on: boolean): Level => {
   const all = [FAR_BANK_ON, ...LATER];
   const was = all.map((s) => s.on);

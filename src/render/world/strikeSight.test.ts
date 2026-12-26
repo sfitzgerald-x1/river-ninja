@@ -24,7 +24,7 @@ it('never gives a waiting, idle, feinting or differently targeted enemy an openi
   }
 });
 
-it('keeps the player visible through the three solid canes at the seed 1 off-road camera',()=>{
+it('leaves all three canes to the radial shader at the seed 1 off-road camera',()=>{
   // Standing at 51.85, -399.85, yaw 1.767, pitch -.25. The idle bandit
   // behind the player used to veto all three full-strength body openings.
   const lens=new PerspectiveCamera(60,16/9), screens=new CaneScreens();
@@ -42,8 +42,7 @@ it('keeps the player visible through the three solid canes at the seed 1 off-roa
   }
   screens.update(lens,[runner,guard],.2,chest);
   expect(screens.count.value).toBe(1);
-  expect(screens.openCount.value).toBe(3);
-  expect(screens.roots.value.slice(0,3).map(v=>v.w)).toEqual([0,0,0]);
+  expect(screens.openCount.value).toBe(0);
 });
 
 it('blocks a strike opening through 40 m from the player, not the lens or the draw horizon',()=>{
@@ -76,19 +75,18 @@ it('reserves the lens opening even after a full cell of ordinary cuts',()=>{
   for(let i=0;i<32;i++) screens.plant(new Matrix4().makeScale(.18,7,.18).setPosition(.05,-.6,2.1+.3*i));
   screens.plant(new Matrix4().makeScale(.18,7,.18).setPosition(0,-.6,1));
   screens.update(lens,[player],.2,new Vector4(0,1,12,1));
-  expect(screens.openCount.value).toBe(32);
+  expect(screens.openCount.value).toBe(1);
   expect(screens.roots.value[0].toArray()).toEqual([0,-.6,1,0]);
 });
 
-it('gives the last player cane a slot ahead of a full strike lane',()=>{
+it('keeps the player disk independent of all 32 strike slots',()=>{
   const screens=new CaneScreens(), lens=new PerspectiveCamera();
   lens.position.set(0,2,0);
   for(let i=0;i<32;i++) screens.plant(new Matrix4().makeScale(.18,7,.18).setPosition(2.1+.3*i,-.6,.05));
   screens.plant(new Matrix4().makeScale(.18,7,.18).setPosition(0,-.6,3),new Matrix4().setPosition(0,0,3));
   screens.update(lens,[player,{...bandit,pos:{x:12,y:0,z:0}}],.2,new Vector4(0,1,6,1));
   expect(screens.openCount.value).toBe(32);
-  expect(screens.roots.value[0].toArray()).toEqual([0,-.6,3,0]);
-  expect(screens.tips.value[0].toArray()).toEqual([0,0,3,0]);
+  expect(screens.roots.value.every(root=>root.x>0 && root.w===0)).toBe(true);
 });
 
 it('does not widen a player opening for a strike through waiting cover',()=>{
@@ -97,8 +95,7 @@ it('does not widen a player opening for a strike through waiting cover',()=>{
   const striker={...bandit,pos:{x:.58,y:0,z:0}};
   const waiting:CharacterView={...player,id:3,kind:'ninja',anim:'idle',awareness:'unaware'};
   screens.update(camera,[player,striker,waiting],.2,chest);
-  expect(screens.openCount.value).toBe(1);
-  expect(screens.roots.value[0].w).toBeCloseTo(.5);
+  expect(screens.openCount.value).toBe(0);
   screens.update(camera,[player,striker],.2,chest);
   expect(screens.roots.value[0].w).toBe(0);
 });
@@ -114,9 +111,7 @@ it('keeps overhanging leaves off the player but protects a waiting rig from a st
   screens.plant(new Matrix4().makeScale(.18,7.4,.18).setPosition(x,y-.6,z),new Matrix4().setPosition(x,y,z));
   const chest=new Vector4(0,1,0,1);
   screens.update(camera,[player],.2,chest);
-  expect(screens.openCount.value).toBe(1);
-  expect(screens.roots.value[0].w).toBe(0);
-  expect(screens.tips.value[0].w).toBe(0);
+  expect(screens.openCount.value).toBe(0);
   chest.x=5;
   screens.update(camera,[player],.2,chest);
   expect(screens.openCount.value).toBe(0);
@@ -128,7 +123,7 @@ it('keeps overhanging leaves off the player but protects a waiting rig from a st
   expect(screens.openCount.value).toBe(0);
   chest.x=0;
   screens.update(camera,[player,striker,guard],.2,chest);
-  expect(screens.openCount.value).toBe(1);
+  expect(screens.openCount.value).toBe(0);
   leaves.dispose();
 });
 

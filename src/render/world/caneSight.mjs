@@ -70,9 +70,11 @@ async function probe() {
         for(let x=60;x<68;x++) {
           const column=image=>Array.from({length:128},(_,y)=>image[(y*128+x)*4]===0?'#':'.').join('');
           if(column(off)!=='#'.repeat(128)) throw Error('Missing full-height control');
-          for(const image of [far,near,both]) if(/\.+#+\.+/.test(column(image))) throw Error(`Floating cane patch: ${column(image)}`);
+          // The radial feather alternates opaque and discarded pixels;
+          // only a detached patch inside the opaque core is a failure.
+          for(const image of [far,near,both]) if(/\.+#+\.+/.test(column(image).slice(40,88))) throw Error(`Floating cane patch: ${column(image)}`);
           const expected=label==='lens'?'.'.repeat(128):column(off);
-          if(column(far).includes('#') || column(near).includes('#') || column(both)!==expected) throw Error('Wrong whole-stalk guard');
+          if(!column(far).includes('.') || column(near)!==column(far) || column(both)!==expected) throw Error('Wrong stalk guard: '+[label,x,column(far),column(near),column(both)]);
         }
       }
       let covered=0,changed=0,struck=0;
@@ -131,6 +133,48 @@ async function probe() {
   fade.strength.value=1;
   scene.remove(leaf);leaf.material.dispose();leaf.geometry.dispose();
   camera.fov=40;camera.updateProjectionMatrix();
+  // A waiting blade on the axis used to collapse the circle to a capsule.
+  // Measure actual uncovered pixels, not the equation copied into JS. Use
+  // a pitched, off-axis view so world-space spheres/ellipses don't pass.
+  const screen=new T.Mesh(new T.PlaneGeometry(16,16),new T.MeshLambertMaterial());
+  fade.bindTree(screen.material);scene.add(screen);
+  camera.position.set(0,3,6);camera.lookAt(0,2,0);camera.fov=62;camera.updateProjectionMatrix();
+  fade.chest.value.set(.6,1,0,1);
+  const circles=[];
+  nibTargets.add(target);
+  for(const guard of [false,true]) {
+    fade.updateFringe(camera.position,guard?[{kind:'ninja',hp:2,height:1.7,awareness:'unaware',pos:{x:.6,y:0,z:-2}}]:[]);
+    for(const z of [2,3]) {
+      screen.position.set(0,1,z);
+      renderer.render(scene,camera);
+      const pixels=new Uint8Array(128*128*4);
+      renderer.readRenderTargetPixels(target,0,0,128,128,pixels);
+      const rows=new Uint16Array(128),cols=new Uint16Array(128);
+      for(let i=0;i<128*128;i++) if(pixels[4*i]===255){cols[i%128]++;rows[i>>7]++;}
+      // Average one full Bayer period at the projected centre. Taking the
+      // longest row/column would select two different threshold sequences.
+      const centre=new T.Vector3(.6,1,0).project(camera);
+      const span=(samples,axis)=>{
+        const start=Math.round(64*(1+axis))-2;
+        return samples.slice(start,start+4).reduce((sum,n)=>sum+n,0)/4;
+      };
+      const width=span(rows,centre.y),height=span(cols,centre.x);
+      circles.push({guard,z,width,height});
+      if(width<34 || Math.abs(width-height)>2 || (z===3 && width!==circles.at(-2).width)) throw Error('Waiting guard aperture: '+JSON.stringify(circles));
+      // This is the post's pigment attachment. Wherever the dither can
+      // expose the background, surviving cover must not outline the holes.
+      let clear=0,soft=0;
+      if(guard) for(let i=0;i<128*128;i++) {
+        const r=Math.hypot(i%128+.5-64*(1+centre.x),(i>>7)+.5-64*(1+centre.y));
+        if(r<16 && pixels[4*i]===255) clear++;
+        if(r>19 && r<23 && pixels[4*i]===0 && pixels[4*i+3]===0) soft++;
+      }
+      if(guard && (clear<790 || soft<100)) throw Error(`Incomplete core or outlined rim: ${clear}, ${soft}`);
+    }
+  }
+  nibTargets.delete(target);
+  scene.remove(screen);screen.material.dispose();screen.geometry.dispose();
+  camera.position.set(0,1,6);camera.lookAt(0,1,0);camera.fov=40;camera.updateProjectionMatrix();
   const { PhantomActor }=await import('/src/mechanics/phantom/phantom.ts');
   const { InkCharacterRenderer }=await import('/src/render/characters/index.ts');
   const { buildJourney }=await import('/src/world/index.ts');
@@ -153,6 +197,19 @@ async function probe() {
     if(pixels.every(v=>v===255)!==near) throw Error('Wrong valley lens clearance: '+near);
   }
   scene.remove(group); field.dispose();
+  const {winterTree}=await import('/src/render/world/cemetery/winterTree.ts');
+  const elder=winterTree({x:0,y:0,z:2.5},null);
+  elder.strength=fade.strength;elder.fringe=fade.fringe;
+  elder.update([{kind:'player',pos:{x:0,y:0,z:0},height:1.7,hp:3}]);
+  scene.add(elder.mesh);
+  for(const enabled of [0,1]) {
+    fade.strength.value=enabled;
+    renderer.render(scene,camera);
+    const mid=new Uint8Array(4);
+    renderer.readRenderTargetPixels(target,64,64,1,1,mid);
+    if(mid.every(v=>v===255)!==!!enabled) throw Error('Winter tree aperture: '+enabled);
+  }
+  scene.remove(elder.mesh);elder.mesh.material.dispose();elder.mesh.geometry.dispose();
   const white=enemies.find(e=>e.class==='phantom' && e.ambush && !e.ambush.unseen);
   const red=enemies.find(e=>e.class==='blade' && e.ambush && e.leg===3);
   if (!white || !red) throw Error('Missing Journey ambusher');
@@ -212,7 +269,7 @@ async function probe() {
     scene.remove(mesh);
   }
   chars.dispose();
-  return {rows,hunters,canopy};
+  return {rows,hunters,canopy,circles};
 }
 
 const server=await createServer({
@@ -230,7 +287,8 @@ try {
   page.on('pageerror',error=>errors.push(error));
   page.on('console',m=>{if(m.type()==='error') errors.push(m.text());});
   await page.goto(`http://127.0.0.1:${server.httpServer.address().port}/src/render/world/foliageFade.ts`);
-  const {rows,hunters,canopy}=await page.evaluate(probe);
+  const {rows,hunters,canopy,circles}=await page.evaluate(probe);
+  console.table(circles);
   console.log({canopy});
   assert.deepEqual(errors,[]);
   console.table(hunters);
@@ -242,8 +300,9 @@ try {
   console.table(rows);
   for(const {label,name,covered,changed,struck} of rows) {
     assert(covered>0,`${label} ${name} was missing`);
-    if(label==='between' && name==='canes-near') assert(struck>0 && struck<changed);
-    else if((label==='lens'||label==='guard') && name==='canes-near') assert(struck===covered && changed===covered);
+    if(label==='between' && name==='canes-near') assert(changed>0 && changed<struck && struck<covered);
+    else if(label==='lens' && name==='canes-near') assert(struck===covered && changed===covered);
+    else if(label==='guard' && name==='canes-near') assert(struck===covered && changed>0 && changed<covered);
     else assert.equal(changed+struck,0,`${label} ${name} changed`);
   }
 } finally {

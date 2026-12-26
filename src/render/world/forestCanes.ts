@@ -1,6 +1,6 @@
 import * as T from 'three';
 import { lightWash } from '../look/wash';
-import { bodySight, chaseSight } from '../ink/sight';
+import { bodySight, chaseSight, screenDoor } from '../ink/sight';
 import { playerView } from './looseCover';
 import type { CharacterView, Level } from '../../core/contract';
 import { Rng, type Box3 } from '../../core/math';
@@ -60,12 +60,6 @@ attribute float glow;
   attribute float powder;
   varying float spill;
 #endif
-uniform vec4 silk;
-// Sightline to a bend in the scarf. Do not thin stems behind the cloth.
-float opening(vec2 ray, vec2 offset) {
-  float t=clamp(dot(offset,ray)/max(.001,dot(ray,ray)),0.,1.);
-  return length(offset-t*ray)+smoothstep(.90,1.,t);
-}
 varying vec4 tint;
 varying vec2 ink;
 void main(){
@@ -119,14 +113,7 @@ void main(){
     float dy=y-clamp(y,0.,h);
     float range2=dot(rel,rel)+dy*dy;
     bool lens=range2<4.;
-    if(lens && groveStrength==1.) hiddenCane=1.;
-    vec2 eye=cameraPosition.xz, delta=bend.xy-rel;
-    float gap=min(opening(chest.xz-eye,delta),
-      min(opening(silk.xy-eye,delta),opening(silk.zw-eye,delta)));
-    float sight=smoothstep(.39,.94,gap);
-    #ifdef LEAF
-      sight=smoothstep(.85,2.12,gap);
-    #endif
+    vec2 delta=bend.xy-rel;
     // Push the foreground brush to the projected edge of the arriving
     // body. Use one chest-height sample per stem so rings agree on a side.
     if(visibleHunters>0) {
@@ -163,7 +150,7 @@ void main(){
     // outlines each of those as a black thread. Cull the entire instance
     // (all rings share the same sight value), including its attached sprays,
     // before the remaining width falls below a brush stroke at 1080p.
-    sight=mix(1.,lens?0.:sight,groveStrength);
+    float sight=lens ? 1.-groveStrength : 1.;
     float radius=mix(.054,.115,r)*sight;
     if(sight<1. && radius*projectionMatrix[1][1]<.009*max(.1,d)) {
       hiddenCane=1.;
@@ -174,6 +161,7 @@ void main(){
   // A tilted view can put the foot of a lens cane past the runner. Keep
   // its actual geometry for the depth veto instead of clipping vertices.
   if(hiddenCane>0. || !beforePlayer(caneRay,chest-cameraPosition)) p=cameraPosition+caneRay;
+  else caneRay=p-cameraPosition;
   float mist=1.-exp(-mix(.00108,.000116,shelf.x)*d*d);
   // Keep the near wash. Seen from the climb, let the snow mist cool
   // rather than bleaching every distant shaft to the same paper white.
@@ -189,14 +177,20 @@ void main(){
   #endif
   gl_Position=projectionMatrix*viewMatrix*vec4(p,1.);
 }`;
-const fragment=protection+`
+const fragment=screenDoor+protection+`
+uniform float groveStrength, groveFringe;
 varying vec4 tint; varying vec2 ink;
 uniform sampler2D spray;
 #ifdef LEAF
   varying float spill;
 #endif
 void main(){
-  if(hiddenCane>0. && beforePlayer(caneRay,chest-cameraPosition)) discard;
+  float cut=0.;
+  if(chest.y>0. && groveStrength>0. && beforePlayer(caneRay,chest-cameraPosition)) {
+    if(hiddenCane>0.) discard;
+    cut=groveStrength*roundOpening(caneRay,chest-cameraPosition,groveFringe);
+    if(cut>1.-groveThreshold()) discard;
+  }
   #ifdef LEAF
     vec4 m=texture2D(spray,ink);
     // Let the snow stroke fall through its own spray card. No new mesh,
@@ -220,19 +214,19 @@ void main(){
     col=mix(col,vec3(.61,.76,.84),(.22+.46*step(.1,ink.x))*step(.96,node));
     col*=.6+.4*smoothstep(.0,.26,1.-abs(ink.x));
   #endif
-  gl_FragColor=vec4(mix(col,vec3(.849,.886,.902),tint.w),.84-.73*tint.w);
+  gl_FragColor=vec4(mix(col,vec3(.849,.886,.902),tint.w),(.84-.73*tint.w)*(1.-smoothstep(0.,.5/16.,cut)));
   #include <colorspace_fragment>
 }`;
 
 export function forestCanes(level:Level, hunt:ForestFloor, roots:Float32Array,
-  scene:T.Scene, group:T.Group, cover:readonly Box3[],body?:BodyCover) {
+  scene:T.Scene, group:T.Group, cover:readonly Box3[],body?:BodyCover,groveFringe={value:1}) {
   const motion=new CaneMotion(roots);
   const groveStrength=body?.strength??{value:1};
   if(body) body.snow=(cover,eye)=>motion.sample(cover,eye);
   const hunters={value:Array.from({length:3},()=>new T.Vector4())},visibleHunters={value:0};
   const enabled=!!forestStep(level)?.gorge.length;
   const shelf=new T.Vector2(0,enabled?1:0);
-  const rows=new T.InstancedBufferAttribute(roots,4), chest=new T.Vector3(), silk=new T.Vector4();
+  const rows=new T.InstancedBufferAttribute(roots,4), chest=new T.Vector3();
   const weather=huntWeather(hunt,cover,level);
   forestWeather.set(scene,weather);
   // Static, one byte per root shared across both instanced draws. The
@@ -266,7 +260,7 @@ export function forestCanes(level:Level, hunt:ForestFloor, roots:Float32Array,
     geo.setAttribute('position',new T.Float32BufferAttribute(vertices,3));
     geo.setAttribute('uv',new T.Float32BufferAttribute(uv,2)); geo.setIndex(idx); geo.instanceCount=rows.count;
     geo.boundingSphere=bounds.getBoundingSphere(new T.Sphere());
-    const mat=new T.ShaderMaterial({defines:leaf?{LEAF:1}:{}, uniforms:{hunters,visibleHunters,groveStrength,shelf:{value:shelf},chest:{value:chest},silk:{value:silk},spray:{value:leaf?spray():null}},
+    const mat=new T.ShaderMaterial({defines:leaf?{LEAF:1}:{}, uniforms:{hunters,visibleHunters,groveStrength,shelf:{value:shelf},chest:{value:chest},groveFringe,spray:{value:leaf?spray():null}},
       vertexShader:vertex, fragmentShader:fragment, side:T.DoubleSide, depthWrite:true, blending:T.NoBlending});
     lightWash(mat,'canes');
     const mesh=new T.Mesh(geo,mat); mesh.name=leaf?'Cane sprays':'Cane shafts';
@@ -280,9 +274,6 @@ export function forestCanes(level:Level, hunt:ForestFloor, roots:Float32Array,
       const scarf=forestScarf.get(scene);
       if(hero && chaseSight(camera) && camera.position.distanceToSquared(hero.pos)<256) {
         chest.copy(hero.pos).y+=.6*hero.height;
-        const points=scarf?.points;
-        const mid=points?.[points.length>>1]??hero.pos, end=points?.at(-1)??hero.pos;
-        silk.set(mid.x,mid.z,end.x,end.z);
       } else chest.y=0;
       weather.weight=weather.sample(hero?.pos,camera);
       motion.update(hero,scarf,dt,actors,camera.position);
