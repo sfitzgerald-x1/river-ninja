@@ -28,7 +28,8 @@ const GATE_MAY_BE_OPEN: Record<number, string> = {
   7: "heavy 3020 moved 10.8 m to face the hall's new door and stands again; if an older save already has gate 5 open, it stays open and he is never locked in (verified with mapThings without this line: gate 5 was the only gate flagged)",
   13: "forecourt reds 3033 and 3034 moved 12.7 m with the reshaped forecourt north of the garden and stand again; if an older save already has gate 8 open, it stays open",
   18: "the drill yard's five stand again among 31 new ones; if an older save already has the yard's gate 2 open, it stays open and he is never locked in",
-  19: "the sanmon's gates 1 and 11 wait for the two knights of the fifth room now; a save that has them open passed there before the rooms were built, or still has the four rooms before them to win",
+  19: "the drill yard's 23 stand again in new places; if an older save already has the yard's gate 2 open, it stays open and he is never locked in",
+  20: "the sanmon's gates 1 and 11 wait for the two knights of the fifth room now; a save that has them open passed there before the rooms were built, or still has the four rooms before them to win",
 };
 
 const RECORD = 'MAP_ROSTER=1 npx vitest run src/game/mapThings.test.ts';

@@ -63,9 +63,13 @@ export class DrillYard {
     const later = (a: Actor) => !first.has(this.block.get(a.id)!);
     const p = ctx.player!.pos;
     const queue = [...left].sort((a, b) => Number(this.hit.has(b.id)) - Number(this.hit.has(a.id)) || Number(later(a)) - Number(later(b)) || distXZ(a.pos, p) - distXZ(b.pos, p) || a.id - b.id);
+    // The first member in the distance-sorted queue ranks his whole block, once, at the alarm.
+    const rank = new Map<number, number>();
     for (const a of queue) {
       if (turn.holds(a.id)) { this.sent.add(a); continue; }
-      this.waiting.set(a.id, { actor: a, at: ctx.time + (later(a) ? this.drill.raiseSec : 0) });
+      const block = this.block.get(a.id)!;
+      if (!first.has(block) && !rank.has(block)) rank.set(block, rank.size + 1);
+      this.waiting.set(a.id, { actor: a, at: ctx.time + (rank.get(block) ?? 0) * this.drill.raiseSec });
       setGathering(ctx.physics, a.id, true);
       turn.hold(a.id, Infinity);
     }

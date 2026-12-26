@@ -1,6 +1,6 @@
-// THE DRILL YARD's 36 (drillYardBattle.ts) on the built level: the gate counts them, the shrine before them is a rest, and nobody can stay on the stable's roof.
+// THE DRILL YARD's 23 (drillYardBattle.ts) on the built level: the gate counts them, the shrine before them is a rest, and nobody can stay on the stable's roof.
 import { describe, expect, it } from 'vitest';
-import { BarredGates, EDGE_M, courtFloor, memberIds } from '../../../core/barredGates';
+import { BarredGates, courtFloor, memberIds } from '../../../core/barredGates';
 import { FIXED_DT, type Action, type Actor } from '../../../core/contract';
 import { emptyInput } from '../../../core/input';
 import { Rng, box3, type Vec3 } from '../../../core/math';
@@ -77,21 +77,17 @@ const ROWS: [string, [string, Spot[], number[]][], typeof WAYS, boolean][] = [
   ['off a wall-run along the wall behind it', Object.entries(WALL_FROM).map(([n, [q, a]]) => [n, q, a]), WALL_WAYS, true],
 ];
 
-describe('the drill yard, one battle of 36', () => {
-  it('the yard’s gate counts all 36 and nobody else, and names the drill yard; its door on the walk goes with it', T, () => {
+describe('the drill yard, one battle of 23', () => {
+  it('the yard’s gate counts all 23 and nobody else, and names the drill yard; its door on the walk goes with it', T, () => {
     for (const id of [2, 13]) {
       const g = L.barredGates!.find((q) => q.id === id)!;
       expect([...memberIds(L, g)].sort()).toEqual(YARD.map((e) => e.id).sort());
       expect(g.courtName).toBe('the drill yard');
     }
-    // (the gate counts whoever is over its court's floor plan or within EDGE_M of it, at any height; the archers' walk runs along its edge)
-    const { min, max } = gate2.court, off = YARD.map((e) => Math.max(min.x - e.pos.x, e.pos.x - max.x, min.z - e.pos.z, e.pos.z - max.z));
-    expect(Math.max(...off), 'm outside the floor plan').toBeLessThan(EDGE_M - 1);
-    expect(YARD.filter((e) => e.pos.y < gate2.court.min.y || e.pos.y > gate2.court.max.y).map((e) => e.class)).toEqual(Array(8).fill('archer'));
     expect(L.spawns.enemies.filter((e) => e.groupId === 502)).toEqual([]);
   });
 
-  it('the first blow wakes all 36, whichever block it falls on', T, () => {
+  it('the first blow wakes all 23, whichever block it falls on', T, () => {
     for (const { men: { ids } } of Object.values(YARD_BLOCKS)) {
       const level = { ...structuredClone(L), battles: L.battles!.filter((b) => b.groupId === YARD_GROUP) }, sim = new Sim(level, { activation: true });
       const spawn = (es: typeof POSTS) => components.spawnSome(sim, level, es), battles = new HeartBattles(level, null, { sim, spawn }), p = components.createPlayer(sim, level) as unknown as Player;
@@ -99,7 +95,7 @@ describe('the drill yard, one battle of 36', () => {
       const ctx = () => sim.context(emptyInput(), FIXED_DT), men = () => sim.actors.filter((a): a is EnemyActor => a.faction === 'enemy'), step = () => { sim.time += FIXED_DT; battles.step(ctx()); };
       p.teleport({ x: 27, y: sim.physics.groundHeight(27, 803, cp.pos.y + 1).y, z: 803 }, ctx(), 0);
       step();
-      expect([men().length, men().filter((a) => a.awareness() !== 'unaware').length]).toEqual([36, 0]);
+      expect([men().length, men().filter((a) => a.awareness() !== 'unaware').length]).toEqual([23, 0]);
       const one = men().find((a) => a.id === ids[0])!;
       expect(deliverHit(ctx(), one, makeHit(p, one, { kind: 'shuriken', damage: 4, knockback: 0 })).applied, `${one.id} is struck`).toBe(true);
       step();
@@ -125,27 +121,25 @@ describe('the drill yard, one battle of 36', () => {
     expect(bad).toEqual([]);
   });
 
-  it('the eight archers stand in a row on the south walk: a metre from its edge, on foot from the yard’s floor to each of the 36, and six and more have a line to every place he fights in', T, () => {
-    const ph = new PhysicsWorld(L), { floor: F, w1, w2 } = DRILL_YARD, bows = POSTS.filter((e) => e.class === 'archer'), y = POSTS.find((e) => e.id === 3416)!.pos.y;
-    expect(bows.length).toBe(8);
-    for (const { id, pos: p } of bows) {
+  it('the groups stand apart: four archers on the floor, each before a round target; 20 m between the groups’ middles, 18 m to the shrine, and on foot to everybody', T, () => {
+    const ph = new PhysicsWorld(L), y = cp.pos.y, ways = courtFloor(ph, gate2.court), door = ways({ x: 28, y: ph.groundHeight(28, 798, y + 1).y, z: 798 }), of = (ids: number[]) => POSTS.filter((e) => ids.includes(e.id));
+    const { A, C, D } = YARD_BLOCKS, groups = [of([A.leader.id]), of(A.men.ids), of(C.men.ids), of(D.men.ids)].map((g) => ({ n: g.length, x: g.reduce((a, e) => a + e.pos.x, 0) / g.length, z: g.reduce((a, e) => a + e.pos.z, 0) / g.length }));
+    expect(groups.map((g) => g.n)).toEqual([1, 4, 8, 8]);
+    for (const [i, a] of groups.entries()) for (const b of groups.slice(0, i)) expect(Math.hypot(a.x - b.x, a.z - b.z)).toBeGreaterThanOrEqual(20);
+    for (const { id, pos: p } of POSTS) {
+      expect(Math.hypot(p.x - cp.pos.x, p.z - cp.pos.z), `${id}: m to the shrine`).toBeGreaterThanOrEqual(18);
       expect(ph.isFree(box3(p.x - 0.42, p.y + 0.06, p.z - 0.42, p.x + 0.42, p.y + 1.8, p.z + 0.42)), `${id} in a solid`).toBe(true);
-      expect(Math.min(p.z - w2.z0, w2.z1 - p.z, p.x - w2.x0, w2.x1 - p.x), `${id}: m to the walk’s edge`).toBeGreaterThanOrEqual(1);
-      expect(p.y - y, `${id}: over the floor`).toBeGreaterThan(2);
+      expect([...ways(p)].some((k) => door.has(k)), `on foot to ${id}`).toBe(true);
     }
-    const ways = courtFloor(ph, box3(F.x0 + 0.1, y - 0.5, w1.z0 + 0.1, F.x1 - 0.1, y + 4.5, w2.z1 - 0.1), y), door = ways({ x: 28, y: ph.groundHeight(28, 798, y + 1).y, z: 798 });
-    expect(door.size).toBeGreaterThan(0);
-    expect(POSTS.filter((e) => ![...ways(e.pos)].some((k) => door.has(k))).map((e) => e.id), 'no way on foot to').toEqual([]);
-    const seen = ([[30, 806.5], [11, 810.5], [45, 806], [-10, 806], [28.5, 800.5]] as [number, number][]).map(([x, z]) => bows.filter(({ pos: p }) => ph.lineOfSight({ x: p.x, y: p.y + 1.35, z: p.z }, { x, y: ph.groundHeight(x, z, y + 1).y + 1.05, z })).length);
-    console.log(`YARD BOWS a line past the stones from five places of the floor: ${seen.join(', ')} of 8`);
-    expect(Math.min(...seen)).toBeGreaterThanOrEqual(6);
+    const targets = L.solids.filter((s) => s.tag === 'drill-post').map((s) => (s.box.min.x + s.box.max.x) / 2).sort((a, b) => a - b).filter((_, i) => i % 2 === 0);
+    expect(of(A.men.ids).map((e) => +e.pos.x.toFixed(2))).toEqual(targets.map((x) => +x.toFixed(2)));
   });
 
-  it('the shrine before it is a rest: he sprints in through the sanmon, stands 10 s and wanders 10 s within 3 m, and nobody of the 36 notices him, 10 of 10', T, () => {
+  it('the shrine before it is a rest: he sprints in through the sanmon, stands 10 s and wanders 10 s within 3 m, and nobody of the 23 notices him, 10 of 10', T, () => {
     const told: string[] = [], low = new Sim(structuredClone(L)).physics.groundHeight(28, 781, cp.pos.y + 1).y;
     for (let n = 0; n < 10; n++) {
       const w = world({ x: 28, y: low + 0.02, z: 781 }, pt.yaw), seen = () => w.foes().filter((a) => a.awareness() !== 'unaware'), until = () => (seen().length ? 'seen' : null);
-      expect(w.foes().length).toBe(36);
+      expect(w.foes().length).toBe(23);
       w.wait(0.5 + n * 0.9);
       const step = w.sim.step.bind(w.sim), rng = new Rng(0x5e17 + n * 977);
       w.sim.step = (given, dt) => { const i = given ?? emptyInput(); return step({ ...i, down: { ...i.down, sprint: true }, held: { ...i.held, sprint: 1 } }, dt); };

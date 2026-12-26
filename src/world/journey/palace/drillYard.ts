@@ -3,7 +3,7 @@
 // slots over W0's sides closed and W1's door cut; the sanmon's four posts boxed into a closed gatehouse to 80 under a new
 // lintel. New: the west wall (x −40), the x 62 wall with the postern, the lane's south wall (83; 86.2 east of x 29, within
 // reach of the gorge's spine), G-D's gatehouse (its passage open), W1 (both sides of the sanmon) and W2 with their ramps,
-// stairs and broken parapets, the stair in K0 up to W1's door, the stable front (its covered passage), the dais, the well, the
+// stairs and broken parapets, the stair in K0 up to W1's door, the stable front (its covered passage), the well, the
 // drill posts, the racks and five low walls. Nothing here stands over 71.8 inside the yard: every barrier is 8.2 m over it.
 import type { Level, Solid } from '../../../core/contract';
 import { box3 } from '../../../core/math';
@@ -29,9 +29,9 @@ export const DRILL_YARD = {
   w1: { z0: 788.6, z1: 792, west: [-37, 24.13] as [number, number], east: [31.88, 61.5] as [number, number], ramp: [-37, -34.5] as [number, number], stairs: [6, 50] },
   w2: { z0: 818.5, z1: 822, x0: -31, x1: 56, ramp: -28, stair: 52 },
   stable: { x0: -39.5, x1: -34, z0: 797, z1: 815, roof: 71.8, posts: [797, 801.4, 805.8, 810.2, 814.6] },
-  dais: { x0: 3, x1: 14, z0: 802, z1: 808, top: 69 },
   well: { x: -23, z: 804, half: 0.9, h: 0.9 },
-  posts: { xs: [34, 37, 40, 43, 46, 49, 52], z: 812, half: 0.15, h: 1.8 },
+  /** the archers' range, in the east: 18 m and more from the entrance's shrine */
+  posts: { xs: [47.6, 49.73, 51.87, 54, 56.13, 58.27, 60.4], z: 812, half: 0.15, h: 1.8 },
   racks: { xs: [36, 41, 46], z: 815, len: 2, depth: 0.5, h: 1.5 },
   lowWalls: [[-14, 811], [-4, 797], [18, 813], [24, 806], [42, 803]] as [number, number][],
 };
@@ -173,8 +173,7 @@ export function buildDrillYard(level: Level, lowLanding = true): Solid[] {
     const top = Math.round((St.roof + (courses - 1 - i) * stepH) * 100) / 100;
     b.slab(x0, St.roof - 0.3, St.z0, x1, top, St.z1, 'roof', 'stable-roof').slideTop = true;
   }
-  // THE DRESSING: the parade dais (1 m), the well (0.9), the drill posts, the racks, five low walls (≤ 1.2) as cover
-  b.block(D.dais.x0, D.dais.z0, D.dais.x1, D.dais.z1, D.dais.top, 'stone', 'dais');
+  // THE DRESSING: the well (0.9), the drill posts, the racks, five low walls (≤ 1.2) as cover
   const Wl = D.well;
   b.block(Wl.x - Wl.half, Wl.z - Wl.half, Wl.x + Wl.half, Wl.z + Wl.half, b.low(Wl.x - Wl.half, Wl.z - Wl.half, Wl.x + Wl.half, Wl.z + Wl.half) + Wl.h, 'stone', 'well');
   for (const x of D.posts.xs) { const h = D.posts.half; b.block(x - h, D.posts.z - h, x + h, D.posts.z + h, b.low(x - h, D.posts.z - h, x + h, D.posts.z + h) + D.posts.h, 'wood', 'drill-post'); }

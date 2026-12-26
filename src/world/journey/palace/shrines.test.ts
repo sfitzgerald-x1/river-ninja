@@ -14,7 +14,6 @@ import { driveRoute } from '../../../poc/world/routeDriver';
 import { buildJourney } from '../../ascent/journey';
 import { ownLanternBody } from '../lanternBodies';
 import { STRETCH_OF } from '../../stretch';
-import { YARD_GROUP } from './drillYardBattle';
 import { fortGraph, palaceLift } from './graph';
 import { INNER_MAZE, INNER_MAZE_ON } from './innerMaze';
 import { PALACE_BY } from './kit';
@@ -165,7 +164,7 @@ describe("the palace's shrines", () => {
     it(`seed ${seed}: from each shrine to its court's first enemy the real player walks ≤ 175 m (the lead's limit)`, T, () => {
       const L = journey(seed);
       const rows: [string, number, [number, number][]][] = [
-        ['SANMON', 3005, [[29.5, 799.5], [29.5, 803]]], // (the nearest of the drill yard's 36: a red)
+        ['SANMON', 3005, [[29.5, 799.5], [29.5, 803]]], // (one of the drill yard's reds)
         ['FORECOURT', 3033, [[0, 922], [-8.5, 926]]], // (the west red in the reshaped forecourt)
       ];
       for (const [key, id, way] of rows) {
@@ -236,14 +235,14 @@ describe("the palace's shrines", () => {
     });
   }
 
-  it("the enemy posts nearest each shrine: ≥ 16 m (the lead's limit), the drill yard's 36 ≥ 12 m from theirs", T, () => {
+  it("the enemy posts nearest each shrine: ≥ 16 m (the lead's limit)", T, () => {
     const L = journey(1);
     const near: string[] = [];
     for (const s of ACTIVE) {
       const c = at(L, s.name);
       const d = postsOf(L).map((e) => ({ id: e.id, g: e.groupId, d: Math.hypot(e.pos.x - c.pos.x, e.pos.z - c.pos.z) })).sort((a, b) => a.d - b.d);
       console.log(`PALACE SHRINES posts nearest ${s.key}: ${d.slice(0, 5).map((q) => `${q.id} (group ${q.g}) ${q.d.toFixed(2)} m`).join(', ')}`);
-      for (const q of d) if (q.d < (s.key === 'SANMON' && q.g === YARD_GROUP ? 11.9 : 16)) near.push(`${s.key} ${q.id}`);
+      for (const q of d) if (q.d < 16) near.push(`${s.key} ${q.id}`);
     }
     expect(near).toEqual([]);
   });
