@@ -104,13 +104,67 @@ The seasons (cut and levelled, nothing else)
   Author:  syncopika
   Address: https://opengameart.org/content/bird-chirping-sounds
   Licence: CC0 1.0
-  Used in: call-spring/a
+  Used in: call-spring/a, call-summer/a
 
 "ambient-bird-sounds"
   Author:  isaiah658
   Address: https://opengameart.org/content/ambient-bird-sounds
   Licence: CC0 1.0
   Used in: call-spring/a
+
+"Cicadas at Broken Rock Falls 2016-06-11 5:12 p.m."
+  Author:  dan_keck
+  Address: https://freesound.org/people/dan_keck/sounds/347607/
+  Licence: CC0 1.0
+  Used in: season-summer/a
+
+"Blue rock-thrush • bubbling warble — Monticola solitarius / observation 324130606"
+  Author:  blueybirdy
+  Address: https://www.inaturalist.org/observations/324130606
+  Licence: CC0 1.0
+  Used in: call-summer/a
+
+"Asian tit • two-note refrain — Parus cinereus / observation 356867013"
+  Author:  quercus_e
+  Address: https://www.inaturalist.org/observations/356867013
+  Licence: CC0 1.0
+  Used in: call-summer/a
+
+"Asian tit • two-note refrain — Parus cinereus / observation 188787165"
+  Author:  kalvinchan
+  Address: https://www.inaturalist.org/observations/188787165
+  Licence: CC0 1.0
+  Used in: call-summer/a
+
+"Oriental turtle-dove • low coo — Streptopelia orientalis / observation 356518326"
+  Author:  quercus_e
+  Address: https://www.inaturalist.org/observations/356518326
+  Licence: CC0 1.0
+  Used in: call-summer/a
+
+"Warbling white-eye • chatter — Zosterops japonicus / observation 356956047"
+  Author:  quercus_e
+  Address: https://www.inaturalist.org/observations/356956047
+  Licence: CC0 1.0
+  Used in: call-summer/a
+
+"Varied tit • single rising whistle — Sittiparus varius / observation 361046342"
+  Author:  turdus_exuviae
+  Address: https://www.inaturalist.org/observations/361046342
+  Licence: CC0 1.0
+  Used in: call-summer/a
+
+"Japanese grosbeak • rolling slides — Eophona personata personata / observation 347955399"
+  Author:  hunterefs
+  Address: https://www.inaturalist.org/observations/347955399
+  Licence: CC0 1.0
+  Used in: call-summer/a
+
+"Rustling of dry leaves"
+  Author:  SpinOpel
+  Address: https://freesound.org/people/SpinOpel/sounds/771130/
+  Licence: CC0 1.0
+  Used in: call-leaves/a
 
 Synthesised by the script
   Wholly:  none
