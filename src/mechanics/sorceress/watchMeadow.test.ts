@@ -54,6 +54,7 @@ describe('Watch-foot Sorceress #2158 combined landing (Version C + Ring #25 + Sh
       const actors = spawnEnemies(sub, { ninja: byClass({ blade: createNinja, archer: createArcher, sorceress: createSorceress }) }, { shuriken: kit.shuriken }, (a) => sim.add(a));
       const sorc = actors.find((a) => a.id === 2158)!;
       const a2144 = actors.find((a) => a.id === 2144)!;
+      const r2150 = actors.find((a) => a.id === 2150)!;
         const battles = new Battles(sub);
       sorc.notice(sim.context(scriptedInput(), FIXED_DT), player.pos, 'group');
       let stairShots = 0;
