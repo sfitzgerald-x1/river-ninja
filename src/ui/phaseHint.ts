@@ -30,19 +30,22 @@ export class PhaseHint {
   update(dt: number) { const d = Math.max(0, dt); this.age += d; this.alpha = clamp(this.alpha + (this.on ? d : -d) / FADE, 0, 1); }
   /** While it shows, it has the captions' place: no other lesson beside it. */
   get showing() { return this.alpha > 0; }
-  draw(c: Ctx, w: number, h: number, touch: boolean) {
-    if (!this.showing) return;
+  draw(c: Ctx, w: number, h: number, touch: boolean, jumpAlpha = 0) {
+    const alpha = this.showing ? this.alpha : jumpAlpha;
+    if (!alpha) return;
+    const rows: Part[][] = this.showing ? hintRows(touch) : [[{ text: 'Jump, then strike' }]];
     const scale = clamp(h / 720, 0.82, 1.28);
-    if (!touch) return line(c, hintRows(false), w, h - 74 * scale, scale, this.alpha);
+    if (!touch) return line(c, rows, w, h - 74 * scale, scale, alpha);
     if (!this.room || this.age > 1 || this.size !== `${w}x${h}`) {
       this.room = taken(); this.age = 0; this.size = `${w}x${h}`;
     }
     // Beside the powers in landscape; below Menu and above his head in portrait.
-    const base = h - 150 * scale;
-    const y = w > h ? base : Math.min(base, this.room.menuBottom + 62 * scale);
-    const [left, right] = gap(w, y - 60 * scale, y + 40 * scale, this.room.all);
+    // The one-line sword cue can sit lower than the bridge's two lines, clear of his swing.
+    const base = h - (this.showing ? 150 : 62) * scale;
+    const y = w > h ? base : Math.min(base, this.room.menuBottom + (this.showing ? 62 : 40) * scale);
+    const [left, right] = gap(w, y - (this.showing ? 60 : 30) * scale, y + 40 * scale, this.room.all);
     c.save(); c.translate(left, 0);
-    line(c, hintRows(true), right - left, y, scale, this.alpha);
+    line(c, rows, right - left, y, scale, alpha);
     c.restore();
   }
 }
