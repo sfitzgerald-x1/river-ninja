@@ -3,6 +3,7 @@ import type { Heightfield } from '../../core/terrain';
 import { Rng } from '../../core/math';
 import { Strokes } from './trees';
 import type { Forms } from './forms';
+import type { GardenShake } from './gardenShake';
 import { GARDEN_PLAN as plan } from '../../world/journey/palace/gardenPlan';
 import { gardenPaths } from '../../world/journey/palace/gardenPartsData';
 import { gardenWeight, type GardenSeasons } from './gardenSeasons';
@@ -71,7 +72,8 @@ function bush(g:Strokes,p:V,s:number) {
     }
   }
 }
-export function gardenMoss(low:Forms,ground:Heightfield,field:GardenSeasons|undefined,clear:(x:number,z:number,r:number,tall:boolean)=>boolean) {
+export function gardenMoss(low:Forms,ground:Heightfield,field:GardenSeasons|undefined,clear:(x:number,z:number,r:number,tall:boolean)=>boolean,shake?:GardenShake) {
+  const sprays:{root:V;start:number;end:number}[]=[];
   const r=new Rng(6591),g=new Strokes(true,new Rng(431)),moss=cushions(low);
   const foot=(x:number,z:number)=>new V(x,ground.height(x,z),z);
   const plant=(x:number,z:number,s:number,kind:'bush'|'fern'|'moss',lean=x+z)=>{
@@ -80,7 +82,9 @@ export function gardenMoss(low:Forms,ground:Heightfield,field:GardenSeasons|unde
     if(kind==='moss') moss.group(foot(x,z),s,lean);
     else {
       if(kind==='fern') moss.group(foot(x,z),s*.68,lean);
-      (kind==='fern'?fern:bush)(g,foot(x,z),s);
+      const root=foot(x,z),start=g.vertexCount;
+      (kind==='fern'?fern:bush)(g,root,s);
+      if(shake) sprays.push({root,start,end:g.vertexCount});
     }
   };
   for(const [x,z] of plan.trees.summer) for(let i=0;i<7;i++) {
@@ -110,5 +114,7 @@ export function gardenMoss(low:Forms,ground:Heightfield,field:GardenSeasons|unde
       next-=len;
     }
   }
-  moss.finish();low.litter(g.finish(),true);
+  moss.finish();
+  for(const {root,start,end} of sprays) shake?.add(root,low.vertexCount+start,low.vertexCount+end,'bush');
+  low.litter(g.finish(),true);
 }

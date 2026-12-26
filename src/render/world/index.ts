@@ -110,7 +110,7 @@ import { clearElevation, wetWash } from './wetWash';
 type Garden=typeof GardenBundle;
 
 /** What the court's bars and the village's gates go by (palaceGates.ts, villageGates.ts). */
-const GATE_NEWS = ['barredGate', 'barredGateShut', 'worldReset'] as const;
+const GATE_NEWS = ['barredGate', 'barredGateShut', 'hidingSign', 'worldReset'] as const;
 
 export class InkWorldRenderer implements WorldRenderer {
   private root = new T.Group();
@@ -136,6 +136,7 @@ export class InkWorldRenderer implements WorldRenderer {
   private gardenCues?: GardenBundle.GardenCues;
   private guardian?: ReturnType<Garden['waterGuardian']>;
   private gardenTrees?: (eye:T.Vector3,dt:number,actors?:readonly CharacterView[])=>void;
+  private gardenShake?: GardenBundle.GardenShake;
   private snowBanks?: ReturnType<typeof snowBanks>;
   private hearth?: ReturnType<typeof campfires>;
   private rustle?: ReturnType<typeof ambushRustle>;
@@ -949,10 +950,12 @@ export class InkWorldRenderer implements WorldRenderer {
       this.ready=Promise.all([this.ready,seal.ready]).then(()=>{});
     }
     if(this.snowBanks) this.ready=Promise.all([this.ready,this.snowBanks.ready]).then(()=>{});
+    const shake=this.gardenShake=gardenArt && garden && events ? new gardenArt.GardenShake() : undefined;
+    if(shake && events) this.coverListeners.push(events.on('hidingSign',e=>shake.push(e,eventTime?.())),events.on('worldReset',()=>shake.reset()));
     // Use the forest’s own cutouts for the 16 garden cultivars; no second fetch.
     const plant=(forest:Promise<Awaited<ReturnType<typeof readForest>>|undefined>)=>{
       if(gardenArt && garden && formMaterial) this.ready=Promise.all([this.ready,forest]).then(([,trees])=>{
-        if(this.grove===grove) this.gardenTrees=gardenArt.plantCourt(level,terrain,formMaterial,this.sight,grove.fade,this.root,this.rubble,seasons,trees,grove.bodyCover);
+        if(this.grove===grove) this.gardenTrees=gardenArt.plantCourt(level,terrain,formMaterial,this.sight,grove.fade,this.root,this.rubble,seasons,trees,grove.bodyCover,shake);
       });
     };
     const sealed = this.sealed = new SealedRooms(level, this.gates);
@@ -1093,7 +1096,9 @@ export class InkWorldRenderer implements WorldRenderer {
       far.visible = !near.visible;
     }
     if (this.grove?.update(camera, dt, actors, simDt, this.root.parent?.userData.pressed)) this.stems?.update(camera.position,camera.userData.overview);
+    this.gardenShake?.restore();
     this.gardenTrees?.(camera.position,dt,actors);
+    this.gardenShake?.update(time);
     this.canes?.update(camera,dt,actors);
     this.sight.update(camera,dt,actors);
     // After the gates and Sight: a panel that turns see-through on this frame shows the valley on this frame.
@@ -1154,6 +1159,7 @@ export class InkWorldRenderer implements WorldRenderer {
     if(this.seasons) resources.add(this.seasons.texture);
     this.seasons=undefined;
     this.gardenTrees=undefined;
+    this.gardenShake=undefined;
     this.seal=undefined;
     this.gardenCues=undefined;
     this.guardian=undefined;

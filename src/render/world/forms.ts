@@ -273,6 +273,7 @@ export class Forms extends TollKit {
   }
 
 
+  get vertexCount() { return this.points.length/3; }
   // Per-prop bounds and vertex span survive welding into a static cell.
   props:Occluder[]=[];
   markProp(draw:()=>void,decor?:Decor,walls:readonly Solid[]=[]) {

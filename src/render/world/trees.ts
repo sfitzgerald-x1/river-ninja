@@ -11,6 +11,7 @@ const bark = '#202328';
  * with the same random stream for the branch skeleton so LOD keeps its silhouette. */
 export class Strokes {
   private xyz: number[] = [];
+  get vertexCount() { return this.xyz.length/3; }
   private colors: number[] = [];
   private index: number[] = [];
   private uv: number[] = [];
