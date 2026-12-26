@@ -1954,6 +1954,8 @@ export interface HudView {
   affordances?: ControlCue[];
   /** The player's CharacterView this frame (the game fills it): anim-based cue mastery, filtering the player's events. */
   player?: CharacterView;
+  /** Sorceresses in this frame, for the one-time lesson when a ground swing passes under one. */
+  sorceresses?: readonly CharacterView[];
   /** Pointer lock state (the game fills it): the HUD shows "Esc — free the mouse" while locked, "Click — look" when not. */
   mouseLocked?: boolean;
   /** The player's boss abilities, always all three in AbilityId order (locked ones greyed). Absent = no ability system. */
