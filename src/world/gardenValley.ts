@@ -384,6 +384,9 @@ function steepest(t: TerrainData, i: number): number {
   return m;
 }
 
+/** two pines right under a rising face: the rock cuts away so much of their crown that they'd stand there as slim poles (treeFit.test.ts) */
+const NO_ROOM = [{ x: -118.2, z: 966.5 }, { x: -136.5, z: 975.7 }];
+
 /** THE PAINT AND THE PLANTS, on the finished ground: rock on the toe and the lip of every face, snow elsewhere; pines and boulders on the high shoulders, to look at only (no solid) */
 export function dressGardenValley(level: Level): void {
   const changed = GARDEN_VALLEY_OF.get(level)?.changed;
@@ -412,7 +415,8 @@ export function dressGardenValley(level: Level): void {
     if (put.some((q) => Math.hypot(q.x - x, q.z - z) < D.apart)) continue;
     const pine = L.boulders >= D.rocks || (L.pines < D.pines && hash(x, z, 74) < D.pines / (D.pines + D.rocks));
     const d: Decor = { leg: 4, id: id++, kind: pine ? 'pine' : 'rock', pos: { x, y: hf.height(x, z) - (pine ? 0.15 : 0.3), z }, yaw: hash(x, z, 75) * Math.PI * 2, scale: pine ? 0.75 + 0.5 * hash(x, z, 76) : 0.9 + 0.9 * hash(x, z, 76), seed: Math.floor(k * 1e6), tag: 'garden-valley' };
-    level.decor.push(d);
+    // (it keeps its number and its place in the count, so no other plant moves)
+    if (!pine || !NO_ROOM.some((q) => Math.hypot(q.x - x, q.z - z) < 1)) level.decor.push(d);
     put.push({ x, z });
     if (pine) L.pines++;
     else L.boulders++;
