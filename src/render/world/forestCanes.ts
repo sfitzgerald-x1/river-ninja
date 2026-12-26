@@ -70,8 +70,9 @@ void main(){
   // A wind-pruned fringe at the cliff foot. Never move or thin roots.
   float edge=smoothstep(638.,655.,p.z+3.*sin(p.x*.29)+2.*sin(p.x*.7));
   h*=1.-shelf.y*.26*edge*(1.-smoothstep(656.,659.,p.z));
+  const float joint=1.3;
   float t=position.y;
-  float spread=position.x*mix(.054,.115,r)*(1.-max(t,0.)*.42);
+  float spread;
   #ifdef LEAF
     spill=powder;
     float k=position.z;
@@ -86,21 +87,21 @@ void main(){
     p.y+=(position.y-.395)*size;
     ink=uv;
   #else
-    // Two soil rings. Root stays buried; the lower culm has already
-    // yielded before it crosses the ground or the player's feet.
+    // Four rings as before: buried, planted, chest, tip. The middle
+    // joint belongs at a body height irrespective of the cane's height.
     if(t<0.) p.y-=2.9;
-    if(t==0.) p.y-=1.3;
+    if(t>0. && t<1.) t=joint/h;
+    spread=position.x*mix(.054,.115,r)*(1.-max(t,0.)*.42);
     ink=vec2(position.x,(max(t,0.)*h+p.y-root.y)*(1.+r*.4)+5.*r);
   #endif
-  // Linear spans through a bowed knee. Use the very same interpolation
-  // for every leaf node. At rest the distant shaft is a single straight line.
+  // Both spans and all leaf nodes follow the same axis. The top keeps
+  // leaning past the contact, with no motion at or below the snow line.
   vec2 lean=(fract(vec2(97.1,43.2)*r)-.5)*1.55*bend.w;
-  float knee=smoothstep(25.,40.,d);
-  float slope=max(0.,(t*h+1.3)/(.32*h+1.3));
-  float bow=(1.-knee)*.12*min(slope,(1.-t)/.68);
-  vec2 offset=bend.xy*(1.+bow/max(1.,length(bend.xy)))+(t<.32?.32*slope:t)*lean;
-  if(t>=0.) p.xz+=offset;
-  p.y+=max(0.,t)*h;
+  float rise=max(0.,t)*h;
+  float slope=min(1.,rise/joint);
+  float flex=slope+1.25*bend.w*max(0.,rise-joint)/(h-joint);
+  p.xz+=max(0.,t)*lean+flex*bend.xy;
+  p.y+=rise;
   vec2 right=d>.001?vec2(-rel.y,rel.x)/d:vec2(1.,0.);
   caneRay=p-cameraPosition;
   caneRay.xz+=right*spread;
@@ -139,7 +140,7 @@ void main(){
         // Keep that clearance around the runner and scarf even when the
         // cone pushes inward. Interpolate to the same knee as the leaves.
         float shift=min(reach,max(0.,bend.z-.116));
-        p.xz+=away*shift*min(1.,slope);
+        p.xz+=away*shift*slope;
         spread=clamp(spread,shift-bend.z,bend.z-shift)*(1.-.42*smoothstep(0.,.22,reach));
         // Where the scarf stops a shaft short, turn its remaining width
         // edge-on instead of driving it into the runner or widening the bend.
