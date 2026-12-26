@@ -221,11 +221,13 @@ export function winterCave(parts: Solid[]) {
       );
     }
   }
-  // A handful of impressions ending *before* the thicket, not a track through it.
-  for (let i = 0; i < 8; i++) {
+  // The alternating prints turn through the opening, then peter out as
+  // powder gives way to the raised stone floor just inside the lintel.
+  for (let i = 0; i < 23; i++) {
     const v = -5.88 + 0.42 * i,
-      u = -1.67 * Math.exp(-0.16 * (v + 6) ** 2) + (i % 2 ? 0.12 : -0.12);
-    taper(u, 0.014, v, 0.072, 0.08, 0.01, Finish.Print, 7, 1.76);
+      track = i < 8 ? -1.67 * Math.exp(-0.16 * (v + 6) ** 2) : 0.48 + Math.min(v, 0) * 0.31,
+      u = track + (i % 2 ? 0.12 : -0.12);
+    taper(u, v >= 2 ? 0.045 : 0.014, v, 0.072, 0.08, 0.01, Finish.Print, 7, 1.76);
   }
   taper(0.89, 0.35, -2.45, 0.064, 0.075, 0.71, Finish.Cane);
   for (let i = 0; i < 5; i++)
