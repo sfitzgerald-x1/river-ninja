@@ -291,7 +291,7 @@ describe('the four groups of the garden', () => {
 
   it('spring’s two ways over the north wall: four crouch on the coping, drop beside each other onto spring’s own lawn, and have a clear run before them', () => {
     const ph = new PhysicsWorld(L), r = 0.4, bad: string[] = [];
-    for (const h of B.hides!.filter((q) => q.sign === 'wall')) {
+    for (const h of B.hides!.filter((q) => q.sign === 'wall' && q.id.startsWith('spring-'))) {
       const foot = h.by![0], out = { x: h.exit.x - foot.x, z: h.exit.z - foot.z }, m = Math.hypot(out.x, out.z), f = { x: out.x / m, z: out.z / m };
       expect([h.at.y - foot.y, h.exit.y - foot.y, m].map((q) => Math.round(q * 10) / 10), `${h.id}: the coping's height, level lawn, 4 m out`).toEqual([15.4, 0, 4]);
       for (const [u] of tideForm(h as never)) for (let d = 0; d <= m + 2; d += 0.5) {
@@ -301,7 +301,7 @@ describe('the four groups of the garden', () => {
         if (!d && !ph.isFree(box3(p.x - r, p.y + 0.45, p.z - r, p.x + r, h.at.y + 1.5, p.z + r))) bad.push(`${h.id} ${u}: something in the way down`);
       }
     }
-    expect([B.hides!.filter((q) => q.sign === 'wall').length, bad]).toEqual([2, []]);
+    expect([B.hides!.filter((q) => q.sign === 'wall' && q.id.startsWith('spring-')).length, bad]).toEqual([2, []]);
   });
 
   it('summer’s act: eight tides of four, one after the other, each out of another hiding place; he holds his two platforms with his guards, and the sorcerer is silent while he lives', () => {
