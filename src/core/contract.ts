@@ -1323,7 +1323,13 @@ export interface Battle {
        *  else its other if that passes, else its own all the same. A place passes when the player's feet are `clear` m (absent 12) or more from its `exit` and,
        *  if it has `cover`, he can see none of the four from where his camera is. Without `or` a tide's own place is not tested: as ever. */
       or?: (string | null)[]; clear?: number;
-      opening?: number; lastManSec?: number; half?: { from: number; allFallen: number[]; after?: number } };
+      opening?: number; lastManSec?: number; half?: { from: number; allFallen: number[]; after?: number };
+      /** (with `opening`) The opening's tides come in WITH THE ACT's ENTRANCE: they are admitted as the act opens, without a sign; the shell's entrance leads them in, and
+       *  their fan and its 1.5 s begin as it hands them back. Whoever of them has no room under `maxAlive` then follows the moment there is: only an opening with this
+       *  switch may split a four for room, taking its ids in order (the gate keeps its lane order). Absent: the opening's tides show their sign as the act opens and come
+       *  out after it, as ever. */
+      entrance?: true;
+    };
     /** Stair heads, bridges and feet of climbs (feet positions): blade fodder off its turn takes them and stands there in his view, at most 3 at once, one always left free. Absent = none. */
     holds?: Vec3[];
     /** Holds `caster` (far-lane turn.hold): he begins nothing while `whileAlive` lives and the player's last grounded floor lies inside `box` (a jump on the top keeps the hold; hanging at the rim does not). Absent = none. */
