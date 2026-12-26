@@ -13,7 +13,9 @@ import { lipReach, lipReachPhase } from './airReach';
 import { buildJourney } from './ascent/journey';
 import { realStandable } from './forestGround';
 import { longForm } from './journey/mode';
+import { WINTER_CAVE } from './journey/winterCave';
 import { NORTH_LIFT } from './northLift';
+import { cliffSurface, winterCut } from './northLift.testkit';
 import { inGorge } from './valleyGorge';
 
 const SEEDS = longForm() ? [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12] : [1];
@@ -30,6 +32,7 @@ describe('the new valley: no way past the cliff but the climb', () => {
       const level = buildJourney(seed);
       const hf = new Heightfield(level.terrain);
       const world = new PhysicsWorld(level);
+      const cliff = cliffSurface(level);
       const line = NORTH_LIFT.z;
       const K = NORTH_LIFT.climb;
       const climb = (n: Node) => n.x > K.x0 - 1 && n.x < K.x1 + 1 && n.z > K.z0 - 12;
@@ -39,12 +42,17 @@ describe('the new valley: no way past the cliff but the climb', () => {
           if (inGorge(x, z)) continue; // (its boundary water returns him: no place to go on from — `valleyGorge.test`)
           const w = world.waterAt(x, z);
           if (w && w.depth > 0.05) N.push({ x, z, y: w.surfaceY, k: ' water' });
-          else if (realStandable(hf, x, z)) N.push({ x, z, y: hf.height(x, z), k: '' });
+          // D5's floor is below the lip, not over it (winterCave.phase.test).
+          else if (!winterCut(x, z) && realStandable(hf, x, z)) N.push({ x, z, y: hf.height(x, z), k: '' });
         }
       for (const s of level.solids) {
         const { min, max } = s.box;
         if (s.tag === 'trunk' || max.x < B.x0 || min.x > B.x1 || max.z < B.z0 || min.z > B.z1 || max.y > 200 || max.x - min.x < 0.5 || max.z - min.z < 0.5) continue;
-        N.push({ x: (min.x + max.x) / 2, z: (min.z + max.z) / 2, y: max.y, k: ` #${s.id} ${s.tag ?? s.material}` });
+        const x = (min.x + max.x) / 2, z = (min.z + max.z) / 2;
+        // The two interior perches are tried with Phase too. Keep every roof,
+        // wall and unrelated solid in the flood, even within the cut.
+        if (s.group === WINTER_CAVE.group && winterCut(x, z) && max.y < 70 && (s.tag === 'winter-cave-stone' || s.tag === 'winter-cave-lamp')) continue;
+        N.push({ x, z, y: max.y, k: ` #${s.id} ${s.tag ?? s.material}` });
       }
       const cells = new Map<string, number[]>();
       N.forEach((n, i) => {
@@ -102,10 +110,10 @@ describe('the new valley: no way past the cliff but the climb', () => {
           let top = -Infinity;
           for (const n of S) if (Math.hypot(n.x - x, n.z - (line - 2)) <= NORTH_LIFT.edge.reach) top = Math.max(top, n.y);
           if (top === -Infinity) continue;
-          const m = hf.height(x, line) - top;
+          const m = cliff.height(x, line) - top;
           if (m < least.m) least = { m, x };
           let t = 0;
-          while (t < 30 && hf.height(x, line + t) > top + 1.8) t += 0.5;
+          while (t < 30 && cliff.height(x, line + t) > top + 1.8) t += 0.5;
           if (t < thin.t) thin = { t, x };
         }
         // the wall between the climb and the ground west of it, at the highest ledge beside it, as far north as it stands full

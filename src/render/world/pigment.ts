@@ -1308,6 +1308,14 @@ ${garden.stone}
             paperInk=mix(paperInk,stoneInk*(.62+.55*level),paving);
           }
         #endif
+        #ifdef FORECOURT_DRIFT
+          // The projected eaves and the filtered fortress map overlap here.
+          // Let the normal ground wash run under both, up to the hall wall.
+          bool drifted=p.x<westFlags.x && p.x>hallCeiling.x-hallSides.x-.5 &&
+            p.z>westFlags.z && p.z<hallCeiling.z-hallHalf.y && abs(p.y-westFlags.y)<.1;
+        #else
+          const bool drifted=false;
+        #endif
         #ifdef FROST
           // Reserve paper in broken islands first. Keep normal, grain and
           // altitude independent: neither wind nor ink can snow below the line.
@@ -1325,11 +1333,11 @@ ${garden.stone}
             snow=mix(snow,firstSnow,bankWatch);
           #endif
           #ifdef SHOGUN_HALL
-            if (sheltered(p)) snow=0.;
+            if (!drifted && sheltered(p)) snow=0.;
           #endif
           #ifdef FORTRESS_SNOW
             vec2 room=(p.xz-fortressBounds.xy)*fortressBounds.zw;
-            if (all(greaterThanEqual(room,vec2(0.))) && all(lessThan(room,vec2(1.)))) {
+            if (!drifted && all(greaterThanEqual(room,vec2(0.))) && all(lessThan(room,vec2(1.)))) {
               // Bilinear coverage softens one half-metre cell. Compare against
               // the *covered* height, not a height interpolated down to zero.
               vec2 roof=texture2D(fortressCeiling,room).rg;
@@ -1571,7 +1579,7 @@ ${garden.slate}
           }
         #endif
         #if defined(SHOGUN_HALL) && defined(TERRAIN)
-          if (sheltered(p)) {
+          if (!drifted && sheltered(p)) {
             if (all(lessThanEqual(abs(p.xz-hallCeiling.xz),hallHalf))) col=lacquer(p,ground.r,grain,pool);
             else col=vec3(.15,.143,.132)*(.86+.56*grain+.51*pool)*(.48+.52*ground.r);
           }

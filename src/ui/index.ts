@@ -11,6 +11,7 @@ import { KeeperMarks } from './keepers';
 import { CueQueue } from './cues';
 import { drawCues, pauseSheet } from './controls';
 import { PhaseHint } from './phaseHint';
+import { SorceressHint } from './sorceressHint';
 import { usesTouchControls } from './touch/hints';
 import { entrance } from './entrance';
 import { flashDenied } from './touch';
@@ -313,6 +314,7 @@ export class InkHud implements Hud {
   /** Kill-earned heart pips: the new pip's bloom, its line, and the stroke toward the next. */
   /** The reminder at the collapsed bridge that he can Phase as he runs. */
   private phaseHint = new PhaseHint();
+  private sorceressHint = new SorceressHint();
   readonly hearts = new Hearts();
   /** A barred gate lifted: "The way is open" (live lifts only). */
   readonly gateCue = new GateCue();
@@ -341,7 +343,7 @@ export class InkHud implements Hud {
     this.view = null; this.flash = this.pair = this.focus = this.conceal = 0;
     this.lineAt = performance.now(); this.deathBeat = this.hideLine = this.keepers.garden = false;
     this.off = [
-      ...this.cues.attach(bus),
+      ...this.cues.attach(bus), ...this.sorceressHint.attach(bus, this.cues, () => this.view),
       ...this.card.attach(bus), ...this.phaseHint.attach(bus), bus.on('awareness', e => this.keepers.notice(e)),
       // (once in a save: the lieutenant takes no more shurikens until the sword has cut him)
       bus.on('deflect', e => { if (e.swordOnly && e.attackerId === this.view?.player?.id && !this.cues.told('swordOnly')) this.keepers.tellSword(); }),
@@ -463,7 +465,8 @@ export class InkHud implements Hud {
     this.hearts.update(dt, hud.run?.uniqueKills);
     if (hud.keepers?.open) this.gateCue.clear(); // (a gate with keepers says so itself, in their own line)
     this.gateCue.update(dt);
-    this.cues.update(dt, hud, this.phaseHint.showing);
+    this.sorceressHint.update(dt, hud, this.cues);
+    this.cues.update(dt, hud, this.phaseHint.showing || this.sorceressHint.alpha > 0);
     if (this.review !== undefined) { this.card.force(this.review); this.review = undefined; }
     this.card.update(dt, hud, this.run.announcing);
   }
@@ -580,8 +583,8 @@ export class InkHud implements Hud {
     if (boss) bossBar(c, width, height, boss, this.phase, this.phaseTime, this.crack, v.mouseLocked === undefined);
     // Touch has its own contextual prompts. Desktop lessons can still be queued (or inferred from abilities).
     // The bridge's reminder has the captions' place while it shows (no enemy is near him then).
-    if (!this.run.touch && !this.phaseHint.showing) drawCues(c, width, height, this.cues, v);
-    this.phaseHint.draw(c, width, height, this.run.touch);
+    if (!this.run.touch && !this.phaseHint.showing && !this.sorceressHint.alpha) drawCues(c, width, height, this.cues, v);
+    this.phaseHint.draw(c, width, height, this.run.touch, this.sorceressHint.alpha);
     c.restore();
   }
 }
