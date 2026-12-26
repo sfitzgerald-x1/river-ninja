@@ -30,6 +30,14 @@ describe('the drill yard (I-1 (i))', () => {
       const barbican = L.solids.filter(onBarbican);
       expect(barbican.length, 'the barbican walls and their copings').toBe(8);
       for (const s of barbican) ours.delete(s.id);
+      // (nor is what begins north of the lane's garden wall, z 833: the Garden of the Four Seasons, `templeCourt.test.ts`, the hall and the forecourt have tests of their own)
+      for (const s of L.solids) if (s.box.min.z >= 833) ours.delete(s.id);
+      // (nor is the closed room behind summer's gate, which reaches south out of the garden into the shut strip between the lane's spine wall, z 823.5, and the garden's: x 41 to 61.5, walls all
+      //  round it to 85.9 and more, so nobody ever stands between that room and the yard's wall, 2 m apart)
+      const summersRoom = L.solids.filter((s) => s.tag === 'garden-door-house' && s.box.min.z < 833);
+      expect(summersRoom.length, 'the room behind summer’s gate').toBe(4);
+      expect(summersRoom.filter(({ box: { min, max } }) => min.x < 41 || max.x > 61.5 || min.z < 823.5).map((s) => s.id), 'it stands in the shut strip').toEqual([]);
+      for (const s of summersRoom) ours.delete(s.id);
       const mine = L.solids.filter((s) => ours.has(s.id));
       expect(mine.length).toBeGreaterThan(40);
       const F = DRILL_YARD.floor;
@@ -147,7 +155,7 @@ describe('the drill yard (I-1 (i))', () => {
       // THE FILL, by where it lies: the landing with its sill (x 14.5 to 17, z 785.8 to 788.6) and the bowl's treads behind it (x 13.5 to 18.5, z 788.6 to 790.1)
       const lies = (s: Solid, x0: number, x1: number, z0: number, z1: number) => s.box.min.x >= x0 - E && s.box.max.x <= x1 + E && s.box.min.z >= z0 - E && s.box.max.z <= z1 + E;
       const fill = L.solids.filter((s) => (s.tag === 'walk-deck' && lies(s, 14.5, 17, 785.8, 788.6)) || (s.tag === 'walk-stair' && lies(s, 13.5, 18.5, 788.6, 790.1)));
-      const near = L.solids.filter((s) => s.box.max.x > yard.x0 - 25 && s.box.min.x < yard.x1 + 5 && s.box.max.z > yard.z0 - 10 && s.box.min.z < yard.z1 + 8);
+      const near = L.solids.filter((s) => !summersRoom.includes(s) && s.box.max.x > yard.x0 - 25 && s.box.min.x < yard.x1 + 5 && s.box.max.z > yard.z0 - 10 && s.box.min.z < yard.z1 + 8);
       for (const a of mine) {
         if (!tall(a)) continue;
         for (const b of near) {

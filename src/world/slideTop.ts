@@ -115,6 +115,11 @@ export const SLIDE_TOP_ALLOWLIST: { name: string; why: string; is: (s: Solid, le
     },
   })),
   {
+    name: "the temple garden's spring door cherries (1.60 m) and summer tower tree (1.80 m)",
+    why: 'round hero tree trunks in the Garden of the Four Seasons; from any point on their round top it is <= 0.90 m to the edge (proven by gardenParts.test.ts)',
+    is: (s) => s.shape === 'cylinder' && s.slideTop === true && ((s.tag === 'spring-door-tree' && Math.abs(s.box.max.x - s.box.min.x - 1.6) < 0.02) || (s.tag === 'summer-tower-tree' && Math.abs(s.box.max.x - s.box.min.x - 1.8) < 0.02)),
+  },
+  {
     name: "the giant cherry's trunk in the campfire's clearing",
     why: 'the user wants a very large tree at every heart battle; solid to y 12 (the shelf behind: World Terrain); from its middle he is clear of the top after 1.6 to 1.8 m, inside the 2 m the game looks (World Construction, dc8df53e)',
     is: (s) => s.tag === 'trunk' && s.shape === 'cylinder' && [s.box.min.x + 54.35, s.box.max.x + 51.65, s.box.min.z + 135.35, s.box.max.z + 132.65, s.box.max.y - 12].every((d) => Math.abs(d) < 1e-3),
