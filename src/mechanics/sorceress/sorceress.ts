@@ -157,8 +157,12 @@ export class SorceressActor implements EnemyActor, PressureArcher {
   private indoors = false;
   /** Seconds refused for 'line'/'sight' while player is on the balcony; >= 1.5 s engages seekIndoorLine + indoorRaise (Lead 9f7e9383). */
   private balconyLineLostFor = 0;
+  /** (Lead b641c4b5, garden acts only) Seconds refused for 'his picture' while player is upThere(); >= 3 s moves her via the floor's existing search/warp. */
+  private upPicLostFor = 0;
   /** (Lead f11bc9c9 + b253045d, garden acts only) Shared StallClock + 1-ring-per-step Step 1/2 search state (no Step 3). */
   private stallClock = new StallClock();
+  /** (stepForth) she has still to show herself: until she sets off, or casts where he sees her */
+  private forth = false;
   private stallSearch: { cands: Array<{ r: number; a: number }>; idx: number; step1: { pos: Vec3; score: number } | null; step2: { pos: Vec3; score: number } | null } | null = null;
   /** Cached battle reference when this sorceress belongs to a battle with `acts` (looked up once, Lead ae52fff5 #3). */
   private seasonBattle: Battle | null = null;
@@ -893,6 +897,10 @@ export class SorceressActor implements EnemyActor, PressureArcher {
   private mayLand(ctx: SimContext, flight: number): boolean {
     return this.squad?.turn?.mayRelease(this.id, ctx.time, flight) ?? true;
   }
+  /** She has stood by (the act's leaderHold) and the fight is hers now: she comes out in his picture, or where that is nearest, whatever she could cast from here. */
+  stepForth(): void {
+    this.forth = this.alive();
+  }
   /** Her battle falls asleep, comes to rest, or shows an entrance: a warning, her lights, her wave and a warp are gone in this very step, and the turn is free.
    *  (A warp is over where she is; an entrance, where it leads.) */
   callOff(ctx: SimContext): void {
@@ -1005,12 +1013,18 @@ export class SorceressActor implements EnemyActor, PressureArcher {
     const inRoom = !!(battle?.sorceressCastsUp && battle.indoorRooms?.length && p?.alive() && battle.indoorRooms.some(b => boxContains(b, p.pos)));
     this.balcony = !!(battle?.sorceressCastsUp && battle.indoorRooms?.length && p?.alive() && !inRoom);
     this.indoors = inRoom;
+    const upNow = this.stage !== 'perch' && this.upThere();
+    if (this.seasonBattle !== null && upNow && this.act === 'none' && this.waiting === 'his picture') {
+      this.upPicLostFor += dt;
+    } else if (!upNow || this.act === 'charge') {
+      this.upPicLostFor = 0;
+    }
     if (this.balcony && this.act === 'none' && (!this.seen || this.waiting === 'line' || this.waiting === 'sight')) {
       this.balconyLineLostFor += dt;
     } else if (!this.balcony || this.act === 'charge') {
       this.balconyLineLostFor = 0;
     }
-    const seekBalc = this.balcony && this.balconyLineLostFor >= 1.5;
+    const seekBalc = this.balcony && (this.balconyLineLostFor >= 1.5 || this.upPicLostFor >= 3.0);
     if (!this.indoors && !seekBalc) {
       this.indoorSpots = [];
       this.indoorSpotIdx = 0;
@@ -1309,7 +1323,7 @@ export class SorceressActor implements EnemyActor, PressureArcher {
       if (this.stood && ctx.physics.groundHeight(this.stood.x, this.stood.z, this.stood.y + 0.1).solid) return no('he is not on open ground');
     } else if (up) {
       // Only lights, and only at someone standing above her. `held` requires a live battle; edgeBetween checked his feet on its active ground.
-      if (this.stage !== 'ground' || !this.held || !battleOf(ctx.level, this.groupId)?.sorceressCastsUp || !p.view().grounded || (!this.indoors && this.balconyLineLostFor < 1.5 && p.pos.y <= this.pos.y)) return no('he is up there');
+      if (this.stage !== 'ground' || !this.held || !battleOf(ctx.level, this.groupId)?.sorceressCastsUp || !p.view().grounded || (!this.indoors && this.balconyLineLostFor < 1.5 && this.upPicLostFor < 3.0 && p.pos.y <= this.pos.y)) return no('he is up there');
     }
     if (d > SORCERESS.flees.beyond && this.leavesFor >= SORCERESS.flees.after) return no('he leaves');
     if (this.fortId !== undefined && bossHoldsAlliesAt(ctx, this.fortId)) return no('the boss holds');
@@ -1446,8 +1460,20 @@ export class SorceressActor implements EnemyActor, PressureArcher {
     this.vel = { x: 0, y: 0, z: 0 };
     this.endGive(ctx);
     this.slip = beginWarp(ctx, this.id, this.pos, to, hider);
+    this.forth = false;
     if (!hider && this.act !== 'none') this.chargeWarps++;
     this.stats.slips[hider ? 'hider' : 'blows']++;
+  }
+  /** Four rings round the player, the middle of his picture first. */
+  private beginStallSearch(ctx: SimContext): void {
+    const cf = Math.atan2(Math.cos(ctx.input.cameraYaw), Math.sin(ctx.input.cameraYaw));
+    const cands: Array<{ r: number; a: number }> = [];
+    for (const r of [3.6, 5.5, 8.5, 11.5]) {
+      for (const d of [0, 0.08, -0.08]) cands.push({ r, a: cf + d });
+      const nAng = r >= 8.5 ? 24 : 16;
+      for (let i = 0; i < nAng; i++) cands.push({ r, a: (i * Math.PI * 2) / nAng });
+    }
+    this.stallSearch = { cands, idx: 0, step1: null, step2: null };
   }
   /** Steps 1 & 2 (Lead f11bc9c9 + b253045d, autumn acts ground only): 1 ring per step, single pass for both Step 1 (in picture) and Step 2 (nearest middle of picture). */
   private stepLadyStallSearch(ctx: SimContext, P: Vec3): boolean {
@@ -1697,6 +1723,7 @@ export class SorceressActor implements EnemyActor, PressureArcher {
     if (this.keeps) return this.go(null, 0);
     const due = this.due();
     if (due && this.tryCast(ctx, P)) {
+      this.forth = false;
       if (this.seasonBattle !== null && this.stage === 'ground') {
         this.stallClock.step(ctx.dt, true, false, true);
         this.stallSearch = null;
@@ -1704,25 +1731,33 @@ export class SorceressActor implements EnemyActor, PressureArcher {
       return;
     }
     if (this.seasonBattle !== null && this.stage === 'ground' && !this.upThere()) {
+      // (let go by her battle: she shows herself at once, by the same search as when she cannot reach him)
+      if (this.forth && this.aware === 'alert' && !this.stallSearch) this.beginStallSearch(ctx);
       const standing = !this.seen || this.waiting === 'sight' || this.waiting === 'line' || this.waiting === 'his picture';
       if (this.aware === 'alert' && !this.stallSearch && this.stallClock.step(ctx.dt, due, standing, false)) {
-        const cf = Math.atan2(Math.cos(ctx.input.cameraYaw), Math.sin(ctx.input.cameraYaw));
-        const cands: Array<{ r: number; a: number }> = [];
-        for (const r of [3.6, 5.5, 8.5, 11.5]) {
-          for (const d of [0, 0.08, -0.08]) cands.push({ r, a: cf + d });
-          const nAng = r >= 8.5 ? 24 : 16;
-          for (let i = 0; i < nAng; i++) cands.push({ r, a: (i * Math.PI * 2) / nAng });
-        }
-        this.stallSearch = { cands, idx: 0, step1: null, step2: null };
+        this.beginStallSearch(ctx);
       }
       if (this.stallSearch && this.stepLadyStallSearch(ctx, P)) return;
     }
+    // (he is up in the pagoda: beside him, as after a blow)
+    if (this.forth && this.upThere() && this.aware === 'alert') {
+      this.forth = false;
+      if (this.warpOff(ctx)) return;
+    }
     if (this.upThere()) {
+      if (this.seasonBattle !== null && this.upPicLostFor >= 6.0 && this.warpOff(ctx)) {
+        this.upPicLostFor = 0;
+        return;
+      }
       if (this.balcony) {
-        if (this.balconyLineLostFor >= 1.5) return this.seekIndoorLine(ctx, P);
+        if (this.balconyLineLostFor >= 1.5 || this.upPicLostFor >= 3.0) return this.seekIndoorLine(ctx, P);
         return this.takeWay(ctx, P, distXZ(this.pos, P), SORCERER.drift);
       }
       if (this.indoors) return this.seekIndoorLine(ctx, P);
+      if (this.seasonBattle !== null && this.upPicLostFor >= 3.0 && this.warpOff(ctx)) {
+        this.upPicLostFor = 0;
+        return;
+      }
       return this.go(null, 0);
     }
     if (this.respect.state() !== 'none') return this.yieldTo(ctx, P);
@@ -1731,7 +1766,7 @@ export class SorceressActor implements EnemyActor, PressureArcher {
   /** Is there a clear line between her mirror, were she hovering at x / z, and a player standing at `P`? */
   /** Smooth extra hover height while seeking a clear doorway line into an elevated indoor room (0 everywhere else). */
   private indoorRaise(ctx: SimContext, x: number, z: number, py = this.stood?.y): number {
-    if ((!this.indoors && this.balconyLineLostFor < 1.5) || py === undefined) return 0;
+    if ((!this.indoors && this.balconyLineLostFor < 1.5 && this.upPicLostFor < 3.0) || py === undefined) return 0;
     return clamp(py + 0.3 - (this.floor(ctx, x, z) + SORCERER.height), 0, 4.5);
   }
   private sees(ctx: SimContext, x: number, z: number, P: Vec3): boolean {
@@ -1808,7 +1843,16 @@ export class SorceressActor implements EnemyActor, PressureArcher {
       }
       if (rays > this.stats.indoorRaysPerStepMax) this.stats.indoorRaysPerStepMax = rays;
       if (job.idx >= TOTAL) {
-        job.found.sort((a, b) => a.cost - b.cost);
+        if (this.upPicLostFor >= 3.0) {
+          const scored = job.found.map((c) => {
+            const y = this.floor(ctx, c.x, c.z) + SORCERER.height + this.indoorRaise(ctx, c.x, c.z, job.p.y);
+            return { c, whole: wholeOnScreen(ctx, { x: c.x, y, z: c.z }) ? 0 : 1 };
+          });
+          scored.sort((a, b) => a.whole - b.whole || a.c.cost - b.c.cost);
+          job.found = scored.map((e) => e.c);
+        } else {
+          job.found.sort((a, b) => a.cost - b.cost);
+        }
         const picked: { x: number; z: number }[] = [];
         for (const c of job.found) {
           if (picked.every((q) => Math.hypot(c.x - q.x, c.z - q.z) >= 2.0)) picked.push({ x: c.x, z: c.z });
@@ -1830,9 +1874,13 @@ export class SorceressActor implements EnemyActor, PressureArcher {
         this.indoorJob = null;
       }
     }
-    const goal = this.indoorSpots.length > 0
+    let goal = this.indoorSpots.length > 0
       ? this.indoorSpots[this.indoorSpotIdx % this.indoorSpots.length]
       : this.indoorWait;
+    if (this.upPicLostFor >= 3.0 && this.indoorSpots.length > 1) {
+      const vis = this.indoorSpots.find((q) => wholeOnScreen(ctx, { x: q.x, y: this.floor(ctx, q.x, q.z) + SORCERER.height + this.indoorRaise(ctx, q.x, q.z, P.y), z: q.z }));
+      if (vis) goal = vis;
+    }
     if (!goal) return this.go(null, 0);
     if (distXZ(this.pos, { x: goal.x, y: 0, z: goal.z }) <= 0.35) {
       if (this.indoorArrivedGoal !== goal) { this.indoorArrivedGoal = goal; this.stats.indoorFlightArrivals++; }

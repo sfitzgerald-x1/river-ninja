@@ -17,6 +17,7 @@ import { HALL_FIRST_ON } from '../../world/journey/palace/hallIsFirst';
 import { TEMPLE_COURT_GROUND_ON } from '../../world/palaceGround';
 import { placeGardenGroups } from '../../world/journey/palace/gardenGroups';
 import { palaceLift } from '../../world/journey/palace/graph';
+import { wholeOnScreen } from '../sorcerer/spells';
 import { at, duel, flat } from './testkit';
 
 const autumnGround = (extraSolids: ReturnType<typeof box3>[] = []) =>
@@ -216,4 +217,44 @@ describe('Lady of the Leaves StallClock Steps 1 & 2 (no Step 3, Lead b253045d)',
       // simWorstStepQ printed alongside search budget (<=12 candidates/step)
     }
   }, 60_000);
+});
+
+describe('let go by her battle (`stepForth`, the runner\'s leaderHold)', () => {
+  /** He stands in the middle and looks along `yaw`; she hangs 12 m off. `word`: the runner tells her after one second that the fight is hers. */
+  const shown = (yaw: number, word: boolean, walls: ReturnType<typeof box3>[] = []) => {
+    const d = duel(at(0, 0, 0), at(10, 0, 7), { level: autumnGround(walls), id: 3084, hearts: 5000, extra: { groupId: 88, sorceressSeason: 'autumn' } }), look = () => scriptedInput([], [], [], yaw);
+    d.step();
+    d.she.notice(d.w.sim.context(look(), FIXED_DT), at(0, 0, 0), 'group');
+    // (her turn is not hers yet, as in the 0.2 s after the hold, and longer: whatever shows her now is not a spell)
+    (d.she as unknown as { restLeft: number }).restLeft = 30;
+    const warps: { phase: string; t: number; whole: boolean }[] = [];
+    let t = 0, his = d.w.sim.context(look(), FIXED_DT);
+    // (his picture as she is told of it)
+    const own = d.she.update.bind(d.she);
+    d.she.update = (ctx) => own((his = ctx));
+    d.w.sim.events.on('teleport', (e) => void (e.actorId === d.she.id && warps.push({ phase: e.phase, t, whole: wholeOnScreen(his, e.to) })));
+    for (let n = 0; n < 4 / FIXED_DT; n++, t += FIXED_DT) {
+      if (word && n === Math.round(1 / FIXED_DT)) d.she.stepForth();
+      d.w.step(look());
+    }
+    return warps;
+  };
+  it('she shows herself within a second, whole in his picture, wherever he looks; without the word she does not move', () => {
+    // GUARDS sorceress.ts stepForth, fight(): `this.forth` before the clock; beginSlip's `teleport`, which is what is heard of her
+    for (const yaw of [0, Math.PI / 2, Math.PI, -Math.PI / 2]) {
+      expect(shown(yaw, false), 'the control').toEqual([]);
+      const [gone, there, ...more] = shown(yaw, true);
+      expect([gone.phase, there.phase, more.length], `looking ${yaw.toFixed(1)}`).toEqual(['vanish', 'appear', 0]);
+      expect(there.t).toBeLessThanOrEqual(2);
+      expect(there.whole).toBe(true);
+    }
+  });
+  it('he stares at a wall: she comes out all the same, at the place nearest his picture', () => {
+    // GUARDS sorceress.ts stepLadyStallSearch step 2 for `forth`
+    // (after that she may warp again to one she does not see: SORCERESS.hider)
+    const warps = shown(-Math.PI / 2, true, [box3(-2.5, 0, -18, -1.5, 14, 18)]);
+    expect(warps.slice(0, 2).map((w) => w.phase)).toEqual(['vanish', 'appear']);
+    expect(warps[1].t).toBeLessThanOrEqual(2);
+    expect(warps[1].whole).toBe(false);
+  });
 });

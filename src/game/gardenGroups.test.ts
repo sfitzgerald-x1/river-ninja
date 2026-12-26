@@ -15,13 +15,15 @@ import { GARDEN } from '../mechanics/enemies/battle';
 import { forgetWhites } from '../mechanics/phantom';
 import { isWisp } from '../mechanics/wisp';
 import type { Player } from '../mechanics/player';
+import { wholeOnScreen } from '../mechanics/sorcerer/spells';
+import { standsBy } from '../mechanics/shared/battle';
 import { deliverHit, makeHit } from '../mechanics/shared/damage';
 import { buildJourney } from '../world/ascent/journey';
 import { COURT_GATE } from '../world/journey/palace/courtKeepers';
 import { doorPlaces } from '../world/journey/palace/gardenDoors';
 import { GARDEN_COMPANY as C, GARDEN_GATE_HELD, GARDEN_GROUP as G, GARDEN_GROUPS_ON, placeGardenGroups, seasonOfGroups } from '../world/journey/palace/gardenGroups';
 import { GARDEN_PLAN as P } from '../world/journey/palace/gardenPlan';
-import { SPRING_REDS } from '../world/journey/palace/gardenWaves';
+import { AUTUMN_IDS, SPRING_REDS } from '../world/journey/palace/gardenWaves';
 import { palaceLift } from '../world/journey/palace/graph';
 import { HALL_FIRST_ON } from '../world/journey/palace/hallIsFirst';
 import { TEMPLE_COURT_ON } from '../world/journey/palace/templeCourt';
@@ -205,7 +207,7 @@ describe("the garden's four seasons in the game (seed 1)", () => {
       resumePlayer(player, at, ctx());
       expect(player.alive()).toBe(true);
     };
-    return { level, sim, stage, setup, barred, battles, garden, player, came, told, seasons, hpAtSave, heals, warned, foot, outside, watch, step, until, enemy, living, strike, fell, go, callButcher, leaves, inDoor, enemyInDoor, leavesAsSeen, state, die };
+    return { picture: (): SimContext => sim.context(looking(), FIXED_DT), level, sim, stage, setup, barred, battles, garden, player, came, told, seasons, hpAtSave, heals, warned, foot, outside, watch, step, until, enemy, living, strike, fell, go, callButcher, leaves, inDoor, enemyInDoor, leavesAsSeen, state, die };
   }
 
   it('spring from its opening to the save: the gate bursts, the Butcher watches, leaps in amid the fight, the reds and the lieutenant come, and nobody of it is left after a load', () => {
@@ -753,12 +755,21 @@ describe("the garden's four seasons in the game (seed 1)", () => {
   it('autumn starts over: her ghosts are gone and rise anew, and the pagoda’s lamps, out with its archers, are lit again', () => {
     const p = page(emptySave({ gardenSeasons: 2 })), { sim, garden } = p, ghosts = (): number => sim.actors.filter((a) => isWisp(a) && a.hp() > 0).length;
     const lawn: Vec3 = { x: 15.5, y: sim.physics.groundHeight(15.5, 851, P.floor + palaceLift(p.level) + 1).y, z: 851 };
+    const reds = [...AUTUMN_IDS.reds, ...AUTUMN_IDS.second.reds.flat()], waits = (): boolean => standsBy(sim.physics, { id: C[3].keepers[0] });
     for (const round of ['the first time', 'and again']) {
       p.go(p.foot);
       p.until(() => garden.entrance.active, 3, `${round}: autumn opens`);
       p.until(() => !garden.entrance.active, 20, `${round}: its opening is over`);
       p.go(lawn);
       expect(garden.pagodaLit, `${round}: lit`).toBe(true);
+      // (her ghosts rise only once she is free, at the ninth red's fall; after the restart she stands by anew)
+      expect([waits(), ghosts()], `${round}: she stands by, and no ghost is up`).toEqual([true, 0]);
+      for (let n = 0; waits() && n < AUTUMN_IDS.ladyAt; n++) {
+        p.until(() => p.living(reds).length > 0, 20, `${round}: a red comes`);
+        p.fell(p.living(reds).slice(0, 1));
+        p.step();
+      }
+      expect(waits(), `${round}: she is free after the ninth`).toBe(false);
       p.until(() => ghosts() > 0, 30, `${round}: ghosts rise`);
       p.until(() => p.living(C[3].posted).length === C[3].posted.length, 20, `${round}: her archers are at their posts`);
       p.fell(C[3].posted);
@@ -871,6 +882,76 @@ describe("the garden's four seasons in the game (seed 1)", () => {
     const archerWarns = p.warned.slice(warnedAtWin).filter((w) => ARCHERS.includes(w));
     expect(archerWarns, 'no archer warns after Spring is won').toEqual([]);
     expect(p.living(ARCHERS), 'no archer left 15 s after victory').toEqual([]);
+  }, T);
+
+  it('AUTUMN: the Lady stands by until nine reds are down, parries whatever reaches her and raises no wisp; free in that step she can be struck; 21 reds in threes, all six whites, never more than sixteen', () => {
+    // GUARDS enemies/battle.ts Garden.holdLeader, wisp/battleWisp.ts `keeperWaits`, palace/gardenWaves.ts AUTUMN_IDS on the finished level, in the game's own order of steps
+    const p = page(emptySave({ gardenSeasons: 2 })), { sim, garden, player } = p, LADY = C[3].keepers[0], I = AUTUMN_IDS;
+    const reds: number[] = [...I.reds, ...I.second.reds.flat()], whites: number[] = [...I.whites, I.next, ...I.second.whites], others = new Set<number>([1, 2, 4].flatMap((g) => [...C[g as Season].keepers]));
+    const shown: boolean[][] = [];
+    sim.events.on('teleport', (e) => void (e.actorId === C[3].keepers[0] && e.phase === 'appear' && down() >= I.ladyAt && shown.push([wholeOnScreen(p.picture(), e.to), p.warned.includes(LADY)])));
+    const rises: number[] = [], firstSeen = new Map<number, number>(), down = (): number => reds.filter((id) => firstSeen.has(id) && !((p.enemy(id)?.hp() ?? 0) > 0)).length;
+    sim.events.on('groundTell', (e) => void (e.kind === 'wispRise' && rises.push(sim.time)));
+    let most = 0;
+    p.watch.push(() => {
+      const up = sim.actors.filter((a) => a.faction === 'enemy' && a.hp() > 0 && !others.has(a.id));
+      most = Math.max(most, up.length);
+      for (const a of up) if (!firstSeen.has(a.id)) firstSeen.set(a.id, down());
+    });
+    p.go(p.foot);
+    p.until(() => garden.entrance.active, 0.5, 'autumn opens');
+    p.until(() => !garden.entrance.active, 12, 'its entrance ends');
+    p.go({ x: 22, y: P.floor + palaceLift(p.level) + 0.05, z: 847 }, -Math.PI / 2); // (on the lawn, looking along it to the pagoda; nothing behind him for the camera to stand in)
+    const waits = (): boolean => standsBy(sim.physics, { id: LADY }), lady = () => p.enemy(LADY)!, whole = lady().hp(), blow = () => deliverHit(sim.context(emptyInput(), FIXED_DT), lady(), makeHit(player, lady(), { kind: 'swipe', damage: 10, knockback: 0, heavy: true }));
+    /** the next red falls; a white too when three are up, so that there is room; then a second and a half of the fight */
+    const next = (secs = 1.5): void => {
+      p.until(() => p.living(reds).length > 0, 20, `a red comes after ${down()}`);
+      p.fell(p.living(reds).slice(0, 1));
+      const W = p.living(whites);
+      if (W.length > 2) p.fell(W.slice(0, 1));
+      for (let n = 0; n < secs / FIXED_DT; n++) p.step();
+    };
+    for (let k = 0; k < I.ladyAt - 1; k++) {
+      next();
+      expect([waits(), blow().deflected, lady().hp()], `${k + 1} down: she parries`).toEqual([true, true, whole]);
+    }
+    expect([p.warned.filter((id) => id === LADY), rises], 'no spell and no wisp yet').toEqual([[], []]);
+    next(FIXED_DT);
+    expect([down(), waits()], 'the ninth: free in that step').toEqual([I.ladyAt, false]);
+    // (and he learns of it: she shows herself by the warp whose sound he knows, before her first spell)
+    p.until(() => shown.length > 0, 2, 'she shows herself within two seconds');
+    expect(shown[0], 'whole in his picture, and no warning of hers before it').toEqual([true, false]);
+    p.until(() => (blow(), lady().hp() < whole), 5, 'and she can be hurt');
+    p.until(() => rises.length >= 3, 10, 'her wisps rise');
+    p.until(() => p.warned.includes(LADY), 20, 'she casts');
+    while (down() < reds.length) next();
+    p.until(() => whites.every((id) => firstSeen.has(id)), 30, 'all six whites have come');
+    // (nobody before his time: the groups by the fallen reds, each three together or as there is room)
+    I.second.reds.forEach((ids, i) => ids.forEach((id) => expect(firstSeen.get(id), `red ${id}`).toBeGreaterThanOrEqual(I.second.redsAt[i])));
+    [I.next, ...I.second.whites].forEach((id, i) => expect(firstSeen.get(id), `white ${id}`).toBeGreaterThanOrEqual(I.second.whitesAt[i]));
+    expect(most).toBeLessThanOrEqual(16);
+  }, T);
+
+  it('AUTUMN: the pagoda’s archers keep their places while the entrance runs, are each in her own piece of the balcony before her first warning, and never leave it', () => {
+    // GUARDS palace/gardenGroups.ts `pieces`, the shell's comeIn passing `guardBox` on, archer/archer.ts comeIn
+    const p = page(emptySave({ gardenSeasons: 2 })), { garden } = p, bows: readonly number[] = C[3].posted, four = p.stage.arrivals[3].filter((c) => bows.includes(c.id));
+    const at = (id: number) => p.enemy(id)!.pos, inside = (c: (typeof four)[number]): boolean => { const b = c.guardBox!, q = at(c.id); return q.x > b.min.x - 0.02 && q.x < b.max.x + 0.02 && q.z > b.min.z - 0.02 && q.z < b.max.z + 0.02; };
+    p.go(p.foot);
+    p.until(() => garden.entrance.active, 0.5, 'autumn opens');
+    let seen = 0;
+    p.until(() => {
+      if (garden.entrance.active) for (const c of four) if (p.enemy(c.id)) { seen++; expect(Math.hypot(at(c.id).x - c.to.x, at(c.id).z - c.to.z), `${c.id} in the picture`).toBeLessThan(0.01); }
+      return !garden.entrance.active;
+    }, 12, 'its entrance ends');
+    expect(seen, 'and they were looked at').toBeGreaterThan(100);
+    p.go({ x: 16, y: P.floor + palaceLift(p.level) + 0.05, z: 846 }, -Math.PI / 2);
+    p.until(() => four.every(inside), 2, 'each in her piece');
+    expect(p.warned.filter((id) => bows.includes(id)), 'no warning before that').toEqual([]);
+    for (let n = 0; n < 20 / FIXED_DT; n++) {
+      p.step();
+      for (const c of four) if ((p.enemy(c.id)?.hp() ?? 0) > 0 && !inside(c)) throw new Error(`${c.id} left her piece after ${(n * FIXED_DT).toFixed(2)} s`);
+    }
+    expect(new Set(p.warned.filter((id) => bows.includes(id))).size, 'and they shoot from there').toBeGreaterThan(1);
   }, T);
 
   it('autumn pagoda: shut in spring/summer/winter, opens in autumn, solids match picture every step, and after autumn win waits while player is inside then closes in 1.2 s (Garrison 45caba5c)', () => {

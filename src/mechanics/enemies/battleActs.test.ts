@@ -4222,6 +4222,68 @@ describe('fodder off its turn cuts him off (`holds`)', () => {
   });
 });
 
+// ------------------------------------------------------------------------------------------------ the leader who stands by at first (Battle.acts[k].leaderHold)
+describe('a leader stands by until so many of the act have fallen (`leaderHold`)', () => {
+  const REDS = ids(9840, 4), HOLD = { id: CASTER, fallen: REDS, count: 3 };
+  /** the sorcerer as the act's keeper, 14 m off in the open, and four reds of his */
+  const held = (leaderHold: NonNullable<GardenAct['leaderHold']> | null = HOLD, cls: NinjaClass = 'sorcerer') =>
+    real([who(CASTER, 0, 19, cls), ...REDS.map((id, i) => who(id, 8 * i - 12, 30))], [{ keeper: CASTER, mains: [CASTER], company: REDS, ...(leaderHold ? { leaderHold } : {}) }], [], [CASTER]);
+  const blow = (f: ReturnType<typeof held>, kind: 'swipe' | 'shuriken' = 'swipe') => deliverHit(f.w.ctx(), f.of(CASTER), makeHit(f.w.player, f.of(CASTER), { kind, damage: 5, knockback: 0, heavy: kind === 'swipe' }));
+  const waits = (f: ReturnType<typeof held>) => standsBy(f.w.sim.physics, f.of(CASTER));
+
+  it('he begins nothing until the last of the count falls, and from that step on he is free; without it he casts', () => {
+    // GUARDS battle.ts Garden.holdLeader: `h.fallen.filter(...).length < h.count`, `turn?.hold(h.id, ...)`, freeLeader
+    const c = held(null);
+    expect(c.run(12, () => c.tells(CASTER).length > 0), 'without the hold he casts').toBe(true);
+    const f = held();
+    f.run(15);
+    f.fell(REDS[0]);
+    f.fell(REDS[1]);
+    f.run(5);
+    expect([waits(f), f.tells(CASTER)], 'two of three are down').toEqual([true, []]);
+    f.fell(REDS[2]);
+    f.step();
+    expect(waits(f), 'free in the very step').toBe(false);
+    expect(f.run(GARDEN.leaderGathers - 2 * FIXED_DT, () => f.tells(CASTER).length > 0), 'the turn is not his yet').toBe(false);
+    expect(f.run(12, () => f.tells(CASTER).length > 0), 'then he fights').toBe(true);
+  });
+
+  it('every blow and every star is parried while he waits, none makes him join; free, he can be struck in that step', () => {
+    // GUARDS battle.ts Garden.holdLeader: `setStandsBy(ctx.physics, h.id, true)` anew in every step
+    const f = held(HOLD, 'blade'); // (a sorcerer would warp out of the last blow)
+    f.run(1);
+    const hp = f.of(CASTER).hp();
+    for (let n = 0; n < 6; n++) {
+      expect(blow(f, n % 2 ? 'shuriken' : 'swipe')).toMatchObject({ applied: false, deflected: true });
+      f.run(0.5);
+      expect([waits(f), f.of(CASTER).hp()], `after blow ${n + 1}`).toEqual([true, hp]);
+    }
+    expect(f.w.events('deflect', (e) => e.targetId === CASTER && e.guard === true).length, 'each shown and heard as a parry').toBe(6);
+    REDS.slice(0, 3).forEach((id) => f.fell(id));
+    f.step();
+    const hit = blow(f);
+    expect([hit.applied, hit.damage > 0]).toEqual([true, true]);
+  });
+
+  it('the attempt is over: nobody stays marked', () => {
+    // GUARDS battle.ts Garden.dismiss / reset: freeLeader
+    const f = held();
+    f.run(1);
+    expect(waits(f)).toBe(true);
+    f.b.restart(G);
+    expect(waits(f)).toBe(false);
+  });
+
+  it('the check of the level names what cannot be', () => {
+    // GUARDS battle.ts gardenProblems: leaderHold
+    const told = (leaderHold: NonNullable<GardenAct['leaderHold']>) => gardenProblems({ groupId: G, gap: 0.4, ground: GROUND, acts: [{ keeper: CASTER, mains: [CASTER], company: REDS, leaderHold } as GardenAct], lanes: { far: [CASTER] } });
+    expect(told(HOLD)).toEqual([]);
+    expect(told({ ...HOLD, id: REDS[0] })).toEqual(expect.arrayContaining([expect.stringMatching(/leaderHold holds 9840, who is not a main/)]));
+    expect(told({ ...HOLD, fallen: [...REDS, 9999] })).toEqual([expect.stringMatching(/leaderHold counts 9999, who is not in the act/)]);
+    expect(told({ ...HOLD, count: 5 })).toEqual([expect.stringMatching(/leaderHold waits for 5 fallen, but it must be 1 to 4/)]);
+  });
+});
+
 // ------------------------------------------------------------------------------------------------ tower-top sorcerer hold (Battle.acts[k].casterHold)
 describe("summer: the sorcerer holds his casts at a player on the tower's top while the knight lives (`casterHold`)", () => {
   const KNIGHT = K3, TOP_BOX = box3(-12, 2.8, 12, -2, 8, 24);

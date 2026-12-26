@@ -607,6 +607,7 @@ export function createGardenGroupsBattle(opts: GardenGroupsOptions): GardenGroup
       id: c.id, kind: 'ninja', class: c.class, pos: copy3(c.to), yaw: c.yaw, groupId,
       ...(c.fodder ? { fodder: true } : {}),
       ...(c.tightFriendArc ? { tightFriendArc: true } : {}),
+      ...(c.guardBox ? { guardBox: c.guardBox } : {}),
       ...(c.gardenLeader ? { gardenLeader: c.gardenLeader } : {}),
       ...(c.hpMul !== undefined ? { hpMul: c.hpMul } : {}),
       ...(c.class === 'archer' ? { patrol: [copy3(c.to)] } : {}),

@@ -159,11 +159,13 @@ export function summerCrowd(level: Level): SiegeCrowd | null {
 }
 
 /** AUTUMN: HER WAVE, AND WHO COMES OUT FROM BEHIND IT (the user, 24 Dec: the Sorceress comes from behind the gate, rises and casts a wave of leaves, and her fighters "pour out from behind" it; the table is the Mechanics Lead's). `reds` and
- *  `whites` wait behind the gate from the start; `next`, the second white, comes as the first has fallen: only one is up at a time, and the other would stand about in view. `second`: six reds in two groups through the same gate, BY THE FALLEN as in spring (`redsAt`: the first three as three of the first six are down, the next three as all six are), or both as the pagoda's four archers
- *  are down; and three more, the third group, as nine of those twelve are, by the fallen alone (the Mechanics Lead ca4b2e20: twelve were the garden's smallest company, and nobody reached twelve attacks; if the bench finds the season too long or too hard, they go back first); and four more whites, each as the one before him has fallen, for one is up at a time and the others would stand about in view. Her wisps are the only refill (the game's `GardenWisps`). All but the four archers are fodder */
+ *  `whites` wait behind the gate from the start; `next`, the second white, and the four of `second` come one after the other by the fallen reds (`whitesAt`), whether or not the one before them still stands: all six may be up. `second`: six reds in two groups through the same gate, BY THE FALLEN as in spring (`redsAt`: the first three as three of the first six are down, the next three as all six are), or both as the pagoda's four archers
+ *  are down; and three more, the third group, as nine of those twelve are, by the fallen alone (the Mechanics Lead ca4b2e20: twelve were the garden's smallest company, and nobody reached twelve attacks; if the bench finds the season too long or too hard, they go back first); and six of the fallen once more, in threes, as twelve and as fifteen are (new people: whoever falls stays down). SHE STANDS BY until `ladyAt` reds are down (the Mechanics Lead f5522c92: the bench's players won twelve of twelve in 37 s), and only then her wisps rise, the first three and one for each of the first wave who falls after that. Her wisps are the only refill (the game's `GardenWisps`). All but the four archers are fodder */
 export const AUTUMN_IDS = {
   reds: [3108, 3109, ...run(3256, 4)], whites: [3106], next: 3107,
-  second: { reds: [run(3260, 3), run(3263, 3), run(3330, 3)], redsAt: [3, 6, 9], whites: run(3266, 4) },
+  second: { reds: [run(3260, 3), run(3263, 3), run(3330, 3), run(3333, 3), run(3336, 3)], redsAt: [3, 6, 9, 12, 15], whites: run(3266, 4), whitesAt: [1, 3, 5, 7, 8] },
+  /** at so many fallen reds the Lady, who stands by until then, joins */
+  ladyAt: 9,
 } as const;
 /** AUTUMN's GHOSTS RISE IN AUTUMN (the captain, 25 Dec): on the lawn before the pagoda, under its maples, out of the fallen leaves; not by the pond, not on winter's snow, not in the pagoda. The first three as her entrance is over, the
  *  fourth is a place more. All within 10 m of the lawn's middle, at least 2 m from every trunk and 8 m from each other, so that they come from several sides. (The pond's shore keeps the plan's `wispsRise` for winter's hides) */
@@ -177,14 +179,14 @@ const AUTUMN_ROOM: readonly { u: number; back: number; through: number; to: P2 }
   { u: -0.55, back: -0.5, through: -0.55, to: [-1.2, 5.2] }, { u: 0.55, back: -0.5, through: 0.55, to: [1.2, 5.2] }, { u: -1.65, back: -0.5, through: -1.5, to: [-3, 4.4] }, { u: 1.65, back: -0.5, through: 1.5, to: [2.3, 2.6] },
   { u: -0.55, back: 0.5, through: -0.55, to: [-4.6, 3.2] }, { u: 0.55, back: 0.5, through: 0.55, to: [4.6, 1.4] }, { u: -1.65, back: 0.5, through: -1.5, to: [-6, 2.2] },
 ];
-export interface AutumnCrowd { row: { id: number; u: number; back: number; through: number; to: P2; after: number }[]; reds: number[]; whites: number[]; next: number; second: { reds: number[][]; /** at how many fallen each of these groups comes: the first two of the first wave's `reds`, or as the pagoda's archers are down; the third of all twelve before it */ redsAt: number[]; whites: number[] }; hides: CrowdHide[]; maxAlive: number }
+export interface AutumnCrowd { row: { id: number; u: number; back: number; through: number; to: P2; after: number }[]; reds: number[]; whites: number[]; next: number; second: { reds: number[][]; /** at how many fallen each of these groups comes: the first two of the first wave's `reds`, or as the pagoda's archers are down; the third of all twelve before it */ redsAt: number[]; whites: number[]; /** at how many fallen of all the reds `next` and each of these whites comes */ whitesAt: number[] }; /** ... and she joins */ ladyAt: number; hides: CrowdHide[]; maxAlive: number }
 /** Autumn's crowd on the finished level, or null if the garden is not built. */
 export function autumnCrowd(level: Level): AutumnCrowd | null {
   if (!level.solids.some((s) => s.tag === doorTag(3))) return null;
   const y = P.floor + palaceLift(level), D = doorPlaces().find((q) => q.group === 3)!, I = AUTUMN_IDS, ids = [...I.reds, ...I.whites];
   return {
     row: ids.map((id, i) => ({ id, ...AUTUMN_ROOM[i], after: i < 2 ? 0 : i < 4 ? 0.3 : i < 6 ? 0.6 : 1.2 })), reds: [...I.reds], whites: [...I.whites], next: I.next,
-    second: { reds: I.second.reds.map((g) => [...g]), redsAt: [...I.second.redsAt], whites: [...I.second.whites] },
+    second: { reds: I.second.reds.map((g) => [...g]), redsAt: [...I.second.redsAt], whites: [...I.second.whites], whitesAt: [...I.second.whitesAt] }, ladyAt: I.ladyAt,
     hides: [{ id: 'autumn-door', at: { x: D.mid, y, z: (D.inside.z0 + D.inside.z1) / 2 }, exit: { x: D.mid, y, z: D.face + 4 }, maxAtOnce: 3, sign: 'door' }],
     // (sixteen at once with her wisps, four of them at most: the runner does not count those, the game brings them)
     maxAlive: 12,
