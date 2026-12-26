@@ -2,7 +2,10 @@ import { describe, expect, it } from 'vitest';
 import * as T from 'three';
 import type { CharacterView, Solid } from '../../core/contract';
 import { box3, type Box3 } from '../../core/math';
-import { INNER_MAZE } from '../../world/journey/palace/innerMaze';
+import { terrainFromFn } from '../../core/terrain';
+import { makeTestLevel } from '../../core/testLevel';
+import { buildInnerMaze, INNER_MAZE } from '../../world/journey/palace/innerMaze';
+import { RoofMask } from '../vfx/snow';
 import { keepRooms } from './keepRooms';
 import { Finish, Room } from './keepWash';
 
@@ -34,6 +37,34 @@ describe('indoor keep',()=>{
     expect(keep.cover).toHaveLength(3);
     expect(keep.meshes.length).toBeLessThanOrEqual(5);
     expect(keep.meshes.every(m=>!m.castShadow && !m.receiveShadow)).toBe(true);
+  });
+
+  it('keeps drifting snow out right up to every wall and jamb, fading only outside the gate',()=>{
+    const level=makeTestLevel();
+    level.terrain=terrainFromFn(-32,750,1,100,42,()=>INNER_MAZE.floor);
+    const solids=buildInnerMaze(level), mask=new RoofMask();
+    mask.setCover(keepRooms(solids)!.cover);
+    const y=INNER_MAZE.floor+2;
+    // The shader blends the four nearest columns, including ones *in* the
+    // wall. Probe just inside each corner and along the middle of each face.
+    for(const {tag,box:{min:a,max:b}} of solids) {
+      if(tag!=='maze-ceiling' && tag!=='maze-lintel')continue;
+      for(const x of [a.x+.01,(a.x+b.x)/2,b.x-.01])for(const z of [a.z+.01,(a.z+b.z)/2,b.z-.01]) {
+        mask.build(undefined,x,y,z);
+        expect(mask.covered(x,a.y-.01,z),`${tag} at ${x},${z}`).toBe(1);
+      }
+    }
+    const {entry,exit}=INNER_MAZE.stairs;
+    mask.build(undefined,28,y,exit.z0);
+    for(let z=exit.z0;z<=exit.z1;z+=.125)expect(mask.covered(28,y,z)).toBe(1);
+    // The eye crosses the threshold; the same flake keeps its world-space opacity.
+    for(const eye of [entry.z0-3,entry.z0+3]) {
+      mask.build(undefined,26,y,eye);
+      expect(mask.covered(26,y,entry.z0)).toBe(1);
+      expect(mask.covered(26,y,entry.z0-.5)).toBe(.5);
+      expect(mask.covered(26,y,entry.z0-1)).toBe(0);
+    }
+    mask.dispose();
   });
 
   it.each([66,78])('leaves the full opening clear, from either side of the wall at %i m',floor=>{
