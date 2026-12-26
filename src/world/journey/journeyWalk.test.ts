@@ -13,7 +13,6 @@ import { emptyInput } from '../../core/input';
 import { PhysicsWorld } from '../../core/physics';
 import { Sim } from '../../core/sim';
 import { applyDebugStart, resolveDebugStart } from '../../game/debugStart';
-import { PALACE_SHRINES } from './palace/shrines';
 import { ShrineTracker, shrinesOf } from '../../game/resume';
 import { createPlayer, type Player } from '../../mechanics/player';
 import { longJump, slotChain } from '../../mechanics/player/jumpkit';
@@ -22,7 +21,7 @@ import type { RoutePoint } from '../riverValley';
 import { components } from '../../game/registry';
 import { buildJourney, JOURNEY_CUT, JOURNEY_PARTS } from '../ascent/journey';
 import { ASCENT_ROUTE } from '../ascent/route';
-import { LEG3_SLOT, LEG4_JOURNEY } from '../relief';
+import { LEG3_SLOT } from '../relief';
 import { LEG3_GORGE } from './leg3';
 import { STRETCH_OF } from '../stretch';
 import { STONE_BRIDGE, STONE_BRIDGE_OF } from '../stoneBridge';
@@ -30,7 +29,6 @@ import { leap } from '../stoneBridge.testkit';
 import { FOREST_DESIGN } from './forestHunt.design';
 import { phaseKit } from '../../mechanics/player/jumpkit';
 import { inp } from '../../mechanics/player/testkit';
-import { ozDeep } from './stretch.testkit';
 
 const T = { timeout: 3_600_000 };
 const ARENAS = ['A2', 'A3', 'A4'] as const;
@@ -145,7 +143,7 @@ function valleyWay(L: Level, sim: Sim, player: Player, go: (name: string, pts: R
 }
 
 describe('the whole journey: start → the Shogun\'s hall (all four arenas, at=start&skip=4, the real GateController)', () => {
-  it('the real player walks every leg and crosses every gap and gorge to the hall\'s floor; every shrine in route order', T, () => {
+  it('the real player walks every leg and crosses every gap and gorge to the palace; every shrine in route order', T, () => {
     const J = journey('at=start&skip=4');
     const { L, sim, player } = J;
     // (#330 — a skipped fort loses its whole garrison — is on main, not on this base: until the world coder's merge of main,
@@ -221,34 +219,13 @@ describe('the whole journey: start → the Shogun\'s hall (all four arenas, at=s
     const stair = P.ctx.layout.paths.find((p) => p.id === 'great-stair');
     stage('the Ronin\'s court and the great stair', [{ x: g3.x, z: g3.z + 1.5 }, xz(c3m), ...(stair ? stair.points.map(([x, , z]) => ({ x, z })) : []), xz(road4[0])], 40);
     // 6. leg 4: the forest, the village, the climb, the forecourt, the gorge stair to the run-up; the chain (three kicks)
-    const GJ = ozDeep(LEG4_JOURNEY.gorge, L); // (the layout in OLD coordinates, read on the stretched level)
-    const runX = GJ.faces.west.x1;
-    const start4 = { x: runX + 3.5, z: GJ.entry.z0 - 5.5 };
     const v4 = valleyWay(L, sim, player, (name, pts) => stage(name, pts, 40));
-    stage('leg 4 to the temple gorge', [...road4.slice(1).filter((p) => p.z > (v4 ? v4.end.z + 1 : -Infinity) && p.z < GJ.entry.z0 - 5.5).map(xz), start4], 40);
-    const c4 = slotChain(sim, player, { wall: { from: { x: runX, z: GJ.entry.z0 + 0.5 }, to: { x: runX, z: GJ.faces.west.z1 } }, exchanges: 3 });
-    console.log(`WALK the temple gorge: ${c4.runs.length} runs, first ground ${c4.firstGround ? `(${c4.firstGround.x.toFixed(1)}, ${c4.firstGround.y.toFixed(2)}, ${c4.firstGround.z.toFixed(1)})` : 'none'}`);
-    expect(c4.firstGround && c4.firstGround.z >= GJ.far.z0 - 1.3, 'across the temple gorge').toBe(true);
-    for (let k = 0; k < 20; k++) sim.step(emptyInput(), FIXED_DT);
-    // 7. the far deck to the Shogun's doorway and onto his hall's floor
-    const A4 = fort(4);
-    const hall = mid(A4.courtyard);
-    const g4 = mid(wayIn(A4));
-    const bx = (b: Box3) => `x ${b.min.x.toFixed(1)}…${b.max.x.toFixed(1)} y ${b.min.y.toFixed(1)}…${b.max.y.toFixed(1)} z ${b.min.z.toFixed(1)}…${b.max.z.toFixed(1)}`;
-    console.log(`WALK A4: gate ${A4.gate ? bx(A4.gate) : 'none'}; entrances ${A4.entrances.map(bx).join(' | ')}; court ${bx(A4.courtyard)}; bounds ${bx(A4.bounds)}`);
-    // (the hall's doors are in its south wall, under the court: from the annex's doorway west along the court to them)
-    // (the road ends at the annex's doorway (26, 820); its opening into the court is the court's east side at x 22,
-    // z 817.5…822.5 — straight through it, across the court to the hall's south doors (the fort's gate), onto the floor)
-    const door = road4[road4.length - 1];
-    stage('the far deck to the Shogun\'s hall', [...road4.filter((p) => p.z >= GJ.far.z0).map(xz), { x: door.x - 8, z: door.z }, { x: g4.x, z: g4.z - 4 }, { x: g4.x, z: g4.z + 1 }, xz(hall)], 40);
-    expect(A4.courtyard.min.x <= player.pos.x && player.pos.x <= A4.courtyard.max.x && A4.courtyard.min.z <= player.pos.z && player.pos.z <= A4.courtyard.max.z, "on the hall's floor").toBe(true);
-    // every shrine passed, in the level's route order (this walk takes the temple gorge to his door: the palace's TERRACE and
-    // FORECOURT shrines stand on the way round by its west wing, walked by `palace/shrines.test.ts`)
-    const westWing = new Set(PALACE_SHRINES.filter((s) => s.key === 'TERRACE' || s.key === 'FORECOURT').map((s) => s.name));
-    expect(L.checkpoints.filter((c) => c.shrine && westWing.has(c.name ?? '')).length, 'exactly the two west-wing shrines are exempt').toBe(2);
-    const want = L.checkpoints.filter((c) => c.shrine && !westWing.has(c.name ?? '')).map((c) => c.id);
-    console.log(`WALK shrines passed ${J.shrines.map((id) => L.checkpoints.find((c) => c.id === id)!.name).join(' → ')} (of ${want.length})`);
-    expect(J.shrines).toEqual(want);
+    // (to the open place before the palace's first gate: from there palace/fullWalk.test.ts walks on, through the garden to the Shogun's doors)
+    stage('leg 4 to the palace', road4.slice(1).filter((p) => p.z > (v4 ? v4.end.z + 1 : -Infinity) && p.z < 755).map(xz), 40);
+    const order = L.checkpoints.filter((c) => c.shrine).map((c) => c.id).filter((id) => J.shrines.includes(id));
+    console.log(`WALK shrines passed ${J.shrines.map((id) => L.checkpoints.find((c) => c.id === id)!.name).join(' → ')}`);
+    expect(J.shrines, 'in route order').toEqual(order);
+    expect(J.shrines.length).toBeGreaterThan(8);
   });
 
   it("leg 4's debug starts: leg4-forest, -village, -climb, -forecourt, -gorge, each skipping 3 forts (journeyLeg4's)", T, (ctx) => {
@@ -264,52 +241,6 @@ describe('the whole journey: start → the Shogun\'s hall (all four arenas, at=s
     console.log(`WALK leg 4 sections (journeyLeg4): ${got.map((q) => `${q.id}(skip ${q.skip})`).join(', ') || 'none'}; on the level: ${(L.sections ?? []).map((q) => q.id).join(', ')}`);
     expect(got.map((q) => q.id).sort()).toEqual([...ids].sort());
     for (const q of got) expect(q.skip, q.id).toBe(3);
-  });
-
-  (SECTIONS_ON_LEVEL ? it : it.todo)("leg 4 from its own debug start (?at=leg4-forest&skip=3): the forest, the village, the climb, the temple gorge, to the Shogun's door (his hall on the full head; its shut gate on the skeleton head)", T, (ctx) => {
-    if (!JOURNEY_PARTS.get(journeyLevel(ARENAS))!.legs[2]) {
-      console.log('WALK leg 4 from leg4-forest: journeyLeg4 is NOT APPLIED on this base (the skeleton head applies it)');
-      return ctx.skip();
-    }
-    const J = journey('at=leg4-forest&skip=3');
-    const { L, sim, player } = J;
-    const P = JOURNEY_PARTS.get(L)!;
-    const road4 = P.legs[2].checks.road;
-    const GJ = ozDeep(LEG4_JOURNEY.gorge, L); // (the layout in OLD coordinates, read on the stretched level)
-    const runX = GJ.faces.west.x1;
-    valleyWay(L, sim, player, (name, pts) => {
-      const r = driveRoute(sim, player, [xz(player.pos), ...pts], { legTimeout: 40 });
-      console.log(`WALK (from leg4-forest) ${name}: ${r.legs}/${pts.length} legs, ${(r.steps * FIXED_DT).toFixed(0)} s, failure ${r.failure}`);
-      expect(r.failure, name).toBeNull();
-    });
-    const r1 = driveRoute(sim, player, [xz(player.pos), ...road4.filter((p) => p.z > player.pos.z + 1 && p.z < GJ.entry.z0 - 5.5).map(xz), { x: runX + 3.5, z: GJ.entry.z0 - 5.5 }], { legTimeout: 40 });
-    console.log(`WALK leg 4 (from leg4-forest) to the temple gorge: ${r1.legs} legs, failure ${r1.failure}`);
-    expect(r1.failure).toBeNull();
-    const c4 = slotChain(sim, player, { wall: { from: { x: runX, z: GJ.entry.z0 + 0.5 }, to: { x: runX, z: GJ.faces.west.z1 } }, exchanges: 3 });
-    expect(c4.firstGround && c4.firstGround.z >= GJ.far.z0 - 1.3, 'across the temple gorge').toBe(true);
-    for (let k = 0; k < 20; k++) sim.step(emptyInput(), FIXED_DT);
-    const A4 = L.forts.find((f) => /Shogun|hall/i.test(f.name)) ?? L.forts[3];
-    const door = road4[road4.length - 1];
-    if (A4 && A4.bossSpawnId >= 0) {
-      const g4 = mid(wayIn(A4));
-      const r2 = driveRoute(sim, player, [xz(player.pos), ...road4.filter((p) => p.z >= GJ.far.z0).map(xz), { x: door.x - 8, z: door.z }, { x: g4.x, z: g4.z - 4 }, { x: g4.x, z: g4.z + 1 }, xz(mid(A4.courtyard))], { legTimeout: 40 });
-      console.log(`WALK leg 4 on to the hall's floor: ${r2.legs} legs, failure ${r2.failure}`);
-      expect(r2.failure).toBeNull();
-    } else {
-      // the skeleton head: the Shogun's hall is a SEAL-ONLY fort — its shut door is `seal[0]` (the world coder); walk to
-      // the door, then try through it: the walk stops there, outside the hall
-      expect(A4, "the Shogun's fort").toBeTruthy();
-      const shut = A4!.seal![0];
-      const s0 = mid(shut);
-      const g4 = mid(A4!.courtyard);
-      const r2 = driveRoute(sim, player, [xz(player.pos), ...road4.filter((p) => p.z >= GJ.far.z0).map(xz), { x: door.x - 8, z: door.z }, { x: s0.x, z: shut.min.z - 1.5 }], { legTimeout: 40 });
-      console.log(`WALK leg 4 on to the Shogun's SHUT door (seal[0], the skeleton head): ${r2.legs} legs, failure ${r2.failure}, at (${player.pos.x.toFixed(1)}, ${player.pos.z.toFixed(1)})`);
-      expect(r2.failure).toBeNull();
-      const r3 = driveRoute(sim, player, [xz(player.pos), xz(g4)], { legTimeout: 15 });
-      console.log(`WALK leg 4 through the shut door: failure ${r3.failure}, at (${player.pos.x.toFixed(1)}, ${player.pos.z.toFixed(1)})`);
-      expect(r3.failure, 'stopped at the shut door').not.toBeNull();
-      expect(player.pos.z, 'outside the hall').toBeLessThan(shut.max.z + 0.5);
-    }
   });
 
   (SECTIONS_ON_LEVEL ? it : it.todo)("every leg-4 section resolves as the game's debug start (?at=<id>): leg4-forest, -village, -climb, -forecourt, -gorge, skipping min(3, forts) forts", T, (ctx) => {
