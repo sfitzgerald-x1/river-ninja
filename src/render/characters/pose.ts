@@ -795,7 +795,7 @@ export class Rig {
       }
     }
     if (layer && a === 'throw') this.throwLayer(p);
-    this.motion?.apply(v, act.time / clip.duration, right, this.fade);
+    this.motion?.apply(v, act.time / clip.duration, right, this.fade, name === actions.run);
   }
   // Compute the contact support point on the actual skinned digits/soles,
   // not at a wrist or ankle. Temporarily translate in parent space and restore
