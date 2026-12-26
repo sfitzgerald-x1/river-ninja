@@ -13,6 +13,31 @@ import { COMBAT, PHANTOM } from '../shared/tuning';
 export function untargetableNow(a: Actor): boolean {
   return (a as { untargetableNow?: () => boolean }).untargetableNow?.() === true;
 }
+
+const phantomClassOf = new WeakMap<Actor, boolean>();
+/** by his class alone: a red ninja can lie in ambush too, and stays markable as ever */
+function isPhantomActor(a: Actor): boolean {
+  if (a.kind !== 'ninja') return false;
+  let ph = phantomClassOf.get(a);
+  if (ph === undefined) phantomClassOf.set(a, (ph = a.view().ninjaClass === 'phantom'));
+  return ph;
+}
+
+/**
+ * Un-agro white ninja (`class: 'phantom'` who has NOT yet gone alert / begun attacking the player: asleep in a hunt,
+ * lying in ambush, or unaware/suspicious). Never given away by lock-on, auto-target, throw/Fire reticles, "Lock on"
+ * hint, shuriken/Fire auto-aim, or the 2.2–5 m early approach prompt (Captain 7f9cfd40). Real hits still count, and
+ * close-range assassination (<= 2.2 m / plunge) still works via `assassinationTargets`.
+ */
+export function hiddenPhantom(a: Actor): boolean {
+  if (!isPhantomActor(a)) return false;
+  const p = a as { inAmbush?: () => boolean; huntRole?: () => string; hunter?: boolean; awareness?: () => string };
+  if (p.inAmbush?.() === true) return true;
+  if (p.hunter && p.huntRole?.() === 'asleep') return true;
+  const aw = p.awareness?.() ?? a.awareness();
+  if (aw === 'alert' || aw === 'searching') return false;
+  return a.view().telegraph === undefined;
+}
 /** An unwon battle's edge lies between them: it turns every blow of his at this one. One who STANDS BY is not meant: to lock
  *  on to him is the player's choice (the Lead, 39ca8838). (A level without battles: it answers on its first check.) */
 const turned = (ctx: SimContext, self: Actor, a: Actor): boolean => hitCrossesEdge(ctx, a, self.id);
@@ -26,7 +51,7 @@ const turned = (ctx: SimContext, self: Actor, a: Actor): boolean => hitCrossesEd
  * choice is refused after it), so every fight without a phased-out phantom or a battle locks byte for byte as on main.
  */
 function lockableNow(a: Actor, ctx: SimContext, self: Actor): boolean {
-  return !untargetableNow(a) && !turned(ctx, self, a);
+  return !untargetableNow(a) && !hiddenPhantom(a) && !turned(ctx, self, a);
 }
 
 /** Surely farther than `reach` (m) from `from`? By the feet, with 3 m of room for chests that are not over them (as pickConeTarget).
@@ -63,6 +88,9 @@ export class ActorFilter {
 }
 /** Every actor but the untargetable ones and those across a battle's edge (the soft pick, the assassination opening, …). */
 export const targetables = new ActorFilter(lockableNow);
+/** Close-range assassination targets (<= 2.2 m / plunge): excludes untargetable & battle-edge, but STILL allows
+ *  assassinating an un-agro white ninja spotted by eye (never used for locks, reticles, or the 2.2–5 m prompt). */
+export const assassinationTargets = new ActorFilter((a, ctx, self) => !untargetableNow(a) && !turned(ctx, self, a));
 /** Active targetables only (excluding `standsBy` waiters): used by `AUTO.on = false` soft cone and kill auto-retarget. */
 export const activeTargetables = new ActorFilter((a, ctx, self) => lockableNow(a, ctx, self) && !standsBy(ctx.physics, a));
 
@@ -145,7 +173,7 @@ export class LockOn {
       this.set(ctx, null);
       return true;
     }
-    if (!t.view().untargetable) return false;
+    if (!t.view().untargetable && !hiddenPhantom(t)) return false;
     this.set(ctx, this.retarget(ctx, self, t));
     return true;
   }
@@ -171,7 +199,7 @@ export class LockOn {
     // UNTARGETABLE (CharacterView.untargetable: a phantom phased out with no possible strike — alive, counted, back only
     // by an ordinary marked arrival): the lock lets go in this very update — the best other lockable enemy, else none.
     // (An ordinary vanish — an attack portal, a teleport — is NOT this: the lock still holds through it, below.)
-    if (t.view().untargetable) {
+    if (t.view().untargetable || hiddenPhantom(t)) {
       this.set(ctx, this.retarget(ctx, self, t));
       return;
     }

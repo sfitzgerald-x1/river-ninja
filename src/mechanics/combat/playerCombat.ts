@@ -32,7 +32,7 @@ import { airUnder, APEX_VY, bodyless, diveTarget, DROP_ANIM, DROP_HIT_KIND, DROP
 import { DEPTH, stepDisplacement, stepVelocity, swipeTiming, type SwipeEventExtra, type SwipeRhythm } from './depth';
 import { AutoAim } from './autoAim';
 import { AUTO, mayTurnTo, offYaw, pickAutoTarget, pickConeTarget, sees, type Blow } from './autoTarget';
-import { activeTargetables, beyond, hiddenButAlive, LockOn, targetables, untargetableNow } from './lockOn';
+import { activeTargetables, assassinationTargets, beyond, hiddenButAlive, hiddenPhantom, LockOn, targetables, untargetableNow } from './lockOn';
 import { isCuttable, Shuriken } from './shuriken';
 
 /**
@@ -775,7 +775,7 @@ export class PlayerCombat implements PlayerCombatModule {
   /** (one predicate instance: no closure per step; T1.1 — a CHEAP body test with no view() call: an actor's own
    *  `noBodyContact` flag and its `presence` field when it keeps one (the Hollow Ronin, the phantom, the Bandit King);
    *  an actor without the field always has its body) */
-  private readonly bodied = (a: Actor): boolean => !cheapBodyless(a) && !untargetableNow(a); // (the throw / Fire pick: bodied and targetable)
+  private readonly bodied = (a: Actor): boolean => !cheapBodyless(a) && !untargetableNow(a) && !hiddenPhantom(a); // (the throw / Fire pick: bodied, targetable, not an un-agro white)
   /** In a level with battles, free throw / Fire auto-aim also skips enemies across an unwon battle's edge (outside a battle: `this.bodied` unchanged). */
   private throwFilter(ctx: SimContext, self: Actor): (a: Actor) => boolean {
     return ctx.level.battles ? (a) => this.bodied(a) && !hitCrossesEdge(ctx, a, self.id) : this.bodied;
@@ -981,7 +981,7 @@ export class PlayerCombat implements PlayerCombatModule {
     this.cameraYaw = input.cameraYaw;
     // V3 abilities: clocks — in SIM time since their last tick (the Player skips combat.update while hurt: no clock
     // pauses in hitstun)
-    this.advanceClocks(ctx);
+    this.advanceClocks(ctx, motor);
     this.rewards(ctx, self);
     this.lockedPresses(ctx);
     this.motorNow = motor;
@@ -1280,7 +1280,7 @@ export class PlayerCombat implements PlayerCombatModule {
     let telegraph = false;
     let lockable = 0;
     for (const o of ctx.actors) {
-      if (o === self || !o.alive() || o.faction === self.faction || untargetableNow(o)) continue;
+      if (o === self || !o.alive() || o.faction === self.faction || untargetableNow(o) || hiddenPhantom(o)) continue;
       const c = chestOf(o);
       const dx = c.x - me.x;
       const dz = c.z - me.z;
@@ -1335,7 +1335,7 @@ export class PlayerCombat implements PlayerCombatModule {
       // a live LOCK owns the aim: the mark is the first body the throw at it would contact (S1)
       intended = ctx.physics.lineOfSight(motor.center(), chestOf(tl0)) ? tl0 : null;
       if (intended && DEPTH.throwAuto) intended = this.firstBodyOnThrow(ctx, self, motor, intended);
-      if (intended && hitCrossesEdge(ctx, intended, self.id)) intended = null;
+      if (intended && (hitCrossesEdge(ctx, intended, self.id) || hiddenPhantom(intended))) intended = null;
     } else if (throwReady && this.throwPossible && DEPTH.throwAuto) {
       // T1.5: the shuriken's OWN mark (its resolved target, when its preview contacts it)
       this.resolveAim(ctx, self, motor, 'shuriken');
@@ -1351,7 +1351,7 @@ export class PlayerCombat implements PlayerCombatModule {
       const lt = this.lockLive(ctx);
       if (lt && !bodyless(lt) && ctx.physics.lineOfSight(motor.center(), chestOf(lt))) {
         intended = this.firstBodyOnThrow(ctx, self, motor, lt, true);
-        if (intended && hitCrossesEdge(ctx, intended, self.id)) intended = null;
+        if (intended && (hitCrossesEdge(ctx, intended, self.id) || hiddenPhantom(intended))) intended = null;
       } else {
         this.resolveAim(ctx, self, motor, 'fire');
         intended = this.wAim.fire.mark;
@@ -1368,7 +1368,7 @@ export class PlayerCombat implements PlayerCombatModule {
       let mR: Actor | null;
       if (lt) {
         mR = !bodyless(lt) && ctx.physics.lineOfSight(motor.center(), chestOf(lt)) ? this.firstBodyOnThrow(ctx, self, motor, lt, true) : null;
-        if (mR && hitCrossesEdge(ctx, mR, self.id)) mR = null;
+        if (mR && (hitCrossesEdge(ctx, mR, self.id) || hiddenPhantom(mR))) mR = null;
       } else {
         this.resolveAim(ctx, self, motor, 'fire');
         mR = this.wAim.fire.mark;
@@ -1377,7 +1377,7 @@ export class PlayerCombat implements PlayerCombatModule {
     }
     if (throwReady && (DEPTH.throwAuto ? !!intended : this.lock.target ? lockThrow : throwable)) out.push('throw');
     // (in a level with battles: only whom Q would take)
-    if (!this.lock.target && lockable > 0 && pickLockTarget(ctx.level.battles ? targetables.of(ctx, self, COMBAT.lockRange) : ctx, self, ctx.input)) out.push('lockOn');
+    if (!this.lock.target && lockable > 0 && pickLockTarget(targetables.of(ctx, self, COMBAT.lockRange), self, ctx.input)) out.push('lockOn');
     if (this.lock.target && this.lock.switchCandidate(ctx, self)) out.push('switchTarget');
     if ((this.assassin || this.approach) && this.action === null) out.push(this.assassin?.kind === 'above' ? 'plunge' : 'assassinate');
     else if (this.backstabTarget && this.action === null) out.push('backstab');
@@ -1813,7 +1813,7 @@ export class PlayerCombat implements PlayerCombatModule {
   private opening(ctx: SimContext, self: PlayerActor, motor: MotorView): AssassinationTarget | null {
     if (motor.mode === 'swim') return null; // no assassination from the water (a plunge needs footing above the target)
     // (filtered BEFORE choosing: a phased-out phantom never hides the next opening)
-    const found = (): AssassinationTarget | null => findAssassinationTarget(targetables.of(ctx, self, Math.max(COMBAT.assassinBehindRange, COMBAT.assassinAboveRadius)), self);
+    const found = (): AssassinationTarget | null => findAssassinationTarget(assassinationTargets.of(ctx, self, Math.max(COMBAT.assassinBehindRange, COMBAT.assassinAboveRadius)), self);
     if (canStartAttack(motor)) return found();
     if (!ATTACHED_MODES.includes(motor.mode)) return null;
     const o = found();
@@ -2164,7 +2164,7 @@ export class PlayerCombat implements PlayerCombatModule {
 
   /** Valid kept mark check (fast, no raycast/sweep): alive, bodied, targetable, within reach, same side of battle edge. */
   private keptMarkValid(ctx: SimContext, self: PlayerActor, origin: Vec3, m: Actor | null, range: number): boolean {
-    if (!m || !m.alive() || cheapBodyless(m) || untargetableNow(m)) return false;
+    if (!m || !m.alive() || cheapBodyless(m) || untargetableNow(m) || hiddenPhantom(m)) return false;
     const ch = chestOf(m);
     if (Math.hypot(ch.x - origin.x, ch.y - origin.y, ch.z - origin.z) > range + 1e-4) return false;
     return !ctx.level.battles || !hitCrossesEdge(ctx, m, self.id);
@@ -2355,7 +2355,7 @@ export class PlayerCombat implements PlayerCombatModule {
           mark = T;
           break;
         }
-        if (!hit || pass === 1 || untargetableNow(hit) || hitCrossesEdge(ctx, hit, self.id) || !isThrowEligible(ctx, self, o, ctx.input, hit, COMBAT.throwAutoRange)) break;
+        if (!hit || pass === 1 || untargetableNow(hit) || hiddenPhantom(hit) || hitCrossesEdge(ctx, hit, self.id) || !isThrowEligible(ctx, self, o, ctx.input, hit, COMBAT.throwAutoRange)) break;
         T = hit;
       }
     }
@@ -3433,7 +3433,7 @@ export class PlayerCombat implements PlayerCombatModule {
   /** The throw direction: auto-targeted (lock → auto pick → straight along the aim, led) or, with DEPTH.throwAuto off,
    *  the old crosshair-biased throwDirection. */
   private throwDir(ctx: SimContext, self: PlayerActor, origin: Vec3, input: SimContext['input'], auto: Actor | null = this.autoAim.target): Vec3 {
-    if (!DEPTH.throwAuto) return throwDirection(ctx.level.battles ? targetables.of(ctx, self, COMBAT.aimRange) : ctx, self, origin, input, this.lock.target);
+    if (!DEPTH.throwAuto) return throwDirection(targetables.of(ctx, self, COMBAT.aimRange), self, origin, input, this.lock.target);
     // an unseen lock and no auto pick: along the frozen last-seen line
     if (this.lockUnseen && this.lockSeen && !(auto && auto.alive())) {
       const dx = this.lockSeen.x - origin.x;
@@ -3714,10 +3714,15 @@ export class PlayerCombat implements PlayerCombatModule {
   }
   private lockedTime = NaN;
   /** Advance the ability clocks to the sim time of `ctx` (at most once per step). */
-  private advanceClocks(ctx: SimContext): void {
+  /** Moving while invisible from Phase drains stillLeft at 2x when moving horizontally (> 0.5 m/s) under own input
+   *  (sneaking included; standing, turning/looking, falling straight down, or being pushed without input stays 1x). */
+  private advanceClocks(ctx: SimContext, motor?: MotorView): void {
     const dt = Number.isNaN(this.abilityTime) ? ctx.dt : Math.max(0, ctx.time - this.abilityTime);
     this.abilityTime = ctx.time;
-    if (dt > 0) this.ab.tick(dt);
+    const movingByInput = !!motor && motor.mode !== 'hurt' && motor.mode !== 'dead'
+      && Math.hypot(ctx.input.move.x, ctx.input.move.y) > 0.1
+      && Math.hypot(motor.vel.x, motor.vel.z) > 0.5;
+    if (dt > 0) this.ab.tick(dt, movingByInput ? 2 : 1);
   }
 
   /**
