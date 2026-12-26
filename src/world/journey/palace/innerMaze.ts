@@ -52,7 +52,7 @@ export const INNER_MAZE = {
     storesEast: room('the dark storerooms, east', 53, 61, 778, 786, 5.5),
     gallery: room('the gallery passage', 15, 35, 775, 781, 5.5),
     beams: room('the tall beam hall', -2, 22, 753, 774, 12),
-    shrine: room('the inner keep shrine', -8, -3, 759, 766, 5),
+    shrine: room('the inner keep shrine', -8, -3, 758.5, 766, 5),
     armoury: room('the armoury', -28, -9, 753, 770, 7),
     knights: room("the knights' hall", -28, -3, 771, 786, 8),
     exit: room('the processional exit hall', -3, 34, 782, 786, 8),
@@ -72,15 +72,23 @@ export const INNER_MAZE = {
   },
   /** the watch alcove's look into the storerooms: 0.8 m high, too low to creep through (`CROUCH_HEIGHT`) */
   slit: { x0: 55.5, x1: 59.5, z0: 777, z1: 778, y0: 67.3, y1: 68.1 },
-  shrine: { id: 26, name: 'Inner Keep shrine', x: -5.5, z: 762.5, yaw: -Math.PI / 2, zone: box3(-7.8, 65.5, 759.5, -3.2, 69.5, 765.5), lantern: [0, 2.4] as [number, number] },
+  shrine: { id: 26, name: 'Inner Keep shrine', x: -5.5, z: 762, yaw: -Math.PI / 2, zone: box3(-7.8, 65.5, 759, -3.2, 69.5, 765.5), lantern: [0, 2.6] as [number, number] },
   /** the entry flight (its foot on the gate's last step, 63.33) and the exit flight (its head: the sanmon's sill) */
   stairs: { entry: { z0: 752, z1: 755, foot: 63.33 }, exit: { z0: 784, z1: 788, top: 68 } },
-  /** the beams' and the gallery's top, and their thickness (beams run wall-to-wall x -2..22, supported by hallPillars at their centre lines z 758.75 & 765.75) */
-  beam: { top: 71, thick: 0.4, x0: -2, x1: 22, zs: [[758, 759.5], [765, 766.5]] as [number, number][] },
-  loft: { top: 74, x0: 19.5, x1: 22, z0: 754, z1: 773 },
-  sideStair: { x0: -2, x1: 4, z0: 753, z1: 758, turn: -0.5, mid: 755.5, head: 3, loftFoot: 15.9 },
+  /** Room 3: four 3x3 m corner timber archer towers (top 2.9 m over floor = 68.9 unlifted; open on 2 sides, >= 3.5 m clear of arch & door 3). Decorative ceiling beams sit at 77.4..78.0 (+8.5 m above tower tops, unreachable). */
+  towers: {
+    top: FLOOR + 2.9,
+    rects: [
+      { name: 'SW', x0: -2, x1: 1, z0: 753, z1: 756, climb: ['+x', '+z'] as const },
+      { name: 'SE', x0: 19, x1: 22, z0: 753, z1: 756, climb: ['-x', '+z'] as const },
+      { name: 'NW', x0: -2, x1: 1, z0: 771, z1: 774, climb: ['+x', '-z'] as const },
+      { name: 'NE', x0: 19, x1: 22, z0: 767.5, z1: 770.5, climb: ['-x', '-z'] as const },
+    ] as readonly { name: string; x0: number; x1: number; z0: number; z1: number; climb: readonly ('+x' | '-x' | '+z' | '-z')[] }[],
+  },
+  beam: { top: 78, thick: 0.6, x0: -2, x1: 22, zs: [[757, 758.5], [768.25, 769.75]] as [number, number][] },
   pillar: 1.2,
-  hallPillars: [[5.5, 758.75], [14, 758.75], [5.5, 765.75], [14, 765.75]] as [number, number][],
+  /** 4 floor cover pillars positioned so all 6 tower-to-tower sightlines stay 100% unobstructed */
+  hallPillars: [[6.5, 757.0], [13.5, 757.0], [6.5, 769.0], [13.5, 769.0]] as [number, number][],
   knightPillars: [[-18, 775], [-12, 775], [-18, 781], [-12, 781]] as [number, number][],
   table: { x0: 46, x1: 53, z0: 757.5, z1: 760.5, high: 0.85 },
   crates: { at: [[41, 775], [48, 775], [57, 782]] as [number, number][], size: 1, high: 0.85 },
@@ -206,18 +214,10 @@ export function buildInnerMaze(level: Level): Solid[] {
   // THE PROCESSIONAL FLIGHT up to the sanmon
   flight(D.exit.x0, D.exit.x1, Ex.z0, Ex.z1, Ex.z1, FLOOR, Ex.top);
 
-  // THE BEAM HALL's TIMBER: the two beams, the gallery, the side stair up to the first beam and from there to the gallery
-  const B = M.beam, G = M.loft, S = M.sideStair;
+  // ROOM 3 TIMBER: four 3x3 m corner archer towers (top 2.9 m over floor, open on 2 sides, easy single-jump + ledge-pull for player & reds) + high decorative ceiling timbers (+8.5 m above tower tops)
+  const B = M.beam;
+  for (const tw of M.towers.rects) wood(tw.x0, tw.x1, FLOOR, M.towers.top, tw.z0, tw.z1, 'maze-tower');
   for (const [z0, z1] of B.zs) wood(B.x0, B.x1, B.top - B.thick, B.top, z0, z1, 'maze-beam');
-  wood(G.x0, G.x1, G.top - B.thick, G.top, G.z0, G.z1, 'maze-gallery');
-  const rise = B.top - FLOOR, n = 17, low = 8, up = (k: number) => FLOOR + (rise * k) / n;
-  const runLow = (S.x1 - S.turn) / (low - 1), runHigh = (S.head - S.turn) / (n - low - 1);
-  for (let k = 1; k < low; k++) wood(S.x1 - runLow * k, S.x1 - runLow * (k - 1), foot, up(k), S.z0, S.mid, 'maze-stair');
-  wood(S.x0, S.turn, foot, up(low), S.z0, S.z1, 'maze-stair');
-  for (let k = low + 1; k < n; k++) wood(S.turn + runHigh * (k - low - 1), S.turn + runHigh * (k - low), foot, up(k), S.mid, S.z1, 'maze-stair');
-  wood(S.head, S.x1, foot, B.top, S.mid, S.z1, 'maze-stair');
-  const m = 10, step = (G.x0 - S.loftFoot) / (m - 1);
-  for (let k = 1; k < m; k++) wood(S.loftFoot + step * (k - 1), S.loftFoot + step * k, B.top, B.top + ((G.top - B.top) * k) / m, B.zs[0][0], B.zs[0][1], 'maze-stair');
 
   // THE PILLARS and the furnishings
   const h = M.pillar / 2, c = M.crates.size / 2, T = M.table;

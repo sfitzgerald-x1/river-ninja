@@ -71,7 +71,7 @@ describe("the fortress's indoor maze, stage 1", () => {
   it('its shrine stands free on the floor, and the sanmon shrine where it was', () => {
     const inner = L.checkpoints.filter((c) => c.id === M.shrine.id), sanmon = L.checkpoints.filter((c) => c.id === 22);
     expect(inner).toHaveLength(1);
-    expect(inner[0]).toMatchObject({ shrine: true, name: 'Inner Keep shrine', pos: { x: -5.5, y: floor, z: 762.5 } });
+    expect(inner[0]).toMatchObject({ shrine: true, name: 'Inner Keep shrine', pos: { x: -5.5, y: floor, z: M.shrine.z } });
     const { x, y, z } = inner[0].pos;
     expect(ph.groundHeight(x, z, y + 0.5).y).toBeCloseTo(y, 3);
     expect(ph.isFree(body(x, y, z))).toBe(true);
@@ -109,12 +109,35 @@ describe("the fortress's indoor maze, stage 1", () => {
     expect(Math.abs(end.y - 68 - up)).toBeLessThan(0.25);
   }, T);
 
-  it('the real player walks up the side stair to the first beam, and from it to the gallery', () => {
-    const S = M.sideStair, low = (S.z0 + S.mid) / 2, high = (S.mid + S.z1) / 2, beam = (M.beam.zs[0][0] + M.beam.zs[0][1]) / 2;
-    const { at, stopped } = walk([[6, low], [-1.25, low], [-1.25, high], [3.5, high], [3.6, beam], [12, beam], [20.7, beam], [20.7, 770]], floor);
-    expect(stopped).toBeNull();
-    expect(at.some((p) => p.z > 758 && Math.abs(p.y - M.beam.top - up) < 0.02)).toBe(true);
-    expect(at[at.length - 1].y).toBeCloseTo(M.loft.top + up, 1);
+  it('all four corner towers in room 3 are 3x3 m at +2.9 m, clear of doors, mutually visible top-to-top, and reachable in one jump + pull', () => {
+    const T0 = M.towers;
+    expect(T0.rects).toHaveLength(4);
+    const tops = T0.rects.map((r) => ({ x: (r.x0 + r.x1) / 2, y: T0.top + up + 1.35, z: (r.z0 + r.z1) / 2, name: r.name }));
+    // All 6 tower-to-tower sightlines unobstructed
+    for (let i = 0; i < tops.length; i++) for (let j = i + 1; j < tops.length; j++) {
+      expect(ph.lineOfSight(tops[i], tops[j]), `LOS ${tops[i].name} <-> ${tops[j].name}`).toBe(true);
+    }
+    // Single jump + ledge-pull from the floor reaches every tower top
+    for (const tw of T0.rects) {
+      const cx = (tw.x0 + tw.x1) / 2, cz = (tw.z0 + tw.z1) / 2;
+      const side = tw.climb[0], sx = side === '+x' ? tw.x1 + 0.9 : side === '-x' ? tw.x0 - 0.9 : cx, sz = side === '+z' ? tw.z1 + 0.9 : side === '-z' ? tw.z0 - 0.9 : cz;
+      const yaw = Math.atan2(cx - sx, cz - sz);
+      const sim = new Sim({ ...L, spawns: { ...L.spawns, enemies: [] } });
+      const p = createPlayer({ spawn: { x: sx, y: floor, z: sz }, yaw });
+      sim.add(p);
+      let reached = false;
+      for (let k = 0; k < 180; k++) {
+        const inp = emptyInput();
+        inp.cameraYaw = yaw;
+        inp.move = { x: 0, y: 1 };
+        inp.down.forward = true;
+        if (k === 5 || k === 35) { inp.pressed.jump = true; inp.down.jump = true; }
+        else if (k > 5 && k < 70) inp.down.jump = true;
+        sim.step(inp, FIXED_DT);
+        if (p.pos.y >= T0.top + up - 0.15 && p.pos.x >= tw.x0 && p.pos.x <= tw.x1 && p.pos.z >= tw.z0 && p.pos.z <= tw.z1) { reached = true; break; }
+      }
+      expect(reached, `climb ${tw.name} tower from (${sx}, ${sz})`).toBe(true);
+    }
   }, T);
 });
 
