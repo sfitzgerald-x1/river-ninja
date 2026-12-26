@@ -161,10 +161,15 @@ export function buildDrillYard(level: Level, lowLanding = true): Solid[] {
   b.stair('+z', w2.z0 - 3.6, w2.z0, w2.stair - 1.25, w2.stair + 1.25, deck, 'walk-stair');
   b.merlons(true, w2.x0, w2.x1, w2.z0, w2.z0 + 0.4, deck, [[w2.ramp - 1.25, w2.ramp + 1.25], [w2.stair - 1.25, w2.stair + 1.25]]);
 
-  // THE STABLE FRONT: its roof over the covered passage (71.8: the most the ladder allows under the 80 walls), its posts
+  // THE STABLE FRONT: pitched roof in 4 stepped courses (1.375 m each <= SLIDE_TOP_MAX_WIDTH, falling +x toward the yard with slideTop) over the covered passage; footprint and 5 posts stay.
   const St = D.stable;
   for (const z of St.posts) b.block(St.x1 - 0.4, z, St.x1, z + 0.4, St.roof - 0.3, 'wood', 'stable-post');
-  b.slab(St.x0, St.roof - 0.3, St.z0, St.x1, St.roof, St.z1, 'roof', 'stable-roof');
+  const courses = 4, stepW = (St.x1 - St.x0) / courses, stepH = 0.35;
+  for (let i = 0; i < courses; i++) {
+    const x0 = St.x0 + i * stepW, x1 = i + 1 === courses ? St.x1 : x0 + stepW;
+    const top = Math.round((St.roof + (courses - 1 - i) * stepH) * 100) / 100;
+    b.slab(x0, St.roof - 0.3, St.z0, x1, top, St.z1, 'roof', 'stable-roof').slideTop = true;
+  }
   // THE DRESSING: the parade dais (1 m), the well (0.9), the drill posts, the racks, five low walls (≤ 1.2) as cover
   b.block(D.dais.x0, D.dais.z0, D.dais.x1, D.dais.z1, D.dais.top, 'stone', 'dais');
   const Wl = D.well;
