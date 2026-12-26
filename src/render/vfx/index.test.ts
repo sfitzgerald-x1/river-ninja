@@ -2079,6 +2079,22 @@ describe('motion ink', () => {
     vfx.update(0.6, [], 0.66); expect(decals.count).toBe(0);
   });
 
+  it('brakes in pale powder instead of laying three black decals on snowy ground', () => {
+    const { vfx, scene } = harness();
+    const snow = vi.fn((_x: number, y: number) => y === 0);
+    vfx.setWeatherCover([], snow);
+    vfx.update(.02, [runner('sprint', 12.5)], .02);
+    const pool = vfx as unknown as { head: number; flecks: { color: T.Color }[] };
+    const start = pool.head;
+    vfx.update(.02, [runner('skid', 11.8)], .04);
+    const fan = pool.flecks.slice(start, pool.head);
+    expect(fan.length).toBeGreaterThan(0);
+    expect(fan.every(f => f.color.b > f.color.r && f.color.r > .3)).toBe(true);
+    vfx.update(.02, [runner('idle', 0)], .06);
+    expect(snow).toHaveBeenCalledTimes(1);
+    expect((scene.getObjectByName('Ink decals') as T.InstancedMesh).count).toBe(0);
+  });
+
   it.each([false, true])('launches a rearward dodge fan at the right height (air: %s)', air => {
     const { bus, vfx, drops } = harness();
     bus.emit('dodge', { id: 1, pos, dir: v3(1, 0, 0), air });
