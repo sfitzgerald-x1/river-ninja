@@ -1,0 +1,36 @@
+.rn-victory {
+  position: fixed;
+  z-index: 20;
+  display: flex;
+  gap: clamp(8px, 1.4vw, 20px);
+  left: 50%;
+  transform: translateX(-50%);
+  opacity: 0;
+}
+.rn-victory > :is(.rn-again, .rn-share) {
+  position: relative;
+  inset: auto;
+  transform: none;
+  height: 50px;
+  min-width: min(41vw, 188px);
+  box-sizing: border-box;
+  padding: 0 min(3vw, 22px);
+  animation: none;
+  opacity: 1;
+  font-size: clamp(13px, 3.6vw, 16px);
+  white-space: nowrap;
+  justify-content: center;
+  letter-spacing: .025em;
+}
+.rn-victory .rn-again { background: #1b1816; color: #fff7e7; box-shadow: 0 5px 16px #32201522; }
+.rn-victory .rn-share { background: #f4efe3bd; color: #211918; border: 1px solid; box-shadow: none; }
+.rn-victory.touch > * { height: 48px; }
+.rn-victory:not(.touch) .rn-again::after {
+  content: 'R  /  Space  /  Click';
+  position: absolute;
+  top: calc(100% + 10px);
+  left: 0;
+  right: 0;
+  font: italic 14px Georgia, serif;
+  color: #534940;
+}
