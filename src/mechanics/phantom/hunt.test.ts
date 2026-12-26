@@ -71,7 +71,7 @@ describe('the hunt: its ground and the notice by ear', () => {
     expect(hears(post, yaw, at(0, 0, -1.2), 'sneak', true)).toBe(false); // from behind: silent to it
     expect(hears(post, yaw, at(0, 0, 3.01), 'sneak', true)).toBe(false);
     expect(hears(post, yaw, at(0, 0, 0.5), 'still', true)).toBe(false);
-    expect(HUNT.strikers).toBe(3);
+    expect(HUNT.strikers).toBe(2);
     expect(HUNT.drawnShadows).toBe(4);
   });
   it('MEMBERSHIP: a hunt group only if EVERY spawn of the groupId is an ambush phantom of the SAME hunt posted inside its bounds, and no boss group', () => {

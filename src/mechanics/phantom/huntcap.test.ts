@@ -8,10 +8,108 @@ import { box3 } from '../../core/math';
 import { BODY_SIZE, FIXED_DT, type SimContext } from '../../core/contract';
 import { isSlideTop, onCapAt } from '../shared/kinematics';
 import { HUNT } from './hunt';
+import { arrivalRank, inCameraFrame } from './appear';
 import { at, huntField, huntWorld, huntWorldReal, Puppet } from './huntkit';
 
 type B = any; // eslint-disable-line @typescript-eslint/no-explicit-any
 const R = BODY_SIZE.ninja.radius, H = BODY_SIZE.ninja.height;
+
+describe('THE HUNT: close exchange', () => {
+  function exchange() {
+    const { level } = huntField({ spacing: 0, nest: false, pair: false, lone: [at(6, 0, -10), at(-6, 0, -10), at(9, 0, -9)] });
+    const p = new Puppet(at(0, 0, -17));
+    Object.assign(p, { camera: () => ({ pos: at(0, 2.2, -21), yaw: 0 }) });
+    const w = huntWorld(level, p, { activation: true });
+    const input = { ...scriptedInput(), cameraPos: at(0, 2.2, -21), aspect: 16 / 9 };
+    const ctx = () => w.sim.context(input, FIXED_DT);
+    p.vel.z = 6;
+    w.step(input);
+    p.vel.z = 0;
+    w.run(7, () => input, () => w.hunters.some(h => h.view().anim === 'recover'));
+    const h = w.hunters.find(h => h.view().anim === 'recover')!;
+    expect(h).toBeDefined();
+    const swipe = (damage: number) => h.receiveHit({ attackerId: p.id, damage, pos: { ...h.pos }, kind: 'swipe', heavy: false, knockback: at(0, 0, 0) }, ctx());
+    return { w, p, h, swipe, ctx };
+  }
+  it('takes both swipes, blinks once to the opposite visible flank and can still be caught', () => {
+    const { w, p, h, swipe, ctx } = exchange();
+    const before = w.ev('teleport').length;
+    expect(swipe(10).damage).toBe(10);
+    w.run(0.3);
+    expect(w.ev('teleport')).toHaveLength(before);
+    const x = h.pos.x;
+    expect(swipe(10).damage).toBe(10);
+    expect(h.hp()).toBe(16);
+    const r = Math.hypot(h.pos.x - p.pos.x, h.pos.z - p.pos.z);
+    expect(r).toBeGreaterThanOrEqual(4);
+    expect(r).toBeLessThanOrEqual(7);
+    expect(x * h.pos.x).toBeLessThanOrEqual(0);
+    expect(arrivalRank(ctx(), p, h.pos)).not.toBeNull();
+    expect(w.ev('teleport').slice(before).map(e => e.p.phase)).toEqual(['vanish', 'appear']);
+    expect(w.ev('teleport')[before + 1].p.portalId).toBe(1);
+    expect(w.ev('enemyTelegraph')).toHaveLength(1);
+    expect(swipe(1).damage).toBe(1);
+    expect(swipe(1).damage).toBe(1);
+    expect(w.ev('teleport')).toHaveLength(before + 2);
+    console.log(`[exchange] blink ${r.toFixed(2)}m; both hits counted, no second escape`);
+  });
+  it('takes the second blow in place when boxed in, then leaves at a third health', () => {
+    const { w, h, swipe } = exchange();
+    const before = w.ev('teleport').length;
+    w.sim.physics.addSolid({ id: 9551, material: 'stone', box: box3(-9, 0, -14.6, 9, 8, -8) });
+    const origin = { ...h.pos };
+    expect(swipe(10).damage).toBe(10);
+    expect(swipe(10).damage).toBe(10);
+    expect(h.pos).toEqual(origin);
+    expect(w.ev('teleport')).toHaveLength(before);
+    expect(swipe(4).damage).toBe(4);
+    w.run(1);
+    expect(h.hp()).toBe(12);
+    expect(h.huntPhased()).toBe(true);
+  });
+  it('losing a partner sends the survivor back without a replacement or an extra cut', () => {
+    const { w, h, swipe } = exchange();
+    const partner = w.hunters.find(a => a !== h && a.huntRole() === 'striker')!;
+    expect(swipe(36).killed).toBe(true);
+    w.run(5);
+    expect(partner.huntPhased()).toBe(true);
+    expect(w.ev('enemyTelegraph')).toHaveLength(1);
+  });
+  it('leaves recovery moving, opens a fresh full warning on foot and never brings in a third fighter', () => {
+    const { w, p, h, ctx } = exchange();
+    let still = 0, max = 0, peak = 0, visible = 0;
+    for (let k = 0; k < 480; k++) {
+      const { x, z } = h.pos;
+      w.step(ctx().input);
+      if (h.huntTelling()) {
+        if (!visible) {
+          expect(Math.hypot(h.pos.x - p.pos.x, h.pos.z - p.pos.z)).toBeGreaterThanOrEqual(HUNT.closeRing[0]);
+          expect(arrivalRank(ctx(), p, h.pos)).not.toBeNull();
+        }
+        const chest = at(h.pos.x, h.pos.y + 1, h.pos.z);
+        if (inCameraFrame(ctx(), p, chest) !== null) visible++;
+      }
+      if (h.huntStandingAt(w.sim.time) && !h.huntTelling() && Math.hypot(x - h.pos.x, z - h.pos.z) < 0.001) still++; else still = 0;
+      max = Math.max(max, still);
+      peak = Math.max(peak, w.hunters.filter(a => a.huntRole() === 'striker' || a.huntInStrikeAt(w.sim.time)).length);
+    }
+    const tells = w.ev('enemyTelegraph', e => e.enemyId === h.id);
+    console.log(`[exchange] still ${(max / 60).toFixed(3)}s, peak ${peak}, warnings ${tells.map(e => e.time.toFixed(3))}`);
+    expect(max).toBeLessThanOrEqual(30);
+    expect(peak).toBeLessThanOrEqual(2);
+    expect(tells).toHaveLength(2);
+    expect(tells.every(e => Number(e.p.duration) >= 0.8)).toBe(true);
+    const cuts = Math.max(...w.hunters.map(a => p.hits.filter(hit => hit.by === a.id).length));
+    let gap = Infinity;
+    for (let i = 1; i < p.hits.length; i++) if (p.hits[i].by !== p.hits[i - 1].by) gap = Math.min(gap, p.hits[i].t - p.hits[i - 1].t);
+    console.log(`[exchange] counter visible ${visible}/48, max cuts ${cuts}, different attackers ${gap.toFixed(3)}s, warnings ${w.ev('enemyTelegraph').map(e => `${e.p.enemyId}@${e.time.toFixed(3)}`)}, hits ${p.hits.map(e => `${e.by}@${e.t.toFixed(3)}`)}`);
+    expect(visible).toBe(48);
+    expect(cuts).toBe(2);
+    expect(Number.isFinite(gap)).toBe(true);
+    expect(gap).toBeGreaterThanOrEqual(HUNT.startGap - 1e-9);
+    expect(w.ctl()?.stats.lulls).toBe(1);
+  });
+});
 
 describe('THE HUNT: the led leap (a stated rule)', () => {
   it('holds a stale led portal inside the close ring and retries without spending a warning', () => {
