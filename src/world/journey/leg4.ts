@@ -54,6 +54,7 @@ import { watchV2AfterStretch } from './watchV2';
 import { watchV2FightAfterStretch } from './watchV2Fight';
 import { WATCH_V2_ON } from './watchV2On';
 import { watchV2WoodsAfterStretch } from './watchV2Woods';
+import { RONIN_WAY_WOODS_ON, roninWayWoodsAfterStretch } from './roninWayWoods';
 import { Heightfield } from '../../core/terrain';
 
 type XZ = [number, number];
@@ -738,6 +739,8 @@ export function journeyLeg4(ctx: JourneyCtx): LegStructures {
   if (WATCH_V2_ON.on) addPostStretch(P.out, watchV2WoodsAfterStretch);
   // ITS FIGHT (watchV2Fight.ts: the camp, the eighteen, the well on the gallery, the battle's entry), after both: explicit ids on what stands; the same switch
   if (WATCH_V2_ON.on) addPostStretch(P.out, watchV2FightAfterStretch);
+  // THE PLATEAU WOOD ABOVE THE SWITCHBACKS AND THE TREE LINE TO THE BROKEN BRIDGE (leg 3, roninWayWoods.ts): negative ids of its own
+  if (RONIN_WAY_WOODS_ON.on) addPostStretch(P.out, roninWayWoodsAfterStretch);
   return P.out;
 }
 

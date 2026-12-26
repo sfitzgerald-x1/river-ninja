@@ -133,6 +133,7 @@ class Stand {
   private tipCount=0;
   private tipReach=0;
   snow?: Set<T.Matrix4>;
+  plateau=false;
   readonly nearRadius:number;
   readonly farRadius:number;
   constructor(readonly kind: Plant, readonly variant: number, horizon:number, readonly slope?: Zone, readonly autumn=false, readonly broad=false, private readonly sun?:T.Vector3) {
@@ -201,7 +202,7 @@ class Stand {
       }
       mesh.boundingSphere = new T.Sphere();
       if(!geometry.boundingSphere) geometry.computeBoundingSphere();
-      mesh.castShadow = brush(this.kind) ? !near : near;
+      mesh.castShadow = !this.plateau && (brush(this.kind) ? !near : near);
       mesh.receiveShadow = true;
       mesh.instanceMatrix.setUsage(T.DynamicDrawUsage);
       mesh.count = 0;
@@ -452,7 +453,8 @@ export class Grove {
       // still gets only the instances in range, not the entire 48 m tile.
       const span = slope ? 8 : brush(kind) ? 48 : small(kind) ? 24 : 60;
       const broad = kind==='bamboo' && morning() && inBower(p.x,p.z);
-      const group = `${broad?'opening':autumn?'autumn':kind}-${variant}`;
+      const plateau = tag==='plateau-wood';
+      const group = `${broad?'opening':autumn?'autumn':kind}-${variant}${plateau?'-plateau':''}`;
       const key = level.chunks?.length && !slope ? group :
         `${group}:${slope?.id}:${Math.floor(p.x / span)}:${Math.floor(p.z / span)}`;
       if (!this.stands.has(key)) {
@@ -460,6 +462,7 @@ export class Grove {
         this.stands.set(key, new Stand(kind, variant, this.fade.horizon, slope, autumn, broad, sun));
       }
       const stand=this.stands.get(key)!;
+      stand.plateau=plateau;
       const matrix = stand.place(p, scale, yaw);
       if(kind==='thicket') this.bodyCover.screens.add(matrix,p.x,p.z);
       if (kind === 'bamboo' && rigid) {
