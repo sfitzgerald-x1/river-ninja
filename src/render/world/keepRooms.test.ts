@@ -2,7 +2,9 @@ import { describe, expect, it } from 'vitest';
 import * as T from 'three';
 import type { CharacterView, Solid } from '../../core/contract';
 import { box3, type Box3 } from '../../core/math';
+import { INNER_MAZE } from '../../world/journey/palace/innerMaze';
 import { keepRooms } from './keepRooms';
+import { Finish, Room } from './keepWash';
 
 function rooms(floor:number) {
   const solids:Solid[]=[];
@@ -66,6 +68,44 @@ describe('indoor keep',()=>{
       }
     }
     expect(largest).toBeLessThanOrEqual(.15);
+  });
+
+  it('batches all four stands with a flush deck and a graspable edge on both climbing faces',()=>{
+    const floor=78, hall=INNER_MAZE.rooms.beams, {towers}=INNER_MAZE;
+    const deck=floor+towers.top-INNER_MAZE.floor, solids=rooms(floor);
+    solids.push({id:50,tag:'maze-ceiling',material:'stone',
+      box:box3(hall.x0,floor+12,hall.z0,hall.x1,floor+12.5,hall.z1)});
+    const stands=towers.rects.map(({x0,x1,z0,z1},i):Solid=>({
+      id:51+i,tag:'maze-tower',material:'wood',box:box3(x0,floor,z0,x1,deck,z1),
+    }));
+    const keep=keepRooms([...solids,...stands])!;
+    expect(keep.meshes).toHaveLength(keepRooms(solids)!.meshes.length);
+    const mesh=keep.meshes.find(m=>m.name===`keep-interior-${Room.Beams}`)!;
+    const {position,cut}=mesh.geometry.attributes;
+    const ray=new T.Raycaster();
+    for(const [i,s] of stands.entries()) {
+      expect(keep.parts.has(s)).toBe(true);
+      const bounds=new T.Box3(new T.Vector3().copy(s.box.min),new T.Vector3().copy(s.box.max));
+      const centre=bounds.getCenter(new T.Vector3());
+      // No railings and no deck floating above the collidable top.
+      ray.far=6;
+      ray.set(new T.Vector3(centre.x,deck+5,centre.z),new T.Vector3(0,-1,0));
+      expect(ray.intersectObject(mesh)[0].point.y).toBeCloseTo(deck,4);
+      for(const side of towers.rects[i].climb) {
+        const dir=new T.Vector3(side[1]==='x'?1:0,0,side[1]==='z'?1:0).multiplyScalar(side[0]==='+'?1:-1);
+        ray.set(centre.clone().addScaledVector(dir,2).setY(deck-.1),dir.negate());
+        const hit=ray.intersectObject(mesh)[0];
+        expect(cut.getX(hit.face!.a)).toBe(Finish.Ledge);
+      }
+      let maxY=-Infinity, overhang=0;
+      for(let n=0;n<position.count;n++) {
+        const p=new T.Vector3().fromBufferAttribute(position,n);
+        if(p.y<=floor+.03 || p.y>floor+10 || Math.abs(p.x-centre.x)>2 || Math.abs(p.z-centre.z)>2)continue;
+        maxY=Math.max(maxY,p.y);overhang=Math.max(overhang,bounds.distanceToPoint(p));
+      }
+      expect(maxY).toBeCloseTo(deck,4);
+      expect(overhang).toBeLessThanOrEqual(.15);
+    }
   });
 
   it('culls a room only when a solid wall spans the entire view to it',()=>{

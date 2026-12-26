@@ -172,7 +172,7 @@ export function keepRooms(solids:readonly Solid[]) {
   // Moving doors are owned by CourtBars. Never swallow a future, unknown
   // tag here: an undressed solid must still reach the default Forms pass.
   const tags=new Set(['maze-wall','maze-lintel','maze-roof','maze-ceiling','maze-floor','maze-stair',
-    'maze-table','maze-crate','maze-pillar','maze-beam','maze-gallery','maze-rack','maze-shelf','maze-lamp']);
+    'maze-table','maze-crate','maze-pillar','maze-beam','maze-tower','maze-rack','maze-shelf','maze-lamp']);
   const parts=new Set(solids.filter(s=>tags.has(s.tag??'')));
   const pieces=[...parts], masonry=pieces.filter(s=>s.tag==='maze-wall'||s.tag==='maze-lintel');
   const ceilings=pieces.filter(s=>s.tag==='maze-ceiling');

@@ -25,12 +25,46 @@ function pillar(j:Joinery,box:Box3) {
   }
 }
 
-function beam(j:Joinery,s:Solid) {
-  const {x,y,z,w,h,d}=size(s.box),lo=s.box.min.y, top=s.box.max.y;
-  const gallery=s.tag==='maze-gallery',turn=gallery?pi/2:0;
-  const length=gallery?d:w, span=gallery?w:d, b=j.face(x,z,turn);
+// A closed timber base, not scaffolding the player could pass under. All
+// joinery hangs below the walkable plane, including the pale grasping edge.
+function archerStand(j:Joinery,box:Box3,room:Box3) {
+  const {x,z,w,h,d}=size(box), foot=box.min.y, top=box.max.y;
+  j.box(x,foot+(h-.42)/2,z,w-.12,h-.42,d-.12,root);
+  j.box(x,top-.33,z,w+.068,.26,d+.068,cedar);
+  j.box(x,top-.2,z,w+.13,.064,d+.13,root);
+  j.box(x,top-.106,z,w+.19,.132,d+.19,0xf5d299,Finish.Ledge);
+  j.box(x,top-.02,z,w+.19,.04,d+.19,0xd4a878,Finish.Boards);
+  for(const u of [-1,1])for(const v of [-1,1]) {
+    const X=x+u*(w/2-.135), Z=z+v*(d/2-.135);
+    j.box(X,foot+(h-.44)/2,Z,.356,h-.44,.356,oak);
+    j.box(X,foot+.16,Z,.414,.32,.414,iron,Finish.Metal);
+    j.box(X,top-.53,Z,.448,.194,.448,red);
+  }
+  // The stand by the arch has a third exposed face. Brace every side
+  // open to the room, but don't build a layer buried against a wall.
+  for(const sign of [-1,1])for(const alongX of [true,false]) {
+    const axis=alongX?'z':'x', edge=sign>0?'max':'min';
+    if(Math.abs(room[edge][axis]-box[edge][axis])<.01)continue;
+    const width=alongX?w:d, front=(alongX?d:w)/2;
+    const b=j.face(x,z,alongX?(sign>0?0:pi):sign*pi/2);
+    const pitch=(width-.59)/6;
+    for(let i=0;i<6;i++)b((i-2.5)*pitch,foot+(h-.18)/2,front-.057,pitch-.012,h-.65,.065,0x5e3730);
+    b(0,foot+.23,front-.012,width-.46,.24,.106,cedar);
+    b(0,top-.48,front+.038,.56,.18,.117,oak);
+    const run=width/2-.43, rise=h-.94;
+    for(const end of [-1,1]) {
+      const post=end*(width/2-.135);
+      const length=Math.hypot(run,rise), angle=end*Math.atan2(run,rise);
+      b(end*(.15+run/2),top-.46-rise/2,front-.006,.21,length+.095,.132,0xb07851,Finish.Timber,angle);
+      b(post,top-.34,front+.055,.259,.217,.075,iron,Finish.Metal);
+      b(post,top-.34,front+.106,.082,.082,.042,gold,Finish.Metal,pi/4);
+    }
+  }
+}
+
+function ceilingBeam(j:Joinery,box:Box3) {
+  const {x,y,z,w:length,h,d:span}=size(box),lo=box.min.y, b=j.face(x,z,0);
   b(0,y,0,length,h,span,cedar);
-  b(0,top-.022,0,length,.062,span+.046,0xba8361);
   for(const sign of [-1,1]) {
     b(0,lo,sign*(span/2-.056),length,.165,.179,root);
     b(0,lo+.081,sign*(span/2+.028),length,.028,.027,red);
@@ -99,14 +133,9 @@ function shelf(j:Joinery,box:Box3,room:Box3) {
 export function fixture(j:Joinery,s:Solid,room:Box3) {
   switch(s.tag) {
     case 'maze-pillar':return pillar(j,s.box);
-    case 'maze-beam': case 'maze-gallery':return beam(j,s);
+    case 'maze-beam':return ceilingBeam(j,s.box);
+    case 'maze-tower':return archerStand(j,s.box,room);
     case 'maze-rack':return armour(j,s.box);
     case 'maze-shelf':return shelf(j,s.box,room);
-    case 'maze-stair': {
-      const {x,y,z,w,d,h}=size(s.box);
-      j.box(x,y,z,w,h,d,cedar);
-      j.box(x,s.box.max.y-.047,z,w+.044,.096,d+.038,oak);
-      j.box(x,s.box.max.y-.12,z,w+.012,.052,d+.02,root);
-    }
   }
 }
