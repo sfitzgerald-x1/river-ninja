@@ -856,7 +856,7 @@ export class InkWorldRenderer implements WorldRenderer {
     // (the ground is shaped to the sills of a sloped crossing: ground.ts, `deck`)
     const sill = crossing?.deck && new T.Box2().setFromPoints(crossing.deck.points.map(p => new T.Vector2(p.x,p.z))).expandByScalar(crossing.deck.width/2+2);
     const hills = this.hills = new BehindHills(level.terrain, sill ? [sill] : []);
-    if(!seasons && this.ponds.length) this.mirrorSight=new MirrorSight(terrain,rampart?.panels,sill);
+    if(this.ponds.length) this.mirrorSight=new MirrorSight(terrain,rampart?.panels,sill);
     // The ground itself: whole valleys lie behind the next ridge.
     this.valleys = new BehindHills(level.terrain, [], hills);
     for (const { mesh } of blocks) this.valleys.add(mesh);
