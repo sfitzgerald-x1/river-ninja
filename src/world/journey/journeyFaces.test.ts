@@ -10,6 +10,7 @@ import { createPlayer, type Player } from '../../mechanics/player';
 import { longJump, wallRun } from '../../mechanics/player/jumpkit';
 import { driveRoute } from '../../poc/world/routeDriver';
 import { buildJourney, JOURNEY_PARTS } from '../ascent/journey';
+import { COURT, courtStands } from './palace/templeCourt';
 import { longForm } from './mode';
 
 // THE LEAD's CI BUDGET: by default (every PR) seed 1 only, the gap's long jump and face run ONCE each, the pool exit from
@@ -39,7 +40,11 @@ describe('the journey: every runnable face the legs declare is on the built leve
       P.legs.forEach((leg, i) => {
         const faces = leg.solids.filter((s) => FACE_TAGS.has(s.tag ?? ''));
         counts.push(`leg ${i + 2}: ${faces.length}`);
-        for (const f of faces) if (!L.solids.some((q) => q.tag === f.tag && same(q.box, f.box))) missing.push(`leg ${i + 2} ${f.tag} x ${f.box.min.x.toFixed(2)}…${f.box.max.x.toFixed(2)} z ${f.box.min.z.toFixed(2)}…${f.box.max.z.toFixed(2)}`);
+        for (const f of faces) {
+          // With the Garden of the Four Seasons on, templeCourt.ts removes leg 4's old slot gorge (COURT.gorge, x 50..62, z 840..912).
+          if (i === 2 && courtStands(L) && f.box.max.x >= COURT.gorge.x0 && f.box.min.x <= COURT.gorge.x1 && f.box.min.z < COURT.gorge.z1) continue;
+          if (!L.solids.some((q) => q.tag === f.tag && same(q.box, f.box))) missing.push(`leg ${i + 2} ${f.tag} x ${f.box.min.x.toFixed(2)}…${f.box.max.x.toFixed(2)} z ${f.box.min.z.toFixed(2)}…${f.box.max.z.toFixed(2)}`);
+        }
       });
       console.log(`FACES seed ${seed}: ${counts.join(', ')}; missing ${missing.length}${missing.length ? ': ' + missing.join('; ') : ''}`);
       expect(missing).toEqual([]);

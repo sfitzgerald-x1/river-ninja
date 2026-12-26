@@ -1,172 +1,330 @@
 {
-  "prNamedCaseFiles": ["src/world/journey/summerKeepers.played.test.ts", "src/world/journey/stablesWallEnds.test.ts"],
+  "prNamedCaseFiles": [
+    "src/world/journey/summerKeepers.played.test.ts",
+    "src/world/journey/stablesWallEnds.test.ts"
+  ],
   "nightlySeedRepeats": {
     "src/game/sakuraGates.test.ts": {
-      "the sakura maze's toll gate among the journey's gates > seed 1: each under its own id with its own bar, each with the keepers it names; the palace’s as without the maze": [2, 3]
-    },
-    "src/world/journey/sakuraHidden.test.ts": {
-      "the hidden path to the first shuriken, seed 1 > moves nothing else: every other piece of the level is as it was, but for its number": [2, 3],
-      "the hidden path to the first shuriken, seed 1 > no plant that would hide a man stands on ground the level calls open, in the whole maze: there the white opens his strikes": [2, 3],
-      "the hidden path to the first shuriken, seed 1 > no trunk stands beside the King’s wall: 4 m from its middle at the least, like the maze’s own": [2, 3],
-      "the hidden path to the first shuriken, seed 1 > the path can be walked, the clearing is free, and no gap beside them holds a body": [2, 3],
-      "the hidden path to the first shuriken, seed 1 > the white is seen whole as he steps in; his border holds his way, his post and his circle, and none of the maze’s path": [2, 3],
-      "the hidden path to the first shuriken, seed 1 > the shuriken lies on its stone and can be taken from every side of it, once": [2, 3],
-      "the hidden path to the first shuriken, seed 1 > from the maze’s path, the camp and the tower neither the white nor the find can be seen": [2]
-    },
-    "src/world/journey/waystationVillage.test.ts": {
-      "the waystation village, seed 1 > seven houses, and no trunk within 0.5 m of one": [2, 3],
-      "the waystation village, seed 1 > its ground is clear: no trunk, and no plant but the kitchen garden's": [2, 3],
-      "the waystation village, seed 1 > six runs of fence, 1.1 m over their highest ground, each at least 1.5 m from every house wall": [2, 3],
-      "the waystation village, seed 1 > the fire burns at least 4 m from every solid and every plant": [2, 3],
-      "the waystation village, seed 1 > the guards stand clear: the patrol's two ends and the resting blade, who faces the fire": [2, 3],
-      "the waystation village moves no other solid: its switch off and on > seed 1: every new solid has an id of its own from -2500 down; every other keeps its id and its box, and only trunks on the village's ground go": [2, 3]
-    },
-    "src/game/sakuraShrine.test.ts": {
-      "1. where he is put back > seed 1, the gate shut: on the ground before the bridge, clear of the gate, looking over the bridge": [2, 3],
-      "1. where he is put back > seed 1, the gate open: on the ground before the bridge, clear of the gate, looking over the bridge": [2, 3],
-      "2. only from this side > seed 1: from no place on the maze’s side of the shut bar does it arm": [2, 3],
-      "3. no step to the wall, no slot > seed 1: every solid top by it is a slide-off top or 8.2 m under the wall’s": [2, 3],
-      "4. its quiet > seed 1, the gate shut: nobody has a line to him at the shrine or where he is put back": [2, 3],
-      "4. its quiet > seed 1, the gate open, its keepers gone: nobody has a line to him at the shrine or where he is put back": [2, 3],
-      "4. its quiet > seed 1, the gate shut: no keeper and nobody else of the maze has a way on foot to it": [2, 3],
-      "4. its quiet > seed 1: he stands at it for 20 s, everyone within 60 m alive at his post: nobody is alerted, nobody comes": [2, 3],
-      "5. the real player saves on the bridge’s side of the shut gate only > seed 1: pressed, jumping, sprinting and thrown against it on the maze’s side it is never his; the same on the bridge’s side is": [2, 3],
-      "5. the real player saves on the bridge’s side of the shut gate only > seed 1: struck by the berserker 2506 himself and driven against the bar, neither": [2, 3],
-      "6. dry ground > seed 1: he is put back on level ground 1 m and more from the water, and arms it from dry places only": [2, 3],
-      "6. dry ground > seed 1: how deep the river is beside it; and if it carries him, he comes out on the shrine’s bank": [2, 3]
-    },
-    "src/mechanics/enemies/battleLevels.test.ts": {
-      "the journey's battles > seed 1: nothing is wrong with them": [2, 3]
-    },
-    "src/mechanics/player/returnSide.test.ts": {
-      "a door that has shut over his last safe ground: he goes back on HIS side of it > seed 1: the fallback to the start of the journey is never needed: every resume pose of the level gives valid anchors": [2, 3]
-    },
-    "src/mechanics/player/vineMap.test.ts": {
-      "every vine takes hold of a runner > seed 1": [2, 3]
-    },
-    "src/render/world/firstBridge.test.ts": {
-      "aligns both rails and all four lanterns in built and prebuilt Journey seed 1": [2, 3]
-    },
-    "src/world/ascent/arena4.test.ts": {
-      "nothing on main is renumbered > seed 1: main's solids with their ids, then the four braziers, then her gatehouse": [2, 3]
-    },
-    "src/world/ascent/arenaRecords.test.ts": {
-      "the arenas' records on the stretched journey (Sol on #481) > seed 1": [2, 3],
-      "the arenas' records on the stretched journey (Sol on #481) > THE WHOLE-MAP ORDER JUDGES ALL THREE SEALS (seed 1): nothing past one without passing it": [2, 3]
-    },
-    "src/world/ascent/journey.test.ts": {
-      "the thin journey (preview) > seed 1: every leg's own debug start survives the assembly (`?at=` on the journey)": [2, 3]
-    },
-    "src/world/ascent/journeyA3.test.ts": {
-      "the journey, HEAD 2: the Ronin's court live > seed 1: layout 2's five pieces (eleven solids, no beam), exactly as measured, appended after every other solid, every one a deck of his": [2, 3]
-    },
-    "src/world/ascent/opening.test.ts": {
-      "cut 1A: the opening stretch (spawn → the first fort) > seed 1: every structure is complete and belongs to a declared site (0 site-less solids)": [2, 3]
-    },
-    "src/world/empressRims.test.ts": {
-      "the Empress's rims > journey seed 1: behind her court the rock stands at 50": [2, 3]
-    },
-    "src/world/journey/autumnPathMaples.test.ts": {
-      "autumn trees along the gates' paths, seed 1 > turns pines to maples in place: every other field of the level is identical, ids and order too": [2, 3],
-      "autumn trees along the gates' paths, seed 1 > no pine within 15 m of a path or a gate (but in the den's green ring), none in the view from the stream": [2, 3],
-      "autumn trees along the gates' paths, seed 1 > turns none in the den's ring and none further out; the background keeps at least 100 pines": [2, 3]
-    },
-    "src/world/journey/gatekeepers.test.ts": {
-      "the gatekeepers' yard, seed 1 > coming in he sees all four, the gate and its lock in one picture": [2, 3]
-    },
-    "src/world/journey/stables.test.ts": {
-      "the stables, seed 1 > no reeds stand in the yard, and no growth hides a player where none is drawn": [2, 3],
-      "the stables, seed 1 > only what the step records has changed; removed ids stay unused": [2, 3],
-      "the stables, seed 1 > the cover beside the trail: standable within enemy reach, and a crouching player behind it is hidden from the enemy it is for": [2, 3],
-      "the stables, seed 1 > the finished rock face keeps clear of the houses: level ground 1.4 m round each roof": [2, 3],
-      "the stables, seed 1 > the houses: three gone, two kept under new names, the shed whole and on level ground": [2, 3],
-      "the stables, seed 1 > the names the player sees": [2, 3]
-    },
-    "src/world/palaceSlope.test.ts": {
-      "the hillside outside the palace's west walls > seed 1": [2, 3]
-    },
-    "src/world/rocks.test.ts": {
-      "natural rock is not a box > the ascent preview, seed 1: every rock is round or a buried parkour face": [2, 3]
-    },
-    "src/world/roninLedge.test.ts": {
-      "the Hollow Ronin's reference fights are identical with the ledge closed > seed 1": [2, 3],
-      "the places the reach pins gained: he rests there as before, and gets nowhere new from them > seed 1": [2, 3]
-    },
-    "src/world/water.test.ts": {
-      "the water data rule > the ascent preview, seed 1: every record passes; one Fall record per fall": [2, 3]
-    }
-  },
-    "journeyLongOptional": {
-      "src/world/journey/sakuraHidden.test.ts": {
-        "the hidden path to the first shuriken, seed 4 > from the maze’s path, the camp and the tower neither the white nor the find can be seen": "Pre-existing sight line below 1 m of screening (OPEN.screen).",
-        "the hidden path to the first shuriken, seed 6 > moves nothing else: every other piece of the level is as it was, but for its number": "Pre-existing two trunk gaps of 0.61 m and 0.75 m (OPEN.wedge).",
-        "the hidden path to the first shuriken, seed 6 > from the maze’s path, the camp and the tower neither the white nor the find can be seen": "Pre-existing sight line below 1 m of screening (OPEN.screen).",
-        "the hidden path to the first shuriken, seed 7 > from the maze’s path, the camp and the tower neither the white nor the find can be seen": "Pre-existing sight line below 1 m of screening (OPEN.screen).",
-        "the hidden path to the first shuriken, seed 8 > from the maze’s path, the camp and the tower neither the white nor the find can be seen": "Pre-existing sight line below 1 m of screening (OPEN.screen).",
-        "the hidden path to the first shuriken, seed 9 > from the maze’s path, the camp and the tower neither the white nor the find can be seen": "Pre-existing sight line below 1 m of screening (OPEN.screen).",
-        "the hidden path to the first shuriken, seed 10 > from the maze’s path, the camp and the tower neither the white nor the find can be seen": "Pre-existing sight line below 1 m of screening (OPEN.screen).",
-        "the hidden path to the first shuriken, seed 12 > from the maze’s path, the camp and the tower neither the white nor the find can be seen": "Pre-existing sight line below 1 m of screening (OPEN.screen)."
-      }
-    },
-    "journeyLong": {
-      "src/world/journey/sakuraHidden.test.ts": [
-        "the hidden path to the first shuriken, seed 4 > moves nothing else: every other piece of the level is as it was, but for its number",
-        "the hidden path to the first shuriken, seed 4 > no plant that would hide a man stands on ground the level calls open, in the whole maze: there the white opens his strikes",
-        "the hidden path to the first shuriken, seed 4 > no trunk stands beside the King’s wall: 4 m from its middle at the least, like the maze’s own",
-        "the hidden path to the first shuriken, seed 4 > the path can be walked, the clearing is free, and no gap beside them holds a body",
-        "the hidden path to the first shuriken, seed 4 > the white is seen whole as he steps in; his border holds his way, his post and his circle, and none of the maze’s path",
-        "the hidden path to the first shuriken, seed 4 > the shuriken lies on its stone and can be taken from every side of it, once",
-        "the hidden path to the first shuriken, seed 5 > moves nothing else: every other piece of the level is as it was, but for its number",
-        "the hidden path to the first shuriken, seed 5 > no plant that would hide a man stands on ground the level calls open, in the whole maze: there the white opens his strikes",
-        "the hidden path to the first shuriken, seed 5 > no trunk stands beside the King’s wall: 4 m from its middle at the least, like the maze’s own",
-        "the hidden path to the first shuriken, seed 5 > the path can be walked, the clearing is free, and no gap beside them holds a body",
-        "the hidden path to the first shuriken, seed 5 > the white is seen whole as he steps in; his border holds his way, his post and his circle, and none of the maze’s path",
-        "the hidden path to the first shuriken, seed 5 > the shuriken lies on its stone and can be taken from every side of it, once",
-        "the hidden path to the first shuriken, seed 5 > from the maze’s path, the camp and the tower neither the white nor the find can be seen",
-        "the hidden path to the first shuriken, seed 6 > no plant that would hide a man stands on ground the level calls open, in the whole maze: there the white opens his strikes",
-        "the hidden path to the first shuriken, seed 6 > no trunk stands beside the King’s wall: 4 m from its middle at the least, like the maze’s own",
-        "the hidden path to the first shuriken, seed 6 > the path can be walked, the clearing is free, and no gap beside them holds a body",
-        "the hidden path to the first shuriken, seed 6 > the white is seen whole as he steps in; his border holds his way, his post and his circle, and none of the maze’s path",
-        "the hidden path to the first shuriken, seed 6 > the shuriken lies on its stone and can be taken from every side of it, once",
-        "the hidden path to the first shuriken, seed 7 > moves nothing else: every other piece of the level is as it was, but for its number",
-        "the hidden path to the first shuriken, seed 7 > no plant that would hide a man stands on ground the level calls open, in the whole maze: there the white opens his strikes",
-        "the hidden path to the first shuriken, seed 7 > no trunk stands beside the King’s wall: 4 m from its middle at the least, like the maze’s own",
-        "the hidden path to the first shuriken, seed 7 > the path can be walked, the clearing is free, and no gap beside them holds a body",
-        "the hidden path to the first shuriken, seed 7 > the white is seen whole as he steps in; his border holds his way, his post and his circle, and none of the maze’s path",
-        "the hidden path to the first shuriken, seed 7 > the shuriken lies on its stone and can be taken from every side of it, once",
-        "the hidden path to the first shuriken, seed 8 > moves nothing else: every other piece of the level is as it was, but for its number",
-        "the hidden path to the first shuriken, seed 8 > no plant that would hide a man stands on ground the level calls open, in the whole maze: there the white opens his strikes",
-        "the hidden path to the first shuriken, seed 8 > no trunk stands beside the King’s wall: 4 m from its middle at the least, like the maze’s own",
-        "the hidden path to the first shuriken, seed 8 > the path can be walked, the clearing is free, and no gap beside them holds a body",
-        "the hidden path to the first shuriken, seed 8 > the white is seen whole as he steps in; his border holds his way, his post and his circle, and none of the maze’s path",
-        "the hidden path to the first shuriken, seed 8 > the shuriken lies on its stone and can be taken from every side of it, once",
-        "the hidden path to the first shuriken, seed 9 > moves nothing else: every other piece of the level is as it was, but for its number",
-        "the hidden path to the first shuriken, seed 9 > no plant that would hide a man stands on ground the level calls open, in the whole maze: there the white opens his strikes",
-        "the hidden path to the first shuriken, seed 9 > no trunk stands beside the King’s wall: 4 m from its middle at the least, like the maze’s own",
-        "the hidden path to the first shuriken, seed 9 > the path can be walked, the clearing is free, and no gap beside them holds a body",
-        "the hidden path to the first shuriken, seed 9 > the white is seen whole as he steps in; his border holds his way, his post and his circle, and none of the maze’s path",
-        "the hidden path to the first shuriken, seed 9 > the shuriken lies on its stone and can be taken from every side of it, once",
-        "the hidden path to the first shuriken, seed 10 > moves nothing else: every other piece of the level is as it was, but for its number",
-        "the hidden path to the first shuriken, seed 10 > no plant that would hide a man stands on ground the level calls open, in the whole maze: there the white opens his strikes",
-        "the hidden path to the first shuriken, seed 10 > no trunk stands beside the King’s wall: 4 m from its middle at the least, like the maze’s own",
-        "the hidden path to the first shuriken, seed 10 > the path can be walked, the clearing is free, and no gap beside them holds a body",
-        "the hidden path to the first shuriken, seed 10 > the white is seen whole as he steps in; his border holds his way, his post and his circle, and none of the maze’s path",
-        "the hidden path to the first shuriken, seed 10 > the shuriken lies on its stone and can be taken from every side of it, once",
-        "the hidden path to the first shuriken, seed 11 > moves nothing else: every other piece of the level is as it was, but for its number",
-        "the hidden path to the first shuriken, seed 11 > no plant that would hide a man stands on ground the level calls open, in the whole maze: there the white opens his strikes",
-        "the hidden path to the first shuriken, seed 11 > no trunk stands beside the King’s wall: 4 m from its middle at the least, like the maze’s own",
-        "the hidden path to the first shuriken, seed 11 > the path can be walked, the clearing is free, and no gap beside them holds a body",
-        "the hidden path to the first shuriken, seed 11 > the white is seen whole as he steps in; his border holds his way, his post and his circle, and none of the maze’s path",
-        "the hidden path to the first shuriken, seed 11 > the shuriken lies on its stone and can be taken from every side of it, once",
-        "the hidden path to the first shuriken, seed 11 > from the maze’s path, the camp and the tower neither the white nor the find can be seen",
-        "the hidden path to the first shuriken, seed 12 > moves nothing else: every other piece of the level is as it was, but for its number",
-        "the hidden path to the first shuriken, seed 12 > no plant that would hide a man stands on ground the level calls open, in the whole maze: there the white opens his strikes",
-        "the hidden path to the first shuriken, seed 12 > no trunk stands beside the King’s wall: 4 m from its middle at the least, like the maze’s own",
-        "the hidden path to the first shuriken, seed 12 > the path can be walked, the clearing is free, and no gap beside them holds a body",
-        "the hidden path to the first shuriken, seed 12 > the white is seen whole as he steps in; his border holds his way, his post and his circle, and none of the maze’s path",
-        "the hidden path to the first shuriken, seed 12 > the shuriken lies on its stone and can be taken from every side of it, once"
+      "the sakura maze's toll gate among the journey's gates > seed 1: each under its own id with its own bar, each with the keepers it names; the palace’s as without the maze": [
+        2,
+        3
       ]
     },
+    "src/world/journey/sakuraHidden.test.ts": {
+      "the hidden path to the first shuriken, seed 1 > moves nothing else: every other piece of the level is as it was, but for its number": [
+        2,
+        3
+      ],
+      "the hidden path to the first shuriken, seed 1 > no plant that would hide a man stands on ground the level calls open, in the whole maze: there the white opens his strikes": [
+        2,
+        3
+      ],
+      "the hidden path to the first shuriken, seed 1 > no trunk stands beside the King’s wall: 4 m from its middle at the least, like the maze’s own": [
+        2,
+        3
+      ],
+      "the hidden path to the first shuriken, seed 1 > the path can be walked, the clearing is free, and no gap beside them holds a body": [
+        2,
+        3
+      ],
+      "the hidden path to the first shuriken, seed 1 > the white is seen whole as he steps in; his border holds his way, his post and his circle, and none of the maze’s path": [
+        2,
+        3
+      ],
+      "the hidden path to the first shuriken, seed 1 > the shuriken lies on its stone and can be taken from every side of it, once": [
+        2,
+        3
+      ],
+      "the hidden path to the first shuriken, seed 1 > from the maze’s path, the camp and the tower neither the white nor the find can be seen": [
+        2
+      ]
+    },
+    "src/world/journey/waystationVillage.test.ts": {
+      "the waystation village, seed 1 > seven houses, and no trunk within 0.5 m of one": [
+        2,
+        3
+      ],
+      "the waystation village, seed 1 > its ground is clear: no trunk, and no plant but the kitchen garden's": [
+        2,
+        3
+      ],
+      "the waystation village, seed 1 > six runs of fence, 1.1 m over their highest ground, each at least 1.5 m from every house wall": [
+        2,
+        3
+      ],
+      "the waystation village, seed 1 > the fire burns at least 4 m from every solid and every plant": [
+        2,
+        3
+      ],
+      "the waystation village, seed 1 > the guards stand clear: the patrol's two ends and the resting blade, who faces the fire": [
+        2,
+        3
+      ],
+      "the waystation village moves no other solid: its switch off and on > seed 1: every new solid has an id of its own from -2500 down; every other keeps its id and its box, and only trunks on the village's ground go": [
+        2,
+        3
+      ]
+    },
+    "src/game/sakuraShrine.test.ts": {
+      "1. where he is put back > seed 1, the gate shut: on the ground before the bridge, clear of the gate, looking over the bridge": [
+        2,
+        3
+      ],
+      "1. where he is put back > seed 1, the gate open: on the ground before the bridge, clear of the gate, looking over the bridge": [
+        2,
+        3
+      ],
+      "2. only from this side > seed 1: from no place on the maze’s side of the shut bar does it arm": [
+        2,
+        3
+      ],
+      "3. no step to the wall, no slot > seed 1: every solid top by it is a slide-off top or 8.2 m under the wall’s": [
+        2,
+        3
+      ],
+      "4. its quiet > seed 1, the gate shut: nobody has a line to him at the shrine or where he is put back": [
+        2,
+        3
+      ],
+      "4. its quiet > seed 1, the gate open, its keepers gone: nobody has a line to him at the shrine or where he is put back": [
+        2,
+        3
+      ],
+      "4. its quiet > seed 1, the gate shut: no keeper and nobody else of the maze has a way on foot to it": [
+        2,
+        3
+      ],
+      "4. its quiet > seed 1: he stands at it for 20 s, everyone within 60 m alive at his post: nobody is alerted, nobody comes": [
+        2,
+        3
+      ],
+      "5. the real player saves on the bridge’s side of the shut gate only > seed 1: pressed, jumping, sprinting and thrown against it on the maze’s side it is never his; the same on the bridge’s side is": [
+        2,
+        3
+      ],
+      "5. the real player saves on the bridge’s side of the shut gate only > seed 1: struck by the berserker 2506 himself and driven against the bar, neither": [
+        2,
+        3
+      ],
+      "6. dry ground > seed 1: he is put back on level ground 1 m and more from the water, and arms it from dry places only": [
+        2,
+        3
+      ],
+      "6. dry ground > seed 1: how deep the river is beside it; and if it carries him, he comes out on the shrine’s bank": [
+        2,
+        3
+      ]
+    },
+    "src/mechanics/enemies/battleLevels.test.ts": {
+      "the journey's battles > seed 1: nothing is wrong with them": [
+        2,
+        3
+      ]
+    },
+    "src/mechanics/player/returnSide.test.ts": {
+      "a door that has shut over his last safe ground: he goes back on HIS side of it > seed 1: the fallback to the start of the journey is never needed: every resume pose of the level gives valid anchors": [
+        2,
+        3
+      ]
+    },
+    "src/mechanics/player/vineMap.test.ts": {
+      "every vine takes hold of a runner > seed 1": [
+        2,
+        3
+      ]
+    },
+    "src/render/world/firstBridge.test.ts": {
+      "aligns both rails and all four lanterns in built and prebuilt Journey seed 1": [
+        2,
+        3
+      ]
+    },
+    "src/world/ascent/arena4.test.ts": {
+      "nothing on main is renumbered > seed 1: main's solids with their ids, then the four braziers, then her gatehouse": [
+        2,
+        3
+      ]
+    },
+    "src/world/ascent/arenaRecords.test.ts": {
+      "the arenas' records on the stretched journey (Sol on #481) > seed 1": [
+        2,
+        3
+      ],
+      "the arenas' records on the stretched journey (Sol on #481) > THE WHOLE-MAP ORDER JUDGES ALL THREE SEALS (seed 1): nothing past one without passing it": [
+        2,
+        3
+      ]
+    },
+    "src/world/ascent/journey.test.ts": {
+      "the thin journey (preview) > seed 1: every leg's own debug start survives the assembly (`?at=` on the journey)": [
+        2,
+        3
+      ]
+    },
+    "src/world/ascent/journeyA3.test.ts": {
+      "the journey, HEAD 2: the Ronin's court live > seed 1: layout 2's five pieces (eleven solids, no beam), exactly as measured, appended after every other solid, every one a deck of his": [
+        2,
+        3
+      ]
+    },
+    "src/world/ascent/opening.test.ts": {
+      "cut 1A: the opening stretch (spawn → the first fort) > seed 1: every structure is complete and belongs to a declared site (0 site-less solids)": [
+        2,
+        3
+      ]
+    },
+    "src/world/empressRims.test.ts": {
+      "the Empress's rims > journey seed 1: behind her court the rock stands at 50": [
+        2,
+        3
+      ]
+    },
+    "src/world/journey/autumnPathMaples.test.ts": {
+      "autumn trees along the gates' paths, seed 1 > turns pines to maples in place: every other field of the level is identical, ids and order too": [
+        2,
+        3
+      ],
+      "autumn trees along the gates' paths, seed 1 > no pine within 15 m of a path or a gate (but in the den's green ring), none in the view from the stream": [
+        2,
+        3
+      ],
+      "autumn trees along the gates' paths, seed 1 > turns none in the den's ring and none further out; the background keeps at least 100 pines": [
+        2,
+        3
+      ]
+    },
+    "src/world/journey/gatekeepers.test.ts": {
+      "the gatekeepers' yard, seed 1 > coming in he sees all four, the gate and its lock in one picture": [
+        2,
+        3
+      ]
+    },
+    "src/world/journey/stables.test.ts": {
+      "the stables, seed 1 > no reeds stand in the yard, and no growth hides a player where none is drawn": [
+        2,
+        3
+      ],
+      "the stables, seed 1 > only what the step records has changed; removed ids stay unused": [
+        2,
+        3
+      ],
+      "the stables, seed 1 > the cover beside the trail: standable within enemy reach, and a crouching player behind it is hidden from the enemy it is for": [
+        2,
+        3
+      ],
+      "the stables, seed 1 > the finished rock face keeps clear of the houses: level ground 1.4 m round each roof": [
+        2,
+        3
+      ],
+      "the stables, seed 1 > the houses: three gone, two kept under new names, the shed whole and on level ground": [
+        2,
+        3
+      ],
+      "the stables, seed 1 > the names the player sees": [
+        2,
+        3
+      ]
+    },
+    "src/world/palaceSlope.test.ts": {
+      "the hillside outside the palace's west walls > seed 1": [
+        2,
+        3
+      ]
+    },
+    "src/world/rocks.test.ts": {
+      "natural rock is not a box > the ascent preview, seed 1: every rock is round or a buried parkour face": [
+        2,
+        3
+      ]
+    },
+    "src/world/roninLedge.test.ts": {
+      "the Hollow Ronin's reference fights are identical with the ledge closed > seed 1": [
+        2,
+        3
+      ],
+      "the places the reach pins gained: he rests there as before, and gets nowhere new from them > seed 1": [
+        2,
+        3
+      ]
+    },
+    "src/world/water.test.ts": {
+      "the water data rule > the ascent preview, seed 1: every record passes; one Fall record per fall": [
+        2,
+        3
+      ]
+    }
+  },
+  "journeyLongOptional": {
+    "src/world/journey/sakuraHidden.test.ts": {
+      "the hidden path to the first shuriken, seed 4 > from the maze’s path, the camp and the tower neither the white nor the find can be seen": "Pre-existing sight line below 1 m of screening (OPEN.screen).",
+      "the hidden path to the first shuriken, seed 6 > moves nothing else: every other piece of the level is as it was, but for its number": "Pre-existing two trunk gaps of 0.61 m and 0.75 m (OPEN.wedge).",
+      "the hidden path to the first shuriken, seed 6 > from the maze’s path, the camp and the tower neither the white nor the find can be seen": "Pre-existing sight line below 1 m of screening (OPEN.screen).",
+      "the hidden path to the first shuriken, seed 7 > from the maze’s path, the camp and the tower neither the white nor the find can be seen": "Pre-existing sight line below 1 m of screening (OPEN.screen).",
+      "the hidden path to the first shuriken, seed 8 > from the maze’s path, the camp and the tower neither the white nor the find can be seen": "Pre-existing sight line below 1 m of screening (OPEN.screen).",
+      "the hidden path to the first shuriken, seed 9 > from the maze’s path, the camp and the tower neither the white nor the find can be seen": "Pre-existing sight line below 1 m of screening (OPEN.screen).",
+      "the hidden path to the first shuriken, seed 10 > from the maze’s path, the camp and the tower neither the white nor the find can be seen": "Pre-existing sight line below 1 m of screening (OPEN.screen).",
+      "the hidden path to the first shuriken, seed 12 > from the maze’s path, the camp and the tower neither the white nor the find can be seen": "Pre-existing sight line below 1 m of screening (OPEN.screen)."
+    }
+  },
+  "journeyLong": {
+    "src/world/journey/sakuraHidden.test.ts": [
+      "the hidden path to the first shuriken, seed 4 > moves nothing else: every other piece of the level is as it was, but for its number",
+      "the hidden path to the first shuriken, seed 4 > no plant that would hide a man stands on ground the level calls open, in the whole maze: there the white opens his strikes",
+      "the hidden path to the first shuriken, seed 4 > no trunk stands beside the King’s wall: 4 m from its middle at the least, like the maze’s own",
+      "the hidden path to the first shuriken, seed 4 > the path can be walked, the clearing is free, and no gap beside them holds a body",
+      "the hidden path to the first shuriken, seed 4 > the white is seen whole as he steps in; his border holds his way, his post and his circle, and none of the maze’s path",
+      "the hidden path to the first shuriken, seed 4 > the shuriken lies on its stone and can be taken from every side of it, once",
+      "the hidden path to the first shuriken, seed 5 > moves nothing else: every other piece of the level is as it was, but for its number",
+      "the hidden path to the first shuriken, seed 5 > no plant that would hide a man stands on ground the level calls open, in the whole maze: there the white opens his strikes",
+      "the hidden path to the first shuriken, seed 5 > no trunk stands beside the King’s wall: 4 m from its middle at the least, like the maze’s own",
+      "the hidden path to the first shuriken, seed 5 > the path can be walked, the clearing is free, and no gap beside them holds a body",
+      "the hidden path to the first shuriken, seed 5 > the white is seen whole as he steps in; his border holds his way, his post and his circle, and none of the maze’s path",
+      "the hidden path to the first shuriken, seed 5 > the shuriken lies on its stone and can be taken from every side of it, once",
+      "the hidden path to the first shuriken, seed 5 > from the maze’s path, the camp and the tower neither the white nor the find can be seen",
+      "the hidden path to the first shuriken, seed 6 > no plant that would hide a man stands on ground the level calls open, in the whole maze: there the white opens his strikes",
+      "the hidden path to the first shuriken, seed 6 > no trunk stands beside the King’s wall: 4 m from its middle at the least, like the maze’s own",
+      "the hidden path to the first shuriken, seed 6 > the path can be walked, the clearing is free, and no gap beside them holds a body",
+      "the hidden path to the first shuriken, seed 6 > the white is seen whole as he steps in; his border holds his way, his post and his circle, and none of the maze’s path",
+      "the hidden path to the first shuriken, seed 6 > the shuriken lies on its stone and can be taken from every side of it, once",
+      "the hidden path to the first shuriken, seed 7 > moves nothing else: every other piece of the level is as it was, but for its number",
+      "the hidden path to the first shuriken, seed 7 > no plant that would hide a man stands on ground the level calls open, in the whole maze: there the white opens his strikes",
+      "the hidden path to the first shuriken, seed 7 > no trunk stands beside the King’s wall: 4 m from its middle at the least, like the maze’s own",
+      "the hidden path to the first shuriken, seed 7 > the path can be walked, the clearing is free, and no gap beside them holds a body",
+      "the hidden path to the first shuriken, seed 7 > the white is seen whole as he steps in; his border holds his way, his post and his circle, and none of the maze’s path",
+      "the hidden path to the first shuriken, seed 7 > the shuriken lies on its stone and can be taken from every side of it, once",
+      "the hidden path to the first shuriken, seed 8 > moves nothing else: every other piece of the level is as it was, but for its number",
+      "the hidden path to the first shuriken, seed 8 > no plant that would hide a man stands on ground the level calls open, in the whole maze: there the white opens his strikes",
+      "the hidden path to the first shuriken, seed 8 > no trunk stands beside the King’s wall: 4 m from its middle at the least, like the maze’s own",
+      "the hidden path to the first shuriken, seed 8 > the path can be walked, the clearing is free, and no gap beside them holds a body",
+      "the hidden path to the first shuriken, seed 8 > the white is seen whole as he steps in; his border holds his way, his post and his circle, and none of the maze’s path",
+      "the hidden path to the first shuriken, seed 8 > the shuriken lies on its stone and can be taken from every side of it, once",
+      "the hidden path to the first shuriken, seed 9 > moves nothing else: every other piece of the level is as it was, but for its number",
+      "the hidden path to the first shuriken, seed 9 > no plant that would hide a man stands on ground the level calls open, in the whole maze: there the white opens his strikes",
+      "the hidden path to the first shuriken, seed 9 > no trunk stands beside the King’s wall: 4 m from its middle at the least, like the maze’s own",
+      "the hidden path to the first shuriken, seed 9 > the path can be walked, the clearing is free, and no gap beside them holds a body",
+      "the hidden path to the first shuriken, seed 9 > the white is seen whole as he steps in; his border holds his way, his post and his circle, and none of the maze’s path",
+      "the hidden path to the first shuriken, seed 9 > the shuriken lies on its stone and can be taken from every side of it, once",
+      "the hidden path to the first shuriken, seed 10 > moves nothing else: every other piece of the level is as it was, but for its number",
+      "the hidden path to the first shuriken, seed 10 > no plant that would hide a man stands on ground the level calls open, in the whole maze: there the white opens his strikes",
+      "the hidden path to the first shuriken, seed 10 > no trunk stands beside the King’s wall: 4 m from its middle at the least, like the maze’s own",
+      "the hidden path to the first shuriken, seed 10 > the path can be walked, the clearing is free, and no gap beside them holds a body",
+      "the hidden path to the first shuriken, seed 10 > the white is seen whole as he steps in; his border holds his way, his post and his circle, and none of the maze’s path",
+      "the hidden path to the first shuriken, seed 10 > the shuriken lies on its stone and can be taken from every side of it, once",
+      "the hidden path to the first shuriken, seed 11 > moves nothing else: every other piece of the level is as it was, but for its number",
+      "the hidden path to the first shuriken, seed 11 > no plant that would hide a man stands on ground the level calls open, in the whole maze: there the white opens his strikes",
+      "the hidden path to the first shuriken, seed 11 > no trunk stands beside the King’s wall: 4 m from its middle at the least, like the maze’s own",
+      "the hidden path to the first shuriken, seed 11 > the path can be walked, the clearing is free, and no gap beside them holds a body",
+      "the hidden path to the first shuriken, seed 11 > the white is seen whole as he steps in; his border holds his way, his post and his circle, and none of the maze’s path",
+      "the hidden path to the first shuriken, seed 11 > the shuriken lies on its stone and can be taken from every side of it, once",
+      "the hidden path to the first shuriken, seed 11 > from the maze’s path, the camp and the tower neither the white nor the find can be seen",
+      "the hidden path to the first shuriken, seed 12 > moves nothing else: every other piece of the level is as it was, but for its number",
+      "the hidden path to the first shuriken, seed 12 > no plant that would hide a man stands on ground the level calls open, in the whole maze: there the white opens his strikes",
+      "the hidden path to the first shuriken, seed 12 > no trunk stands beside the King’s wall: 4 m from its middle at the least, like the maze’s own",
+      "the hidden path to the first shuriken, seed 12 > the path can be walked, the clearing is free, and no gap beside them holds a body",
+      "the hidden path to the first shuriken, seed 12 > the white is seen whole as he steps in; his border holds his way, his post and his circle, and none of the maze’s path",
+      "the hidden path to the first shuriken, seed 12 > the shuriken lies on its stone and can be taken from every side of it, once"
+    ]
+  },
   "nightlyTrialRepeats": {
     "src/mechanics/combat/starReach.test.ts": {
       "a star asks only who is near its way, and hits as if it had asked everybody > 6 s in a mixed Journey fight: nearby bodies still hit at the same t, distant bodies are not fully tested": "a star asks only who is near its way, and hits as if it had asked everybody > 20 s of fighting with every class: his stars, theirs, and throws at whoever is near in whatever he is doing"
@@ -358,15 +516,14 @@
     ],
     "src/world/journey/palace/fullWalk.test.ts": [
       "the palace, from the gate box to inside the Shogun’s doors > the way itself: nobody posted and every gate lifted, the real player walks it end to end",
-      "the palace, from the gate box to inside the Shogun’s doors > the pieces agree: 48 enemies, and every gate is still shut 2 s after the start",
+      "the palace, from the gate box to inside the Shogun’s doors > no row of this file waits for a piece: only what went with the west wing is missing",
+      "the palace, from the gate box to inside the Shogun’s doors > the garden on foot: through the grounds of all four seasons, over its bridges, and out by the temple’s gate",
+      "the palace, from the gate box to inside the Shogun’s doors > the pieces agree: 25 enemies, and every gate is still shut 2 s after the start",
       "the palace, from the gate box to inside the Shogun’s doors > the first gate alone: he clears the gate box, the portcullis lifts, and he walks into the drill yard",
       "the palace, from the gate box to inside the Shogun’s doors > G-D (the drill yard): the first squad's last member dies while he stands at the gate, and he waits there",
-      "the palace, from the gate box to inside the Shogun’s doors > G5, the drawbridge (the garden): the first squad's last member dies while he stands at the gate, and he waits there",
       "the palace, from the gate box to inside the Shogun’s doors > the Shogun's doors (the forecourt): the first squad's last member dies while he stands at the gate, and he waits there",
-      "the palace, from the gate box to inside the Shogun’s doors > every opening the palace map gives these three courts has a place in the list",
+      "the palace, from the gate box to inside the Shogun’s doors > every opening the palace map gives these courts has a place in the list",
       "the palace, from the gate box to inside the Shogun’s doors > a side way out, the postern's threshold: he is not held there, and walking back into the court raises the whites with their full warning",
-      "the palace, from the gate box to inside the Shogun’s doors > a side way out, the terrace face's top: he is not held there, and walking back into the court raises the whites with their full warning",
-      "the palace, from the gate box to inside the Shogun’s doors > a side way out, the gorge stair's foot: he is not held there, and walking back into the court raises the whites with their full warning",
       "the palace, from the gate box to inside the Shogun’s doors > the next squad rises: the last red of G-D (the drill yard) dies while he stands on the sanmon's passage",
       "the palace, from the gate box to inside the Shogun’s doors > the next squad rises: the last red of G-D (the drill yard) dies while he stands on W1's walk, west",
       "the palace, from the gate box to inside the Shogun’s doors > the next squad rises: the last red of G-D (the drill yard) dies while he stands on W1's rubble ramp",
@@ -378,17 +535,6 @@
       "the palace, from the gate box to inside the Shogun’s doors > the next squad rises: the last red of G-D (the drill yard) dies while he stands on W2's stair at x 52",
       "the palace, from the gate box to inside the Shogun’s doors > KNOWN GAP, only once he comes down: the next squad rises: the last red of G-D (the drill yard) dies while he stands on W2's walk at its door",
       "the palace, from the gate box to inside the Shogun’s doors > the next squad rises: the last red of G-D (the drill yard) dies while he stands on G-D's approach",
-      "the palace, from the gate box to inside the Shogun’s doors > the next squad rises: the last red of G5, the drawbridge (the garden) dies while he stands on G3's passage",
-      "the palace, from the gate box to inside the Shogun’s doors > the next squad rises: the last red of G5, the drawbridge (the garden) dies while he stands on W4's walk, east",
-      "the palace, from the gate box to inside the Shogun’s doors > the next squad rises: the last red of G5, the drawbridge (the garden) dies while he stands on W4's east flight",
-      "the palace, from the gate box to inside the Shogun’s doors > the next squad rises: the last red of G5, the drawbridge (the garden) dies while he stands on W4's west flight",
-      "the palace, from the gate box to inside the Shogun’s doors > the next squad rises: the last red of G5, the drawbridge (the garden) dies while he stands on W4's walk at its door",
-      "the palace, from the gate box to inside the Shogun’s doors > the next squad rises: the last red of G5, the drawbridge (the garden) dies while he stands on the drawbridge approach",
-      "the palace, from the gate box to inside the Shogun’s doors > the next squad rises: the last red of G5, the drawbridge (the garden) dies while he stands on the moat's floor",
-      "the palace, from the gate box to inside the Shogun’s doors > the next squad rises: the last red of G5, the drawbridge (the garden) dies while he stands on the moat's north flight",
-      "the palace, from the gate box to inside the Shogun’s doors > the next squad rises: the last red of the Shogun's doors (the forecourt) dies while he stands on the west gap",
-      "the palace, from the gate box to inside the Shogun’s doors > the next squad rises: the last red of the Shogun's doors (the forecourt) dies while he stands on S4's top landing",
-      "the palace, from the gate box to inside the Shogun’s doors > the next squad rises: the last red of the Shogun's doors (the forecourt) dies while he stands on the east doorway",
       "the palace, from the gate box to inside the Shogun’s doors > the next squad rises: the last red of the Shogun's doors (the forecourt) dies while he stands on the doors' approach",
       "the palace, from the gate box to inside the Shogun’s doors > the next squad rises: the last red of the Shogun's doors (the forecourt) dies while he stands on the north-west corner",
       "the palace, from the gate box to inside the Shogun’s doors > the next squad rises: the last red of the Shogun's doors (the forecourt) dies while he stands on the north-east corner",
@@ -396,15 +542,17 @@
       "the palace, from the gate box to inside the Shogun’s doors > the next squad rises: the last red of the Shogun's doors (the forecourt) dies while he stands on the lee of the west screen",
       "the palace, from the gate box to inside the Shogun’s doors > the next squad rises: the last red of the Shogun's doors (the forecourt) dies while he stands on just inside the east doorway",
       "the palace, from the gate box to inside the Shogun’s doors > the next squad rises: the last red of the Shogun's doors (the forecourt) dies while he stands on the farthest place, the south-east plinth",
-      "the palace, from the gate box to inside the Shogun’s doors > the whole walk: each gate holds, lifts when its squads fall, second waves rise in turn, and a hurt player is healed at his doors",
+      "the palace, from the gate box to inside the Shogun’s doors > the next squad rises: the last red of the Shogun's doors (the forecourt) dies while he stands on the great stair, halfway up",
+      "the palace, from the gate box to inside the Shogun’s doors > the next squad rises: the last red of the Shogun's doors (the forecourt) dies while he stands on the head of the great stair, at the shrine",
+      "the palace, from the gate box to inside the Shogun’s doors > the whole walk: each gate holds, lifts when its squads fall, second waves rise in turn, and a hurt player is healed before his doors",
       "the palace, from the gate box to inside the Shogun’s doors > no trap: he dies before each gate past a shrine, resumes at that shrine with everyone he killed since alive again, and still finishes",
       "the palace, from the gate box to inside the Shogun’s doors > no trap: a reload at SANMON (the save's kills and lifted gates) opens the way to the next gate and through it",
       "the palace, from the gate box to inside the Shogun’s doors > no trap: a reload at GARDEN GATE (the save's kills and lifted gates) opens the way to the next gate and through it",
-      "the palace, from the gate box to inside the Shogun’s doors > no trap: a reload at TERRACE (the save's kills and lifted gates) opens the way to the next gate and through it",
       "the palace, from the gate box to inside the Shogun’s doors > no trap: a reload at FORECOURT (the save's kills and lifted gates) opens the way to the next gate and through it",
+      "the palace, from the gate box to inside the Shogun’s doors > a save from before the hall, at the Sanmon shrine: after the reload gate 5 is shut with 3020 and 3021 alive, and it opens once both have fallen",
+      "the palace, from the gate box to inside the Shogun’s doors > a save from before the hall, right after gate 2: after the reload gate 5 is shut with 3020 and 3021 alive, and it opens once both have fallen",
+      "the palace, from the gate box to inside the Shogun’s doors > every squad that is not there until it rises has its row below",
       "the palace, from the gate box to inside the Shogun’s doors > the unseen whites of the drill yard (502): nothing he does wakes, moves or hits them before they rise",
-      "the palace, from the gate box to inside the Shogun’s doors > the unseen whites of the garden (507): nothing he does wakes, moves or hits them before they rise",
-      "the palace, from the gate box to inside the Shogun’s doors > the unseen whites of the upper ward (517): nothing he does wakes, moves or hits them before they rise",
       "the palace, from the gate box to inside the Shogun’s doors > from the gate box, every gate shut: no later court by the front route, 20 of 20",
       "the palace, from the gate box to inside the Shogun’s doors > from the gate box, every gate shut: no later court by the east route, 20 of 20",
       "the palace, from the gate box to inside the Shogun’s doors > from the gate box, every gate shut: no later court by the west route, 20 of 20",
@@ -412,43 +560,29 @@
       "the palace, from the gate box to inside the Shogun’s doors > …and that check bites: without the wall across the east ward’s strip, the east route reaches the garden",
       "the palace, from the gate box to inside the Shogun’s doors > the drill yard’s whites withdraw while he stands where they can’t reach him, come back as he comes down, and hold their gate all the while",
       "the palace, from the gate box to inside the Shogun’s doors > the whites on W1 with him hold their gate",
-      "the palace, from the gate box to inside the Shogun’s doors > the whites down in the moat with him hold their gate",
-      "the palace, from the gate box to inside the Shogun’s doors > the last stairwell: from its floor, its flights and its middle landing nothing but the stair puts him on the top landing, and without the wall it does",
-      "the palace, from the gate box to inside the Shogun’s doors > the last stairwell: its waiting heavy is in sight from where its two reds are fought",
-      "the palace, from the gate box to inside the Shogun’s doors > the last stair’s squad forgets him within 15 s of his leaving over the stair, 20 of 20",
       "the palace, from the gate box to inside the Shogun’s doors > the forecourt, pressed against the hall's wall at x -11.5, as the second red dies: the whites rise and stay out",
       "the palace, from the gate box to inside the Shogun’s doors > the forecourt, pressed against the hall's wall at x 17, as the second red dies: the whites rise and stay out",
       "the palace, from the gate box to inside the Shogun’s doors > a rest: nobody notices him at SANMON, standing 10 s and wandering 3 m round it, 20 of 20",
-      "the palace, from the gate box to inside the Shogun’s doors > a rest: nobody notices him at GARDEN GATE, standing 10 s and wandering 3 m round it, 20 of 20",
-      "the palace, from the gate box to inside the Shogun’s doors > a rest: nobody notices him at TERRACE, standing 10 s and wandering 3 m round it, 20 of 20",
       "the palace, from the gate box to inside the Shogun’s doors > a rest: nobody notices him at FORECOURT, standing 10 s and wandering 3 m round it, 20 of 20",
       "the palace, from the gate box to inside the Shogun’s doors > a rest with the reds dead and the whites down: SANMON, back by a death",
       "the palace, from the gate box to inside the Shogun’s doors > a rest with the reds dead and the whites down: SANMON, back by a page reload",
-      "the palace, from the gate box to inside the Shogun’s doors > a rest with the reds dead and the whites down: GARDEN GATE, back by a death",
-      "the palace, from the gate box to inside the Shogun’s doors > a rest with the reds dead and the whites down: GARDEN GATE, back by a page reload",
       "the palace, from the gate box to inside the Shogun’s doors > a rest with the reds dead and the whites down: FORECOURT, back by a death",
       "the palace, from the gate box to inside the Shogun’s doors > a rest with the reds dead and the whites down: FORECOURT, back by a page reload",
       "the palace, from the gate box to inside the Shogun’s doors > an enemy lost (knocked out of its court) does not keep G-SANMON (the gate box) shut",
       "the palace, from the gate box to inside the Shogun’s doors > an enemy lost (fallen out of the world) does not keep G-SANMON (the gate box) shut",
       "the palace, from the gate box to inside the Shogun’s doors > an enemy lost (knocked out of its court) does not keep G-D (the drill yard) shut",
       "the palace, from the gate box to inside the Shogun’s doors > an enemy lost (fallen out of the world) does not keep G-D (the drill yard) shut",
-      "the palace, from the gate box to inside the Shogun’s doors > an enemy lost (knocked out of its court) does not keep G3 (the Arrow Walk) shut",
-      "the palace, from the gate box to inside the Shogun’s doors > an enemy lost (fallen out of the world) does not keep G3 (the Arrow Walk) shut",
-      "the palace, from the gate box to inside the Shogun’s doors > an enemy lost (knocked out of its court) does not keep G5, the drawbridge (the garden) shut",
-      "the palace, from the gate box to inside the Shogun’s doors > an enemy lost (fallen out of the world) does not keep G5, the drawbridge (the garden) shut",
       "the palace, from the gate box to inside the Shogun’s doors > an enemy lost (knocked out of its court) does not keep G-H, the barricade (the hall) shut",
       "the palace, from the gate box to inside the Shogun’s doors > an enemy lost (fallen out of the world) does not keep G-H, the barricade (the hall) shut",
-      "the palace, from the gate box to inside the Shogun’s doors > an enemy lost (knocked out of its court) does not keep G6 (the alleys) shut",
-      "the palace, from the gate box to inside the Shogun’s doors > an enemy lost (fallen out of the world) does not keep G6 (the alleys) shut",
+      "the palace, from the gate box to inside the Shogun’s doors > an enemy lost (knocked out of its court) does not keep G3 (the Arrow Walk) shut",
+      "the palace, from the gate box to inside the Shogun’s doors > an enemy lost (fallen out of the world) does not keep G3 (the Arrow Walk) shut",
       "the palace, from the gate box to inside the Shogun’s doors > an enemy lost (knocked out of its court) does not keep the Shogun's doors (the forecourt) shut",
       "the palace, from the gate box to inside the Shogun’s doors > an enemy lost (fallen out of the world) does not keep the Shogun's doors (the forecourt) shut"
     ],
     "src/world/journey/palace/shogunFight.test.ts": [
       "the Shogun on the palace level > from the basin to his fall: the doors shut behind the player, nobody joins, he breaks at 374 and falls at 420, the doors open",
       "the Shogun on the palace level > from the basin to the player’s death: the doors open, the Shogun goes home whole, nobody joins",
-      "the Shogun on the palace level > wounded, with the player outside: no heal while he is engaged; he lets him go and is whole again, and only then do his doors heal",
-      "the Shogun on the palace level > from the stair with its squad after him, straight to the doors, 20 times: none of them in with him, none in the doors’ sweep, no red off its ground",
-      "the Shogun on the palace level > the risen heavy of the last stair leaves the forecourt’s five to their fight, unless it is within 14 m of his post; never more than five at once"
+      "the Shogun on the palace level > wounded, with the player outside: no heal while he is engaged; he lets him go and is whole again"
     ],
     "src/core/barredGates.shuts.test.ts": [
       "a gate that shuts behind him > starts open; the way out starts shut; it shuts once he is well inside, with a swing that is not solid",
@@ -903,8 +1037,7 @@
       "the gates' wood, seed 1 > the real player's tries at the trunks nearest a gate, the rim and her court: no trunk holds him, and he stands on no solid out of his reach without the wood (the lead 1d)"
     ],
     "src/world/journey/palace/forecourtHop.test.ts": [
-      "(1) over the forecourt’s south wall in the middle of its fight > come by the slot gorge, every gate still shut and every court alive: he goes over, and in 30 s no gate opens or shuts and none of the five follows",
-      "(3) he dies down there > having taken the Garden gate shrine and not the Forecourt’s: the hop, the landing and the garden take no shrine he skipped, and his death puts him back at the Garden gate",
+      "(3) he dies down there > having taken the garden’s entrance shrine and not the Forecourt’s: the hop, the landing and the garden take no shrine he skipped, and his death puts him back at the entrance",
       "(2) from W5’s deck into the hall, its gate shut and its fight not begun > gate 5 waits for exactly these two",
       "(2) from W5’s deck into the hall, its gate shut and its fight not begun > by the south door, every gate shut: the heavy waits, rises at 6 m, and the gate opens when both are dead, whichever dies last; then he walks out",
       "(2) from W5’s deck into the hall, its gate shut and its fight not begun > by the south door, the gates before it open: the heavy waits, rises at 6 m, and the gate opens when both are dead, whichever dies last; then he walks out",
@@ -912,11 +1045,11 @@
       "(2) from W5’s deck into the hall, its gate shut and its fight not begun > by the landing, the gates before it open: the heavy waits, rises at 6 m, and the gate opens when both are dead, whichever dies last; then he walks out"
     ],
     "src/world/journey/palace/garrison.test.ts": [
-      "the palace fortress's garrison (seed 1) > the gates' floor groups stand inside the court that counts them; the gallery's and the pagoda's archers in none",
-      "the palace fortress's garrison (seed 1) > the waiting heavies: 3020 after the hall's red, 3030 on his landing; at their posts, in their own space, no red's post within 6 m of 3020",
-      "the palace fortress's garrison (seed 1) > the white assassins' groups: 502, 507, 514, 517 only; every member the same; armed by groups that exist; each leash within its court and clear of the forts; every member inside its leash",
-      "the palace fortress's garrison (seed 1) > the forecourt's five stand exactly where `FORECOURT.posts` puts them; whites only in courts",
-      "the palace fortress's garrison (seed 1) > the reserve: the upper ward's three blades and nobody else, all with one value, and no two of their posts near each other"
+      "the palace fortress's garrison (seed 1) > the gates' floor groups stand inside the court that counts them; the gallery's archers in none",
+      "the palace fortress's garrison (seed 1) > the waiting heavy: 3020 after the hall's red; at his post, in his own space, no red's post within 6 m of him",
+      "the palace fortress's garrison (seed 1) > the white assassins' groups: 502 and 514 only; every member the same; armed by groups that exist; each leash within its court and clear of the forts; every member inside its leash",
+      "the palace fortress's garrison (seed 1) > the forecourt's five stand exactly where `FORECOURT.posts` puts them, the two reds 10 m back toward his doors; whites only in courts",
+      "the palace fortress's garrison (seed 1) > nobody on the level is held in reserve"
     ],
     "src/world/journey/palace/gate1Top.test.ts": [
       "gate 1's top, seed 1 > let go on it anywhere, still and moving, with every air move he has: no foothold, no rest, unhurt; put back by the game only to where he last stood (`capDrops`)",
@@ -925,35 +1058,29 @@
     "src/world/journey/palace/gateDeath.test.ts": [
       "gate 2, the drill yard: he dies mid-fight and comes back at SANMON > with half the first squad dead: the whole court is back, and he wins it from the start",
       "gate 2, the drill yard: he dies mid-fight and comes back at SANMON > with the whites out and one of them dead: the whole court is back, and he wins it from the start",
-      "gate 4, the garden: he dies mid-fight and comes back at GARDEN GATE > with half the first squad dead: the whole court is back, and he wins it from the start",
-      "gate 4, the garden: he dies mid-fight and comes back at GARDEN GATE > with the whites out and one of them dead: the whole court is back, and he wins it from the start",
-      "gate 6, the alleys: he dies mid-fight and comes back at TERRACE > with half the first squad dead: the whole court is back, and he wins it from the start",
       "gate 8, the forecourt: he dies mid-fight and comes back at FORECOURT > with half the first squad dead: the whole court is back, and he wins it from the start",
       "gate 8, the forecourt: he dies mid-fight and comes back at FORECOURT > with the whites out and one of them dead: the whole court is back, and he wins it from the start"
     ],
     "src/world/journey/palace/gateHold.test.ts": [
-      "no gate opens with its whites alive, wherever he stands and they follow > the gates that name whites: the drill yard, the garden, his court",
+      "no gate opens with its whites alive, wherever he stands and they follow > the gates that name whites: the drill yard and his court (gate 4 whites are wave-spawned by gardenGroups.ts)",
       "no gate opens with its whites alive, wherever he stands and they follow > the reviewer's stand: on W1's top, both whites up there with him",
-      "no gate opens with its whites alive, wherever he stands and they follow > resting never opens one either: 270 s on the garden's bridge, beside the moat and down in it, and under the walks",
+      "no gate opens with its whites alive, wherever he stands and they follow > resting never opens one either: 270 s on the drill yard's walls",
       "no gate opens with its whites alive, wherever he stands and they follow > every walk, stair, bank and pit floor over a court has a way on foot to its floor, with every gate shut (so whoever is up or down there holds the gate)",
       "no gate opens with its whites alive, wherever he stands and they follow > a member on a deck or in a doorway up to 3 m over the edge still holds its gate (120 s, nobody hits anybody)",
       "no gate opens with its whites alive, wherever he stands and they follow > gate 8: 60 s on every kind of place over or under its floor",
-      "no gate opens with its whites alive, wherever he stands and they follow > gate 2: 60 s on every kind of place over or under its floor",
-      "no gate opens with its whites alive, wherever he stands and they follow > gate 4: 60 s on every kind of place over or under its floor"
+      "no gate opens with its whites alive, wherever he stands and they follow > gate 2: 60 s on every kind of place over or under its floor"
     ],
     "src/world/journey/palace/gatePress.test.ts": [
-      "every barred gate holds the real player > the palace has its eleven",
+      "every barred gate holds the real player > the palace has its nine",
       "every barred gate holds the real player > gate 8: tries from both sides, none beyond it, none in it, none held",
       "every barred gate holds the real player > gate 1: tries from both sides, none beyond it, none in it, none held",
       "every barred gate holds the real player > gate 2: tries from both sides, none beyond it, none in it, none held",
       "every barred gate holds the real player > gate 3: tries from both sides, none beyond it, none in it, none held",
       "every barred gate holds the real player > gate 4: tries from both sides, none beyond it, none in it, none held",
       "every barred gate holds the real player > gate 5: tries from both sides, none beyond it, none in it, none held",
-      "every barred gate holds the real player > gate 6: tries from both sides, none beyond it, none in it, none held",
       "every barred gate holds the real player > gate 11: tries from both sides, none beyond it, none in it, none held",
       "every barred gate holds the real player > gate 12: tries from both sides, none beyond it, none in it, none held",
       "every barred gate holds the real player > gate 13: tries from both sides, none beyond it, none in it, none held",
-      "every barred gate holds the real player > gate 15: tries from both sides, none beyond it, none in it, none held",
       "every barred gate holds the real player > the control: a bar 0.8 m narrower than its opening lets him through, at every gate and either edge"
     ],
     "src/world/journey/palace/gateProof.test.ts": [
@@ -967,12 +1094,8 @@
       "gate 2 > a member stranded on a ledge (pinned there): off the reachable floor in the band it is let go within the times; higher up it holds the gate until the watchdog, unless it fights",
       "gate 3 > every member in turn, last one left and knocked out of the court alive, the player inside: he is back where the player can walk to him (when the gate calls it after 90 s at the latest), or he holds it from where he can walk back in (the other courts are empty here, so their gates are open), or it lifts after 30 s out there without a hit, 90 s at most",
       "gate 3 > a member stranded on a ledge (pinned there): off the reachable floor in the band it is let go within the times; higher up it holds the gate until the watchdog, unless it fights",
-      "gate 4 > every member in turn, last one left and knocked out of the court alive, the player inside: he is back where the player can walk to him (when the gate calls it after 90 s at the latest), or he holds it from where he can walk back in (the other courts are empty here, so their gates are open), or it lifts after 30 s out there without a hit, 90 s at most",
-      "gate 4 > a member stranded on a ledge (pinned there): off the reachable floor in the band it is let go within the times; higher up it holds the gate until the watchdog, unless it fights",
       "gate 5 > every member in turn, last one left and knocked out of the court alive, the player inside: he is back where the player can walk to him (when the gate calls it after 90 s at the latest), or he holds it from where he can walk back in (the other courts are empty here, so their gates are open), or it lifts after 30 s out there without a hit, 90 s at most",
-      "gate 5 > a member stranded on a ledge (pinned there): off the reachable floor in the band it is let go within the times; higher up it holds the gate until the watchdog, unless it fights",
-      "gate 6 > every member in turn, last one left and knocked out of the court alive, the player inside: he is back where the player can walk to him (when the gate calls it after 90 s at the latest), or he holds it from where he can walk back in (the other courts are empty here, so their gates are open), or it lifts after 30 s out there without a hit, 90 s at most",
-      "gate 6 > a member stranded on a ledge (pinned there): off the reachable floor in the band it is let go within the times; higher up it holds the gate until the watchdog, unless it fights"
+      "gate 5 > a member stranded on a ledge (pinned there): off the reachable floor in the band it is let go within the times; higher up it holds the gate until the watchdog, unless it fights"
     ],
     "src/world/journey/palace/gates.test.ts": [
       "the barred gates (I-2) > the records: seven main gates and the four side doors, each fitted to its opening",
@@ -991,8 +1114,8 @@
       "the audience hall before the lane > the gates: 5 closes the new way out and ends the hall's court, 14 is gone, every other bar is where it was",
       "the audience hall before the lane > its two: the heavy reaches all of the floor from his post, his ground ends at the wall across it; the red looks across it and keeps to it; everybody else is as before",
       "the audience hall before the lane > on foot, gates open: from the drill yard through the hall into the lane, and back, 20 of 20, without a jump",
-      "the audience hall before the lane > with gate 5's bar down he gets neither to the stair nor into the lane, through the hall or past it; without the wall across the hall the stair is open, without the wall across the lane the lane",
-      "the audience hall before the lane > for an enemy (`courtFloor`) the hall, the lane and the room before the stair are three floors with every bar down, and hall and lane are one with gate 5 lifted",
+      "the audience hall before the lane > with gate 5's bar down he gets neither into the garden nor into the lane, through the hall or past it; without the wall across the hall the garden is open, without the wall across the lane the lane",
+      "the audience hall before the lane > for an enemy (`courtFloor`) the hall, the lane and the garden behind the hall are three floors with every bar down, and hall and lane are one with gate 5 lifted",
       "the audience hall before the lane > the floor is level up to the hall's east wall, in both orders of the courts, and whoever creeps along it walks away from it; without the strip there (`HALL_EDGE`) it sinks and holds him",
       "the audience hall before the lane > seed 2: it is built there too, every piece once, gate 5 in the same door",
       "the audience hall before the lane > seed 3: it is built there too, every piece once, gate 5 in the same door"
@@ -1016,9 +1139,7 @@
       "two gates of one court (palace, seed 1) > court of gates 1+11+12, its last member behind gate 12",
       "two gates of one court (palace, seed 1) > court of gates 2+13, its last member behind gate 2",
       "two gates of one court (palace, seed 1) > court of gates 2+13, its last member behind gate 13",
-      "two gates of one court (palace, seed 1) > court of gates 6+15, its last member behind gate 6",
-      "two gates of one court (palace, seed 1) > court of gates 6+15, its last member behind gate 15",
-      "a red of the garden who has lost his way (the lead’s bench: 19 of 60 runs) > alive at the west end of the Arrow Walk, behind the garden’s wall, with the way back open: he holds the gate until he is dead, and is marked, also once the player has left the garden",
+      "a keeper of the garden who has lost his way > alive at the west end of the Arrow Walk, behind the garden’s wall and cut off from his post: he holds the grille, is marked while the player is in the garden, is put back on his post, and the grille lifts when he is dead",
       "the ways on foot between the palace’s courts, searched once at the load > with every bar down no court is open to another; with all lifted each is joined to the next; and how long the search takes"
     ],
     "src/poc/vfx/courts.test.ts": [
@@ -1166,13 +1287,12 @@
       "the hidden path to the first shuriken, seed 3 > from the maze’s path, the camp and the tower neither the white nor the find can be seen": "Pre-existing sight line from the maze path has under 1 m of screening (sakuraHidden.test.ts OPEN.screen); stays explicitly skipped, not a passing repeat."
     },
     "src/world/journey/palace/fullWalk.test.ts": {
-      "the palace, from the gate box to inside the Shogun’s doors > no way past G-SANMON (the gate box) while it is barred — PALACE_GATE_SEARCH=1 runs the search": "The full Palace searches run only with PALACE_GATE_SEARCH=1; these are their default-run placeholders.",
-      "the palace, from the gate box to inside the Shogun’s doors > no way past G-D (the drill yard) while it is barred — PALACE_GATE_SEARCH=1 runs the search": "The full Palace searches run only with PALACE_GATE_SEARCH=1; these are their default-run placeholders.",
-      "the palace, from the gate box to inside the Shogun’s doors > no way past G3 (the Arrow Walk) while it is barred — PALACE_GATE_SEARCH=1 runs the search": "The full Palace searches run only with PALACE_GATE_SEARCH=1; these are their default-run placeholders.",
-      "the palace, from the gate box to inside the Shogun’s doors > no way past G5, the drawbridge (the garden) while it is barred — PALACE_GATE_SEARCH=1 runs the search": "The full Palace searches run only with PALACE_GATE_SEARCH=1; these are their default-run placeholders.",
-      "the palace, from the gate box to inside the Shogun’s doors > no way past G-H, the barricade (the hall) while it is barred — PALACE_GATE_SEARCH=1 runs the search": "The full Palace searches run only with PALACE_GATE_SEARCH=1; these are their default-run placeholders.",
-      "the palace, from the gate box to inside the Shogun’s doors > no way past G6 (the alleys) while it is barred — PALACE_GATE_SEARCH=1 runs the search": "The full Palace searches run only with PALACE_GATE_SEARCH=1; these are their default-run placeholders.",
-      "the palace, from the gate box to inside the Shogun’s doors > no way past the Shogun's doors (the forecourt) while it is barred — PALACE_GATE_SEARCH=1 runs the search": "The full Palace searches run only with PALACE_GATE_SEARCH=1; these are their default-run placeholders."
+      "the palace, from the gate box to inside the Shogun’s doors > no way past G-SANMON (the gate box) while it is barred — PALACE_GATE_SEARCH=1 runs the search": "PALACE_GATE_SEARCH=1 enables the long reachability search in nightly/long mode",
+      "the palace, from the gate box to inside the Shogun’s doors > no way past G-D (the drill yard) while it is barred — PALACE_GATE_SEARCH=1 runs the search": "PALACE_GATE_SEARCH=1 enables the long reachability search in nightly/long mode",
+      "the palace, from the gate box to inside the Shogun’s doors > no way past G-H, the barricade (the hall) while it is barred — PALACE_GATE_SEARCH=1 runs the search": "PALACE_GATE_SEARCH=1 enables the long reachability search in nightly/long mode",
+      "the palace, from the gate box to inside the Shogun’s doors > no way past G3 (the Arrow Walk) while it is barred — PALACE_GATE_SEARCH=1 runs the search": "PALACE_GATE_SEARCH=1 enables the long reachability search in nightly/long mode",
+      "the palace, from the gate box to inside the Shogun’s doors > no way past the temple's gate (the garden of the four seasons) while it is barred — PALACE_GATE_SEARCH=1 runs the search": "PALACE_GATE_SEARCH=1 enables the long reachability search in nightly/long mode",
+      "the palace, from the gate box to inside the Shogun’s doors > no way past the Shogun's doors (the forecourt) while it is barred — PALACE_GATE_SEARCH=1 runs the search": "PALACE_GATE_SEARCH=1 enables the long reachability search in nightly/long mode"
     },
     "src/world/journey/palace/shogunFight.test.ts": {
       "the Shogun on the palace level > decent, no powers: 20 fights at 7 hearts": "Fight outcome measurements run in the nightly diagnostic form, not on pull requests.",
@@ -1186,9 +1306,8 @@
       "the palace, from the gate box to inside the Shogun’s doors > no way past G-SANMON (the gate box) while it is barred: jumps, climbs, wall runs and Phase included",
       "the palace, from the gate box to inside the Shogun’s doors > no way past G-D (the drill yard) while it is barred: jumps, climbs, wall runs and Phase included",
       "the palace, from the gate box to inside the Shogun’s doors > no way past G3 (the Arrow Walk) while it is barred: jumps, climbs, wall runs and Phase included",
-      "the palace, from the gate box to inside the Shogun’s doors > no way past G5, the drawbridge (the garden) while it is barred: jumps, climbs, wall runs and Phase included",
+      "the palace, from the gate box to inside the Shogun’s doors > no way past the temple's gate (the garden of the four seasons) while it is barred: jumps, climbs, wall runs and Phase included",
       "the palace, from the gate box to inside the Shogun’s doors > no way past G-H, the barricade (the hall) while it is barred: jumps, climbs, wall runs and Phase included (its own court; the approved parkour goes round)",
-      "the palace, from the gate box to inside the Shogun’s doors > no way past G6 (the alleys) while it is barred: jumps, climbs, wall runs and Phase included (its own court; the approved parkour goes round)",
       "the palace, from the gate box to inside the Shogun’s doors > no way past the Shogun's doors (the forecourt) while it is barred: jumps, climbs, wall runs and Phase included"
     ]
   },

@@ -119,7 +119,8 @@ function press(level: Level, g: BarredGate, tries: number, edge: -1 | 0 | 1 = 0,
 
 describe('every barred gate holds the real player', () => {
   const gates = LEVEL.barredGates!;
-  it('the palace has its eleven', () => expect(gates.map((g) => g.id).sort((a, b) => a - b)).toEqual([1, 2, 3, 4, 5, 6, 8, 11, 12, 13, 15]));
+  // (6 and 15 hung in the old alleys, where the Garden of the Four Seasons stands now; 4 is its grille)
+  it('the palace has its nine', () => expect(gates.map((g) => g.id).sort((a, b) => a - b)).toEqual([1, 2, 3, 4, 5, 8, 11, 12, 13]));
 
   for (const g of gates) {
     const { o, w, lap } = opening(g);

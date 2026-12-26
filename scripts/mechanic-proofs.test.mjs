@@ -339,7 +339,7 @@ test('the three fast timing outliers run on roster migration and when their mech
   const additions = {
     'src/game/mapShrines.test.ts': ['map-shrine-retirement', 2, 'src/game/mapRosters/shrines.json', 'src/game/resume.ts'],
     'src/mechanics/player/vineMap.test.ts': ['vine-climb-map', 3, 'src/mechanics/player/motor.ts', 'src/world/structures.ts'],
-    'src/world/journey/palace/twoGates.test.ts': ['palace-shared-court-gates', 10, 'src/core/barredGates.ts', 'src/world/journey/palace/gates.ts'],
+    'src/world/journey/palace/twoGates.test.ts': ['palace-shared-court-gates', 8, 'src/core/barredGates.ts', 'src/world/journey/palace/gates.ts'],
   };
   const files = Object.keys(additions);
   const previous = roster.filter(({ test }) => !files.includes(test));
@@ -534,18 +534,18 @@ test('the policy pins the same-tick save regression and the full palace gate con
   const rewind = policy['src/game/worldReset.test.ts'].required;
   assert.ok(rewind.some((name) => name.includes('a boss falls in the very step in which he comes back, and a gate’s lift is due in it')));
   const gate = policy['src/world/journey/palace/gatePress.test.ts'].required;
-  assert.equal(gate.filter((name) => /> gate \d+:/.test(name)).length, 11);
+  assert.equal(gate.filter((name) => /> gate \d+:/.test(name)).length, 9);
   assert.ok(gate.some((name) => name.includes('the control: a bar')));
 });
 
-test('Palace long mode replaces only its seven search placeholders and nightly adds the four Shogun diagnostics', () => {
+test('Palace long mode replaces only its six search placeholders and nightly adds the four Shogun diagnostics', () => {
   const contract = JSON.parse(readFileSync(new URL('./proof-cases.json', import.meta.url), 'utf8'));
   const walk = 'src/world/journey/palace/fullWalk.test.ts';
   const shogun = 'src/world/journey/palace/shogunFight.test.ts';
   const baseline = fileCasePolicies(contract);
   const long = fileCasePolicies(contract, { longSearch: true });
   const nightly = fileCasePolicies(contract, { shogunDiagnostics: true });
-  assert.equal(Object.keys(baseline[walk].optional).length, 7);
+  assert.equal(Object.keys(baseline[walk].optional).length, 6);
   assert.equal(Object.keys(baseline[shogun].optional).length, 4);
   assert.deepEqual(long[walk].required, [...baseline[walk].required, ...contract.longSearch[walk]]);
   assert.deepEqual(long[shogun], baseline[shogun]);

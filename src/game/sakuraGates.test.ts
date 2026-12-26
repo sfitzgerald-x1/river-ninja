@@ -4,8 +4,9 @@ import { describe, expect, it } from 'vitest';
 import { barredGateProblems, memberIds } from '../core/barredGates';
 import type { Level } from '../core/contract';
 import { buildJourney } from '../world/ascent/journey';
-import { PALACE_GATES } from '../world/journey/palace/gates';
+import { PALACE_GATES, palaceGates } from '../world/journey/palace/gates';
 import { hallIsFirst } from '../world/journey/palace/hallIsFirst';
+import { TEMPLE_COURT_ON } from '../world/journey/palace/templeCourt';
 import { SAKURA_MAZE as S, SAKURA_MAZE_ON } from '../world/journey/sakuraMaze';
 import { duplicateIds } from '../world/validate';
 
@@ -36,9 +37,15 @@ describe("the sakura maze's toll gate among the journey's gates", () => {
     // (every number of the level, the gates' too: main's own test never sees this gate while the maze is off)
     expect(duplicateIds(level)).toEqual([]);
     expect(gates.filter((g) => g.groups.includes(S.camps.berserker.group)).map((g) => g.id), 'the toll gate').toEqual([S.gateId]);
-    for (const spec of PALACE_GATES) {
+    // (with the Garden of the Four Seasons built, the gates of the rooms it shut off are not built: exactly these are left)
+    const left = [1, 2, 3, 4, 5, 8, 11, 12, 13];
+    for (const spec of TEMPLE_COURT_ON.on ? palaceGates(level) : PALACE_GATES) {
       const g = gates.find((q) => q.id === spec.id);
       if (spec.id === 14 && hallIsFirst(level)) { // (the hall before the lane has no door there)
+        expect(g, spec.gate).toBeUndefined();
+        continue;
+      }
+      if (TEMPLE_COURT_ON.on && !left.includes(spec.id)) {
         expect(g, spec.gate).toBeUndefined();
         continue;
       }

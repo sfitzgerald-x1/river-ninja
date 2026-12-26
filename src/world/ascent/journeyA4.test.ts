@@ -76,13 +76,14 @@ describe("the journey, HEAD 3: the Shogun's hall live — the run's end", () => 
       expect(shrineResumeProblems(l)).toEqual([]);
       expect(l.checkpoints.some((c) => c.name === 'Waystation shrine'), 'the Waystation shrine is gone').toBe(false);
       const f4 = l.forts.find((f) => f.id === 4)!;
-      const tw = l.checkpoints.find((c) => c.shrine && c.name === 'Temple walk shrine')!;
+      // With the four-seasons garden on, Forecourt shrine (25) is the last shrine before the Shogun's hall (Temple walk 21 retired -> 25).
+      const tw = l.checkpoints.find((c) => c.shrine && c.id === 25)!;
       expect(tw).toBeTruthy();
       expect(inBox(tw.pos, f4.bounds)).toBe(false);
       let clear = Infinity;
       for (const s of l.solids) { if (s.box.max.y <= tw.pos.y + 0.3 || s.box.min.y > tw.pos.y + 2.5) continue; clear = Math.min(clear, Math.hypot(Math.max(s.box.min.x - tw.pos.x, 0, tw.pos.x - s.box.max.x), Math.max(s.box.min.z - tw.pos.z, 0, tw.pos.z - s.box.max.z))); }
       const off = Math.hypot(Math.max(f4.bounds.min.x - tw.pos.x, 0, tw.pos.x - f4.bounds.max.x), Math.max(f4.bounds.min.z - tw.pos.z, 0, tw.pos.z - f4.bounds.max.z));
-      console.log(`journey A4 Temple walk shrine, seed ${seed}: (${tw.pos.x}, ${tw.pos.y}, ${tw.pos.z}), clear ${clear.toFixed(2)} m, ${off.toFixed(1)} m from his fort's box`);
+      console.log(`journey A4 Forecourt shrine (25), seed ${seed}: (${tw.pos.x}, ${tw.pos.y}, ${tw.pos.z}), clear ${clear.toFixed(2)} m, ${off.toFixed(1)} m from his fort's box`);
       expect(clear).toBeGreaterThanOrEqual(3);
     });
 

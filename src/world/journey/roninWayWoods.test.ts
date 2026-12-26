@@ -25,7 +25,7 @@ beforeAll(() => {
 
 describe('roninWayWoods (plateau wood + switchback-to-bridge tree line)', () => {
   it('stays within map budgets and moves no existing solid id', () => {
-    expect(on.solids.length, 'map solids <= 6800').toBeLessThanOrEqual(LEG_BUDGET.map.solids);
+    expect(on.solids.length, `map solids <= ${LEG_BUDGET.map.solids}`).toBeLessThanOrEqual(LEG_BUDGET.map.solids);
     expect(on.decor.length, 'map decor <= 34000').toBeLessThanOrEqual(LEG_BUDGET.map.decor);
     const mine = on.solids.filter((s) => s.id <= W.firstId && s.id >= W.lastId);
     expect(mine.length, 'solid path trunks placed').toBeGreaterThanOrEqual(8);

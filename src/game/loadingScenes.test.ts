@@ -6,8 +6,10 @@ import { MAP_EDITIONS } from './mapEdition';
 import { TEMPLE_COURT_ON } from '../world/journey/palace/templeCourt';
 
 const script = /<script id="boot-scene-script">([\s\S]*?)<\/script>/.exec(html)![1];
-const ids = ['sakura', 'ridge', 'maple', 'bamboo', 'winter'];
-const allIds = [...ids, 'garden'];
+/** the picture from the garden on (z 845, shrines 23 to 25): the Garden of the Four Seasons where it is built, winter without it */
+const palace = TEMPLE_COURT_ON.on ? 'garden' : 'winter';
+const ids = ['sakura', 'ridge', 'maple', 'bamboo', palace];
+const allIds = ['sakura', 'ridge', 'maple', 'bamboo', 'winter', 'garden'];
 const key = saveKey({ level: 'journey', seed: 1 });
 const edition = MAP_EDITIONS[MAP_EDITIONS.length - 1].edition;
 const save = (shrine: number | null, z?: number, seed = 1) => {
@@ -58,8 +60,8 @@ describe('the scene before the game module', () => {
     }
   });
 
-  it('uses the latest saved pose, not a previous shrine, on each continue (splitting winter into bamboo before the garden and winter from z 845 on)', () => {
-    for (const [z, id] of [[-119, 'sakura'], [-118, 'ridge'], [246.9, 'ridge'], [247, 'maple'], [520.9, 'maple'], [521, 'bamboo'], [844.9, 'bamboo'], [845, 'winter'], [910, 'winter']] as const) {
+  it('uses the latest saved pose, not a previous shrine, on each continue (bamboo before the garden, its own picture from z 845 on)', () => {
+    for (const [z, id] of [[-119, 'sakura'], [-118, 'ridge'], [246.9, 'ridge'], [247, 'maple'], [520.9, 'maple'], [521, 'bamboo'], [844.9, 'bamboo'], [845, palace], [910, palace]] as const) {
       const { still, film, reads } = boot({ raw: save(8, z) });
       expect(reads).toEqual([key]);
       expect(still.src).toBe(`./loading/${id}.webp`);
@@ -80,11 +82,11 @@ describe('the scene before the game module', () => {
     }
     // an old link to another level lands on the journey: its save, its places
     for (const query of ['?level=ascent', '?level=valley', '?level=ascent&at=0,900']) {
-      expect(boot({ raw, query }).still.src, query).toBe('./loading/winter.webp');
+      expect(boot({ raw, query }).still.src, query).toBe(`./loading/${palace}.webp`);
     }
     // the game carries on saves of every map edition, so they keep their season (including old saves without a pose)
     for (const old of [edition - 1, 1, undefined, edition + 1]) {
-      expect(boot({ raw: JSON.stringify({ ...JSON.parse(raw), edition: old }) }).still.src).toBe('./loading/winter.webp');
+      expect(boot({ raw: JSON.stringify({ ...JSON.parse(raw), edition: old }) }).still.src).toBe(`./loading/${palace}.webp`);
       expect(boot({ raw: JSON.stringify({ ...JSON.parse(save(18)), edition: old }) }).still.src).toBe('./loading/bamboo.webp');
     }
     for (const patch of [{ v: 0 }, { spent: null }, { time: 'lost' }, { level: 'ascent' }]) {
@@ -95,8 +97,8 @@ describe('the scene before the game module', () => {
   it('shows the season a link starts in, whatever the save says', () => {
     const cases: [string, string][] = [
       ['?spring=1&skip=3&newrun', 'sakura'], ['?summer=1&skip=3&newrun', 'ridge'], ['?autumn=1&skip=3&newrun', 'maple'], ['?winter=1&skip=3&newrun', 'bamboo'],
-      ['?at=28,-146', 'sakura'], ['?at=-23,60,31&yaw=0&newrun', 'ridge'], ['?at=-48,70,300', 'maple'], ['?at=32,81.6,640&newrun', 'bamboo'], ['?at=32,81.6,855&newrun', 'winter'],
-      ['?at=boss1', 'sakura'], ['?at=arena2', 'ridge'], ['?at=boss3', 'maple'], ['?at=arena4', 'bamboo'], ['?at=cp15', 'maple'], ['?at=cp18', 'bamboo'], ['?at=cp23', 'winter'],
+      ['?at=28,-146', 'sakura'], ['?at=-23,60,31&yaw=0&newrun', 'ridge'], ['?at=-48,70,300', 'maple'], ['?at=32,81.6,640&newrun', 'bamboo'], ['?at=32,81.6,855&newrun', palace],
+      ['?at=boss1', 'sakura'], ['?at=arena2', 'ridge'], ['?at=boss3', 'maple'], ['?at=arena4', 'bamboo'], ['?at=cp15', 'maple'], ['?at=cp18', 'bamboo'], ['?at=cp23', palace],
       ['?at=some-section&skip=1', 'ridge'], ['?at=some-section&skip=9', 'bamboo'],
     ];
     for (const raw of [undefined, save(22, 855), save(1, -400)]) {
@@ -137,7 +139,7 @@ describe('the scene before the game module', () => {
   });
 
   it('requests one high priority desktop painting and leaves small screens and limited connections small', () => {
-    for (const [z, id] of [[-119, 'sakura'], [0, 'ridge'], [300, 'maple'], [640, 'bamboo'], [860, 'winter']] as const) {
+    for (const [z, id] of [[-119, 'sakura'], [0, 'ridge'], [300, 'maple'], [640, 'bamboo'], [860, palace]] as const) {
       const { still, film } = boot({ raw: save(8, z), width: 2000 });
       expect(still.fetchPriority).toBe('high');
       expect(still.src).toBe(`./loading/${id}-hd.webp`);

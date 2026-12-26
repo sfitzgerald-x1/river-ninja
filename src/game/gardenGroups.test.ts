@@ -68,8 +68,8 @@ const emptySave = (more: Partial<RunSave> = {}): RunSave => ({
   v: SAVE_VERSION, ...KEY, shrine: 23, shrines: [23], pose: null, time: 900, kills: 30, deaths: 0, bosses: 0, beaten: [], rung: [], abilities: [], killed: [], counted: [], spent: [], savedAt: 0, ...more,
 });
 
-it('ships switched off', () => {
-  expect(GARDEN_GROUPS_ON.on).toBe(false);
+it('ships switched on', () => {
+  expect(GARDEN_GROUPS_ON.on).toBe(true);
 });
 it('main.ts: the battle is placed and its doors are out before the Sim takes the solids in, and the battle itself is made after the save', () => {
   const at = (what: string): number => { expect(mainText.split(what).length, what).toBe(2); return mainText.indexOf(what); };

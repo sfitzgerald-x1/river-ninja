@@ -65,9 +65,9 @@
     ],
     "src/world/journey/denLive.test.ts": [
       "the den, seed 1, all three switches on > 2254 is struck before it begins: the others are awake within 0.5 s, the first warning comes in the player's view, and the berserker's only after 0.5 s of him",
-      "the den, seed 1, all three switches on > 2254 is assassinated before it begins: the others are awake within 0.5 s, the first warning comes in the player's view, and the berserker's only after 0.5 s of him",
+      "the den, seed 1, all three switches on > 2254 is approached from behind before it begins: the others are awake within 0.5 s, the first warning comes in the player's view, and the berserker's only after 0.5 s of him",
       "the den, seed 1, all three switches on > 2255 is struck before it begins: the others are awake within 0.5 s, the first warning comes in the player's view, and the berserker's only after 0.5 s of him",
-      "the den, seed 1, all three switches on > 2255 is assassinated before it begins: the others are awake within 0.5 s, the first warning comes in the player's view, and the berserker's only after 0.5 s of him",
+      "the den, seed 1, all three switches on > 2255 is approached from behind before it begins: the others are awake within 0.5 s, the first warning comes in the player's view, and the berserker's only after 0.5 s of him",
       "the den, seed 1, all three switches on > 2256 is struck before it begins: the others are awake within 0.5 s, the first warning comes in the player's view, and the berserker's only after 0.5 s of him"
     ],
     "src/world/ascent/journeyA3.test.ts": [

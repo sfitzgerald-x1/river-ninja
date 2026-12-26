@@ -135,7 +135,14 @@ describe('NO-DRAW ZONES: the rule at each zone', () => {
 /** (`post`: the archer's own; a court's leashed group counts only for an archer posted inside its leash box) */
 function oracle(L: Level, groupId: number, fortPost: boolean, p: { x: number; y: number; z: number }, post = { x: 0, z: 0 }): boolean {
   const outside = (l: { min: { x: number; z: number }; max: { x: number; z: number } } | undefined) => !!l && !(post.x >= l.min.x && post.x <= l.max.x && post.z >= l.min.z && post.z <= l.max.z);
-  for (const c of L.checkpoints) if (c.shrine && Math.hypot(p.x - c.pos.x, p.z - c.pos.z) <= 15 && Math.abs(p.y - c.pos.y) <= 6) return true;
+  for (const c of L.checkpoints) {
+    if (!c.shrine) continue;
+    if (c.quiet?.length) {
+      if (c.quiet.some((b) => p.x >= b.min.x && p.x <= b.max.x && p.y >= b.min.y && p.y <= b.max.y && p.z >= b.min.z && p.z <= b.max.z)) return true;
+    } else if (Math.hypot(p.x - c.pos.x, p.z - c.pos.z) <= 15 && Math.abs(p.y - c.pos.y) <= 6) {
+      return true;
+    }
+  }
   const hunters = new Set((L.hunts ?? []).map((h) => h.id));
   if (!fortPost) for (const e of L.spawns.enemies) if (e.ambush && !outside(e.ambush.leash) && !(e.ambush.hunt !== undefined && hunters.has(e.ambush.hunt)) && e.groupId !== groupId && Math.hypot(p.x - e.ambush.at.x, p.z - e.ambush.at.z) <= e.ambush.radius + 13 && Math.abs(p.y - e.ambush.at.y) <= 16) return true;
   // a hunt's ground (a closed polygon, edges inside): crossings of a ray to +x, and the edges by distance
@@ -341,7 +348,9 @@ describe('NO-DRAW ZONES on the real levels: which archers change at all', () => 
     // (the sakura maze: 114 has the Fort shrine's disc some 38 m off since the shrine stands at the maze's gate; 2509, on the watchtower, has the circle of the white by the
     // hidden shuriken in her camp; Watch v2 bay archers 2144, 2146, 2147, 2148: their 40 m XZ circle reaches north across the 95.5 m waterfall cliff into Leg 4's FOREST_HUNT
     // bounds (z > 540, behind the Hollow Ronin's seal — unreachable from the Watch basin; 0 points on the Watch climb, stairs, bays, or meadow))
-    expect(table('journey', L).changed).toEqual([113, 114, 115, 124, 125, 2008, 2023, 2051, 2101, ...village, 2144, 2146, 2147, 2148, 2509, 3012, 3013, 3014]);
+    const oldPalace = [3012, 3013, 3014].filter((id) => L.spawns.enemies.some((e) => e.id === id));
+    const gardenBalcony = [3085, 3086, 3087].filter((id) => L.spawns.enemies.some((e) => e.id === id));
+    expect(table('journey', L).changed).toEqual([113, 114, 115, 124, 125, 2008, 2023, 2051, 2101, ...village, 2144, 2146, 2147, 2148, 2509, ...oldPalace, ...gardenBalcony]);
   }, 300_000);
   it("today's layout (seed 1): within 30 m only 113, 115, 125 and 143 (125 and 143: a shrine's disc edge just inside it); the 40 m bow adds at most 124 and 131", () => {
     const { changed, near } = table('today', buildAscent(1));

@@ -55,5 +55,55 @@
     "successors": [
       "src/world/buildPure.test.ts"
     ]
+  },
+  "src/world/journey/palace/gorgeFill.test.ts": {
+    "reason": "The Garden of the Four Seasons replaces the old slot gorge (K4/NW) and its fill.",
+    "successors": [
+      "src/world/journey/palace/templeCourt.test.ts"
+    ]
+  },
+  "src/world/journey/palace/lake.test.ts": {
+    "reason": "The Garden of the Four Seasons replaces the old sunken garden pond, island, drawbridge, and slot-gorge bypass (K4/K5/NW).",
+    "successors": [
+      "src/world/journey/palace/gardenParts.test.ts",
+      "src/world/journey/palace/templeCourt.test.ts",
+      "src/world/journey/palace/gardenEdge.test.ts"
+    ]
+  },
+  "src/world/journey/palace/garden.test.ts": {
+    "reason": "The Garden of the Four Seasons replaces the old sunken garden's walls, moat, drawbridge, and pagoda ring (K4/K5/W4); the audience hall is covered by hallFirst.test.ts.",
+    "successors": [
+      "src/world/journey/palace/templeCourt.test.ts",
+      "src/world/journey/palace/gardenParts.test.ts",
+      "src/world/journey/palace/hallFirst.test.ts"
+    ]
+  },
+  "src/world/journey/palace/k9.test.ts": {
+    "reason": "The Garden of the Four Seasons replaces K9 (shut by SHUT_BY_COURT).",
+    "successors": [
+      "src/world/journey/palace/templeCourt.test.ts"
+    ]
+  },
+  "src/world/journey/palace/pagodaCap.test.ts": {
+    "reason": "The Garden of the Four Seasons replaces main's old pagoda (W4) with courtPagoda.ts.",
+    "successors": [
+      "src/world/journey/palace/courtPagoda.test.ts",
+      "src/world/journey/palace/templeCourt.test.ts"
+    ]
+  },
+  "src/world/journey/palace/westWing.test.ts": {
+    "reason": "The Garden of the Four Seasons replaces the west wing's storehouses, alleys, terrace, and stairwells (S3/K6/TERRACE/K7, shut by SHUT_BY_COURT).",
+    "successors": [
+      "src/world/journey/palace/templeCourt.test.ts",
+      "src/world/journey/palace/gardenEdge.test.ts",
+      "src/world/journey/palace/gardenParts.test.ts"
+    ]
+  },
+  "src/mechanics/phantom/courtrest.test.ts": {
+    "reason": "Every row of it played in the old garden's white court (group 507), which the Garden of the Four Seasons replaced. The two white courts that are left keep their own rows.",
+    "successors": [
+      "src/mechanics/phantom/courtcorners.test.ts",
+      "src/mechanics/phantom/postreturn.test.ts"
+    ]
   }
 }

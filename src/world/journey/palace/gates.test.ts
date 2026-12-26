@@ -16,9 +16,6 @@ import { createPlayer } from '../../../mechanics/player';
 import { inp, jumpOnto } from '../../../mechanics/player/testkit';
 import { HEAVY, MOVE } from '../../../mechanics/shared/tuning';
 import { memberIds } from '../../../core/barredGates';
-import { slotChain } from '../../../mechanics/player/jumpkit';
-import { LEG4_JOURNEY } from '../../relief';
-import { ozDeep } from '../stretch.testkit';
 import { buildForecourt, FORECOURT } from './forecourt';
 import { LOW_WALL } from './copings';
 import { COURT_GROUPS, PALACE_GATES, palaceGates, placeGates } from './gates';
@@ -26,13 +23,15 @@ import { GARDEN } from './garden';
 import { bodyAt, C, cell, crosses, E, Flood, H, holds, near, R, show, STEP, Z0, ownGates } from './flood.testkit';
 import { fortGraph, palaceLift } from './graph';
 import { DRILL_YARD } from './drillYard';
-import { mainWay, PALACE_STAGES, WEST_WAY } from './palace';
+import { COURT_WAY, mainWay, PALACE_STAGES } from './palace';
 import { buriedUnder } from './stage.testkit';
 
 const T = { timeout: 1_800_000 };
+/** All active palace barred gates (gates 6 & 15 old alleys gone with the garden; gate 12 easy to strike later). */
+const GATE_IDS = [1, 2, 3, 4, 5, 8, 11, 12, 13];
 /** the main gates in the order he meets them: the hall's (5) before the lane's (3); his doors' (8) comes after them */
-const ORDER = [1, 2, 5, 3, 4, 6];
-const nameOf = (id: number) => PALACE_GATES.find((g) => g.id === id)?.gate ?? (id === 8 ? 'G8' : `#${id}`);
+const ORDER = [1, 2, 5, 3, 4];
+const nameOf = (id: number) => (id === 4 ? 'G-COURT' : PALACE_GATES.find((g) => g.id === id)?.gate ?? (id === 8 ? 'G8' : `#${id}`));
 /** (of this level: with the hall before the lane gate 5 faces the other way) */
 const specOf = (id: number) => palaceGates(L).find((g) => g.id === id);
 /** a gate and what lifts with it */
@@ -87,9 +86,7 @@ const beside = (g: BarredGate, d: number): number => {
 const BEFORE: Record<string, number[][]> = {
   'Sanmon shrine': [[1]],
   'Garden gate shrine': [[1, 2, 5, 3]],
-  'Terrace shrine': [[1, 2, 5, 3], [1, 2, 5, 3, 4]], // (by the terrace face, the drawbridge still shut)
-  'Forecourt shrine': [[1, 2, 5, 3], [1, 2, 5, 3, 4, 6]], // (by the gorge way)
-  'Temple walk shrine': [[1, 2, 5, 3]], // (the gorge way's)
+  'Forecourt shrine': [[1, 2, 5, 3, 4]],
 };
 
 beforeAll(() => {
@@ -104,13 +101,13 @@ beforeAll(() => {
 describe('the barred gates (I-2)', () => {
   it('the records: seven main gates and the four side doors, each fitted to its opening', T, () => {
     for (const g of gates) for (const b of g.bar) console.log(`GATE ${g.id} ${nameOf(g.id)} ${g.look}: x ${b.min.x.toFixed(2)} … ${b.max.x.toFixed(2)}, y ${b.min.y.toFixed(2)} … ${b.max.y.toFixed(2)}, z ${b.min.z.toFixed(2)} … ${b.max.z.toFixed(2)}; groups ${g.groups.join(', ')}; court x ${g.court.min.x} … ${g.court.max.x}, y ${g.court.min.y} … ${g.court.max.y.toFixed(2)}, z ${g.court.min.z} … ${g.court.max.z}`);
-    expect(gates.map((g) => g.id).sort((a, b) => a - b)).toEqual([1, 2, 3, 4, 5, 6, 8, 11, 12, 13, 15]); // (14, W4's door, is walled up)
+    expect(gates.map((g) => g.id).sort((a, b) => a - b)).toEqual(GATE_IDS); // (14 walled up; 6 & 15 old alleys gone with the garden)
     // every barred link of the graph has its record, and nothing is added twice
-    expect(fortGraph(L).links.filter((l) => l.barred).map((l) => l.barred!.gate).sort()).toEqual(gates.filter((g) => g.id !== 15).map((g) => nameOf(g.id)).sort()); // (15, the NW yard's door: a plain door in the graph)
+    expect(fortGraph(L).links.filter((l) => l.barred).map((l) => l.barred!.gate).sort()).toEqual(gates.map((g) => nameOf(g.id)).sort());
     placeGates(L);
-    expect(L.barredGates!.length).toBe(11);
+    expect(L.barredGates!.length).toBe(GATE_IDS.length);
     // a side door has its main gate's court and groups
-    for (const [side, main] of [[11, 1], [12, 1], [13, 2], [15, 6]]) expect([gate(side).court, gate(side).groups]).toEqual([gate(main).court, gate(main).groups]);
+    for (const [side, main] of [[11, 1], [12, 1], [13, 2]]) expect([gate(side).court, gate(side).groups]).toEqual([gate(main).court, gate(main).groups]);
     const today = buildAscent(1);
     placeGates(today);
     expect(today.barredGates ?? []).toEqual([]);
@@ -179,7 +176,7 @@ describe('the barred gates (I-2)', () => {
     };
     const found = gates.flatMap((g) => g.bar.flatMap((b) => loose(b, (specOf(g.id)?.way ?? '+z')[1] as 'x' | 'z').map((q) => `${nameOf(g.id)}: ${q}`)));
     expect(found.slice(0, 20)).toEqual([]);
-    expect(gates.length).toBe(11);
+    expect(gates.length).toBe(GATE_IDS.length);
     // THE CONTROL: gate 8's bar as it was until 65a3d877, exactly as large as the doorway behind it
     const was = loose(box3(-5, 78 + UP, 934, 5, 84 + UP, 935), 'z');
     expect([was.some((q) => q.startsWith('its low side')), was.some((q) => q.startsWith('its high side')), was.some((q) => q.startsWith('its head'))]).toEqual([true, true, true]);
@@ -277,18 +274,11 @@ describe('the barred gates (I-2)', () => {
       if (floor.size < 100) out.push(`${nameOf(g.id)}: only ${floor.size} places of its court reached from ${show(F.at[a])}`);
       for (const n of stuck.slice(0, 6)) out.push(`${nameOf(g.id)}: no way back to it from ${show(F.at[n])} (${stuck.length} such)`);
     }
-    // THE DRAWBRIDGE's DECK stays down while its gate is shut: from the deck at the shut leaf and from the dry moat under it (every
-    // 0.5 m of its floor) he walks back to the garden's floor
-    const M = GARDEN.moat, moat = new Set([F.start(-27.25, 856, 68 + UP, bars([gate(4)]))]);
-    for (let x = M.x0 + 0.75; x < M.x1 - 0.5; x += C) for (let z = M.z0 + 0.75; z < M.z1 - 4; z += C) { try { moat.add(F.start(x, z, M.floor + UP)); } catch { /* (inside a flight) */ } }
-    const wet = F.reach([...moat], all), out2 = F.canReach(floorOf(wet, gate(4)), wet, all), held = [...moat].filter((n) => !out2.has(n));
-    console.log(`MOAT AND BRIDGE: ${moat.size} places, ${held.length} without a way to the garden's floor; lowest ${Math.min(...[...moat].map((n) => F.at[n].y)).toFixed(2)}`);
-    for (const n of held.slice(0, 8)) out.push(`the moat: no way out from ${show(F.at[n])} (${held.length} such)`);
     // EVERY SHRINE: with the gates before it open and the rest shut, to the floor of a court still to clear, and back
     const shrines = L.checkpoints.filter((c) => c.shrine && c.pos.z > Z0);
     expect(shrines.map((c) => c.name).sort()).toEqual(Object.keys(BEFORE).sort());
-    for (const h of shrines.flatMap((c) => BEFORE[c.name!].map((open) => ({ name: c.name!, x: c.pos.x, z: c.pos.z, open })))) {
-      const sh = shut(h.open), b = bars(sh), a = F.start(h.x, h.z), s = F.reach([a], b);
+    for (const h of shrines.flatMap((c) => BEFORE[c.name!].map((open) => ({ name: c.name!, x: c.pos.x, y: c.pos.y, z: c.pos.z, open })))) {
+      const sh = shut(h.open), b = bars(sh), a = F.start(h.x, h.z, h.y), s = F.reach([a], b);
       const courts = sh.filter((g) => floorOf(s, g).size >= 100);
       console.log(`SHRINE ${h.name}: gates ${h.open.join()} open; reaches the floor of ${[...new Set(courts.map((g) => nameOf(g.id)))].join(', ') || 'NONE'}`);
       if (!courts.length) out.push(`${h.name}: no court still to clear is reached from ${show(F.at[a])}`);
@@ -297,12 +287,10 @@ describe('the barred gates (I-2)', () => {
     }
     // EVERY PLACE HE CAN STAND, in every state the gates can be in: he can always walk to the floor of a court still to clear
     const freed = new Map<number, boolean>();
-    const states = [[], [1], [1, 2], [1, 2, 5], [1, 2, 5, 3], [1, 2, 5, 3, 4], [1, 2, 5, 3, 6], [1, 2, 5, 3, 4, 6], [1, 2, 5, 3, 8], [1, 2, 5, 3, 4, 6, 8]];
+    const states = [[], [1], [1, 2], [1, 2, 5], [1, 2, 5, 3], [1, 2, 5, 3, 4], [1, 2, 5, 3, 4, 8]];
     for (const open of states) {
       const sh = shut(open), b = bars(sh);
       const from = [F.start(28, 755)];
-      // (from the garden on: the terrace face and the gorge way, by parkour)
-      if (open.includes(3)) from.push(F.start(-28, 886), F.start(56, 947), F.start(FORECOURT.shrine.x, FORECOURT.shrine.z));
       const s = F.reach(from, b);
       const goals = new Set(sh.flatMap((g) => [...floorOf(s, g)]));
       if (open.includes(8)) goals.add(beside(gate(8), 1)); // (his doors stand open: the fight itself)
@@ -319,8 +307,10 @@ describe('the barred gates (I-2)', () => {
   it('(3) no bar overlaps a spawn post, and every group a gate names has its posts on the counted floor', T, () => {
     const out: string[] = [];
     for (const p of POSTS) for (const g of gates) for (const b of g.bar) if (touches(b, bodyAt(p, SIZE[p.kind].radius, SIZE[p.kind].height))) out.push(`${nameOf(g.id)}'s bar overlaps post ${p.id} ${show(p)}`);
-    expect(POSTS.length).toBe(48);
+    expect(POSTS.length).toBe(25);
     for (const g of gates) {
+      // Gate 4's garden keepers are wave-spawned by gardenGroups.ts (checked in gardenGroups.test.ts), not static posts
+      if (g.id === 4) continue;
       // THE CONTROLLER's OWN COUNT: every post of the gate's groups (none lost as a boss's group or escort), each group with some
       const ids = memberIds(L, g), mine = POSTS.filter((p) => g.groups.includes(p.group));
       expect([...ids].sort((a, b) => a - b), nameOf(g.id)).toEqual(mine.map((p) => p.id).sort((a, b) => a - b));
@@ -417,7 +407,7 @@ describe('the barred gates (I-2)', () => {
   });
 
   it('(5) opened one at a time, the main way walks to each next gate', T, () => {
-    const way = [[28, 789] as [number, number], ...mainWay(L), ...WEST_WAY];
+    const way = [[28, 789] as [number, number], ...mainWay(L).filter(([x, z]) => !(x === 32 && z === 839)), ...COURT_WAY];
     const out: string[] = [];
     const order = [...ORDER, 8];
     order.forEach((id, k) => {
@@ -459,17 +449,16 @@ describe('the barred gates (I-2)', () => {
     // Re-armed: 4 m from where he resumed, or outside the group's leash. Sprung: inside the leash, within `radius` of `at` (flat) and
     // within 3 m of its height. The shortest walk (cells of 0.5 m) that does the one and then the other, from every shrine and way in
     const all = bars(gates), out: string[] = [];
-    const shrine = (name: string) => { const c = L.checkpoints.find((q) => q.shrine && q.name === name)!; return F.start(c.pos.x, c.pos.z); };
+    const shrine = (name: string) => { const c = L.checkpoints.find((q) => q.shrine && q.name === name)!; return F.start(c.pos.x, c.pos.z, c.pos.y); };
     const inside = (id: number) => beside(gate(id), 1), before = (id: number) => beside(gate(id), -1);
-    const upper: [string, number][] = [['the Forecourt shrine', shrine('Forecourt shrine')], ['the Temple walk shrine', shrine('Temple walk shrine')], ['the west gap', F.start(-21, 910.5, 78.1 + UP)], ['the east doorway', F.start(21, 920)], ["S4's foot", inside(6)], ["the gorge's end", F.start(55, 918)]];
+    // Active static ambush white groups: 502 (drill yard) and 514 (forecourt). Old garden/upper-ward 507 & 517 were replaced by gardenGroups.ts.
+    const upper: [string, number][] = [['the Forecourt shrine', shrine('Forecourt shrine')], ['gate 4', inside(4)]];
     const starts: Record<number, [string, number][]> = {
       502: [['the Sanmon shrine', shrine('Sanmon shrine')], ['the sanmon', inside(1)], ["W1's door", inside(11)], ['the postern', before(12)], ["W2's door", before(13)]],
-      507: [['the Garden gate shrine', shrine('Garden gate shrine')], ['the Terrace shrine', shrine('Terrace shrine')], ['G3', inside(3)], ['the bridge', before(4)], ["the gorge stair's foot", F.start(50, 842)]],
       514: upper,
-      517: upper,
     };
     const groups = [...new Set(L.spawns.enemies.filter((e) => e.groupId >= 500 && e.groupId <= 522 && e.class === 'phantom' && e.ambush).map((e) => e.groupId))].sort();
-    expect(groups).toEqual([502, 507, 514, 517]);
+    expect(groups).toEqual([502, 514]);
     for (const q of groups) {
       const a = L.spawns.enemies.find((e) => e.groupId === q)!.ambush!, leash = a.leash!;
       const flat = (p: Vec3) => p.x >= leash.min.x && p.x <= leash.max.x && p.z >= leash.min.z && p.z <= leash.max.z;
@@ -529,40 +518,7 @@ describe('the barred gates (I-2)', () => {
     expect(out).toEqual([]);
   });
 
-  it('(8) the gorge way: it still walks from the garden to the upper ward, and one who falls walks back with every gate shut', T, () => {
-    // (also one who rolls off the upper ward's south edge, the gorge's rim, in its fight: 9 m down, back to the garden on foot and up again by
-    // the kicks; never past a shut gate. The ward's reds climb down after him, its whites wait for his return: nobody is left standing over a
-    // player who cannot answer. The Mechanics Lead, 2026-12-22: no parapet)
-    const all = bars(gates), GJ = ozDeep(LEG4_JOURNEY.gorge, L), out: string[] = [];
-    // THE FALLER (the Lead's condition): from every place of the pit's floor, every gate shut, the postern too, back to the garden
-    const from = new Set<number>();
-    for (let x = GJ.pit.x0 + 0.75; x < GJ.pit.x1; x += 1) for (let z = GJ.pit.z0 + 1; z < GJ.pit.z1; z += 2) { try { from.add(F.start(x, z, GJ.pit.y)); } catch { /* (under a stub) */ } }
-    const s = F.reach([...from], all), garden = new Set([...s].filter((n) => holds(gate(4).court, F.at[n]))), ok = F.canReach(garden, s, all);
-    const lost = [...from].filter((n) => !ok.has(n));
-    const foot = (n: number) => Math.hypot(F.at[n].x - GJ.x, F.at[n].z - (GJ.stair.z0 - 2)) < 2;
-    const mid = F.start(GJ.x, (GJ.pit.z0 + GJ.pit.z1) / 2, GJ.pit.y), back = F.walk(mid, () => true, foot, all);
-    console.log(`GORGE pit: ${from.size} places, ${lost.length} without a walk to the garden with every gate shut; from its middle to the gorge stair's foot ${back ? `${back.cells * C} m` : 'NO WALK'}`);
-    if (!from.size || lost.length || !back) out.push(`${lost.length} of ${from.size} places of the pit have no walk to the garden with every gate shut`);
-    // THE WAY UP: the garden → the gorge stair → the entry deck, walked
-    const deck = F.walk(F.start(47, 839), () => true, (n) => Math.abs(F.at[n].y - GJ.entry.y) < 0.2 && F.at[n].z > GJ.entry.z0 + 1 && Math.abs(F.at[n].x - GJ.x) < 1.5, all);
-    console.log(`GORGE way up: garden to the entry deck ${deck ? `${deck.cells * C} m` : 'NO WALK'}`);
-    if (!deck) out.push('no walk from the garden up the gorge stair to the entry deck');
-    // ACROSS: the real player's three kicks, then on foot into the upper ward and to his court's east doorway
-    const runX = GJ.faces.west.x1, sim = new Sim(L);
-    sim.physics.setDynamicSolids(all.map((box, i): Solid => ({ id: 910_000 + i, box, material: 'wood', tag: 'gate', slideTop: true })));
-    const at = { x: runX + 3.5, z: GJ.entry.z0 - 5.5 };
-    const p = createPlayer({ spawn: { x: at.x, y: sim.physics.groundHeight(at.x, at.z, 90 + UP).y, z: at.z }, yaw: 0 });
-    sim.add(p);
-    for (let i = 0; i < 30; i++) sim.step(emptyInput(), FIXED_DT);
-    const c = slotChain(sim, p, { wall: { from: { x: runX, z: GJ.entry.z0 + 0.5 }, to: { x: runX, z: GJ.faces.west.z1 } }, exchanges: 3 });
-    console.log(`GORGE across: ${c.runs.length} runs, first ground ${c.firstGround ? show(c.firstGround) : 'none'}`);
-    if (!c.firstGround || c.firstGround.z < GJ.far.z0 - 1.3) out.push('the three kicks do not cross the gorge');
-    else {
-      const on = F.reach([F.start(c.firstGround.x, GJ.far.z0 + 2, GJ.far.y)], all);
-      if (![...on].some((n) => Math.hypot(F.at[n].x - 21, F.at[n].z - 920) < 1)) out.push("no walk from the far deck to his court's east doorway");
-    }
-    expect(out).toEqual([]);
-  });
+  // (8) the gorge way: retired (old gorge-far path & slot gorge replaced by the four-seasons garden, templeCourt.ts:530)
 
   it('(9) nobody is held between the x 62 wall and the rising rock beside it', T, () => {
     const b = bars(shut([1, 2, 5, 3])), out: string[] = [], x1 = GARDEN.east.x0, z1 = GARDEN.east.z1;
@@ -594,8 +550,8 @@ describe('the barred gates (I-2)', () => {
   it('every gate names its court, and the gates of one court the same one', () => {
     const names = gates.map((g) => [g.id, g.courtName] as const).sort((a, b) => a[0] - b[0]);
     expect(names).toEqual([
-      [1, 'the outer court'], [2, 'the drill yard'], [3, 'the lane'], [4, 'the garden'], [5, 'the audience hall'], [6, 'the alleys'], [8, 'the forecourt'],
-      [11, 'the outer court'], [12, 'the outer court'], [13, 'the drill yard'], [15, 'the alleys'],
+      [1, 'the outer court'], [2, 'the drill yard'], [3, 'the lane'], [4, undefined], [5, 'the audience hall'], [8, 'the forecourt'],
+      [11, 'the outer court'], [12, 'the outer court'], [13, 'the drill yard'],
     ]);
     for (const a of gates) for (const b of gates) if (a.groups.join() === b.groups.join()) expect(a.courtName, `gates ${a.id} and ${b.id}`).toBe(b.courtName);
   });

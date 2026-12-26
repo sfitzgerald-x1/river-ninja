@@ -13,7 +13,8 @@ import { ownGates } from './flood.testkit';
 
 const T = { timeout: 1_800_000 };
 const BUILT = ownGates(buildJourney(1));
-const MAIN = [1, 2, 3, 4, 5, 6, 8];
+// The 5 static-garrison palace main gates (gate 6 old alleys is gone; gate 4 is the four-seasons garden run by gardenGroups.ts).
+const MAIN = [1, 2, 3, 5, 8];
 const GATES = (BUILT.barredGates ?? []).filter((g) => MAIN.includes(g.id));
 const garrison = (L: Level) => L.spawns.enemies.filter((e) => e.groupId >= 500 && e.groupId <= 522);
 const show = (p: Vec3) => `(${p.x.toFixed(1)}, ${p.y.toFixed(1)}, ${p.z.toFixed(1)})`;
@@ -57,7 +58,7 @@ function walksTo(ph: Sim['physics'], from: Vec3, post: Vec3): boolean {
 
 /** WHICH WAY ROUND the two come back whose way is longer than 30 m: the main gate of a court they cannot do without. 3011, over the
  *  lane's south edge into the drill yard, through the yard's own gate; 3033, down before the forecourt, through that of the alleys. */
-const ROUND: Record<number, number> = { 3011: 2, 3033: 6 };
+const ROUND: Record<number, number> = { 3011: 2 };
 
 describe('the palace gates and their garrison', () => {
   it('seven main gates; no level fault', () => {
@@ -72,10 +73,10 @@ describe('the palace gates and their garrison', () => {
     const n = garrison(r.L).length;
     r.run(35);
     console.log(`[proof] ${n} posted; warnings after 35 s: ${JSON.stringify(r.warnings)}`);
-    expect(n).toBe(48);
+    expect(n).toBe(25);
     expect(r.warnings).toEqual([]);
-    expect(r.gates.openedIds()).toEqual([]);
-    for (const g of r.L.barredGates!) for (const id of memberIds(r.L, g)) expect(holdsCourt(r.sim, g.court, by(r.sim, id)), `gate ${g.id}, enemy ${id} at ${show(by(r.sim, id).pos)}`).toBe(true);
+    expect(r.gates.openedIds().filter((id) => id !== 4)).toEqual([]);
+    for (const g of r.L.barredGates!.filter((q) => q.id !== 4)) for (const id of memberIds(r.L, g)) expect(holdsCourt(r.sim, g.court, by(r.sim, id)), `gate ${g.id}, enemy ${id} at ${show(by(r.sim, id).pos)}`).toBe(true);
   });
 });
 

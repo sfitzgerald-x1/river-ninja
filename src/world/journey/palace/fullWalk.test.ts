@@ -16,7 +16,7 @@ import { box3, Rng, yawOf, type Box3, type Vec3 } from '../../../core/math';
 import { PhysicsWorld } from '../../../core/physics';
 import { Sim } from '../../../core/sim';
 import { components } from '../../../game/registry';
-import { resumePoint, ShrineTracker, shrinesOf } from '../../../game/resume';
+import { healAtShrine, resumePoint, ShrineTracker, shrinesOf } from '../../../game/resume';
 import { applySaveToLevel } from '../../../game/runSave';
 import type { Player } from '../../../mechanics/player';
 import { deliverHit, makeHit } from '../../../mechanics/shared/damage';
@@ -27,10 +27,14 @@ import { reachClosure } from '../../ascent/closure';
 import { buildJourney } from '../../ascent/journey';
 import { FORECOURT } from './forecourt';
 import { GARDEN } from './garden';
+import { courtStands } from './courtData';
+import { GARDEN_GATE_HELD, GARDEN_GROUP } from './gardenGroups';
+import { GARDEN_PLAN } from './gardenPlan';
 import { searchWell, SKIP_ROUTES, skipRun, WELL_STARTS, wellWall, type WellResult } from './fullWalk.testkit';
 import { fortGraph, palaceLift } from './graph';
 import { LADDER } from './kit';
-import { mainWay, WEST_WAY } from './palace';
+import { COURT_WAY, mainWay, WEST_WAY } from './palace';
+import { COURT_HEAD_SHRINE, ENTRANCE_SHRINE } from './templeCourt';
 import { worldRewind, type WorldRewind } from './rewind.testkit';
 import { ownGates } from './flood.testkit';
 
@@ -49,9 +53,11 @@ interface Court {
   over: number[];
   /** squads that hold no gate, standing on the way to this gate: killed when he reaches them */
   onWay: number[];
+  /** the garden of the four seasons: its gate waits for no squad of this file's, but until the garden is WON */
+  won?: true;
 }
 /** in the order he meets them: the hall (gate 5) lies between the drill yard and the lane */
-const COURTS: Court[] = [
+const OLD_COURTS: Court[] = [
   { id: 1, name: 'G-SANMON (the gate box)', first: [500], second: [], over: [], onWay: [] },
   { id: 2, name: 'G-D (the drill yard)', first: [501], second: [502], over: [], onWay: [] },
   // (its name from when it stood at the stair; it is the doors over the hall's landing now, and the test lists know it by this name)
@@ -61,8 +67,15 @@ const COURTS: Court[] = [
   { id: 6, name: 'G6 (the alleys)', first: [510, 511], second: [], over: [], onWay: [509] },
   { id: 8, name: "the Shogun's doors (the forecourt)", first: [513], second: [514], over: [], onWay: [512, 522] },
 ];
+/** THE GARDEN stands where the old garden (gate 4 with 506 and 507), the west wing and gate 6 were. Its fights, its waves and how it is won are `gardenGroups.test.ts`'s
+ *  (game and palace) and the seasons' own; here its gate holds until the game says it is won (`held`, as `game/main.ts` wires it), and he walks through it. */
+const WITH_GARDEN: Court[] = [
+  ...OLD_COURTS.filter((c) => [1, 2, 5, 3].includes(c.id)),
+  { id: 4, name: "the temple's gate (the garden of the four seasons)", first: [], second: [], over: [], onWay: [], won: true },
+  { ...OLD_COURTS.find((c) => c.id === 8)!, onWay: [] }, // (512 and 522 stood in the west wing)
+];
 /** the four new shrines, and the first gate still shut when he reaches each */
-const SHRINES: { name: string; x: number; z: number; next: number }[] = [
+const OLD_SHRINES: { name: string; x: number; z: number; next: number }[] = [
   { name: 'SANMON', x: 30, z: 797, next: 2 },
   { name: 'GARDEN GATE', x: 30, z: 845, next: 4 },
   { name: 'TERRACE', x: -29, z: 888, next: 6 },
@@ -71,8 +84,13 @@ const SHRINES: { name: string; x: number; z: number; next: number }[] = [
 
 // ——— the level, built once, and which pieces stand on it ———
 const BUILT = ownGates(buildJourney(1));
-/** The whole way: up the gate box, the main way, the west wing, his door's approach, and 5 m inside his doors. */
-const WAY: XZ[] = [[26, 757], [26, 772], [28, 784], ...mainWay(BUILT), ...WEST_WAY, [0, 940]];
+const GARDEN_STANDS = courtStands(BUILT);
+const COURTS = GARDEN_STANDS ? WITH_GARDEN : OLD_COURTS;
+const SHRINES = GARDEN_STANDS
+  ? [OLD_SHRINES[0], { name: 'GARDEN GATE', x: ENTRANCE_SHRINE.x, z: ENTRANCE_SHRINE.z, next: 4 }, { name: 'FORECOURT', x: COURT_HEAD_SHRINE.x, z: COURT_HEAD_SHRINE.z, next: 8 }]
+  : OLD_SHRINES;
+/** The whole way: up the gate box, the main way, the garden and its great stair (without it the west wing), his door's approach, and 5 m inside his doors. */
+const WAY: XZ[] = [[26, 757], [26, 772], [28, 784], ...(GARDEN_STANDS ? [...mainWay(BUILT).filter(([x, z]) => !(x === 32 && z === 839)), ...COURT_WAY] : [...mainWay(BUILT), ...WEST_WAY]), [0, 940]];
 /** the new valley's lift: the heights below are the ones the palace is built at */
 const UP = palaceLift(BUILT);
 const copy = (): Level => structuredClone(BUILT);
@@ -98,7 +116,8 @@ const PIECES = {
   'the garrison (rn/palace-garrison)': palaceSpawns(BUILT).length > 0,
   'the gates (rn/palace-gates)': COURTS.every((c) => (BUILT.barredGates ?? []).some((g) => g.id === c.id)),
   'the shrines (rn/palace-shrines)': SHRINES.every((s) => !!shrineAt(BUILT, s)),
-  'the full heal (rn/palace-shrines)': !!THRESHOLD?.ThresholdHeal && (BUILT.barredGates ?? []).some((g) => g.id === 8 && !!g.heal),
+  // (with the garden the Forecourt shrine heals him, just before the last court; the basin at the doors and gate 8's heal went with it)
+  'the full heal (rn/palace-shrines)': GARDEN_STANDS ? !!shrineAt(BUILT, SHRINES[2]) : !!THRESHOLD?.ThresholdHeal && (BUILT.barredGates ?? []).some((g) => g.id === 8 && !!g.heal),
   'the unseen whites (rn/palace-phantom, rn/palace-boxes)': /\bunseenNow\b/.test(PHANTOM_SRC) && palaceSpawns(BUILT).some((e) => (e.ambush as { unseen?: boolean } | undefined)?.unseen),
   'the forecourt out to the hall’s wall (gate 8’s court and 514’s leash to z 934.7)': (BUILT.barredGates ?? []).some((g) => g.id === 8 && g.court.max.z >= 934.69) && palaceSpawns(BUILT).filter((e) => e.groupId === 514).every((e) => (e.ambush?.leash?.max.z ?? 0) >= 934.69),
   'the forecourt’s trigger over its whole floor (514’s radius 31 m)': palaceSpawns(BUILT).some((e) => e.groupId === 514) && palaceSpawns(BUILT).filter((e) => e.groupId === 514).every((e) => (e.ambush?.radius ?? 0) >= 30.9),
@@ -115,6 +134,9 @@ function step(name: string, needs: Piece[], fn: () => void): void {
   if (missing.length) it.todo(`${name} — WAITS FOR ${missing.join(', ')}`);
   else it(name, T, fn);
 }
+
+/** a row about the old west wing: with the garden built its rooms are gone, and so is the row */
+const westWing: typeof step = GARDEN_STANDS ? () => {} : step;
 
 // ——— the way as one line, measured along it ———
 const CUM: number[] = [0];
@@ -146,6 +168,10 @@ interface Run {
   /** the first moment a member of a group was seen awake */
   woke: Map<number, number>;
   topUp: boolean;
+  /** the garden is won (the game's `gardenWon`): until then the temple's gate is held */
+  gardenWon: boolean;
+  /** hearts the shrines gave him, as each was first reached */
+  shrineHeals: number[];
   /** gates that lifted while an enemy they wait for was alive in the sim (checked at every lift of every run, after each step of this file) */
   early: string[];
   /** the one enemy a step loses on purpose */
@@ -159,13 +185,13 @@ afterEach(() => {
   const early = RUNS.splice(0).flatMap((r) => r.early);
   expect(early, 'a gate lifted while an enemy it waits for was alive').toEqual([]);
 });
-function start(L: Level, at: Vec3, yaw: number, o: { spawns?: EnemySpawn[]; opened?: number[] } = {}): Run {
+function start(L: Level, at: Vec3, yaw: number, o: { spawns?: EnemySpawn[]; opened?: number[]; gardenWon?: boolean } = {}): Run {
   L.spawns.player = { ...at };
   L.spawns.playerYaw = yaw;
   const sim = new Sim(L, { activation: true });
   const warnings: string[] = [];
   const player = components.createPlayer(sim, L) as unknown as Player;
-  const run = { L, sim, player, tracker: new ShrineTracker(shrinesOf(L), sim.physics), lifts: new Map(), warnings, deaths: new Map(), heals: [], woke: new Map(), topUp: true, pin: null, early: [], lost: null } as unknown as Run;
+  const run = { L, sim, player, tracker: new ShrineTracker(shrinesOf(L), sim.physics), lifts: new Map(), warnings, deaths: new Map(), heals: [], woke: new Map(), topUp: true, pin: null, early: [], lost: null, gardenWon: o.gardenWon ?? !!o.opened?.includes(4), shrineHeals: [] } as unknown as Run;
   RUNS.push(run);
   // (before the controller: it learns of every lift from the event)
   const heal = THRESHOLD?.ThresholdHeal ? new THRESHOLD.ThresholdHeal(L, sim.events, sim.physics) : null;
@@ -176,7 +202,8 @@ function start(L: Level, at: Vec3, yaw: number, o: { spawns?: EnemySpawn[]; open
     if (alive.length) run.early.push(`gate ${e.gateId} at ${sim.time.toFixed(2)} s, with him at (${player.pos.x.toFixed(1)}, ${player.pos.y.toFixed(2)}, ${player.pos.z.toFixed(1)}): ${list(alive)}; ${warnings.join(' / ') || 'no warning'}`);
   });
   sim.events.on('gateHeal', (e) => void run.heals.push({ gateId: e.gateId, amount: e.amount }));
-  run.gates = new BarredGates(sim, { opened: o.opened, warn: (m) => warnings.push(m) });
+  sim.events.on('heal', (e) => { if (e.source === 'shrine') run.shrineHeals.push(e.amount); });
+  run.gates = new BarredGates(sim, { opened: o.opened, warn: (m) => warnings.push(m), ...(GARDEN_STANDS ? { held: (id: number) => (id === 4 && !run.gardenWon ? GARDEN_GATE_HELD : []), staysOpen: [4] } : {}) });
   const spawns = o.spawns ?? palaceSpawns(L), onLevel = new Set(L.spawns.enemies.map((e) => e.id));
   components.spawnSome(sim, L, spawns);
   const unexpected = spawns.filter((s) => s.kind !== 'ninja' || !['blade', 'phantom', 'heavy', 'archer'].includes(classOf(s)));
@@ -192,7 +219,7 @@ function start(L: Level, at: Vec3, yaw: number, o: { spawns?: EnemySpawn[]; open
     run.pin?.();
     run.gates.step();
     const grounded = player.view().grounded;
-    if (run.tracker.step({ pos: player.pos, alive: player.alive(), grounded }, false)) run.world.take(); // (after the gates' step, as in the game)
+    if (run.tracker.step({ pos: player.pos, alive: player.alive(), grounded }, false)) { healAtShrine(player, sim.events); run.world.take(); } // (after the gates' step, as in the game)
     heal?.step(player, { grounded, spawning: false, inFight: false, beaten: new Set() });
     for (const a of sim.actors as Body[]) {
       if (a.id === player.id || a.groupId === undefined) continue;
@@ -281,6 +308,8 @@ function slay(run: Run, groups: number[], what: string, except: number[] = []): 
   });
   expect(done, `${what}: still alive after 25 s of blows: ${list(left())}`).toBe(true);
 }
+/** the gates these courts have lifted, their side doors with them */
+const openedBy = (L: Level, done: Court[]): number[] => (L.barredGates ?? []).filter((g) => done.some((c) => (c.won ? c.id === g.id : [...c.first, ...c.second].sort().join() === [...g.groups].sort().join()))).map((g) => g.id);
 /** the last death of a group's members */
 const lastDeath = (run: Run, groups: number[]): number => Math.max(...run.L.spawns.enemies.filter((e) => groups.includes(e.groupId)).map((e) => run.deaths.get(e.id) ?? -Infinity));
 
@@ -288,6 +317,21 @@ const lastDeath = (run: Run, groups: number[]): number => Math.max(...run.L.spaw
 function clearCourt(run: Run, c: Court, from: number): number {
   const g = gateOf(run.L, c.id), x = crossing(g);
   expect(x, `${c.name}: the main way never crosses gate ${c.id}'s bar`).not.toBeNull();
+  if (c.won) {
+    // THE GARDEN: shut and held until it is won, however he presses it; then it lifts by itself, a second later, and he is not kept
+    if (c.onWay.length) slay(run, c.onWay, `${c.name}: whoever is back on the way`);
+    walk(run, from, x!.s0 - 1.2, `${c.name}: the walk to its gate`);
+    expect(push(run, g), `${c.name}: metres past the shut bar's far face, at ${at(run.player.pos)}`).toBeLessThan(0);
+    wait(run, LIFT_CLEAR_S + 2);
+    expect(run.gates.isOpen(c.id), `${c.name}: open before the garden is won`).toBe(false);
+    run.gardenWon = true;
+    const t0 = run.sim.time;
+    expect(wait(run, LIFT_CLEAR_S + 1, () => run.gates.isOpen(c.id)), `${c.name}: still shut ${(run.sim.time - t0).toFixed(2)} s after the garden is won`).toBe(true);
+    expect.soft(run.warnings, `${c.name}: the gate controller gave up on an enemy, or opened a gate by its watchdog`).toEqual([]);
+    run.warnings.length = 0;
+    console.log(`WALK ${c.name}: held, lifted ${(run.sim.time - t0).toFixed(2)} s after the garden is won; ${run.sim.time.toFixed(1)} s in, at ${at(run.player.pos)}`);
+    return x!.s0 - 1.2;
+  }
   const all = [...c.first, ...c.second];
   for (const q of all) expect(spawnedIn(run, [q]), `${c.name}: nobody is posted in group ${q}, which its gate waits for`).toBeGreaterThan(0);
   expect([...g.groups].sort(), `${c.name}: the groups gate ${c.id} waits for`).toEqual([...all].sort());
@@ -397,7 +441,7 @@ function wallOf(L: Level, b: Box3): Box3 {
 
 describe('the palace, from the gate box to inside the Shogun’s doors', () => {
   it('the way itself: nobody posted and every gate lifted, the real player walks it end to end', T, () => {
-    const L = copy(), run = start(L, atTheGateBox(L), 0, { spawns: [] });
+    const L = copy(), run = start(L, atTheGateBox(L), 0, { spawns: [], gardenWon: true });
     expect(wait(run, LIFT_CLEAR_S + 0.5, () => (L.barredGates ?? []).every((g) => run.gates.isOpen(g.id))), 'a gate with nobody in the sim to wait for stayed shut').toBe(true);
     const t0 = run.sim.time;
     walk(run, 0, LENGTH, 'the empty walk');
@@ -405,9 +449,39 @@ describe('the palace, from the gate box to inside the Shogun’s doors', () => {
     expect(run.player.pos.z).toBeGreaterThan(FORECOURT.gate.bar.z1);
   });
 
-  step('the pieces agree: 48 enemies, and every gate is still shut 2 s after the start', [GARRISON, GATES], () => {
+  // NOTHING IN HERE MAY FALL SILENT: a piece that is missing turns every row that needs it into a `todo`, which no run counts as red. When the garden was switched on,
+  // gate 6 was gone, and 84 rows about courts that still stood went quiet at once. So whatever is missing is named here, and only the old west wing's two pieces may be
+  it('no row of this file waits for a piece: only what went with the west wing is missing', () => {
+    expect((Object.keys(PIECES) as Piece[]).filter((q) => !PIECES[q])).toEqual(GARDEN_STANDS ? [WELL, STAIR] : []);
+    // (and nobody is posted in the palace whom no row knows: the squads of the courts, the garden's own, and the two pairs in the wards beside the gate box)
+    const known = new Set([...COURTS.flatMap((c) => [...c.first, ...c.second, ...c.over, ...c.onWay]), ...(GARDEN_STANDS ? [GARDEN_GROUP, 518, 520] : [])]);
+    if (GARDEN_STANDS) expect([...new Set(BUILT.spawns.enemies.filter((e) => e.groupId >= 500 && e.groupId < 600 && !known.has(e.groupId)).map((e) => e.groupId))]).toEqual([]);
+  });
+
+  // THE GARDEN's FOUR GROUNDS ON FOOT, nobody there and every gate lifted: from the way in along the plan's own paths through each season and out by the temple's gate.
+  if (GARDEN_STANDS) it('the garden on foot: through the grounds of all four seasons, over its bridges, and out by the temple’s gate', T, () => {
+    const L = copy(), S = GARDEN_PLAN.sidePaths as readonly (readonly (readonly [number, number])[])[], g4 = gateOf(L, 4), run = start(L, ground(L, ENTRANCE_SHRINE.x, ENTRANCE_SHRINE.z, 70 + UP), 0, { spawns: [], gardenWon: true });
+    expect(wait(run, LIFT_CLEAR_S + 0.5, () => run.gates.isOpen(4)), 'the gate with nobody to wait for').toBe(true);
+    const back = (q: readonly (readonly [number, number])[]) => [...q].reverse(), way: (readonly [number, number])[] = [
+      [32, 844.5], [31, 851], [31, 859], ...S[3], ...S[0], ...S[7].slice(0, 1), ...back(S[6]), // south-east by the tower, and over the river's arm at x 98
+      ...back(S[1]), [31, 873], ...S[8].slice(0, 9), [5, 884.5], [5, 862], [8.5, 859.8], // spring's length back to the seal, round to the lake and over the red bridge southward
+      ...back(S[9].slice(0, 6)), ...S[9].slice(0, 17), ...S[11], [-10, 889.6], [0, 891.5], [0, 905], // autumn there and back, west round the lake through winter, to the gate
+    ];
+    const own: Record<number, (p: Vec3) => boolean> = {}, stood: Record<number, number> = { 1: 0, 2: 0, 3: 0, 4: 0 };
+    // (each season's OWN quarter: the middle, 32 by 32 m, is everybody's)
+    for (const k of [1, 2, 3, 4] as const) own[k] = (p) => GARDEN_PLAN.grounds[k].slice(1).some((r) => p.x > r.x0 && p.x < r.x1 && p.z > r.z0 && p.z < r.z1);
+    const r = driveRoute(run.sim, run.player, [{ x: run.player.pos.x, z: run.player.pos.z }, ...way.map(([x, z]) => ({ x, z }))], { legTimeout: 30, onStep: () => { for (const k of [1, 2, 3, 4]) if (own[k](run.player.pos)) stood[k] += FIXED_DT; return null; } });
+    console.log(`WALK GARDEN: ${run.sim.time.toFixed(0)} s, in spring ${stood[1].toFixed(0)} s, summer ${stood[2].toFixed(0)}, autumn ${stood[3].toFixed(0)}, winter ${stood[4].toFixed(0)}; ends at ${at(run.player.pos)}, ${r.failure ?? 'the whole way'}`);
+    expect(r.failure ?? null, `the garden on foot: he is at ${at(run.player.pos)}`).toBeNull();
+    for (const k of [1, 2, 3, 4]) expect(stood[k], `seconds on the ground of season ${k} alone`).toBeGreaterThan(5);
+    expect(run.player.pos.z, 'through the temple’s gate').toBeGreaterThan(Math.max(...g4.bar.map((b) => b.max.z)) + 1);
+    expect(run.player.hp(), 'unhurt').toBe(run.player.maxHp());
+  });
+
+  const POSTED = GARDEN_STANDS ? 25 : 48;
+  step(`the pieces agree: ${POSTED} enemies, and every gate is still shut 2 s after the start`, [GARRISON, GATES], () => {
     const L = copy(), run = start(L, atTheGateBox(L), 0);
-    expect(palaceSpawns(L).length).toBe(48);
+    expect(palaceSpawns(L).length).toBe(POSTED);
     wait(run, 2);
     expect((L.barredGates ?? []).filter((g) => run.gates.isOpen(g.id)).map((g) => `gate ${g.id} (groups ${g.groups})`)).toEqual([]);
   });
@@ -447,7 +521,7 @@ describe('the palace, from the gate box to inside the Shogun’s doors', () => {
   // WHEREVER HE CAN STAND AND FIGHT, THE NEXT SQUAD STILL RISES (the captain's check): the last of the first squad dies while he stands on
   // each threshold, stair, walk and bridge approach touching the three courts with hidden whites. On the way OUT and ON the court's own
   // walks they rise with him standing there; on the way IN it is enough that they rise as he walks on (`on`: a point of the floor).
-  const PLACES: { gate: number; where: string; kind: 'in' | 'on' | 'out'; x: number; y: number; z: number; on?: XZ[]; wide?: true }[] = [
+  const ALL_PLACES: { gate: number; where: string; kind: 'in' | 'on' | 'out'; x: number; y: number; z: number; on?: XZ[]; wide?: true }[] = [
     { gate: 2, where: "the sanmon's passage", kind: 'in', x: 28, y: 68, z: 790.2, on: [[26, 799.5]] },
     { gate: 2, where: "W1's walk, west", kind: 'on', x: 0, y: 70.5, z: 790.3 },
     { gate: 2, where: "W1's rubble ramp", kind: 'on', x: -35.7, y: 69.4, z: 794.4 },
@@ -482,6 +556,12 @@ describe('the palace, from the gate box to inside the Shogun’s doors', () => {
     { gate: 8, where: 'just inside the east doorway', kind: 'on', x: 20.6, y: 78, z: 920, wide: true },
     { gate: 8, where: 'the farthest place, the south-east plinth', kind: 'on', x: 20.9, y: 79, z: 907, wide: true },
   ];
+  // (with the garden: the old garden's twelve and the west wing's are gone with their rooms, the forecourt's east doorway is walled up, and he comes up the great stair)
+  const PLACES = !GARDEN_STANDS ? ALL_PLACES : [
+    ...ALL_PLACES.filter((q) => q.gate !== 4 && !['the west gap', "S4's top landing", 'the east doorway'].includes(q.where)),
+    { gate: 8, where: 'the great stair, halfway up', kind: 'in' as const, x: 0, y: 72.1, z: 905, on: [[0, 913], [0, 919]] as XZ[] },
+    { gate: 8, where: 'the head of the great stair, at the shrine', kind: 'in' as const, x: 0, y: 78, z: 913, on: [[0, 919], [0, 925]] as XZ[] },
+  ];
   for (const q of PLACES) q.y += UP;
   // THE SIDE WAYS OUT (the lead's ruling): the only places touching these courts where the whites may stay down with him standing there.
   // At each he is not held — he walks back in with every gate from this court on still barred — and doing so raises them at once, with
@@ -490,9 +570,11 @@ describe('the palace, from the gate box to inside the Shogun’s doors', () => {
    *  until he comes down off it. Each place is still walked: they must rise on his way down, and one that starts to rise with him up
    *  there fails, so that it is taken off this list. */
   const KNOWN_GAP = ["W2's walk", "W2's walk at its door"];
-  const SIDE_WAYS = ["the postern's threshold", "the terrace face's top", "the gorge stair's foot"];
-  it('every opening the palace map gives these three courts has a place in the list', () => {
-    const g = fortGraph(BUILT), space: Record<number, string> = { 2: 'KD', 4: 'K5', 8: 'K8' };
+  const SIDE_WAYS = GARDEN_STANDS ? ["the postern's threshold"] : ["the postern's threshold", "the terrace face's top", "the gorge stair's foot"];
+  it('every opening the palace map gives these courts has a place in the list', () => {
+    // (the courts with hidden whites; the garden has none of this kind)
+    const g = fortGraph(BUILT), space: Record<number, string> = GARDEN_STANDS ? { 2: 'KD', 8: 'K8' } : { 2: 'KD', 4: 'K5', 8: 'K8' };
+    expect(Object.keys(space).map(Number)).toEqual(COURTS.filter((c) => c.second.length).map((c) => c.id).sort((a, b) => a - b));
     const bare = Object.entries(space).flatMap(([gate, id]) => g.links.filter((l) => l.a === id || l.b === id)
       .filter((l) => !PLACES.some((q) => q.gate === Number(gate) && inXZ(q, l.at, 2.5) && q.y >= l.at.min.y - 1 && q.y <= l.at.max.y + 1))
       .map((l) => `gate ${gate}: ${l.a}–${l.b} (${l.kind}) x ${l.at.min.x.toFixed(1)} … ${l.at.max.x.toFixed(1)}, z ${l.at.min.z.toFixed(1)} … ${l.at.max.z.toFixed(1)}`));
@@ -502,7 +584,7 @@ describe('the palace, from the gate box to inside the Shogun’s doors', () => {
   for (const q of PLACES.filter((z) => SIDE_WAYS.includes(z.where)))
     step(`a side way out, ${q.where}: he is not held there, and walking back into the court raises the whites with their full warning`, [GARRISON, GATES, RISE], () => {
       const L = copy(), i = COURTS.findIndex((c) => c.id === q.gate), c = COURTS[i], before = new Set(COURTS.slice(0, i).flatMap((z) => [...z.first, ...z.second, ...z.over, ...z.onWay]));
-      const opened = (L.barredGates ?? []).filter((g) => COURTS.slice(0, i).some((z) => [...z.first, ...z.second].sort().join() === [...g.groups].sort().join())).map((g) => g.id);
+      const opened = openedBy(L, COURTS.slice(0, i));
       applySaveToLevel(L, { beaten: [], killed: L.spawns.enemies.filter((e) => before.has(e.groupId)).map((e) => e.id), spent: [] });
       const run = start(L, ground(L, q.x, q.z, q.y + 0.4), 0, { opened });
       wait(run, 0.5);
@@ -595,26 +677,54 @@ describe('the palace, from the gate box to inside the Shogun’s doors', () => {
     });
   }
 
-  step('the whole walk: each gate holds, lifts when its squads fall, second waves rise in turn, and a hurt player is healed at his doors', [GARRISON, GATES, RISE, HEAL], () => {
+  step('the whole walk: each gate holds, lifts when its squads fall, second waves rise in turn, and a hurt player is healed before his doors', [GARRISON, GATES, RISE, HEAL], () => {
     const L = copy(), run = start(L, atTheGateBox(L), 0);
     wait(run, 2);
     let s = 0;
     for (const c of COURTS) {
+      if (GARDEN_STANDS && c.id === 8) {
+        // THE FULL HEAL: one heart left, he comes up the great stair, and the Forecourt shrine makes him whole before the last court
+        const sh = SHRINES[2];
+        run.topUp = false;
+        run.player.health.hp = 1;
+        run.shrineHeals.length = 0;
+        let k = s;
+        while (k < LENGTH && Math.hypot(pointAt(k).x - sh.x, pointAt(k).z - sh.z) > 0.3) k += 0.1;
+        walk(run, s, k, 'up the great stair to the Forecourt shrine');
+        expect(run.tracker.last, 'the shrine he last reached').toBe(shrineAt(L, sh)!.id);
+        expect(run.player.hp(), `hearts at ${at(run.player.pos)}, at the shrine`).toBe(run.player.maxHp());
+        expect(run.shrineHeals, 'one heal, of every heart he lacked').toEqual([run.player.maxHp() - 1]);
+        run.topUp = true;
+        s = k;
+      }
       s = clearCourt(run, c, s);
       if (c.id !== 8) s = through(run, c);
     }
     // THE FULL HEAL: one heart left, he walks to the basin itself (its south side, (−10, 930))
-    const h = gateOf(L, 8).heal!;
-    run.topUp = false;
-    run.player.health.hp = 1;
-    run.heals.length = 0;
-    const r = driveRoute(run.sim, run.player, [run.player.pos, { x: -10, z: 930 }].map((p) => ({ x: p.x, z: p.z })), { legTimeout: 15, arrive: 0.3 });
-    expect(r.failure ?? null, 'the walk to the basin').toBeNull();
-    expect(Math.hypot(run.player.pos.x + 10, run.player.pos.z - 930), `he stands at the basin: ${at(run.player.pos)}`).toBeLessThan(0.6);
-    expect(inXZ(run.player.pos, h), 'the basin is in the heal box').toBe(true);
-    wait(run, 0.5);
-    expect(run.player.hp(), `hearts at ${at(run.player.pos)}, inside the heal box`).toBe(run.player.maxHp());
-    expect(run.heals, 'one heal, at gate 8').toEqual([{ gateId: 8, amount: run.player.maxHp() - 1 }]);
+    if (GARDEN_STANDS) {
+      // (a figure, not a rule: a shrine heals once a run. Hurt by the last court's five, what does the shrine behind him still give, two steps from the Shogun's doors?)
+      const sh = SHRINES[2];
+      run.topUp = false;
+      run.player.health.hp = 1;
+      run.shrineHeals.length = 0;
+      const r = driveRoute(run.sim, run.player, [run.player.pos, { x: 0, z: 926 }, { x: sh.x, z: sh.z }].map((p) => ({ x: p.x, z: p.z })), { legTimeout: 15, arrive: 0.3 });
+      wait(run, 1);
+      console.log(`WALK AFTER THE LAST COURT: back at the Forecourt shrine with 1 heart of ${run.player.maxHp()} (${r.failure ?? 'he stands at it'}): it gives him ${run.shrineHeals.reduce((x, y) => x + y, 0)}, he has ${run.player.hp()}`);
+      run.topUp = true;
+    }
+    if (!GARDEN_STANDS) {
+      const h = gateOf(L, 8).heal!;
+      run.topUp = false;
+      run.player.health.hp = 1;
+      run.heals.length = 0;
+      const r = driveRoute(run.sim, run.player, [run.player.pos, { x: -10, z: 930 }].map((p) => ({ x: p.x, z: p.z })), { legTimeout: 15, arrive: 0.3 });
+      expect(r.failure ?? null, 'the walk to the basin').toBeNull();
+      expect(Math.hypot(run.player.pos.x + 10, run.player.pos.z - 930), `he stands at the basin: ${at(run.player.pos)}`).toBeLessThan(0.6);
+      expect(inXZ(run.player.pos, h), 'the basin is in the heal box').toBe(true);
+      wait(run, 0.5);
+      expect(run.player.hp(), `hearts at ${at(run.player.pos)}, inside the heal box`).toBe(run.player.maxHp());
+      expect(run.heals, 'one heal, at gate 8').toEqual([{ gateId: 8, amount: run.player.maxHp() - 1 }]);
+    }
     walk(run, nearWay(run), LENGTH, 'through his doors');
     expect(run.player.pos.z, 'inside his hall').toBeGreaterThan(FORECOURT.gate.bar.z1);
     console.log(`WALK whole: ${run.sim.time.toFixed(1)} s, ends at ${at(run.player.pos)}`);
@@ -633,14 +743,15 @@ describe('the palace, from the gate box to inside the Shogun’s doors', () => {
         if (c.onWay.length) slay(run, c.onWay, `${c.name}: the squad on the way`);
         walk(run, s, c0.s0 - 1.2, `${sh.name}: on to the next gate`);
         expect(run.tracker.last, `${sh.name}: the shrine he last reached, walking the main way past it`).toBe(cp.id);
+        // (the garden: nobody of this file's to kill there, he dies before its shut gate)
         const [red, ...others] = members(run, c.first);
-        slay(run, c.first, `${sh.name}: one red of the court ahead`, others.map((a) => a.id));
+        if (!c.won) slay(run, c.first, `${sh.name}: one red of the court ahead`, others.map((a) => a.id));
         // who fell up to the save point, and who after it
         const { point, takenAt } = run.world, fell = [...run.deaths].sort((a, b) => a[0] - b[0]);
         const before = fell.filter(([, t]) => t <= takenAt).map(([id]) => id), after = fell.filter(([, t]) => t > takenAt).map(([id]) => id);
         expect(point.killed, `${sh.name}: the dead of the save point are those who fell before it`).toEqual(before);
         expect(before.length, `${sh.name}: somebody fell before the shrine`).toBeGreaterThan(0);
-        expect(after, `${sh.name}: the red fell after the shrine`).toContain(red.id);
+        if (!c.won) expect(after, `${sh.name}: the red fell after the shrine`).toContain(red.id);
         dieAndResume(run);
         const alive = new Set((run.sim.actors as Body[]).filter((a) => a.id !== run.player.id && a.hp() > 0).map((a) => a.id));
         expect(before.filter((id) => alive.has(id)), `${sh.name}: killed before the shrine, and back`).toEqual([]);
@@ -663,7 +774,7 @@ describe('the palace, from the gate box to inside the Shogun’s doors', () => {
   for (const sh of SHRINES)
     step(`no trap: a reload at ${sh.name} (the save's kills and lifted gates) opens the way to the next gate and through it`, [GARRISON, GATES, RISE, SHRINE], () => {
       const L = copy(), i = COURTS.findIndex((c) => c.id === sh.next), before = COURTS.slice(0, i), dead = new Set(before.flatMap((c) => [...c.first, ...c.second, ...c.over, ...c.onWay]));
-      const opened = (L.barredGates ?? []).filter((g) => before.some((c) => [...c.first, ...c.second].sort().join() === [...g.groups].sort().join())).map((g) => g.id);
+      const opened = openedBy(L, before);
       const cp = shrineAt(L, sh)!, pt = resumePoint(L, cp.id, { pos: cp.pos, yaw: 0 });
       applySaveToLevel(L, { beaten: [], killed: L.spawns.enemies.filter((e) => dead.has(e.groupId)).map((e) => e.id), spent: [] });
       const run = start(L, { ...cp.pos }, pt.yaw, { opened });
@@ -679,7 +790,7 @@ describe('the palace, from the gate box to inside the Shogun’s doors', () => {
   for (const [when, done] of [['at the Sanmon shrine', 1], ['right after gate 2', 2]] as const)
     step(`a save from before the hall, ${when}: after the reload gate 5 is shut with 3020 and 3021 alive, and it opens once both have fallen`, [GARRISON, GATES, SHRINE], () => {
       const L = copy(), before = COURTS.slice(0, done), dead = new Set(before.flatMap((c) => [...c.first, ...c.second])), hall = COURTS.find((c) => c.id === 5)!;
-      const opened = (L.barredGates ?? []).filter((g) => before.some((c) => [...c.first, ...c.second].sort().join() === [...g.groups].sort().join())).map((g) => g.id);
+      const opened = openedBy(L, before);
       const cp = shrineAt(L, SHRINES[0])!, pt = resumePoint(L, cp.id, { pos: cp.pos, yaw: 0 });
       applySaveToLevel(L, { beaten: [], killed: L.spawns.enemies.filter((e) => dead.has(e.groupId)).map((e) => e.id), spent: [] });
       const run = start(L, { ...cp.pos }, pt.yaw, { opened }), alive = () => members(run, hall.first).map((a) => a.id).sort();
@@ -704,7 +815,11 @@ describe('the palace, from the gate box to inside the Shogun’s doors', () => {
   // NOT THERE UNTIL THEY RISE (contract: `ambush.unseen`; 502, 507 and K9's 517): with one red left alive, he walks through every
   // white's post, stands on it, cuts, spins, throws and dashes there, and every kind of blow of his is delivered at it. None lands,
   // none wakes one, none moves one or shows one, and the gate stays shut. Then the last red falls, and they come with one cue.
-  for (const [gid, first, name] of [[502, 501, 'the drill yard'], [507, 506, 'the garden'], [517, 516, 'the upper ward']] as const)
+  const UNSEEN_SQUADS = ([[502, 501, 'the drill yard'], [507, 506, 'the garden'], [517, 516, 'the upper ward']] as const).filter(([gid]) => !GARDEN_STANDS || gid === 502);
+  it('every squad that is not there until it rises has its row below', () => {
+    expect([...new Set(palaceSpawns(BUILT).filter((e) => (e.ambush as { unseen?: boolean } | undefined)?.unseen).map((e) => e.groupId))].sort()).toEqual(UNSEEN_SQUADS.map(([gid]) => gid));
+  });
+  for (const [gid, first, name] of UNSEEN_SQUADS)
     step(`the unseen whites of ${name} (${gid}): nothing he does wakes, moves or hits them before they rise`, [GARRISON, GATES, RISE, UNSEEN], () => {
       const L = copy(), gate = (L.barredGates ?? []).find((g) => g.groups.includes(gid)), sp = L.spawns.enemies.filter((e) => e.groupId === first || e.groupId === gid);
       const w0 = sp.find((e) => e.groupId === gid)!;
@@ -799,7 +914,10 @@ describe('the palace, from the gate box to inside the Shogun’s doors', () => {
       if (name === 'east') expect(far, 'he does get into the east ward and up to its strip').toBeGreaterThan(830);
     });
   step('…and that check bites: without the wall across the east ward’s strip, the east route reaches the garden', [GATES], () => {
-    const L = skipLevel(), S = GARDEN.strip, wall = L.solids.filter((q) => q.box.min.x >= S.x0 - 0.1 && q.box.max.x <= S.x1 + 0.1 && q.box.min.z >= S.z0 - 0.1 && q.box.max.z <= S.z1 + 0.1);
+    // (with the garden of the four seasons: its own south wall, which runs on over the strip, x 57 to 70)
+    const L = skipLevel(), S = GARDEN.strip, wall = GARDEN_STANDS
+      ? L.solids.filter((q) => (q.tag === 'court-wall' || q.tag === 'court-coping') && q.box.min.x > 56.5 && q.box.max.x < 70.5 && q.box.min.z > 831 && q.box.max.z < 833.5)
+      : L.solids.filter((q) => q.box.min.x >= S.x0 - 0.1 && q.box.max.x <= S.x1 + 0.1 && q.box.min.z >= S.z0 - 0.1 && q.box.max.z <= S.z1 + 0.1);
     expect(wall.length, 'the wall across the strip').toBeGreaterThan(0);
     L.solids = L.solids.filter((q) => !wall.includes(q));
     expect(skipRun(L, SKIP_ROUTES.east, 0).past).toBe('K5');
@@ -918,7 +1036,7 @@ describe('the palace, from the gate box to inside the Shogun’s doors', () => {
   };
   const told = (rows: ReturnType<typeof well>) => rows.map((q) => `${q.start}${q.phase ? ' + Phase' : ''} ${q.r.over}/${q.r.tries} (highest ${q.r.highest.toFixed(2)})`).join(', ');
   const overs = (rows: ReturnType<typeof well>) => rows.filter((q) => q.r.over).map((q) => `${q.start}${q.phase ? ' + Phase' : ''}: ${q.r.over} of ${q.r.tries}, first ${q.r.first}`);
-  step('the last stairwell: from its floor, its flights and its middle landing nothing but the stair puts him on the top landing, and without the wall it does', [GATES, WELL], () => {
+  westWing('the last stairwell: from its floor, its flights and its middle landing nothing but the stair puts him on the top landing, and without the wall it does', [GATES, WELL], () => {
     const top = Math.min(...wellWall(BUILT).map((q) => q.box.max.y)), plain = well(false), armed = well(true), bare = well(false, { wall: false, tries: 120, starts: ['floor', 'floor south of the landing'] });
     console.log(`WALK WELL, wall to y ${top}: no attack: ${told(plain)}\nWALK WELL with attacks (${LIFTLESS ? 'no lift' : 'TODAY they lift him'}): ${told(armed)}\nWALK WELL without the wall: ${told(bare)}`);
     expect(overs(plain), 'over the wall').toEqual([]);
@@ -928,7 +1046,7 @@ describe('the palace, from the gate box to inside the Shogun’s doors', () => {
 
   // …AND THE WALL HIDES NOBODY: the heavy waiting at the back of the middle landing is in sight from where the stair's two reds stand and are
   // fought (their posts, and the floor within 1.5 m of them), eyes to head or chest
-  step('the last stairwell: its waiting heavy is in sight from where its two reds are fought', [GARRISON, WELL], () => {
+  westWing('the last stairwell: its waiting heavy is in sight from where its two reds are fought', [GARRISON, WELL], () => {
     const L = copy(), ph = new PhysicsWorld(L), heavy = L.spawns.enemies.find((e) => e.id === 3030)!, dark: string[] = [];
     let seen = 0;
     for (const id of [3031, 3032]) {
@@ -947,7 +1065,7 @@ describe('the palace, from the gate box to inside the Shogun’s doors', () => {
 
   // …AND THE SQUAD LETS HIM GO: from the middle landing, beside the heavy so that he has risen, all three awake and told where he is, he goes up
   // the second flight and out by the west gap to the forecourt's shrine: none of them knows of him any more within 15 s of his leaving their ground (the lead)
-  step('the last stair’s squad forgets him within 15 s of his leaving over the stair, 20 of 20', [GARRISON, GATES, STAIR], () => {
+  westWing('the last stair’s squad forgets him within 15 s of his leaving over the stair, 20 of 20', [GARRISON, GATES, STAIR], () => {
     const forgot: number[] = [], still: string[] = [], edge = BUILT.spawns.enemies.find((e) => e.id === 3031)!.guardBox!.max.x;
     for (let k = 0; k < 20; k++) {
       const L = copy(), ids = new Set(STAIR_SQUAD), rng = new Rng(0x3a7 + k * 911);
@@ -1044,13 +1162,15 @@ describe('the palace, from the gate box to inside the Shogun’s doors', () => {
   // A SHRINE IS A REST (the lead's rule): he resumes there as after a death, with every squad ahead alive and the stair's heavy (509)
   // still up, stands 10 s, then wanders anywhere within 3 m for 10 s: nobody notices him, 20 runs of 20 (each run comes
   // back 0.45 s later on the world's clock, to enemies fresh at their posts, and wanders its own way). Reported, not judged: who first sees him once he sets off, and where.
-  for (const sh of SHRINES)
+  // (at the garden's entrance with the garden's real eight and the lane's people: `templeCourtRest.test.ts`)
+  const RESTS = SHRINES.filter((q) => !COURTS.find((c) => c.id === q.next)!.won);
+  for (const sh of RESTS)
     step(`a rest: nobody notices him at ${sh.name}, standing 10 s and wandering 3 m round it, 20 of 20`, [GARRISON, GATES, RISE, SHRINE], () => {
       const seen: string[] = [], off: string[] = [];
       for (let n = 0; n < 20; n++) {
         const L = copy(), i = COURTS.findIndex((c) => c.id === sh.next), before = COURTS.slice(0, i);
         const dead = new Set(before.flatMap((c) => [...c.first, ...c.second, ...c.over, ...c.onWay]));
-        const opened = (L.barredGates ?? []).filter((g) => before.some((c) => [...c.first, ...c.second].sort().join() === [...g.groups].sort().join())).map((g) => g.id);
+        const opened = openedBy(L, before);
         const cp = shrineAt(L, sh)!, pt = resumePoint(L, cp.id, { pos: cp.pos, yaw: 0 });
         applySaveToLevel(L, { beaten: [], killed: L.spawns.enemies.filter((e) => dead.has(e.groupId)).map((e) => e.id), spent: [] });
         // (the world's clock first runs with him far off, in the gate box; then it goes back to the save, and he resumes, as after a death)
@@ -1085,13 +1205,13 @@ describe('the palace, from the gate box to inside the Shogun’s doors', () => {
   // …AND WITH THE COURT's REDS DEAD AND ITS WHITES STILL DOWN (the lead's row): he resumes inside that court's box and stands still. For
   // 10 s nothing at all happens — no cue, no warning, no white moves — and nobody strikes him in 90 s. By a death, and by a page reload:
   // the reds were dead when the save point was reached, so both lead to the same world.
-  for (const sh of SHRINES.filter((q) => q.name !== 'TERRACE')) // (TERRACE's next court has no whites)
+  for (const sh of RESTS.filter((q) => q.name !== 'TERRACE')) // (TERRACE's next court has no whites)
     for (const by of ['a death', 'a page reload'] as const)
       step(`a rest with the reds dead and the whites down: ${sh.name}, back by ${by}`, [GARRISON, GATES, RISE, SHRINE], () => {
         const back = (how: 'a death' | 'a page reload' = by) => {
           const L = copy(), i = COURTS.findIndex((c) => c.id === sh.next), c = COURTS[i], before = COURTS.slice(0, i);
           const dead = new Set([...before.flatMap((z) => [...z.first, ...z.second, ...z.over, ...z.onWay]), ...c.first]);
-          const opened = (L.barredGates ?? []).filter((g) => before.some((z) => [...z.first, ...z.second].sort().join() === [...g.groups].sort().join())).map((g) => g.id);
+          const opened = openedBy(L, before);
           const cp = shrineAt(L, sh)!, pt = resumePoint(L, cp.id, { pos: cp.pos, yaw: 0 });
           applySaveToLevel(L, { beaten: [], killed: L.spawns.enemies.filter((e) => dead.has(e.groupId)).map((e) => e.id), spent: [] });
           const run = start(L, how === 'a death' ? atTheGateBox(L) : { ...cp.pos }, pt.yaw, { opened });
@@ -1156,7 +1276,7 @@ describe('the palace, from the gate box to inside the Shogun’s doors', () => {
     return null;
   };
 
-  for (const c of COURTS)
+  for (const c of COURTS.filter((q) => !q.won))
     for (const how of ['knocked out of its court', 'fallen out of the world'] as const)
       step(`an enemy lost (${how}) does not keep ${c.name} shut`, c.second.length ? [GARRISON, GATES, RISE] : [GARRISON, GATES], () => {
         const L = copy(), g = gateOf(L, c.id), x = crossing(g)!, all = [...c.first, ...c.second];
