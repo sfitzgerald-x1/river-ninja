@@ -37,7 +37,7 @@ export interface PalaceGateSpec {
 }
 
 /** The floor groups of each court (the garrison pin); never a gallery's, never his. */
-export const COURT_GROUPS: Record<string, number[]> = { K0: [500], KD: [501, 502], K3: [503], K5: [506, 507], HALL: [508, 521], K6: [510, 511] };
+export const COURT_GROUPS: Record<string, number[]> = { K0: [500], KD: [501], K3: [503], K5: [506, 507], HALL: [508, 521], K6: [510, 511] };
 /** Each court's name on the line at its gates: "2 left in …" (the palace owner's; the forecourt's stands with its gate, forecourt.ts). */
 export const COURT_NAMES: Record<string, string> = { K0: 'the outer court', KD: 'the drill yard', K3: 'the lane', K5: 'the garden', HALL: 'the audience hall', K6: 'the alleys' };
 

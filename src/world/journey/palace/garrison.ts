@@ -2,6 +2,7 @@
 // 47 new spawns (ids 3000 … 3049; 3003 is unused, 3022 and 3039 left out for now) in groups 500 … 522, and main's landing blade 2212, re-posted at the sanmon as
 // the gate box's fourth. The landing's other two (2210, 2211) are retired: their ids are never reused, and an old save that lists
 // them as killed removes nothing. The Shogun himself takes `STAGE1_HP_MUL`; no other spawn is touched.
+import { YARD_POSTS, yardBattle } from './drillYardBattle';
 import type { EnemySpawn, Level, NinjaClass } from '../../../core/contract';
 import type { Box3 } from '../../../core/math';
 import { box3 } from '../../../core/math';
@@ -15,6 +16,9 @@ import { COURT_POSTS, courtStands } from './templeCourt';
 const N = 0, E = Math.PI / 2, S = Math.PI, W = -Math.PI / 2;
 
 export interface GarrisonPost {
+  /** (EnemySpawn) one of the many in the drill yard's battle; a leader's health times this */
+  fodder?: true;
+  hpMul?: number;
   id: number;
   /** the space of `fortGraph` it belongs to */
   space: string;
@@ -40,13 +44,8 @@ export const GARRISON: readonly GarrisonPost[] = [
   { id: 3000, space: 'K0', group: 500, class: 'blade', at: [22.5, 64.5, 760], yaw: 2.678 },
   { id: 3001, space: 'K0', group: 500, class: 'blade', at: [30, 65, 766], yaw: -2.863 },
   { id: 3002, space: 'K0', group: 500, class: 'blade', at: [26, 65, 772], yaw: S },
-  // 501 — two drill on the dais (69), one stands by it
-  { id: 3004, space: 'KD', group: 501, class: 'blade', at: [6, 69, 803], yaw: -1.111 },
-  { id: 3005, space: 'KD', group: 501, class: 'blade', at: [11, 69, 807], yaw: -1.233 },
-  { id: 3006, space: 'KD', group: 501, class: 'blade', at: [9, 68, 812], yaw: -1.325 },
-  // 502 — whites: rise by the well once 501 is dead
-  { id: 3007, space: 'KD', group: 502, class: 'phantom', at: [-26, 68, 803], yaw: 1.456 },
-  { id: 3008, space: 'KD', group: 502, class: 'phantom', at: [-20, 68, 810], yaw: 1.768 },
+  // 501 — THE DRILL YARD's battle: four leaders with eight men each (drillYardBattle.ts)
+  ...YARD_POSTS,
   // 503 — the lane: its west third, its centre, its east third
   { id: 3009, space: 'K3', group: 503, class: 'blade', at: [-20, 68, 825.5], yaw: E },
   { id: 3010, space: 'K3', group: 503, class: 'blade', at: [-4, 68, 825], yaw: E },
@@ -134,7 +133,6 @@ function postsOfHall(level: Level): readonly GarrisonPost[] {
  *  drawbridge's approach. 502's takes in wall-walk W1 over its south side and 507's W4 over its own: a last red killed from any of
  *  them still raises the whites). All but his doors' three (514, who stand in view) are not there until they rise (`unseen`). */
 export const RISERS: Readonly<Record<number, { at: [number, number, number]; radius: number; armAfter: number[]; leash: Box3; unseen?: true }>> = {
-  502: { at: [11, 68, 805.25], radius: 54, armAfter: [501], leash: box3(-39.5, 67.5, 788.6, 61.5, 71, 818.5), unseen: true },
   507: { at: [8, 68, 868.25], radius: 51, armAfter: [506], leash: box3(-28, 67.5, 833, 38, 71, 900), unseen: true },
   514: { at: [0, 78, 928], radius: 31, armAfter: [513], leash: box3(-22, 77.5, 906, 22, 81, 934.7) },
   517: { at: [41, 78, 935], radius: 27, armAfter: [516], leash: box3(22, 77.5, 916, 60, 81, 954), unseen: true },
@@ -186,6 +184,8 @@ function spawnOf(ph: PhysicsWorld, p: GarrisonPost, first = false): EnemySpawn {
   return {
     id: p.id, leg: 4, kind: 'ninja', class: p.class, groupId: p.group, pos: feet(ph, p), yaw: p.yaw,
     ...(p.rest ? { rest: p.rest } : {}),
+    ...(p.fodder ? { fodder: true } : {}),
+    ...(p.hpMul ? { hpMul: p.hpMul } : {}),
     ...(p.class === 'blade' && RESERVES[p.group] ? { reserve: { ...RESERVES[p.group] } } : {}),
     ...(g ? { guardBox: { min: { ...g.min }, max: { ...g.max } } } : {}),
     // (a fresh copy for every member: no two spawns share a record)
@@ -208,6 +208,7 @@ export function placeGarrison(level: Level): void {
   if (i >= 0) { es[i] = blade; record(blade.id); } else { es.push(blade); record(blade.id, { added: true }); }
   const first = hallIsFirst(level);
   for (const p of garrisonOf(level)) { es.push(spawnOf(ph, p, first)); record(p.id, { added: true }); }
+  level.battles = [...(level.battles ?? []), yardBattle()];
   // THE SHOGUN: a tenth more health in his armoured first stage, on the palace's level only (the user's); nothing else of his moves
   const boss = es.find((e) => e.kind === 'shogun' && (e.boss ?? 'shogun') === 'shogun' && level.forts.some((f) => f.bossSpawnId === e.id));
   if (boss) { boss.stage1HpMul = STAGE1_HP_MUL; record(boss.id); }
