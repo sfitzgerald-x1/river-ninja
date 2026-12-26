@@ -1,5 +1,5 @@
 /**
- * Watch-foot Sorceress #2158 — combined landing suite on 01c98d1d (Version C alone, empty meadow, BarredGate #25 peonyWard openFrom=95, Shrine #95 at NE-wall (115.5, 521.5)).
+ * Watch-foot Sorceress #2158 — combined landing suite on 01c98d1d (Version C alone, empty meadow, BarredGate #25 peonyWard openFrom=95, Shrine #95 at NE-wall (116.0, 520.0)).
  */
 import { describe, expect, it } from 'vitest';
 import { BarredGates, barredGateProblems } from '../../core/barredGates';
@@ -19,7 +19,7 @@ import { createWanderer } from '../wanderer';
 import { createSorceress } from './index';
 
 describe('Watch-foot Sorceress #2158 combined landing (Version C + Ring #25 + Shrine #95)', { timeout: 180_000 }, () => {
-  it('1. level checks: #2157 & camp #2140-2143 retired, #2158 alone at (101.5, 490), shrine #95 at (115.5, 521.5), gate #25 peonyWard openFrom=95', () => {
+  it('1. level checks: #2157 & camp #2140-2143 retired, #2158 alone at (101.5, 490), shrine #95 at (116.0, 520.0), gate #25 peonyWard openFrom=95', () => {
     const lv = buildJourney(1);
     for (const gone of [2140, 2141, 2142, 2143, 2157]) expect(lv.spawns.enemies.find((e) => e.id === gone), `id ${gone} retired`).toBeUndefined();
     const s = lv.spawns.enemies.find((e) => e.id === 2158)!;

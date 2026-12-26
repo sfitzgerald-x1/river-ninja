@@ -135,7 +135,7 @@ function same(way: Way, name: string, o: { met?: boolean; sleepers?: number } = 
   expect(awake.slept.size, 'nobody sleeps without activation').toBe(0);
   expect(on.events, name).toEqual(awake.events);
   expect([...on.noticed], name).toEqual([...awake.noticed]);
-  expect(on.slept.size, `${name}: how many slept`).toBeGreaterThanOrEqual(o.sleepers ?? 15);
+  expect(on.slept.size, `${name}: how many slept`).toBeGreaterThanOrEqual(o.sleepers ?? spawns.length - 2);
   expect(on.nearest.d, `${name}: ${on.nearest.id} slept nearer to him than ACTIVATION.full`).toBeGreaterThan(NEAR);
   if (o.met) expect(on.noticed.size, `${name}: somebody notices him`).toBeGreaterThan(0);
   return { off: awake, on };
@@ -168,7 +168,7 @@ describe('the Watch, asleep until he comes: the same on every step', () => {
       same({ at, seconds: 15.1 + 5 }, `c) down on ${id}`, { met: true });
     });
 
-  for (const id of [2158, 2146, 2156]) for (const what of ['notice', 'hit'] as const)
+  for (const id of [2144, 2146, 2156]) for (const what of ['notice', 'hit'] as const)
     it(`d) ${id} is given the alarm (${what}) at 130 m and at 80 m`, T, () => {
       // (he is off the battle's ground there: whoever keeps to its edge takes no word and no star of him, asleep or awake. The next rows are for that)
       for (const m of [130, 80]) {
