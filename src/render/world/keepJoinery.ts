@@ -17,6 +17,7 @@ export class Joinery {
   private cube=new T.BoxGeometry();
   private rng=new Rng(407);
   constructor(readonly room: Room) {}
+  get vertexCount() { return this.positions.length/3; }
 
   put(g:T.BufferGeometry,x:number,y:number,z:number,color:number,finish=Finish.Timber,
       w=1,h=1,d=1,turn=0,tilt=0) {
