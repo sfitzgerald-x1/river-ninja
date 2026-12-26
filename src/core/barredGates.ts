@@ -791,7 +791,8 @@ export class BarredGates {
     const since = (m: Map<number, number>) => now - (m.get(a.id) ?? -Infinity);
     const fighting = since(this.struck) < FIGHT_S - EPS || since(this.attacked) < FIGHT_S - EPS;
     const withdrawn = !!(a as Alertable).withdrawn?.(); // (no body, only the place it is kept at)
-    const away = !withdrawn && Number.isFinite(x + y + z) && !inside && !!him?.alive() && inXZ(him.pos, g.def.court);
+    // (the player by the same measure as a member: up on the court's wall-walk, before its second gate, he waits just as well)
+    const away = !withdrawn && Number.isFinite(x + y + z) && !inside && !!him?.alive() && this.inCourt(g, him);
     // asked on every step: time in which he had a way back is no time without one (on unknown ground only the watchdog gives him up)
     const way = away ? this.wayIn(g, a) : false;
     const cutOff = away && way === false;

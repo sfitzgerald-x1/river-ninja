@@ -187,12 +187,12 @@ it.each(['floor', 'lid'])('last three reds cut across the well with the player o
 
 // Same chest origin, flat period, gravity, radius and flight limit as the player's star. No auto-retarget of the second shot.
 type Yard = ReturnType<typeof fixture>;
-function castStar(f: Yard, id: number) {
+function castStar(f: Yard, id: number, pressLock = true) {
   const a = f.get(id), target = chestOf(a), from = chestOf(f.p), d = distXZ(from, target);
   const fall = Math.max(0, d / COMBAT.shurikenSpeed - COMBAT.shurikenFlatTime);
   const dir = norm3({x: target.x-from.x, y: target.y-from.y + COMBAT.shurikenGravity * fall * (fall + FIXED_DT) / 2, z: target.z-from.z});
   const vel = {x: dir.x*COMBAT.shurikenSpeed,y:dir.y*COMBAT.shurikenSpeed,z:dir.z*COMBAT.shurikenSpeed};
-  const input = scriptedInput([],['lock'],[],Math.atan2(dir.x,dir.z));
+  const input = scriptedInput([],pressLock ? ['lock'] : [],[],Math.atan2(dir.x,dir.z));
   input.cameraPos=from; input.aimDir=norm3({x:target.x-from.x,y:target.y-from.y,z:target.z-from.z});
   const lock=new LockOn(); lock.update(f.sim.context(input,FIXED_DT),f.p);
   const hp=a.hp(), state=f.state(), turned=hitCrossesEdge(f.ctx(),a,f.p.id,from);
@@ -213,12 +213,14 @@ function enter(f:Yard,x:number,z=798,y=80) {
 it.each([[3411,20],[3407,24]])('doorstep first star at %i from %i m, second sparks', (id,d) => {
   const f=fixture(), a=f.get(id);
   enter(f,a.pos.x+(id===3407?-1:1)*Math.sqrt(d*d-(a.pos.z-798)**2));
-  const first=castStar(f,id);
+  // Aim by eye at the unaware white: she can be hit but not locked. The bow still takes a lock.
+  const pressLock = id !== 3411;
+  const first=castStar(f,id,pressLock);
   // Check the original target's guard, then throw at the nearest white. The bow moves clear
   // of a second straight throw during its flight: a miss would prove nothing about sparks.
   expect(hitCrossesEdge(f.ctx(),a,f.p.id,chestOf(f.p))).toBe(true);
   const second=castStar(f,3411);
-  expect(first).toMatchObject({state:'waiting',turned:false,lock:id,struck:id,damage:16,after:'fighting',awake:36});
+  expect(first).toMatchObject({state:'waiting',turned:false,lock:pressLock ? id : undefined,struck:id,damage:16,after:'fighting',awake:36});
   expect(second).toMatchObject({state:'fighting',turned:true,struck:0,damage:0});
   // A neighbour can intercept during flight. Only live defenders of 501 are in this fixture.
   expect(f.live().map(n => n.id)).toContain(second.spark);
