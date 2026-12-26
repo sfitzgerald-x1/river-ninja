@@ -75,6 +75,49 @@ it('the yard gives a blade already beside the player priority over an owed dista
   expect(turn.ask(blade, t + FIXED_DT, false, 1)).toBe(true);
 }, T);
 
+it('a bidding berserker behind him waits for the picture; a red still gets the long warning', () => {
+  const f = fixture(0), leader = f.get(3400), red = f.get(RED);
+  for (const a of f.live()) if (a !== leader && a !== red) {
+    f.put(a.pos.x, a.pos.z - 1.5, a.pos.y);
+    expect(f.hit(a.id, 'swipe', 9999).killed, `clearing post ${a.id}`).toBe(true);
+  }
+  f.put(27, 808);
+  Object.assign(leader.pos, { x: 27, y: 80, z: 806 });
+  Object.assign(red.pos, { x: 29, y: 80, z: 805 });
+  const input = emptyInput(), ctx = () => f.sim.context(input, FIXED_DT);
+  let tick = 0, bids = 0, warning = 0, strike = 0, long = false;
+  const look = (toward: boolean) => {
+    const sign = toward ? 1 : -1;
+    const x = sign * (leader.pos.x - f.p.pos.x), z = sign * (leader.pos.z - f.p.pos.z);
+    Object.assign(input, { cameraPos: chestOf(f.p), cameraYaw: Math.atan2(x, z), aimDir: norm3({ x, y: 0, z }), aspect: 16 / 9 });
+  };
+  look(false);
+  f.battles.step(ctx());
+  f.sim.events.on('enemyTelegraph', e => {
+    if (e.enemyId === leader.id && !warning) warning = tick;
+  });
+  f.p.receiveHit = hit => {
+    if (hit.attackerId === leader.id) strike = tick;
+    return { applied: true, killed: false, damage: 0 };
+  };
+  const away = 10 / FIXED_DT;
+  for (tick = 1; tick <= away + 6 / FIXED_DT && !strike; tick++) {
+    look(tick > away);
+    f.battles.prepare(ctx());
+    f.sim.step(input, FIXED_DT);
+    f.battles.step(ctx());
+    if (tick <= away) {
+      if (f.turn.bidding(leader.id, f.sim.time)) bids++;
+      if (f.turn.behindWarning(RED, f.sim.time) === .8) long = true;
+    }
+  }
+  console.log('yard leader picture', { bids, long, warning, strike });
+  expect(bids).toBeGreaterThan(0);
+  expect(long).toBe(true);
+  expect(warning).toBeGreaterThan(away);
+  expect(strike).toBeGreaterThan(warning);
+}, T);
+
 it('the shrine doorstep is out: the formation stands again only after ten full seconds outside', () => {
   const f = fixture(3, 1.5);
   f.p.health.hp = 1;

@@ -1562,6 +1562,8 @@ interface Company { ids: ReadonlySet<number>; ground: BattleCompany['ground']; d
 interface Run {
   spec: Battle;
   drill?: DrillYard;
+  /** The yard's leaders share the ranks' warning rule, not their mark or rewards. */
+  pictureLeaders?: ReadonlySet<number>;
   /** its acts and waves; null: it has none */
   garden: Garden | null;
   /** an entrance is being shown: nothing of it goes on (holdEntrance); null: none is */
@@ -1670,7 +1672,8 @@ export class Battles {
         : null;
       const escorts = ids.map((id) => ({ id, pos: { x: 0, y: 0, z: 0 }, dead: false, isDead(): boolean { return this.dead; } }));
       if (coven) report.wisps = { risen: 0, of: ids.length + 1 };
-      return [{ spec, garden, drill: spec.yard && new DrillYard(spec.yard), held: null, keeps, companies, active: null, partsOff: new Set<number>(), idle: new Set<number>(), cutOff: new Map<number, Vec3>(), cutOffSeen: new Map<number, number>(), rested, joined: new Set<number>(), ids: new Set(garden ? [...ids, ...garden.ids()] : ids), fodderIds: new Set(level.spawns.enemies.filter((e) => e.groupId === spec.groupId && e.fodder === true).map((e) => e.id)), report, coven, escorts, lost: false, began: -Infinity, standing, bladesHeld: false, fallen: new Set<number>(), stood: new Set<Actor>(), had: new Map<number, number>(), again: false, visited: 0, gone: 0, visit: 0, passageT: 0, toldT: 0, passageRefill: 0, passageRefillT: 0, passageSpent: false, away: new Set<number>(), everGone: 0 }];
+      const pictureLeaders = spec.yard && new Set(spec.yard.blocks.map(b => b.leader));
+      return [{ spec, garden, drill: spec.yard && new DrillYard(spec.yard), pictureLeaders, held: null, keeps, companies, active: null, partsOff: new Set<number>(), idle: new Set<number>(), cutOff: new Map<number, Vec3>(), cutOffSeen: new Map<number, number>(), rested, joined: new Set<number>(), ids: new Set(garden ? [...ids, ...garden.ids()] : ids), fodderIds: new Set(level.spawns.enemies.filter((e) => e.groupId === spec.groupId && e.fodder === true).map((e) => e.id)), report, coven, escorts, lost: false, began: -Infinity, standing, bladesHeld: false, fallen: new Set<number>(), stood: new Set<Actor>(), had: new Map<number, number>(), again: false, visited: 0, gone: 0, visit: 0, passageT: 0, toldT: 0, passageRefill: 0, passageRefillT: 0, passageSpent: false, away: new Set<number>(), everGone: 0 }];
     });
   }
 
@@ -1825,7 +1828,7 @@ export class Battles {
       if (garden && !done) garden.step(ctx, left, run.fallen, squadFor(ctx.physics, spec.groupId).turn, out);
       for (const a of left) if (a.fodder) run.fodderIds.add(a.id);
       if (!done && (garden?.holds() || run.cutOff.size)) this.cutOffs(ctx, run, left);
-      if (run.fodderIds.size > 0) this.fodderView(ctx, run, left);
+      if (drill || run.fodderIds.size > 0) this.fodderView(ctx, run, left);
       if (done && !coven?.pending(escorts)) {
         report.state = 'won';
         setBattleWon(ctx.physics, spec.groupId, true);
@@ -2173,7 +2176,8 @@ export class Battles {
     const out = new Set<number>(), seen = new Set<number>();
     for (const a of left) {
       // (a holder counts as neither in nor out of his picture, as one who stands by: Lead b419865f)
-      if (!run.fodderIds.has(a.id) || standsBy(ctx.physics, a) || run.idle.has(a.id) || run.cutOff.has(a.id) || (run.garden && !run.garden.activeInAct(a.id))) continue;
+      if (!run.fodderIds.has(a.id) && !run.pictureLeaders?.has(a.id)) continue;
+      if (standsBy(ctx.physics, a) || run.idle.has(a.id) || run.cutOff.has(a.id) || (run.garden && !run.garden.activeInAct(a.id))) continue;
       if (!inMemberPicture(ctx, a)) out.add(a.id);
       // A visible yard guard who isn't bidding cannot answer the player. Don't reset his lane's grace.
       else if (run.spec.yard && !turn.bidding(a.id, ctx.time)) continue;
@@ -2248,7 +2252,7 @@ export class Battles {
     if (run.bladesHeld) squadFor(world, run.spec.groupId).turn?.setBladesHold(false);
     run.bladesHeld = false;
     run.farPressureAt = undefined;
-    if (run.fodderIds.size > 0) squadFor(world, run.spec.groupId).turn?.setFodderView(NOBODY, NOBODY, this.now);
+    if (run.drill || run.fodderIds.size > 0) squadFor(world, run.spec.groupId).turn?.setFodderView(NOBODY, NOBODY, this.now);
     run.active = null;
     run.garden?.dismiss(world, this.now);
     if (run.drill) setYardAlarm(world, run.spec.groupId, false);
