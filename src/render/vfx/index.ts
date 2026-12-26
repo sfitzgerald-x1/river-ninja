@@ -31,6 +31,7 @@ import { PeonySpells, maple as autumnFan, crimson as peony, silver as peonyLight
 import { SakuraCrest } from './sakuraCrest';
 import { WaveTrack } from './sakuraWave';
 import { crookOf, cssOf, type Flame, flameOf, handFlame, isSorcerer, isTumbling, palmOf, type ChargeLight, chargeSize, paintCharge, staffLight, TUMBLE } from './sorcerer';
+import { HidingSigns } from './hidingSigns';
 import { GateNudge } from './gateNudge';
 import { cutLife, MasterSwipe } from './masterSwipe';
 import { Pollen, Snow, gardenContact, type GardenField } from './snow';
@@ -320,6 +321,7 @@ export class InkVfx implements VfxSystem {
     (this.physics ?? this.levelPhysics())?.terrainHeight(x, z) ?? this.sample?.(x, z, y).y ?? y;
   /** The door line's push (`gateNudge`): ink chevrons under a pushed body's feet, sweeping it inward. */
   readonly gateNudge = new GateNudge();
+  private readonly hiding = new HidingSigns();
   /** Bound once: a mark whose caster has fallen lifts off. */
   private readonly casterDown = (id: number) => { const a = this.actor(id); return !!a && a.hp <= 0; };
   private drops?: Batch;
@@ -455,11 +457,14 @@ export class InkVfx implements VfxSystem {
   /** The level's snow line (Backdrop.snow): falling snow follows snowAt(level, player height). */
   /** The live physics (the game passes `sim.physics`): area effects are drawn only where their damage reaches. */
   setPhysics(physics: PhysicsWorld) { this.physics = physics; }
-  /** The water surface's height at x/z (NaN on dry ground): a fire tell crossing water lies on it. Cast time only. */
+  /** A glimpse between stalks and trunks, but never through a building. */
+  private readonly groveCover = (s: Solid) => s.tag === 'trunk' || s.tag === 'bamboo' || s.cameraTag === 'fades';
+  private readonly groveSight = (from: Vec3, to: Vec3) => !(this.physics ?? this.levelPhysics())?.raycast(from, to, this.groveCover);
   /** How far from `from` to `to` nothing solid stands in the way (0..1): what fire is sheltered from. */
   private readonly clearTo = (from: Vec3, to: Vec3) => (this.physics ?? this.levelPhysics())?.raycast(from, to)?.t ?? 1;
   /** Seconds until this enemy's own fire can hurt again (her openings; 0: it can now). */
   private readonly fireHeld = (id: number) => this.actor(id)?.fireHeldFor ?? 0;
+  /** The water surface's height at x/z (NaN on dry ground): a fire tell crossing water lies on it. Cast time only. */
   private readonly waterSurface = (x: number, z: number) => (this.physics ?? this.ownPhysics)?.waterAt(x, z)?.surfaceY ?? NaN;
   /** The world renderer's drawn overhead cover (roofs and their eaves): snow never falls under these either. */
   setWeatherCover(cover: readonly Box3[], snowOnSurface?: (x: number, y: number, z: number) => boolean) {
@@ -617,7 +622,7 @@ export class InkVfx implements VfxSystem {
     this.enemySwipes?.clear();
     this.cages?.clear();
     for (const warning of this.warnings) warning.remaining = 0;
-    this.cutMarks.clear(); this.wispTells.clear(); this.gateNudge.clear(); this.huntMarks.clear();
+    this.cutMarks.clear(); this.wispTells.clear(); this.hiding.clear(); this.gateNudge.clear(); this.huntMarks.clear();
     this.boss = undefined; this.bossActor = this.stepper = this.veiled = this.enraged = -1; this.exposedAt = undefined;
     this.masterRaging = false; this.struckAt.clear();
     this.cracked = this.roarPending = false; this.shatterAt = undefined;
@@ -1518,7 +1523,7 @@ export class InkVfx implements VfxSystem {
         // A safety return still drawing ends with him: its swipe and its splash (the respawn draws its own entrance).
         this.cancel('spawn', RETURN_OWNER);
         for (const f of this.flecks) if (f.owner === RETURN_OWNER) f.life = 0;
-        this.gateNudge.clear(); // the door line's push ends with him: nothing waits under the death beat
+        this.hiding.clear(); this.gateNudge.clear(); // the door line's push ends with him: nothing waits under the death beat
         // Her encounter ends with him — but AFTER the frame carrying his death is drawn: the step that killed him (its
         // hit, a meteor's last burn, a ring's close, their groundTellEnd — all on that one step, after this event) is
         // drawn on that frame, death or not; nothing of it is dropped before. Gone from the next frame.
@@ -1604,6 +1609,7 @@ export class InkVfx implements VfxSystem {
         if (!his && !(e.dangerStart! > 0)) this.scatter(e.pos, up, 18, 3.5, 0.15, ember, Stamp.Brush, true);
       }),
       bus.on('fireZoneEnd', e => { this.encounters?.extinguish(e.id); this.sorcererZones.delete(e.id); }),
+      bus.on('hidingSign', e => this.hiding.push(e, this.eventTime?.() ?? this.previousTime ?? 0)),
       bus.on('gateNudge', e => this.gateNudge.push(e, this.eventTime?.() ?? this.previousTime ?? 0)),
       // A barred gate lifting (live only): the ink dust it shakes loose along its bar, over its liftIn. A restored one: none.
       bus.on('barredGate', e => this.gateDust.begin(e, this.eventTime?.() ?? this.previousTime ?? 0)),
@@ -3476,6 +3482,7 @@ export class InkVfx implements VfxSystem {
     for (const s of this.pendingFlashes) this.drawStroke(s, time, dt, this.actor(s.id));
     if (this.masterFlash) this.heavyGlint(this.masterFlash, time);
     if (attackInk) this.flashWindows.include(this.camera, this.stamps.mesh, first);
+    if (this.hiding.active) this.hiding.draw(time, this.camera, this.stamps, this.decals);
     this.cages?.draw(time, this.cageGround, this.deckAt);
     this.decals.flush(); this.cutDecals?.flush(); this.stamps.flush(); this.ribbons.flush(); this.drops.flush(); this.lowFire?.flush(this.camera, time);
     this.framesDrawn(); // (the frame carrying their steps is drawn: they end before the next)
@@ -3494,6 +3501,9 @@ export class InkVfx implements VfxSystem {
       this.redVignette = c.createRadialGradient(0, 0, 0.65, 0, 0, 1.36);
       this.redVignette.addColorStop(0, 'rgba(180,10,10,0)'); this.redVignette.addColorStop(1, P.enemyRed);
     }
+    if (this.hiding.active && this.camera) {
+      this.hiding.eyes(c, w, h, this.camera, _time, this.groveSight);
+    }
     if (this.camera) this.lines.draw(c, w, h, this.camera);
     for (const q of this.charges) { const p = project(q); if (p.visible) paintCharge(c, p.x, p.y, q.size * signHeight(w, h) / 720, q); }
     for (const q of this.farSigns) { const p = project(q); if (p.visible) { const tall = signHeight(w, h), off = (q.gap ?? 0) * tall; paintSign(c, p.x + 0.55 * off, p.y - 0.83 * off, q.share * tall, q.color, q.heart, q.flash, q.bow); } }
@@ -3503,6 +3513,7 @@ export class InkVfx implements VfxSystem {
       let player: CharacterView | undefined;
       for (let i = 0; i < this.views.length; i++) if (this.views[i].kind === 'player') { player = this.views[i]; break; }
       this.offscreen.draw(c, w, h, _time, this.camera, player, this.frameDt); this.called.draw(c, w, h, this.camera, player, this.offscreen);
+      if (player && this.hiding.active) this.hiding.edge(c, w, h, this.camera, _time, this.offscreen, player);
     }
     // The hunt's ground warnings, over the canes (and over every scene pass and post: this overlay is drawn last).
     if (this.huntMarks.active) this.huntMarks.draw(c, project, this.actorFn, this.player, this.camera?.position, this.views); // (he draws in front of a mark beyond him)

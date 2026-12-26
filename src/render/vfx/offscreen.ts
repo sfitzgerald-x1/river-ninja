@@ -468,15 +468,32 @@ export class OffscreenTells {
    *  buttons, of him and of every attack mark of this frame. */
   spot(at: { x: number; y: number; z: number }, reach: number, w: number, h: number, camera: T.Camera, player: CharacterView) {
     const o = this.sign, { cx, cy, rx, ry } = markEllipse(w, h), n = this.keepOff(w, h, camera, player), v = this.v.set(at.x, at.y + 2.3, at.z).project(camera);
-    const free = (x: number, y: number) => { if (blocked(x, y, reach, this.rects, n)) return false; for (let j = 0; j < this.shown; j++) { const k = this.marks[j]; if (Math.hypot(k.x - x, k.y - y) < reach + k.reach) return false; } return true; };
     if (v.z < 1 && Math.abs(v.x) < 0.94 && Math.abs(v.y) < 0.94) {
       const x = (v.x + 1) / 2 * w, y = (1 - v.y) / 2 * h - reach;
-      if (((x - cx) / rx) ** 2 + ((y - cy) / ry) ** 2 < 1 && free(x, y)) { o.x = x; o.y = y; o.angle = Math.PI / 2; return o; }
+      if (((x - cx) / rx) ** 2 + ((y - cy) / ry) ** 2 < 1 && this.freeSpot(x, y, reach, n)) { o.x = x; o.y = y; o.angle = Math.PI / 2; return o; }
     }
+    return this.edgeSpot(at, reach, w, h, camera, player) ?? o;
+  }
+  /** Lower-priority signs yield rather than painting over a fully occupied edge. */
+  edgeSpot(at: { x: number; y: number; z: number }, reach: number, w: number, h: number, camera: T.Camera, player: CharacterView) {
+    const o = this.sign, { cx, cy, rx, ry } = markEllipse(w, h), n = this.keepOff(w, h, camera, player);
     camera.getWorldDirection(this.fwd); const l = Math.hypot(this.fwd.x, this.fwd.z) || 1, fx = this.fwd.x / l, fz = this.fwd.z / l, dx = at.x - player.pos.x, dz = at.z - player.pos.z;
     const angle = Math.atan2(-(dx * fx + dz * fz), -dx * fz + dz * fx); let a = angle;
-    for (let step = 0; step <= 126; step++) { const q = angle + (step % 2 ? 1 : -1) * Math.ceil(step / 2) * 0.05; if (free(cx + Math.cos(q) * rx * outward(q), cy + Math.sin(q) * ry * outward(q))) { a = q; break; } }
-    o.x = cx + Math.cos(a) * rx * outward(a); o.y = cy + Math.sin(a) * ry * outward(a); o.angle = angle; return o;
+    for (let step = 0; step <= 126; step++) {
+      a = angle + (step % 2 ? 1 : -1) * Math.ceil(step / 2) * 0.05;
+      const x = cx + Math.cos(a) * rx * outward(a), y = cy + Math.sin(a) * ry * outward(a);
+      if (!this.freeSpot(x, y, reach, n)) continue;
+      o.x = x; o.y = y; o.angle = angle; return o;
+    }
+    o.x = cx + Math.cos(angle) * rx * outward(angle); o.y = cy + Math.sin(angle) * ry * outward(angle); o.angle = angle;
+    return undefined;
+  }
+  private freeSpot(x: number, y: number, reach: number, n: number) {
+    if (blocked(x, y, reach, this.rects, n)) return false;
+    for (let j = 0; j < this.shown; j++) {
+      const k = this.marks[j]; if (Math.hypot(k.x - x, k.y - y) < reach + k.reach) return false;
+    }
+    return true;
   }
   private sign = { x: 0, y: 0, angle: 0 };
 
