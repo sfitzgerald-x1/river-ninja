@@ -6,6 +6,7 @@ import { GARDEN_PLAN as plan } from '../../world/journey/palace/gardenPlan';
 import { gardenBamboo } from '../../world/journey/palace/gardenPartsData';
 import { forestScarf } from '../ink/forest';
 import { CaneMotion } from './caneMotion';
+import type { GardenShake } from './gardenShake';
 import { fern } from './gardenMoss';
 import { clearings } from './gardenClearings';
 import type { Forms } from './forms';
@@ -71,7 +72,8 @@ function shoot(root:V,r:Rng,height:number) {
 
 /** Keep the profiles, sight fades and existing two draws. Only moving stalks
  * need a position upload. The shaft springs part for the body AND the scarf. */
-export function summerCanes(ground:Heightfield,tall:Forms,low:Forms,clear:(x:number,z:number,r:number,tall:boolean)=>boolean) {
+export function summerCanes(ground:Heightfield,tall:Forms,low:Forms,clear:(x:number,z:number,r:number,tall:boolean)=>boolean,shake?:GardenShake) {
+  const sprays:{root:V;start:number;end:number}[]=[];
   const r=new Rng(138), roots:number[]=[],foot=new Strokes(true,r),seen=new Set<number>();
   const spans:{start:number;end:number;axis:V;height:number;rest:Float32Array}[]=[];
   for(const {x,z,season,clump} of gardenBamboo()) {
@@ -83,6 +85,7 @@ export function summerCanes(ground:Heightfield,tall:Forms,low:Forms,clear:(x:num
     tall.markProp(()=>tall.litter(g,true));
     const {start,end}=tall.props[tall.props.length-1];
     spans.push({start,end,axis,height:h,rest:g.attributes.position.array as Float32Array});
+    shake?.add(p,start,end,'cane',h);
     if(seen.has(clump)) continue;
     seen.add(clump);
     // The 96 loose sites share the stream's fern budget. Reserve the
@@ -91,10 +94,12 @@ export function summerCanes(ground:Heightfield,tall:Forms,low:Forms,clear:(x:num
       const a=clump+i*2.4, f=p.clone().add(polar(a,r.range(.28,.84),0));
       if(!clear(f.x,f.z,.91,false)) continue;
       f.y=ground.height(f.x,f.z);
+      const first=foot.vertexCount;
       for(let k=0;k<9;k++) {
         const dir=a+2.4*k;
         foot.blade(f,f.clone().add(polar(dir,r.range(.2,.5),r.range(.12,.39))),dir,.067,leaf[k%4]);
       }
+      if(shake) sprays.push({root:f,start:first,end:foot.vertexCount});
       if(i%2) continue;
       const stone=new Strokes(false,r),radius=r.range(.18,.34);
       stone.stem(f.clone().setY(f.y-.1),f.clone().add(polar(a,.052,.048)),radius,.73*radius,'#515852',6);
@@ -103,6 +108,7 @@ export function summerCanes(ground:Heightfield,tall:Forms,low:Forms,clear:(x:num
     }
   }
   if(!spans.length) return;
+  for(const {root,start,end} of sprays) shake?.add(root,low.vertexCount+start,low.vertexCount+end,'bush');
   low.litter(foot.finish(),true);
   // The clearings enclose whole bends, not just the water line. Walk out
   // to the first dry shoulder; never bypass path or landing exclusions.

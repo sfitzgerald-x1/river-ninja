@@ -7,6 +7,7 @@ import { ARROW_WALK } from '../../world/journey/palace/courtData';
 import { gardenWeight, type GardenSeasons } from './gardenSeasons';
 import { gardenMoss } from './gardenMoss';
 import { summerCanes } from './gardenCanes';
+import type { GardenShake } from './gardenShake';
 import { autumnPlant } from './gardenAutumn';
 import type { Forms } from './forms';
 import { Strokes } from './trees';
@@ -165,7 +166,7 @@ function clump(roots:V[],r:Rng,season:Season,frost:number,young:boolean) {
   return g.finish();
 }
 
-export function plantBeds(ground:Heightfield,tall:Forms,low:Forms,field:GardenSeasons) {
+export function plantBeds(ground:Heightfield,tall:Forms,low:Forms,field:GardenSeasons,shake?:GardenShake) {
   const beds=clearances(),r=new Rng(741);
   creepers(tall,ground,field);
   corners(low,ground,field,beds.clear);
@@ -181,7 +182,7 @@ export function plantBeds(ground:Heightfield,tall:Forms,low:Forms,field:GardenSe
     const {x,z}=roots[0];
     tall.markProp(()=>tall.litter(clump(roots,r,season,gardenWeight(field,x,z,3),season==='spring'),true));
   }
-  gardenMoss(low,ground,field,beds.clear);
+  gardenMoss(low,ground,field,beds.clear,shake);
   autumn(low,ground,field,beds);
-  return summerCanes(ground,tall,low,beds.clear);
+  return summerCanes(ground,tall,low,beds.clear,shake);
 }

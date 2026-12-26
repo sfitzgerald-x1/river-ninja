@@ -20,6 +20,7 @@ export { summerTower } from './summerTower';
 export { gardenWater, joinedCourses, joinedWash } from './gardenWater';
 export { gardenSurface } from './gardenSurface';
 export { plantCourt } from './gardenPlants';
+export { GardenShake } from './gardenShake';
 // The plan's numbers travel with the drawing: they are long, and nothing else at the start reads them.
 export { GARDEN_PLAN } from '../../world/journey/palace/gardenPlan';
 export { WATER_BOX } from '../../world/journey/palace/gardenWaters';
