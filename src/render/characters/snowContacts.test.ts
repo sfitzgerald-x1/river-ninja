@@ -36,6 +36,39 @@ async function study() {
 }
 
 describe('snow contacts read after sync', () => {
+  it.each([
+    { name: 'a fall after a jump', start: 4, air: [4.6, 5.5, 4.8, 3.2], end: 3, drop: 2.5 },
+    { name: 'a step down', start: 3.2, air: [3.12, 3.05], end: 3, drop: 0.2 },
+    { name: 'appearing above the ground', start: undefined, air: [4], end: 3, drop: 0 },
+  ])('reports the drop on both knight boots for $name', async ({ start, air, end, drop }) => {
+    const { renderer, contacts } = await study();
+    const v = walker(1, { ninjaClass: 'heavy', guard: 'deflect', height: 2.05, anim: 'idle', vel: { x: 0, y: 0, z: 0 } });
+    const step = (y: number, grounded: boolean) => {
+      v.pos.y = y;
+      v.grounded = grounded;
+      v.animTime += FIXED_DT;
+      renderer.sync([v], FIXED_DT, v.animTime);
+    };
+    try {
+      if (start !== undefined) step(start, true);
+      for (const y of air) {
+        step(y, false);
+        expect(contacts.size).toBe(0);
+      }
+      step(end, true);
+      const boots = contacts.get(v.id)!;
+      expect(boots).toHaveLength(2);
+      for (const hit of boots) {
+        expect(hit.landing).toBe(true);
+        expect(hit.drop).toBeCloseTo(drop, 6);
+      }
+      step(end, true);
+      expect(contacts.size).toBe(0);
+    } finally {
+      renderer.dispose();
+    }
+  });
+
   it.each([30, 60, 144])('reports the knight stomp on contact, not the next lift, at %i Hz', async (hz) => {
     const { renderer, contacts } = await study();
     const cases = [[3.6, 0, 2.73], [1.2, 0, 1.5], [2, 0.45, 1.5], [0, 1.5, 1.5]];
@@ -149,6 +182,7 @@ describe('snow contacts read after sync', () => {
           const actor = renderer['actors'].get(id)!;
           const q = records[0];
           expect(q.landing).toBe(false);
+          expect(q.drop).toBe(0);
           expect(q.side).not.toBe(last.get(id));
           last.set(id, q.side);
           const ball = q.side === -1 ? actor.rig.parts.footL : actor.rig.parts.footR;
@@ -257,10 +291,13 @@ describe('snow contacts read after sync', () => {
       expect(contacts.size).toBe(0);
       step(true);
       expect(contacts.size).toBe(0);
+      v.pos.y += 4;
       land();
+      v.pos.y -= 4;
       events.emit('playerRespawn', { pos: v.pos });
       expect(contacts.size).toBe(0);
       land();
+      expect(contacts.get(1)?.[0].drop).toBe(0);
       renderer.sync([], FIXED_DT, t += FIXED_DT);
       expect(contacts.size).toBe(0);
     } finally {

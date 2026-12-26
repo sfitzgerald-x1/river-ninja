@@ -133,9 +133,25 @@ describe('his steps', () => {
         }
       }
     }
+    const walked = from - knight.pos.z;
+    // and he falls, by the real physics, as far as in his leaps in the garden
+    const landed: number[] = [], drops: number[] = [];
+    for (let k = 0; k < 300; k++) {
+      if (k === 60 || k === 160) knight.pos.y += k === 60 ? 1.2 : 4.7;
+      sim.step(emptyInput(), FIXED_DT);
+      renderer.sync(sim.actors.map((a) => a.view()), FIXED_DT, sim.time);
+      const down = (contacts.get(501) ?? []).filter((c) => c.landing);
+      if (!down.length) continue;
+      drops.push(down[0].drop ?? -1);
+      const c = ears.stamp(501, down[0]);
+      if (c) landed.push(c.gain);
+    }
+    console.log(`FALLS of a knight: ${drops.map((d) => d.toFixed(2)).join(' ')} m, gains ${landed.map((g) => g.toFixed(2)).join(' ')}`);
+    expect(landed, 'two falls, two landings').toHaveLength(2);
+    expect(landed[1], 'the higher one is louder').toBeGreaterThan(landed[0] * 1.5);
     renderer.dispose();
-    console.log(`STEPS of a knight: ${at.length} over ${(from - knight.pos.z).toFixed(1)} m, on steps ${at.join(' ')}`);
-    expect(from - knight.pos.z, 'm he walks').toBeGreaterThan(3);
+    console.log(`STEPS of a knight: ${at.length} over ${walked.toFixed(1)} m, on steps ${at.join(' ')}`);
+    expect(walked, 'm he walks').toBeGreaterThan(3);
     expect(at.length).toBeGreaterThanOrEqual(5);
     expect([...names]).toEqual(['heavy-step-earth']);
     expect(drawn.every((k) => k <= 2), 'silent only as he appears, in one of the first pictures').toBe(true);
