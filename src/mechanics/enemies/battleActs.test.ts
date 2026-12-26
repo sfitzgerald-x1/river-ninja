@@ -2,6 +2,7 @@
 // `farShare`, `pause`). Where only the runner's clocks are in question the people are stand-ins that live, bleed and fall as they are told; the ring, the keepers who wait, the
 // break-off, and acts 1 and 3 are the real classes. (Acts 2 and 4 are stand-ins only: bandits and wisps have no part of their own in a battle in acts yet.)
 import { describe, expect, it } from 'vitest';
+import { fanRun, tideFan } from './tideFan';
 import type { Actor, Battle, EnemySpawn, Level, NinjaClass, SimContext } from '../../core/contract';
 import { BODY_SIZE, FIXED_DT } from '../../core/contract';
 import { emptyInput, scriptedInput } from '../../core/input';
@@ -12,7 +13,7 @@ import type { ArcherActor } from '../archer';
 import { arena } from '../archer/testkit';
 import { BERSERKER } from '../berserker/tuning';
 import { createCombatKit } from '../combat';
-import { arrivedInAct, battleOf, battleProblems, inArena, edgeBetween, heldGround, hitCrossesEdge, onActiveGround, onGround, standsBy, wrongSide, type BattlePassageV2, type BattleWithParts, type GardenActV2, type GardenBattleV2 } from '../shared/battle';
+import { onBridgeTogether, setBattleAsleep, arrivedInAct, battleOf, battleProblems, inArena, edgeBetween, heldGround, hitCrossesEdge, onActiveGround, onGround, standsBy, wrongSide, type BattlePassageV2, type BattleWithParts, type GardenActV2, type GardenBattleV2 } from '../shared/battle';
 import { deliverHit, makeHit } from '../shared/damage';
 import { arriveOnCap } from '../shared/kinematics';
 import { inFrame, inPicture } from '../shared/perception';
@@ -2719,6 +2720,565 @@ const watch = (p: Play, secs: number) => {
   return { signs, calls, acts, most };
 };
 const FOD = ids(9020, 9), RES = ids(9060, 5);
+
+describe('the garden’s tides', () => {
+  const first = ids(9100, 4), next = ids(9104, 4);
+  const tides = { of: [first, next], from: ['cane', 'gate'] };
+  const play = (more: Partial<BigAct> = {}) => bigPlay([{ keeper: K2, mains: [K2, K3], maxAlive: 16, ends: 'all', tides, ...more }, { keeper: K4 }], HIDES, 0);
+  it('only far members of the open act’s tides take sides, until disband, victory or restart', () => {
+    for (const how of ['disband', 'win', 'restart', 'no tides']) {
+      const act = { keeper: K2, mains: [K2], tides: how === 'no tides' ? undefined : tides };
+      const p = new Play(0, [], { acts: how === 'disband' ? [act, { keeper: K4 }] : [act],
+        waves: [], hides: HIDES, lanes: { far: [...TOWER, first[3], next[3]] } });
+      const turn = squadFor(p.w.sim.physics, G).turn!, calls: number[][] = [], say = turn.farTide.bind(turn);
+      turn.farTide = ids => { const far = [...ids]; calls.push(far); say(far); };
+      begin(p);
+      p.run(0.5);
+      expect(calls, how).toEqual(how === 'no tides' ? [] : [[first[3], next[3]]]);
+      if (how === 'restart') p.b.restart(G);
+      else { p.hp(K2, 0); p.step(); }
+      expect(calls, how).toEqual(how === 'no tides' ? [] : [[first[3], next[3]], []]);
+    }
+  });
+  const bridgeFight = () => {
+    const way = { ...HIDES[0], by: [at(0, 0, 34)], sign: 'bridge' as const };
+    const act = { keeper: K2, maxAlive: 16, tides, ground: [box3(-20, 0, 0, 20, 0, 21)] };
+    const p = begin(new Play(0, [], { strip: 4, acts: [act, { keeper: K4 }], waves: [], hides: [way, HIDES[1]] }));
+    p.run(3.1);
+    const actor = p.men.get(first[0])!.actor, world = p.w.sim.physics;
+    Object.assign(actor.pos, at(0, 0, 32));
+    Object.assign(p.w.player.pos, at(0, 0, 34));
+    return { p, world, actor, box: box3(-2, -1, 28, 2, 3, 36), tide: p.arrivals.find(c => c.ids.includes(first[0]))!.tide! };
+  };
+  it('a close fighter on the strip gets his own turn immediately without releasing his three companions', () => {
+    const { p, actor, world, box, tide } = bridgeFight();
+    Object.assign(actor.pos, at(0, 0, 24));
+    Object.assign(p.w.player.pos, at(0, 0, 20));
+    const turn = squadFor(world, G).turn!;
+    turn.hold(actor.id, Infinity);
+    tide.handBack(actor.id, true);
+    expect(arrivedInAct(world, actor)).toBe(true);
+    expect(turn.heldBack(actor.id, p.ctx().time)).toBe(false);
+    tide.meet!(box);
+    p.step();
+    expect(arrivedInAct(world, actor)).toBe(true);
+    for (const id of first.slice(1)) expect(arrivedInAct(world, p.men.get(id)!.actor)).toBe(false);
+  });
+  it('early release and fall do not delay the other three fans or the next sign', () => {
+    const { p, actor, world, tide } = bridgeFight();
+    Object.assign(p.w.player.pos, at(0, 0, 20));
+    Object.assign(actor.pos, at(0, 0, 24));
+    tide.handBack(actor.id, true);
+    p.hp(actor.id, 0);
+    p.step();
+    for (const id of first.slice(1)) {
+      const other = p.men.get(id)!.actor;
+      Object.assign(other, { view: () => ({ ninjaClass: 'blade' }) });
+      expect(arrivedInAct(world, other)).toBe(false);
+      tide.handBack(id);
+      const start = p.t;
+      p.step();
+      expect(tideFan(other)?.until).toBeCloseTo(start + 1.5, 7);
+    }
+    p.hp(first[1], 0);
+    expect(p.step().hideSigns).toBeUndefined();
+    p.hp(first[2], 0);
+    expect(p.step().hideSigns?.map(s => s.ids)).toEqual([next]);
+    p.hp(first[3], 0);
+    expect(watch(p, 3).calls.map(c => c.ids)).toEqual([next]);
+  });
+  it('a meeting keeps its other three marks and original quiet deadline after one hand-back', () => {
+    const { p, actor, world, box, tide } = bridgeFight();
+    const marked = (id: number) => onBridgeTogether(world, { id, pos: at(0, 0, 32) }, p.w.player.pos);
+    tide.meet!(box);
+    p.run(1);
+    tide.handBack(actor.id, true);
+    expect(marked(actor.id)).toBe(false);
+    p.run(2 - FIXED_DT);
+    expect(first.slice(1).map(marked)).toEqual([true, true, true]);
+    p.step();
+    expect(first.slice(1).map(marked)).toEqual([false, false, false]);
+    expect(tide.meetingExpired).toBe(true);
+  });
+  it('bridge edge grid: both feet in the way, marked fighter only, never asleep', () => {
+    const { p, actor, world, box, tide } = bridgeFight();
+    const ctx = p.ctx();
+    const positions = [-2.01, 0, 2.01].flatMap(x => [27, 28, 32, 36, 37].flatMap(z => [0, 4].map(y => at(x, y, z))));
+    let changed = 0, asked = 0;
+    const inside = (v: Vec3) => Math.abs(v.x) <= 2 && v.z >= 28 && v.z <= 36 && v.y <= 3;
+    for (const enemy of [actor, p.men.get(K2)!.actor]) for (const a of positions) for (const him of positions) {
+      Object.assign(enemy.pos, a);
+      Object.assign(p.w.player.pos, him);
+      tide.meet!();
+      const before = edgeBetween(ctx, enemy, p.w.player);
+      tide.meet!(box);
+      const after = edgeBetween(ctx, enemy, p.w.player);
+      asked++;
+      if (after !== before) changed++;
+      expect(after).toBe(before && !(enemy === actor && inside(a) && inside(him)));
+      expect(hitCrossesEdge(ctx, enemy, p.w.player.id)).toBe(after);
+    }
+    expect(changed).toBeGreaterThan(0);
+    console.log('bridge edge grid', changed, 'of', asked);
+    Object.assign(actor.pos, at(0, 0, 32));
+    Object.assign(p.w.player.pos, at(0, 0, 34));
+    setBattleAsleep(world, G, true);
+    expect(edgeBetween(ctx, actor, p.w.player)).toBe(true);
+  });
+  it.each(['handBack', 'fall', 'close', 'reset'])('clears the bridge mark on %s', how => {
+    const { p, actor, world, box, tide } = bridgeFight();
+    const marked = () => onBridgeTogether(world, actor, p.w.player.pos);
+    tide.meet!(box);
+    expect(marked()).toBe(true);
+    if (how === 'handBack') {
+      Object.assign(actor.pos, at(0, 0, 20));
+      Object.assign(p.w.player.pos, at(0, 0, 18));
+      Object.assign(actor, { view: () => ({ ninjaClass: 'blade' }) });
+      tide.handBack(actor.id);
+    }
+    if (how === 'fall') p.hp(actor.id, 0);
+    if (how === 'close') p.hp(K2, 0);
+    if (how === 'reset') { p.run(10.2); expect(p.resets).toBe(1); }
+    else p.step();
+    expect(marked()).toBe(false);
+  });
+  it.each(['quiet', 'warning', 'struck', 'strike', 'unrelated', 'cancel'])('bridge quiet bound: %s', event => {
+    const { p, actor, world, box, tide } = bridgeFight();
+    tide.meet!(box);
+    const marked = () => onBridgeTogether(world, actor, p.w.player.pos);
+    expect(marked()).toBe(true);
+    p.run(2);
+    if (event === 'warning' || event === 'cancel') p.ctx().events.emit('enemyTelegraph', {
+      enemyId: first[1], kind: 'shoot', duration: event === 'warning' ? 0.9 : 0, pos: actor.pos,
+    });
+    if (event === 'struck' || event === 'strike' || event === 'unrelated') p.ctx().events.emit('hit', {
+      attackerId: event === 'strike' ? first[2] : p.w.player.id,
+      targetId: event === 'strike' ? p.w.player.id : event === 'unrelated' ? K2 : first[3],
+      damage: 1, kind: 'swipe', pos: actor.pos, dir: at(0, 0, 1), killed: false, heavy: false,
+    });
+    p.run((['warning', 'struck', 'strike'].includes(event) ? 3 : 1) - FIXED_DT);
+    expect(marked()).toBe(true);
+    p.step();
+    expect(marked()).toBe(false);
+    expect(arrivedInAct(world, actor)).toBe(false);
+    tide.meet!(box); // a stale report mustn't immediately pin the same four again
+    expect(marked()).toBe(false);
+    Object.assign(actor.pos, at(0, 0, 20));
+    Object.assign(actor, { view: () => ({ ninjaClass: 'blade' }) });
+    p.step();
+    expect(arrivedInAct(world, actor)).toBe(false);
+    tide.handBack(actor.id);
+    p.step();
+    expect(arrivedInAct(world, actor)).toBe(true);
+  });
+  it.each(['strike', 'struck'] as const)('expired bridge needs a real player exchange to reopen: %s', event => {
+    const { p, actor, world, box, tide } = bridgeFight();
+    const marked = () => onBridgeTogether(world, actor, p.w.player.pos);
+    const hit = (attackerId: number, targetId: number, damage: number) => p.ctx().events.emit('hit', {
+      attackerId, targetId, damage, kind: 'swipe', pos: actor.pos, dir: at(0, 0, 1), killed: false, heavy: false,
+    });
+    tide.meet!(box);
+    p.run(3);
+    expect(marked()).toBe(false);
+    hit(K2, actor.id, 1);
+    hit(p.w.player.id, actor.id, 0);
+    hit(p.w.player.id, K2, 1);
+    p.ctx().events.emit('enemyTelegraph', { enemyId: actor.id, kind: 'shoot', duration: 0.9, pos: actor.pos });
+    tide.meet!(box);
+    expect(marked()).toBe(false);
+    if (event === 'strike') hit(first[2], p.w.player.id, 1);
+    else hit(p.w.player.id, first[2], 1);
+    tide.meet!(box);
+    expect(marked()).toBe(true);
+    p.run(3);
+    expect(marked()).toBe(false);
+  });
+  it('bridge time: a recent warning, not proximity, stops the ten-second clock', () => {
+    const { p, actor, world, box, tide } = bridgeFight();
+    tide.meet!(box);
+    const outside = () => p.b.reports()[0].outside;
+    p.run(2);
+    expect(outside()).toBeCloseTo(2, 1);
+    for (let n = 0; n < 6; n++) {
+      p.ctx().events.emit('enemyTelegraph', { enemyId: actor.id, kind: 'shoot', duration: 0.9, pos: actor.pos });
+      p.run(2);
+      expect(outside()).toBeCloseTo(2, 1);
+      expect(onBridgeTogether(world, actor, p.w.player.pos)).toBe(true);
+      expect(arrivedInAct(world, actor)).toBe(false);
+    }
+    p.run(1); // three seconds quiet ends the meeting, but the warning still stops the outside clock
+    expect(onBridgeTogether(world, actor, p.w.player.pos)).toBe(false);
+    expect(outside()).toBeCloseTo(2, 1);
+    p.run(2);
+    expect(outside()).toBeCloseTo(3, 1);
+  });
+  const last = (p: Play, signs = true) => {
+    p.enter();
+    expect(p.step().hideSigns?.map(s => s.ids)).toEqual([first]);
+    expect(watch(p, 3).calls.map(c => c.ids)).toEqual([first]);
+    p.step();
+    first.slice(0, 2).forEach(id => p.hp(id, 0));
+    expect(p.step().hideSigns).toBeUndefined();
+    p.hp(first[2], 0);
+    expect(p.step().hideSigns?.map(s => [s.hideId, s.ids, s.forSec])).toEqual(signs ? [['gate', next, 3]] : undefined);
+    return p;
+  };
+  it('signs with one left, appears whole on his fall but not before the three seconds', () => {
+    for (const delay of [1, 4]) {
+      const p = last(play({ tides: { ...tides, lastManSec: 10 } }));
+      expect(watch(p, delay).calls).toEqual([]);
+      p.hp(first[3], 0);
+      const now = p.t, calls = watch(p, 4).calls;
+      expect(calls.map(c => c.ids)).toEqual([next]);
+      expect(calls[0].t - now).toBeCloseTo(delay === 1 ? 2 - FIXED_DT : 0, 7);
+    }
+  });
+  it('wall sign waits for four places, not two survivors; all four count before the drop', () => {
+    const wall = { ...HIDES[1], sign: 'wall' as const, by: [at(3, 0, 22)] };
+    const p = begin(bigPlay([{ keeper: K2, mains: [K2], company: ids(9220, 4), maxAlive: 9, tides: { ...tides, lastManSec: 10 } }, { keeper: K4 }], [HIDES[0], wall], 0));
+    p.run(3.2);
+    first.slice(0, 2).forEach(id => p.hp(id, 0));
+    expect(p.step().hideSigns).toBeUndefined();
+    p.hp(first[2], 0);
+    expect(watch(p, 4).signs).toEqual([]);
+    p.hp(9220, 0);
+    const out = p.step();
+    expect(out.arrivals?.map(a => a.ids)).toEqual([next]);
+    expect(out.hideSigns?.map(s => [s.sign, s.forSec])).toEqual([['wall', 3]]);
+    expect(watch(p, 4).calls).toEqual([]);
+    expect(p.fights(first[3])).toBe(true);
+  });
+  it('picks the other exit at sign time and keeps it even after he crosses', () => {
+    const p = play({ tides: { ...tides, or: ['gate', null], clear: 8 } });
+    p.enter();
+    Object.assign(p.w.player.pos, HIDES[0].exit);
+    const out = p.step();
+    expect(out.hideSigns?.[0].hideId).toBe('gate');
+    Object.assign(p.w.player.pos, HIDES[1].exit);
+    expect(watch(p, 3).calls[0].hideId).toBe('gate');
+  });
+  it('accepts exactly 12 m, counts only a double failure, never recounts on refresh', () => {
+    for (const z of [8, 20]) {
+      const p = play({ maxAlive: 4, tides: { ...tides, or: ['gate', null] } });
+      p.enter();
+      Object.assign(p.w.player.pos, at(-5, 0, z));
+      const sign = p.step().hideSigns![0];
+      expect([sign.hideId, !!sign.fallback]).toEqual(['cane', z === 20]);
+      Object.assign(p.w.player.pos, at(-5, 0, 10));
+      const refresh = watch(p, 3).signs;
+      expect(refresh.map(s => [s.hideId, !!s.fallback])).toEqual([['cane', false]]);
+    }
+  });
+  it('defaults to three quiet seconds even with the previous bow still up', () => {
+    const p = last(play());
+    expect(watch(p, 3 - FIXED_DT).calls).toEqual([]);
+    expect(p.step().arrivals?.map(c => c.ids)).toEqual([next]);
+  });
+  it('entrance: without a shell handBack, release on the first fighting step, never during the film', () => {
+    const p = begin(play({ tides: { ...tides, entrance: true } }));
+    p.b.holdEntrance(p.ctx(), G);
+    p.run(7);
+    const blade = p.men.get(first[0])!.actor;
+    expect(tideFan(blade)).toBeUndefined();
+    p.b.releaseEntrance(p.ctx(), G);
+    p.step();
+    expect(tideFan(blade)?.until).toBeCloseTo(p.t - FIXED_DT + 1.5, 7);
+  });
+  it('entrance: two fours and four posts fit beside the keeper without signs', () => {
+    const company = ids(9200, 4);
+    const p = play({ mains: [K2], company, maxAlive: 13, tides: { ...tides, opening: 2, entrance: true } });
+    p.enter();
+    const out = p.step();
+    expect(out.hideSigns).toBeUndefined();
+    expect(out.arrivals?.flatMap(c => c.ids).sort()).toEqual([...first, ...next, ...company].sort());
+    p.step();
+    expect([K2, ...p.company()]).toHaveLength(13);
+  });
+  it('tides instead of fallen-count waves: the walk still returns at the direct handoff', () => {
+    const company = ids(9200, 2), back = ids(9300, 2);
+    const p = begin(play({ company, refill: { ids: back, for: company, to: 2, from: ['gate'] },
+      later: [{ ids: [K3], from: ['cane'], when: { kind: 'allFallen', ids: [K2] } }] }));
+    p.run(3.5);
+    for (const id of [...company, K2]) p.hp(id, 0);
+    expect(watch(p, 8).calls.flatMap(c => c.ids)).toEqual(expect.arrayContaining(back));
+  });
+  it('with three quiet seconds the four appear on the sign, or three seconds after a warning or hit', () => {
+    for (const event of ['quiet', 'warning', 'hit']) {
+      const p = last(play({ tides: { ...tides, lastManSec: 3 } })), id = first[3];
+      p.run(2);
+      if (event === 'warning') p.ctx().events.emit('enemyTelegraph', { enemyId: id, kind: 'shoot', duration: 0.9, pos: at(0, 0, 20) });
+      if (event === 'hit') p.ctx().events.emit('hit', { attackerId: p.w.player.id, targetId: id, damage: 1, kind: 'shuriken', pos: at(0, 0, 20), dir: at(0, 0, 1), killed: false, heavy: false });
+      p.run((event === 'quiet' ? 1 : 3) - FIXED_DT);
+      expect(p.arrivals.map(c => c.ids), event).toEqual([first]);
+      expect(p.step().arrivals?.map(c => c.ids), event).toEqual([next]);
+      expect(p.fights(id)).toBe(true);
+    }
+  });
+  it('ten seconds without a warning or hit, from the change to one; the survivor stays', () => {
+    const p = last(play({ tides: { ...tides, lastManSec: 10 } })), id = first[3];
+    p.run(9);
+    p.ctx().events.emit('enemyTelegraph', { enemyId: id, kind: 'shoot', duration: 0.9, pos: at(0, 0, 20) });
+    p.run(9);
+    p.ctx().events.emit('hit', { attackerId: p.w.player.id, targetId: id, damage: 1, kind: 'shuriken', pos: at(0, 0, 20), dir: at(0, 0, 1), killed: false, heavy: false });
+    p.run(10 - FIXED_DT);
+    expect(p.arrivals.map(c => c.ids)).toEqual([first]);
+    expect(p.step().arrivals?.map(c => c.ids)).toEqual([next]);
+    expect(p.fights(id)).toBe(true);
+  });
+  it('signs only after the fall and optional pause, then allows the full three seconds', () => {
+    for (const after of [0, 2]) {
+      const p = last(play({ tides: { ...tides, half: { from: 1, allFallen: [K2], after } } }), false);
+      p.hp(first[3], 0);
+      expect(watch(p, 12).signs).toEqual([]);
+      p.hp(K2, 0);
+      if (after) expect(watch(p, after).signs).toEqual([]);
+      expect(p.step().hideSigns?.map(s => s.ids)).toEqual([next]);
+      expect(watch(p, 3 - FIXED_DT).calls).toEqual([]);
+      expect(p.step().arrivals?.map(c => c.ids)).toEqual([next]);
+    }
+  });
+  it('the opening eight leave one between them; refresh his sign without delaying the arrival', () => {
+    const third = ids(9108, 4);
+    const p = play({ tides: { of: [first, next, third], from: ['cane', 'gate', 'cane'], opening: 2, lastManSec: 10 } });
+    p.enter();
+    p.step();
+    p.run(3.1);
+    next.forEach(id => p.hp(id, 0));
+    expect(watch(p, 4).signs).toEqual([]);
+    first.slice(0, 3).forEach(id => p.hp(id, 0));
+    for (let i = 0; i < 4; i++) {
+      expect(p.step().hideSigns?.map(s => s.ids)).toEqual([third]);
+      if (i < 3) expect(watch(p, 3 - FIXED_DT).signs).toEqual([]);
+    }
+    p.hp(first[3], 0);
+    expect(p.step().arrivals?.map(c => c.ids)).toEqual([third]);
+  });
+  it.each(['direct', 'door'])('the %s main takes the fourth free place ahead of a ready tide', (way) => {
+    const leader = RES[0];
+    const p = last(play({ maxAlive: 5, mains: [K2, leader], later: [{ ids: [leader], when: { kind: 'allFallen', ids: [K2] }, ...(way === 'door' ? { from: ['cane'] } : {}) }] }));
+    expect(watch(p, 11).calls).toEqual([]); // signed four, only three places free
+    p.hp(K2, 0);
+    const open = p.step();
+    if (way === 'door') {
+      expect(open.hideSigns?.map(s => [s.ids, s.forSec])).toEqual([[[leader], 3]]);
+      expect(open.arrivals).toBeUndefined();
+      expect(watch(p, 3).calls.map(c => c.ids)).toEqual([[leader]]);
+    } else expect(open.arrivals?.map(c => c.ids)).toEqual([[leader]]);
+    expect(watch(p, 1).calls).toEqual([]);
+    p.hp(first[3], 0);
+    expect(p.step().arrivals?.map(c => c.ids)).toEqual([next]);
+  });
+  it('a main due during the opening sign is admitted immediately, not after three seconds', () => {
+    const leader = RES[0];
+    const p = begin(play({ mains: [K2, leader], later: [{ ids: [leader], when: { kind: 'engagedOn', id: K2, box: GROUND[0], anywaySec: 1 } }] }));
+    expect(watch(p, 1 - FIXED_DT).calls).toEqual([]);
+    expect(p.step().arrivals?.map(c => c.ids)).toEqual([[leader]]);
+    expect(watch(p, 2).calls.map(c => c.ids)).toEqual([first]);
+  });
+  it('keeps room for four before a refill and a direct later wave; no partial calls', () => {
+    const p = last(play({ maxAlive: 6, refill: { ids: [RES[0]], to: 6, from: ['cane'] }, later: [{ ids: [RES[1]], when: { kind: 'allFallen', ids: [K2] } }] }));
+    expect(watch(p, 11).calls).toEqual([]); // two mains and one straggler leave just three places
+    p.hp(K2, 0);
+    const before = watch(p, 3);
+    expect(before.signs).toEqual([]);
+    expect(before.calls.map(c => c.ids)).toEqual([next]);
+    expect(watch(p, 1).calls).toEqual([]);
+  });
+  it('a new act cannot clear while all four of a tide are still to come; a restart forgets the sign', () => {
+    const p = last(play());
+    p.hp(first[3], 0);
+    p.hp(K2, 0);
+    p.hp(K3, 0);
+    const out = watch(p, 3);
+    expect(out.acts).toEqual([]);
+    expect(out.calls.map(c => c.ids)).toEqual([next]);
+    p.step();
+    next.forEach(id => p.hp(id, 0));
+    expect(p.step().actWon).toEqual([{ groupId: G, act: 1 }]);
+    const q = last(play());
+    q.b.restart(G);
+    for (const id of first) q.men.delete(id);
+    expect(q.step().hideSigns?.map(s => s.ids)).toEqual([first]);
+    expect(watch(q, 3).calls.map(c => c.ids)).toEqual([first]);
+  });
+  it('a restart after half a second revokes the old mark even on the same actor', () => {
+    const p = begin(play());
+    p.run(3.5);
+    const a = p.men.get(first[0])!.actor;
+    const old = tideFan(a)!;
+    expect(old.until - p.t).toBeCloseTo(1 - FIXED_DT, 5);
+    p.b.restart(G);
+    expect(tideFan(a)).toBeUndefined();
+    for (const id of first) p.men.delete(id);
+    p.step();
+    p.run(3);
+    expect(fanRun(p.ctx(), a)).toBeDefined();
+    expect(tideFan(a)!.until - p.t).toBeCloseTo(1.5 - FIXED_DT, 5);
+  });
+  it('a direct call cannot slip through between the sign and the last fall', () => {
+    const p = last(play({ tides: { ...tides, lastManSec: 10 }, later: [{ ids: [RES[0]], when: { kind: 'allFallen', ids: [K2] } }] }));
+    p.hp(K2, 0);
+    expect(watch(p, 5).calls).toEqual([]);
+    p.hp(first[3], 0);
+    expect(p.step().arrivals?.map(c => c.ids)).toEqual([next, [RES[0]]]);
+  });
+  describe('halfFirst: sand and lake', () => {
+    const of = Array.from({ length: 6 }, (_, i) => ids(9100 + i * 4, 4));
+    const from = ['cane', 'gate', 'cane', 'gate', 'lake', 'ridge'];
+    const winter = { of, from, half: { from: 4, allFallen: [K2] }, halfFirst: { late: 'late' } };
+    const hides = [...HIDES, ...['lake', 'ridge', 'late'].map(id => ({ ...HIDES[0], id }))];
+    const start = (after = 0, enabled = true, walls = false, maxAlive = 16) => {
+      const spec = { ...winter, half: { ...winter.half, after }, halfFirst: enabled ? winter.halfFirst : undefined };
+      const p = begin(bigPlay([{ keeper: K2, mains: [K2, K3], ends: 'all', maxAlive, tides: spec }, { keeper: K4 }],
+        hides.map((h, i) => walls && i >= 2 ? { ...h, sign: 'wall', by: [at(3, 0, 22)] } : h), 0));
+      p.run(3 + FIXED_DT);
+      for (let i = 0; i < 2; i++) {
+        of[i].forEach(id => p.hp(id, 0));
+        expect(p.step().hideSigns?.map(s => s.ids)).toEqual([of[i + 1]]);
+        p.run(3 + FIXED_DT);
+      }
+      expect(p.arrivals.map(c => c.ids)).toEqual(of.slice(0, 3));
+      return p;
+    };
+    it('takes 5 before unsigned 4, waits on 5 for 6, then brings 4 out at the lake', () => {
+      const p = start();
+      p.hp(K2, 0);
+      expect(p.step().hideSigns?.map(s => s.ids)).toEqual([of[4]]);
+      expect(watch(p, 3).calls.map(c => c.ids)).toEqual([of[4]]);
+      expect(watch(p, 4).signs).toEqual([]);
+      for (const k of [4, 5]) {
+        of[k].forEach(id => p.hp(id, 0));
+        const n = k === 4 ? 5 : 3, hide = k === 4 ? 'ridge' : 'late';
+        expect(p.step().hideSigns?.map(s => s.hideId)).toEqual([hide]);
+        expect(watch(p, 3).calls.map(c => [c.ids, c.hideId])).toEqual([[of[n], hide]]);
+        p.step();
+      }
+      expect(p.arrivals.map(c => c.ids)).toEqual([0, 1, 2, 4, 5, 3].map(i => of[i]));
+    });
+    it('honours a signed 4 despite a fresh warning; 5 signs on its arrival tick', () => {
+      const p = start();
+      of[2].slice(0, 3).forEach(id => p.hp(id, 0));
+      expect(p.step().hideSigns?.map(s => s.hideId)).toEqual(['gate']);
+      p.run(1);
+      p.hp(K2, 0);
+      p.ctx().events.emit('enemyTelegraph', { enemyId: of[2][3], kind: 'shoot', duration: 0.9, pos: at(0, 0, 20) });
+      expect(watch(p, 2 - FIXED_DT).signs).toEqual([]);
+      const out = p.step();
+      expect(out.arrivals?.map(c => [c.ids, c.hideId])).toEqual([[of[3], 'gate']]);
+      expect(out.hideSigns?.map(s => s.ids)).toEqual([of[4]]);
+    });
+    it('blocks new sand signs through after, not before the leaders fall; absent stays sequential', () => {
+      for (const enabled of [false, true]) {
+        const p = start(2, enabled);
+        p.hp(K2, 0);
+        of[2].forEach(id => p.hp(id, 0));
+        expect(watch(p, 2).signs.map(s => s.hideId)).toEqual(enabled ? [] : ['gate']);
+        expect(p.step().hideSigns?.map(s => s.hideId) ?? []).toEqual(enabled ? ['lake'] : []);
+      }
+    });
+    it('after all mains fall, two remaining fours take exactly their six seconds, even with 4 up', () => {
+      const p = start();
+      of[2].forEach(id => p.hp(id, 0));
+      p.run(3 + 2 * FIXED_DT);
+      p.hp(K2, 0); p.hp(K3, 0);
+      expect(p.step().hideSigns?.map(s => s.ids)).toEqual([of[4]]);
+      const end = watch(p, 6);
+      expect(end.signs.map(s => s.ids)).toEqual([of[5]]);
+      expect(end.calls.map(c => c.ids)).toEqual([of[4], of[5]]);
+      expect(end.acts).toEqual([]);
+    });
+    it('wall bodies are their own sign; wait three seconds, then for four free places', () => {
+      const p = start(0, true, true, 11);
+      p.hp(K2, 0); p.hp(K3, 0);
+      expect(p.step().arrivals?.map(c => c.ids)).toEqual([of[4]]);
+      expect(watch(p, 4).signs).toEqual([]);
+      p.hp(of[2][0], 0);
+      const out = p.step();
+      expect(out.arrivals?.map(c => c.ids)).toEqual([of[5]]);
+      expect(out.hideSigns?.map(s => s.hideId)).toEqual(['ridge']);
+      of[2].slice(1).forEach(id => p.hp(id, 0));
+      p.hp(of[4][0], 0);
+      expect(watch(p, 3 - FIXED_DT).signs).toEqual([]);
+      expect(p.step().arrivals?.map(c => [c.hideId, c.ids])).toEqual([['late', of[3]]]);
+    });
+    it('latches the fall during a split entrance and keeps both fourths ahead of the lake', () => {
+      const spec = { ...winter, opening: 2, entrance: true as const, half: { ...winter.half, after: 1 } };
+      const p = begin(bigPlay([{ keeper: K2, mains: [K2, K3], ends: 'all', maxAlive: 7, tides: spec }, { keeper: K4 }], hides, 0));
+      p.hp(K2, 0);
+      expect(watch(p, 2).signs).toEqual([]);
+      const sent = p.arrivals.flatMap(c => c.ids);
+      expect(sent).not.toContain(of[1][3]);
+      sent.forEach(id => p.hp(id, 0));
+      expect(p.step().arrivals?.flatMap(c => c.ids)).toEqual(of.slice(0, 2).flat().filter(id => !sent.includes(id)));
+      expect(p.step().hideSigns?.map(s => s.ids)).toEqual([of[4]]);
+    });
+    it('puts every unsigned sand tide behind both lake tides, with original ids, even on an early fall', () => {
+      const p = begin(bigPlay([{ keeper: K2, mains: [K2, K3], ends: 'all', maxAlive: 16, tides: winter }, { keeper: K4 }], hides, 0));
+      p.run(3 + FIXED_DT);
+      p.hp(K2, 0); p.hp(K3, 0);
+      const early = watch(p, 9 + FIXED_DT);
+      expect(early.signs.map(s => s.hideId)).toEqual(['lake', 'ridge', 'late']);
+      expect(early.calls.map(c => c.ids)).toEqual([of[4], of[5], of[1]]);
+      expect(watch(p, 1).signs).toEqual([]); // 16 up, not even a door sign
+      of[0].forEach(id => p.hp(id, 0));
+      of[4].forEach(id => p.hp(id, 0));
+      const rest = watch(p, 6 + FIXED_DT);
+      expect(rest.signs.map(s => s.hideId)).toEqual(['late', 'late']);
+      expect(rest.calls.map(c => c.ids)).toEqual([of[2], of[3]]);
+    });
+    it('a sand wall already showing keeps its remaining seconds when the lake opens', () => {
+      const p = begin(bigPlay([{ keeper: K2, mains: [K2, K3], ends: 'all', tides: winter }, { keeper: K4 }],
+        hides.map(h => h.id === 'gate' ? { ...h, sign: 'wall', by: [at(3, 0, 22)] } : h), 0));
+      p.run(3 + FIXED_DT);
+      of[0].forEach(id => p.hp(id, 0));
+      expect(p.step().hideSigns?.map(s => s.ids)).toEqual([of[1]]);
+      p.run(1);
+      p.hp(K2, 0);
+      expect(watch(p, 2 - FIXED_DT).signs).toEqual([]);
+      expect(p.step().hideSigns?.map(s => s.ids)).toEqual([of[4]]);
+    });
+    it('with all mains down, reserves the last three places and signs only as the fourth frees', () => {
+      const later = [{ ids: RES.slice(0, 3), when: { kind: 'allFallen' as const, ids: [K2, K3] } }];
+      const p = begin(bigPlay([{ keeper: K2, mains: [K2, K3], maxAlive: 7, ends: 'all', later, tides: winter }, { keeper: K4 }], hides, 0));
+      p.run(3 + FIXED_DT);
+      for (let i = 0; i < 3; i++) { of[i].forEach(id => p.hp(id, 0)); p.run(3 + 2 * FIXED_DT); }
+      p.hp(K2, 0); p.hp(K3, 0);
+      const waits = watch(p, 2);
+      expect([waits.signs, waits.calls]).toEqual([[], []]);
+      p.hp(of[3][0], 0);
+      expect(p.step().hideSigns?.map(s => s.ids)).toEqual([of[4]]);
+      expect(watch(p, 3).calls.map(c => c.ids)).toEqual([of[4]]);
+      expect(watch(p, 1).calls).toEqual([]);
+      for (const id of of[3].slice(1)) p.hp(id, 0);
+      p.hp(of[4][0], 0);
+      expect(p.step().hideSigns?.map(s => s.ids)).toEqual([of[5]]);
+    });
+    it('requires a half and a real late exit for four', () => {
+      const problems = (half = true, maxAtOnce = 4) => gardenProblems({ ...garden(), waves: [],
+        hides: hides.map(h => h.id === 'late' ? { ...h, maxAtOnce } : h),
+        acts: [{ keeper: K2, tides: { ...winter, half: half ? winter.half : undefined } }] });
+      expect(problems()).toEqual([]);
+      expect(problems(false).length).toBeGreaterThan(0);
+      expect(problems(true, 3).length).toBeGreaterThan(0);
+    });
+  });
+  it('rejects partial tides, small exits, unknown exits, repeated members and a cyclic second half', () => {
+    const problems = (change: Partial<typeof tides> & { half?: { from: number; allFallen: number[] } }) =>
+      gardenProblems({ ...garden(), waves: [], hides: HIDES, acts: [{ keeper: K2, tides: { ...tides, ...change } }] });
+    expect(problems({})).toEqual([]);
+    expect(problems({ of: [first.slice(1), next] }).length).toBeGreaterThan(0);
+    expect(problems({ from: ['gate', 'missing'] }).length).toBeGreaterThan(0);
+    expect(problems({ of: [first, first] }).length).toBeGreaterThan(0);
+    expect(problems({ half: { from: 1, allFallen: [next[0]] } }).length).toBeGreaterThan(0);
+    expect(gardenProblems({ ...garden(), waves: [], hides: HIDES.map(h => ({ ...h, maxAtOnce: 3 })), acts: [{ keeper: K2, tides }] }).length).toBeGreaterThan(0);
+  });
+  it('opens with two independent signs and lets both fours through together', () => {
+    const p = play({ tides: { ...tides, opening: 2 } });
+    p.enter();
+    expect(p.step().hideSigns?.map(s => s.hideId)).toEqual(tides.from);
+    expect(watch(p, 3).calls.map(c => c.ids)).toEqual(tides.of);
+  });
+});
 
 describe('the big waves: mains', () => {
   const twoMains = (more: Partial<BigAct> = {}) => begin(bigPlay([{ keeper: K2, mains: [K2, K3], company: FOD.slice(0, 4), ...more }, { keeper: K4 }]));
