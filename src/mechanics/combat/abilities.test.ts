@@ -319,4 +319,49 @@ describe('V3 against the REAL Player seams (armed by a probe: movement v4 honour
     expect((w.m as { snapResult?: string }).snapResult).toBe('applied');
     expect(w.p.pos.z - z0).toBeGreaterThan(ABILITY.phase.distance - 0.5);
   });
+
+  it('Phase invisibility drains at 2x while moving under own input (sneak or run), 1x standing/turning/pushed/falling, and HUD active reflects time left', () => {
+    const D = ABILITY.phase.invisible;
+    const viewOf = (w: ReturnType<typeof makeArena>) => w.kit.combat.hud().abilities!.find((a) => a.id === 'phase')!;
+
+    const stand = makeArena((o) => createPlayer(o), AT(-20, 0), 0, []);
+    stand.kit.combat.grantAbility('phase');
+    stand.settle();
+    stand.step(stand.input([], ['ability3']));
+    expect(viewOf(stand).active).toBeCloseTo(D, 2);
+    const halfTicks = Math.round((D * 0.5) / FIXED_DT);
+    for (let k = 0; k < halfTicks; k++) {
+      const inp = stand.input([]);
+      inp.cameraYaw = k * 0.05;
+      stand.step(inp);
+    }
+    expect(viewOf(stand).active ?? 0).toBeCloseTo(D * 0.5, 1);
+
+    for (const held of [['forward'], ['forward', 'sneak']] as Action[][]) {
+      const mv = makeArena((o) => createPlayer(o), AT(-20, -15), 0, []);
+      mv.kit.combat.grantAbility('phase');
+      mv.settle();
+      mv.step(mv.input([], ['ability3']));
+      let ticks = 0;
+      while ((viewOf(mv).active ?? 0) > 0 && ticks < Math.round((D + 1) / FIXED_DT)) {
+        mv.step(mv.input(held));
+        ticks++;
+      }
+      const secs = ticks * FIXED_DT;
+      expect(secs, `${held.join('+')} drains at ~2x (~D/2)`).toBeGreaterThan(D * 0.45);
+      expect(secs, `${held.join('+')} drains at ~2x (~D/2)`).toBeLessThan(D * 0.58);
+    }
+
+    const push = makeArena((o) => createPlayer(o), AT(-20, 0), 0, []);
+    push.kit.combat.grantAbility('phase');
+    push.settle();
+    push.step(push.input([], ['ability3']));
+    const before = viewOf(push).active ?? 0;
+    for (let k = 0; k < 60; k++) {
+      push.p.vel.x = 6;
+      push.p.vel.y = -4;
+      push.step(emptyInput());
+    }
+    expect(before - (viewOf(push).active ?? 0), 'external velocity without input drains 1x (~1.0 s in 1 s)').toBeCloseTo(1.0, 1);
+  });
 });
