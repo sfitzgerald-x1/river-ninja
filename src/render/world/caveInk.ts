@@ -70,6 +70,12 @@ export function caveInk(origin: T.Vector3) {
         col+=vec3(.235,.103,.042)*smoothstep(8.,13.,p.z)*smoothstep(-2.,6.,p.x)*(1.-smoothstep(7.,12.,p.x));
         col*=1.-.64*smoothstep(1.,8.,p.z)*(1.-smoothstep(655.,663.,cameraPosition.z));
         col*=1.-.57*smoothstep(15.,18.,p.z);
+        // Amber on the jamb and its faint echo on the far wall at the turn.
+        // Both are painted into the same wash, not extra lights or passes.
+        vec3 spill=(p-vec3(1.65,1.28,4.4))*vec3(.39,.38,.30);
+        vec3 turn=(p-vec3(2.1,1.25,12.8))*vec3(.39,.44,.60);
+        float glow=max(0.,max(1.-dot(spill,spill),.72*(1.-dot(turn,turn))));
+        col+=vec3(.56,.285,.09)*glow*glow*(.48+wash);
         if(k==5)col=vec3(.77,.16,.105);
         if(k==6)col=vec3(.15,.1,.085);
         if(k==7)col=vec3(1.,.94,.64);
