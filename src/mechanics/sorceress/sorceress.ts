@@ -1,3 +1,5 @@
+/** Distance (m) past her ground's edge beyond which mid-air lights dispel visibly under keepsToGround (Lead 4b5a2564). */
+const LIGHT_EDGE_MARGIN = 3.0;
 // THE SORCERESS (ninja class 'sorceress'), a mini-boss. The user: "it can deflect some of your shurikens, and fireballs with a magic
 // shield so you need to wait for the shield to drop after your first throw or attack while its attacking. However, if you run up and
 // jump to attack it, it works just fine."
@@ -1093,7 +1095,8 @@ export class SorceressActor implements EnemyActor, PressureArcher {
     if (this.shoutIn !== null && (this.shoutIn -= dt) <= 0) this.shout(ctx);
     if (this.struckFor > 0 && (this.struckT += dt) >= this.struckFor - 1e-9) this.struckFor = 0;
     this.mend(ctx);
-    if (this.tune?.keepsToGround && this.boxes && p?.alive() && this.lights.length && !onGround(this.boxes, p.pos.x, p.pos.z)) {
+    // Beyond LIGHT_EDGE_MARGIN (3.0 m) past her ground's edge, mid-air lights dispel visibly so none reach the stair or shrine, while stepping 1-2 m over the edge cannot wipe a warned volley.
+    if (this.tune?.keepsToGround && this.boxes && p?.alive() && this.lights.length && !onGround(this.boxes, p.pos.x, p.pos.z, LIGHT_EDGE_MARGIN)) {
       for (const l of this.lights) l.cut(ctx);
       this.lights = [];
     }

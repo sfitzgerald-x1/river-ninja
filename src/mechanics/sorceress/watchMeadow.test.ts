@@ -74,6 +74,7 @@ describe('Watch-foot Sorceress #2158 — no-ward Arm (iii) single battle 245 (Le
     const battles = new Battles(sub);
     const sorc = actors.find((a) => a.id === SORCERESS)!;
     battles.step(sim.context(scriptedInput(), FIXED_DT));
+    // alarmsGroup skips by battle.standBy, so edition 16's gallery knights (which stand by like the ronin) are automatically passed over with zero new code.
     // Let #2158 perceive the player naturally until the exact step she transitions to 'alert'!
     let alertStep = -1, alertArchersOnStep: number[] = [], awakeStandByOnStep: number[] = [];
     for (let k = 0; k < Math.round(60 / FIXED_DT); k++) {
@@ -171,7 +172,7 @@ describe('Watch-foot Sorceress #2158 — no-ward Arm (iii) single battle 245 (Le
       inp.fovY = Math.PI / 3; inp.aspect = 16 / 9;
       if (!leftGround && (sorc as unknown as { debug: () => { lights: number } }).debug().lights > 0) {
         leftGround = true;
-        Object.assign(player.pos, { x: 101.5, y: sim.physics.terrainHeight(101.5, 499.5), z: 499.5 });
+        Object.assign(player.pos, { x: 101.5, y: sim.physics.terrainHeight(101.5, 499.5), z: 501.5 });
       }
       sim.step(inp, FIXED_DT);
       battles.step(sim.context(inp, FIXED_DT));
@@ -180,6 +181,73 @@ describe('Watch-foot Sorceress #2158 — no-ward Arm (iii) single battle 245 (Le
     expect(leftGround).toBe(true);
     expect(dispelsOff).toBeGreaterThanOrEqual(1);
     expect(hitsOff).toBe(0);
+  });
+
+
+  it('4b. 3 m light margin (Lead 4b5a2564): light launched on ground still hits at 2 m past edge (z=500), dispels at 3.5 m (z=501.5); 60 s edge-stepper loses hearts too', () => {
+    const lv = LV;
+    const runMargin = (stepToZ: number, dur = 12) => {
+      const sub = { ...lv, spawns: { ...lv.spawns, enemies: lv.spawns.enemies.filter((e) => e.id === SORCERESS) }, battles: lv.battles!.filter((b) => b.groupId === 245) };
+      const sim = new Sim(sub);
+      const kit = createCombatKit();
+      const player = createPlayer({ spawn: { x: 101.5, y: sim.physics.terrainHeight(101.5, 496.0), z: 496.0 }, yaw: Math.PI, combat: kit.combat, maxHp: 5000 });
+      sim.add(player);
+      const sorc = spawnEnemies(sub, { ninja: byClass({ blade: createNinja, sorceress: createSorceress }) }, { shuriken: kit.shuriken }, (a) => sim.add(a))[0];
+      const battles = new Battles(sub);
+      battles.step(sim.context(scriptedInput(), FIXED_DT));
+      let moved = false, hitsAfter = 0, dispelsAfter = 0;
+      sim.events.on('hit', (e) => { if (moved && e.targetId === player.id) hitsAfter++; });
+      sim.events.on('projectileImpact', (e) => { if (moved && !e.onEntity) dispelsAfter++; });
+      for (let k = 0; k < Math.round(dur / FIXED_DT); k++) {
+        const yaw = yawOf({ x: sorc.pos.x - player.pos.x, y: 0, z: sorc.pos.z - player.pos.z });
+        const inp = scriptedInput([], [], [], yaw);
+        inp.cameraPos = { x: player.pos.x - Math.sin(yaw) * 5, y: player.pos.y + 2.5, z: player.pos.z - Math.cos(yaw) * 5 };
+        inp.fovY = Math.PI / 3; inp.aspect = 16 / 9;
+        if (!moved && (sorc as unknown as { debug: () => { lights: number } }).debug().lights > 0) {
+          moved = true;
+          Object.assign(player.pos, { x: 101.5, y: sim.physics.terrainHeight(101.5, stepToZ), z: stepToZ });
+        }
+        sim.step(inp, FIXED_DT);
+        battles.step(sim.context(inp, FIXED_DT));
+      }
+      return { moved, hitsAfter, dispelsAfter, aliveEnd: (sorc as unknown as { debug: () => { lights: number } }).debug().lights };
+    };
+    const at2m = runMargin(500.0);
+    const at35m = runMargin(501.5);
+    // 60 s edge-stepper (oscillates z=496.5 <-> z=499.5 every 1.2 s) vs standing at z=496.5
+    const run60 = (edgeStep: boolean) => {
+      const sub = { ...lv, spawns: { ...lv.spawns, enemies: lv.spawns.enemies.filter((e) => e.id === SORCERESS) }, battles: lv.battles!.filter((b) => b.groupId === 245) };
+      const sim = new Sim(sub);
+      const kit = createCombatKit();
+      const player = createPlayer({ spawn: { x: 101.5, y: sim.physics.terrainHeight(101.5, 496.5), z: 496.5 }, yaw: Math.PI, combat: kit.combat, maxHp: 5000 });
+      sim.add(player);
+      const sorc = spawnEnemies(sub, { ninja: byClass({ blade: createNinja, sorceress: createSorceress }) }, { shuriken: kit.shuriken }, (a) => sim.add(a))[0];
+      const battles = new Battles(sub);
+      battles.step(sim.context(scriptedInput(), FIXED_DT));
+      let hearts = 0;
+      sim.events.on('hit', (e) => { if (e.targetId === player.id) hearts += e.damage; });
+      for (let k = 0; k < Math.round(60 / FIXED_DT); k++) {
+        if (edgeStep) {
+          const z = (Math.floor(sim.time / 1.2) % 2 === 0) ? 496.5 : 499.5;
+          Object.assign(player.pos, { x: 101.5, y: sim.physics.terrainHeight(101.5, z), z });
+        }
+        const yaw = yawOf({ x: sorc.pos.x - player.pos.x, y: 0, z: sorc.pos.z - player.pos.z });
+        const inp = scriptedInput([], [], [], yaw);
+        inp.cameraPos = { x: player.pos.x - Math.sin(yaw) * 5, y: player.pos.y + 2.5, z: player.pos.z - Math.cos(yaw) * 5 };
+        inp.fovY = Math.PI / 3; inp.aspect = 16 / 9;
+        sim.step(inp, FIXED_DT);
+        battles.step(sim.context(inp, FIXED_DT));
+      }
+      return hearts;
+    };
+    const stepperHearts = run60(true);
+    const standHearts = run60(false);
+    console.log(`[watchNoWard] 4b. 3m light margin: at2m(hits=${at2m.hitsAfter},dispels=${at2m.dispelsAfter}), at3.5m(aliveEnd=${at35m.aliveEnd},dispels=${at35m.dispelsAfter},hits=${at35m.hitsAfter}), 60s edgeStepperHearts=${stepperHearts} vs standHearts=${standHearts}`);
+    expect(at2m.hitsAfter, 'light launched on ground still hits 2 m past edge').toBeGreaterThanOrEqual(1);
+    expect(at35m.aliveEnd, '0 lights alive 3.5 m past edge').toBe(0);
+    expect(at35m.dispelsAfter, 'visibly dispelled 3.5 m past edge').toBeGreaterThanOrEqual(1);
+    expect(at35m.hitsAfter, '0 hits 3.5 m past edge').toBe(0);
+    expect(stepperHearts, 'edge-stepper still takes hearts (no free volley wipe)').toBeGreaterThanOrEqual(4);
   });
 
   it('5. run past her onto stair & come back down: she stays on z<=498 & casts 0 above; when he returns she is there and casts', () => {
@@ -216,7 +284,7 @@ describe('Watch-foot Sorceress #2158 — no-ward Arm (iii) single battle 245 (Le
     expect(castsBack).toBeGreaterThanOrEqual(1);
   });
 
-  it('6. top well ownership (both orders): shut with 13 dead & #2158 alive -> opens on her fall; and #2158 first -> opens on last of 13', () => {
+  it('6. top well ownership (both orders): shut with 13 dead & #2158 alive ("1 left") -> opens on her fall; and #2158 first -> opens on last of 13', () => {
     const lv = LV;
     const keep = new Set(ALL14);
     const sub = { ...lv, spawns: { ...lv.spawns, enemies: lv.spawns.enemies.filter((e) => keep.has(e.id)) }, battles: lv.battles!.filter((b) => b.groupId === 245) };
@@ -227,24 +295,30 @@ describe('Watch-foot Sorceress #2158 — no-ward Arm (iii) single battle 245 (Le
       const body = (p: Vec3) => ({ kind: 'ninja' as const, pos: { ...p }, vel: { x: 0, y: 0, z: 0 }, yaw: 0, bounds: () => box3(p.x - 0.35, p.y, p.z - 0.35, p.x + 0.35, p.y + 1.7, p.z + 0.35), update: () => undefined });
       for (const e of sub.spawns.enemies)
         sim.actors.push({ ...body(e.pos), id: e.id, faction: 'enemy', groupId: 245, hp: () => hp.get(e.id)!, maxHp: () => 1, alive: () => hp.get(e.id)! > 0, awareness: () => 'alert' } as unknown as Actor);
-      const wellP = { x: 108, y: 77.6, z: 514 };
-      sim.add({ ...body(wellP), id: 1, faction: 'player', hp: () => 6, maxHp: () => 6, alive: () => true } as unknown as Actor);
-      hb.step(sim.context(scriptedInput(), FIXED_DT)); // wake battle while all 14 alive
+      const he = { ...body({ x: 108, y: 77.6, z: 511.8 }), kind: 'player' as const, id: 1, faction: 'player' as const, hp: () => 6, maxHp: () => 6, alive: () => true, awareness: () => 'unaware' as const, view: () => ({ grounded: true }), heal: () => 0 };
+      sim.player = he as unknown as Actor;
+      sim.actors.unshift(sim.player);
+      let opened = 0;
+      sim.events.on('wellOpened', () => { opened++; });
+      hb.step(sim.context(scriptedInput(), FIXED_DT));
       for (const id of ALL14) if (id !== lastAlive) hp.set(id, 0);
-      for (let k = 0; k < 5; k++) hb.step(sim.context(scriptedInput(), FIXED_DT));
-      const before = hb.hearts === 0 ? 'shut' : 'open';
+      hb.step(sim.context(scriptedInput(), FIXED_DT));
+      const beforeLine = hb.line(he as unknown as Parameters<HeartBattles['line']>[0], null)?.says ?? '';
+      const openedBefore = opened;
       hp.set(lastAlive, 0);
-      for (let k = 0; k < 10; k++) hb.step(sim.context(scriptedInput(), FIXED_DT));
-      const after = hb.hearts > 0 ? 'open' : 'shut';
-      return { before, after };
+      hb.step(sim.context(scriptedInput(), FIXED_DT));
+      const openedAfter = opened;
+      return { beforeLine, openedBefore, openedAfter };
     };
     const orderA = testOrder(SORCERESS);
     const orderB = testOrder(RONIN);
-    console.log(`[watchNoWard] 6. well ownership: sorceress-last=(${orderA.before}->${orderA.after}), ronin-last=(${orderB.before}->${orderB.after})`);
-    expect(orderA.before).toBe('shut');
-    expect(orderA.after).toBe('open');
-    expect(orderB.before).toBe('shut');
-    expect(orderB.after).toBe('open');
+    console.log(`[watchNoWard] 6. well ownership: sorceress-last=(line="${orderA.beforeLine}", opened ${orderA.openedBefore}->${orderA.openedAfter}), ronin-last=(line="${orderB.beforeLine}", opened ${orderB.openedBefore}->${orderB.openedAfter})`);
+    expect(orderA.beforeLine).toContain('1 left');
+    expect(orderA.openedBefore).toBe(0);
+    expect(orderA.openedAfter).toBe(1);
+    expect(orderB.beforeLine).toContain('1 left');
+    expect(orderB.openedBefore).toBe(0);
+    expect(orderB.openedAfter).toBe(1);
   });
 
   it('7. shrine #95 (116.0, 50.62, 520.0): 89 s resume with 0 arrows/casts, and shots from shrine #95 cannot hurt #2158', () => {
