@@ -84,11 +84,19 @@ export function buildYardTunnel(level: Level): Solid[] {
   clearLand(b, O.x0, T.z0, O.x1, T.z1);
   coped(box3(O.x0, FOOT, T.z0, T.x0, S, WALL.z1), 'tunnel-wall');
   coped(box3(T.x1, FOOT, T.z0, O.x1, S, WALL.z1), 'tunnel-wall');
-  // (its ceiling, but for the lintel over gate 2, which is the drill yard's; a coped lip, 1 m deep, at either end)
+  // (its ceiling, but for the lintel over gate 2, which is the drill yard's; a coped lip at either end and pitched 1.25 m slideTop courses between so no flat top sits above the yard)
   const lip = 1, roof = (z0: number, z1: number) => box3(T.x0, T.head, z0, T.x1, S, z1);
+  const shedRoof = (z0: number, z1: number) => {
+    b.solid(box3(T.x0, T.head, z0, T.x1, S - CAP, z1), 'stone', 'tunnel-roof');
+    const step = (T.x1 - T.x0) / 4;
+    for (let i = 0; i < 4; i++) {
+      const y1 = S + (i === 1 || i === 2 ? 0.35 : 0);
+      b.solid(box3(T.x0 + i * step, S - CAP, z0, T.x0 + (i + 1) * step, y1, z1), 'stone', 'court-coping', { slideTop: true });
+    }
+  };
   coped(roof(T.z0, T.z0 + lip), 'tunnel-roof');
-  b.solid(roof(T.z0 + lip, T.gateZ0), 'stone', 'tunnel-roof');
-  b.solid(roof(T.gateZ1, WALL.z1 - lip), 'stone', 'tunnel-roof');
+  shedRoof(T.z0 + lip, T.gateZ0);
+  shedRoof(T.gateZ1, WALL.z1 - lip);
   coped(roof(WALL.z1 - lip, WALL.z1), 'tunnel-roof');
   // THE MOUTH IN THE GARDEN, from its south wall to the landing, under the roof of gate 3's old house: that roof begins behind the wall now
   const under = LADDER.thickG3;
