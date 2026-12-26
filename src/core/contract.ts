@@ -1328,7 +1328,7 @@ export interface Battle {
     leaves?: number[];
   }[];
   /** (acts) Hiding places fodder emerge from, 3 s after a sign shown there (Garrison gardenWaves.ts). Absent = none. */
-  hides?: { id: string; at: Vec3; exit: Vec3; maxAtOnce: number; sign: 'bamboo' | 'wood' | 'sand' | 'ice' | 'door' }[];
+  hides?: { id: string; at: Vec3; exit: Vec3; maxAtOnce: number; sign: 'bamboo' | 'wood' | 'sand' | 'ice' | 'bridge' | 'door' }[];
   /** (acts) THE MARK IN THE MIDDLE, seen from above: the battle begins as he steps in here and not anywhere on its ground. Until then no member sees him from off the mark, nor can he hurt one from there. Absent = begins anywhere on ground. */
   starts?: Box3;
   /** (acts) THE WARNING STRIP: so many m beyond the open act's ground he is still in the fight, they press him, his hits count, and the 10 s stand; `Battles.away()` says so with
@@ -2496,7 +2496,7 @@ export interface GameEvents {
   gardenDoor: { group: 1 | 2 | 3 | 4; state: 'waiting' | 'open' | 'closing' | 'shut'; pos: Vec3; seconds?: number };
   /** Ninjas are gathering in a hiding place of the garden (Battle.hides; a door has `gardenDoor`): `count` of them come out at `exit` in `seconds`. To be SEEN and HEARD there until then, so that nobody
    *  is simply there. Sent anew for the same `hideId` while they have to wait: that prolongs the sign, it does not start it over. */
-  hidingSign: { hideId: string; sign: 'bamboo' | 'wood' | 'sand' | 'ice'; at: Vec3; exit: Vec3; seconds: number; count: number };
+  hidingSign: { hideId: string; sign: 'bamboo' | 'wood' | 'sand' | 'ice' | 'bridge'; at: Vec3; exit: Vec3; seconds: number; count: number };
   /** Timed audio/VFX beat inside a boss entrance (fired on the entrance's own clock, never on load/reset; `'skipped'` fades out active cues on skip). */
   bossEntranceCue: { id: string; cue: 'leap' | 'land' | 'scrape' | 'roar' | 'run' | 'draw' | 'swipe' | 'slide' | 'wave' | 'skipped'; pos: Vec3; seconds?: number };
   /** The full heal at a barred gate's threshold (`BarredGate.heal`), emitted once after HP increases: `amount` = the whole
