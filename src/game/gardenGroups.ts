@@ -11,20 +11,22 @@
 // THE DOORS' RULE (Palace Garrison e2937056: "the gates open with no enemies jumping out", "the area behind the gate after it opens is a magic wall"): a door opens only for somebody who goes through it, out or home, and shuts
 // behind the last of them, never on anybody. WHAT STOPS HIM HE SEES: its leaves are solid only while they are drawn shut. All four are shut at a load and after a death, those of the seasons he has won too.
 import type { Actor, CharacterView, EnemySpawn, Level, ProjectileLike, SimContext, Solid } from '../core/contract';
-import { FIXED_DT } from '../core/contract';
+import { BODY_SIZE, FIXED_DT } from '../core/contract';
+import { bodyBox } from '../core/physics';
 import { emptyInput } from '../core/input';
 import { box3, clamp, copy3, dist3, distXZ, forwardFromYaw, lerp3, yawOf, type Box3, type Vec3 } from '../core/math';
 import type { Sim } from '../core/sim';
 import { isNinja, squadFor, squadsOf, type NinjaActor } from '../mechanics/enemies';
 import { navFor, supportAt } from '../mechanics/enemies/nav';
-import { warpPost, type BattleStep, type Member } from '../mechanics/enemies/battle';
+import { tideEye } from '../mechanics/enemies/tidePlaces';
+import { GARDEN, warpPost, type ArrivalCall, type BattleStep, type Member } from '../mechanics/enemies/battle';
 import { WALL_WAVE, WallWave, chooseDescent, type DescentPoint } from '../mechanics/enemies/wallWave';
-import { setStandsBy } from '../mechanics/shared/battle';
+import { onGround, setStandsBy } from '../mechanics/shared/battle';
 import { SORCERER } from '../mechanics/sorcerer';
 import { GardenWisps, isWisp } from '../mechanics/wisp';
 import { doorPlaces } from '../world/journey/palace/gardenDoorsData';
 import { GARDEN_COMPANY, groupStage, type GardenCome, type GardenGroups, seasonOfGroups } from '../world/journey/palace/gardenGroups';
-import { AUTUMN_GHOST_AREAS } from '../world/journey/palace/gardenWaves';
+import { AUTUMN_GHOST_AREAS, tideForm } from '../world/journey/palace/gardenWaves';
 import { palaceLift } from '../world/journey/palace/courtData';
 import type { HeartBattles } from './battles';
 import { BossEntrance, type BossEntranceSpec, type EntranceBeat } from './bossEntrance';
@@ -95,7 +97,7 @@ const WISPS_ACT = 3;
 /** s after the cut back to him before the first of autumn's ghosts rise: the scene ends on the seven and the archers (the captain, 25 Dec) */
 const WISPS_AFTER_S = 3;
 /** One who is led to his post: m/s, and the most s it takes him. (The runner keeps a place for him for 10 s.) */
-const LEAD = { speed: 4.5, most: 8 } as const;
+const LEAD = { speed: 4.5, crossing: 7.5, most: 8 } as const;
 /** m/s from which he is drawn running. */
 const RUNS_FROM = 3;
 /** A post higher than this over the way to it is leapt up to, from so many m before it, over an arc so high. */
@@ -210,7 +212,7 @@ export interface GardenGroupsBattle extends GardenBattle {
 }
 
 /** One on his way to his post, over `path`; if `dropSecs > 0`, the first leg (`path[0] -> path[1]`) is a real DROP_S wall drop before running the rest; the last leg is an arc where `leaps`. */
-interface Lead { man: Actor; path: Vec3[]; dropSecs: number; leaps: boolean; len: number; wait: number; secs: number; t: number; hp: number }
+interface Lead { crossingLane?: number; wallSign?: number; man: Actor; path: Vec3[]; dropSecs: number; leaps: boolean; len: number; wait: number; secs: number; t: number; hp: number }
 /** The entrance under way. `wait`: s until his door is open, `secs`: how long his own part takes, `t`: how much of it has run. `watches`: spring's opening, in which he only looks on.
  *  `amid`: he comes into a fight under way, and nobody else moves meanwhile. */
 interface EntranceCue { at: number; cue: 'leap' | 'land' | 'scrape' | 'roar' | 'run' | 'draw' | 'swipe' | 'slide' | 'wave'; seconds?: number; pos?: Vec3; fired?: boolean }
@@ -258,7 +260,10 @@ export function createGardenGroupsBattle(opts: GardenGroupsOptions): GardenGroup
   const keepers: readonly number[] = SEASONS.map((g) => stage.entrances[g][0].id);
   const butcher = stage.entrances[1][0];
   /** Who comes later in a season (`later`): spring's Butcher, its lieutenant and its reds. */
-  const laterOf = (act: Season): number[] => (acts[act - 1].later ?? []).flatMap((l) => l.ids);
+  /** the members of every season's tides (`Battle.acts[].tides`) */
+  const inTide: ReadonlySet<number> = new Set(acts.flatMap((a) => (a.tides?.of ?? []).flat()));
+  /** whoever comes in the course of a season: its tides in their order, then the others */
+  const laterOf = (act: Season): number[] => [...(acts[act - 1].tides?.of ?? []).flat(), ...(acts[act - 1].later ?? []).flatMap((l) => l.ids)];
   /** ... and of them those who are one of many. */
   const laterFodder: ReadonlySet<number> = new Set(SEASONS.flatMap((g) => laterOf(g).filter((id) => !mainsOf(g).includes(id))));
   const latecomers: ReadonlySet<number> = new Set([...(battle.waves ?? []).flatMap((w) => w.ids), ...acts.flatMap((a) => a.company ?? []), ...SEASONS.flatMap(laterOf), ...back.map(({ c }) => c.id)].filter((id) => !keepers.includes(id)));
@@ -272,6 +277,18 @@ export function createGardenGroupsBattle(opts: GardenGroupsOptions): GardenGroup
   const openingLeft: Record<Season, number> = { 1: 0, 2: 0, 3: 0, 4: 0 }, closingLeft: Record<Season, number> = { 1: 0, 2: 0, 3: 0, 4: 0 }, clearFor: Record<Season, number> = { 1: 0, 2: 0, 3: 0, 4: 0 };
   let signs: Sign[] = [];
   const leads = new Map<number, Lead>();
+  let shore: ArrivalCall[] = [];
+  const crossings = new Set<ArrivalCall>();
+  const crossing = new Map<number, Season>();
+  const deck: { y: number; solid: Solid | null } = { y: 0, solid: null };
+  const fighting = new Set<number>();
+  const ledTides = new Map<number, NonNullable<ArrivalCall['tide']>['handBack']>();
+  function handBack(all = false): void {
+    for (const [id, release] of ledTides) if (all || !leads.has(id)) {
+      ledTides.delete(id);
+      release(id);
+    }
+  }
   /** Reds that have been called and have no place on a wall yet. Once they stand there, each is led by his own wave (wallWave.ts). */
   let choosing: { ids: readonly number[]; wave: WallWave }[] = [];
   let standing: WallWave[] = [];
@@ -536,10 +553,16 @@ export function createGardenGroupsBattle(opts: GardenGroupsOptions): GardenGroup
   // ---------------------------------------------------------------- who comes next (for the picture alone)
   const brought = new Set<number>();
   /** everybody who opens a season with its keeper, and all who come later in it, in the order in which they are due */
-  const openersOf = (act: Season): number[] => [...stage.entrances[act].map((e) => e.id), ...(acts[act - 1].company ?? [])];
+  const openersOf = (act: Season): number[] => {
+    const { company = [], tides } = acts[act - 1];
+    return [...stage.entrances[act].map((e) => e.id), ...(tides?.entrance ? tides.of.slice(0, tides.opening ?? 1).flat() : []), ...company]; // (an opening that comes with the entrance's film stands in no company)
+  };
   const dueIn = (act: Season): number[] => [...new Set([...openersOf(act), ...laterOf(act), ...(acts[act - 1].refill?.ids ?? [])])];
-  /** (the drawing asks for a kind of figure, not for a man, and after its opening no season brings more than four of a kind at once) */
-  const fewOfEach = (ids: readonly number[]): number[] => ids.filter((id, i) => ids.slice(0, i).filter((q) => stage.classOf(q) === stage.classOf(id)).length < NEXT_OF_A_KIND);
+  /** With halfFirst the gate four can arrive on the very tick the lake wall four start their sign: three blades each. */
+  const fewOfEach = (ids: readonly number[], halfFirst: boolean): number[] => ids.filter((id, i) => {
+    const kind = stage.classOf(id), limit = halfFirst && kind === 'blade' ? 6 : NEXT_OF_A_KIND;
+    return ids.slice(0, i).filter((q) => stage.classOf(q) === kind).length < limit;
+  });
   let next: readonly GardenNext[] = [], nextFor = '';
   /** Changes nothing and decides nothing: the drawing builds these figures ahead of time, one a picture. The same list until somebody has come. */
   const asNext = (id: number): GardenNext => {
@@ -558,7 +581,7 @@ export function createGardenGroupsBattle(opts: GardenGroupsOptions): GardenGroup
     if (!near) return (next = []); // (nor after the fourth season)
     const now = (wonSeasons + 1) as Season, out = (ids: readonly number[]): number[] => ids.filter((id) => !brought.has(id) && !inSim(id));
     // (the next season's people only once this one's opening has come in whole: until then these are enough)
-    const first = out(openersOf(now)), later = fewOfEach(out(dueIn(now).filter((id) => !openersOf(now).includes(id))));
+    const first = out(openersOf(now)), later = fewOfEach(out(dueIn(now).filter((id) => !openersOf(now).includes(id))), !!acts[now - 1].tides?.halfFirst);
     const ids = !fighting ? first : [...first, ...later, ...(first.length || now === SEASONS.length ? [] : out(openersOf((now + 1) as Season)))];
     return (next = ids.map(asNext));
   }
@@ -591,22 +614,26 @@ export function createGardenGroupsBattle(opts: GardenGroupsOptions): GardenGroup
     man.update = (c: SimContext): void => {
       if (!led()) return own(c);
       setStandsBy(c.physics, man.id, true);
+      const red = leads.get(man.id)?.wallSign && isNinja(man) ? man : undefined;
+      if (red) red.ledDrop = red.pinnedOnWall = true;
       try {
         own(c);
       } finally {
+        if (red) red.ledDrop = red.pinnedOnWall = false;
         setStandsBy(c.physics, man.id, false);
       }
     };
   }
 
   /** He comes in as the level says: at his post at once, or led there from behind his door, which opens for him if it is not open. `opening`: with the season's first keeper, as its door begins to open. */
-  function comeIn(act: Season, c: GardenCome, opening: boolean): void {
+  function comeIn(act: Season, c: GardenCome, opening: boolean, wallSign?: number): void {
     if (inSim(c.id)) return;
     // (he is made at his post: he goes home to where he was made)
     const man = bringIn({
       id: c.id, kind: 'ninja', class: c.class, pos: copy3(c.to), yaw: c.yaw, groupId,
       ...(c.fodder ? { fodder: true } : {}),
       ...(c.tightFriendArc ? { tightFriendArc: true } : {}),
+      ...(c.guardBox ? { guardBox: c.guardBox } : {}),
       ...(c.gardenLeader ? { gardenLeader: c.gardenLeader } : {}),
       ...(c.hpMul !== undefined ? { hpMul: c.hpMul } : {}),
       ...(c.class === 'archer' ? { patrol: [copy3(c.to)] } : {}),
@@ -628,12 +655,23 @@ export function createGardenGroupsBattle(opts: GardenGroupsOptions): GardenGroup
     const dropSecs = drops ? DROP_S : 0;
     const runPath = drops ? path.slice(1) : path;
     const len = runPath.reduce((s, p, i) => (i ? s + dist3(runPath[i - 1], p) : 0), 0);
-    const runSecs = len > 0.05 ? Math.max(0.2, Math.min(len / LEAD.speed, Math.max(0.2, LEAD.most - dropSecs))) : 0;
+    const speed = crossing.has(c.id) ? LEAD.crossing : LEAD.speed;
+    const runSecs = len > 0.05 ? Math.max(0.2, Math.min(len / speed, Math.max(0.2, LEAD.most - dropSecs))) : 0;
     const secs = dropSecs + runSecs;
-    const lead: Lead = { man, path, dropSecs, leaps, len, wait, secs, t: 0, hp: man.hp() };
+    const lead: Lead = { man, path, dropSecs, leaps, len, wait: wallSign ?? wait, wallSign, secs, t: 0, hp: man.hp() };
     leads.set(c.id, lead);
-    put(man, c.from);
-    standsByWhile(man, () => leads.get(c.id) === lead);
+    if (wallSign) climbLip(lead);
+    else put(man, c.from);
+    standsByWhile(man, () => leads.get(c.id) === lead && !fighting.has(c.id));
+  }
+  /** Climb the far face first. Only swing the feet forward once they clear the coping. */
+  function climbLip({ man, path: [top, foot], t }: Lead): void {
+    const u = clamp(t / 0.55, 0, 1), v = clamp((u - 0.62) / 0.38, 0, 1);
+    WallWave.pin(man, top, u / 0.62);
+    const back = 1.2 * (1 - v * v * (3 - 2 * v)) / Math.max(0.01, distXZ(top, foot));
+    man.pos.x += (top.x - foot.x) * back;
+    man.pos.z += (top.z - foot.z) * back;
+    man.pos.y += 0.2 * Math.sin(Math.PI * v);
   }
   const share = (l: Lead): number => clamp((l.t - l.wait) / l.secs, 0, 1);
   /** Where he is after the share `u` of his way, and is he in his leap/drop? */
@@ -660,18 +698,131 @@ export function createGardenGroupsBattle(opts: GardenGroupsOptions): GardenGroup
     }
     return { pos: copy3(runPath[runPath.length - 1]), leaping: false };
   }
+  /** At an occupied bridge exit run past him on the lawn before handing back.
+   * Keep the two files apart, checking the whole short leg, not just its end. */
+  function runPast(l: Lead, from: Vec3, he: Vec3): boolean {
+    const lane = l.crossingLane;
+    if (lane === undefined || distXZ(from, he) >= 4) return false;
+    l.crossingLane = undefined; // one extension, never chase a moving player on the lead
+    const far = Math.abs(lane) > 1;
+    for (const side of [Math.sign(lane), -Math.sign(lane)]) {
+      // On a blocked side, take a second pair of places behind the first, not the same two.
+      const extra = side === Math.sign(lane) ? 2.4 : 0;
+      const to = { x: he.x + side * 5, y: from.y, z: from.z - (far ? 0.7 : 1.9) - extra };
+      const steps = Math.ceil(distXZ(from, to) / 0.4);
+      let free = true;
+      for (let n = 1; n <= steps; n++) {
+        const p = lerp3(from, to, n / steps);
+        p.y = sim.physics.groundHeight(p.x, p.z, from.y + 0.5, deck).y;
+        if (!onGround(stage.grounds[crossing.get(l.man.id)!], p.x, p.z) || Math.abs(p.y - from.y) > 0.5 || sim.physics.waterAt(p.x, p.z)
+          || !sim.physics.isFree(bodyBox({ pos: p, ...BODY_SIZE.ninja }))) { free = false; break; }
+        if (n === steps) to.y = p.y;
+      }
+      if (!free) continue;
+      l.path = [from, to];
+      l.t = l.wait = 0;
+      l.len = dist3(from, to);
+      l.secs = l.len / LEAD.crossing;
+      return true;
+    }
+    return false;
+  }
+  /** At sword reach on the approach, give back just this fighter. Check both
+   * before a bridge fight can hold him and after moving him onto the strip. */
+  function defend(l: Lead, he: Actor): boolean {
+    const { id, pos } = l.man;
+    if (distXZ(pos, he.pos) > 6 || !onGround(stage.grounds[crossing.get(id)!], pos.x, pos.z, battle!.strip)) return false;
+    const above = sim.physics.groundHeight(he.pos.x, he.pos.z, Infinity, deck).solid;
+    if (above?.tag?.startsWith('garden-bridge') && he.pos.y < above.box.min.y) return false; // under a plank or rail, not beside it on the low bank
+    leads.delete(id);
+    fighting.delete(id);
+    ledTides.get(id)!(id, true);
+    ledTides.delete(id);
+    return true;
+  }
   /** `ctx`: the fight's step; without one an entrance plays, and nobody can touch him. */
   function stepLeads(dt: number, ctx?: SimContext): void {
+    if (ctx?.player && crossings.size) {
+      const { x, y, z } = ctx.player.pos;
+      for (const call of crossings) {
+        // Last two waypoints: one metre beyond the north abutment, then midspan.
+        // Read earlier bends only for walking, never as part of the four-metre deck.
+        const by = call.tide!.by!, north = by[by.length - 2], mid = by[by.length - 1];
+        const b = { x0: mid.x - 2, x1: mid.x + 2, z0: mid.z - 11, z1: north.z - 1 };
+        const living = call.ids.map(id => leads.get(id)).filter((l): l is Lead => !!l && l.man.hp() > 0);
+        if (!living.length) {
+          for (const id of call.ids) { crossing.delete(id); fighting.delete(id); }
+          crossings.delete(call);
+          continue;
+        }
+        const engaged = living.some(l => fighting.has(l.man.id));
+        // He can stand one riser (0.21 m plus skin) above the plank at his centre.
+        // Once met, keep jumps and steps over the deck, but not the ice below.
+        let onBridge = !call.tide!.meetingExpired && x >= b.x0 && x <= b.x1 && z >= b.z0 && z <= b.z1
+          && !onGround(stage.grounds[asSeason(call.act)], x, z);
+        if (onBridge) {
+          onBridge = (engaged || ctx.player.view().grounded)
+            && sim.physics.groundHeight(engaged ? mid.x : x, z, y + 0.1, deck).solid?.tag === 'garden-bridge'
+            && y >= deck.y - 0.1 && (engaged || y <= deck.y + 0.22);
+        }
+        if (engaged && !onBridge) {
+          // Finish the way from where they fought, not from a stale point in the film.
+          call.tide!.meet!();
+          for (const l of living) if (fighting.delete(l.man.id)) {
+            const target = l.path[l.path.length - 1];
+            l.path = [copy3(l.man.pos), target];
+            l.t = l.wait = 0;
+            l.secs = Math.max(0.2, dist3(l.man.pos, target) / LEAD.crossing);
+          }
+          continue;
+        }
+        if (!onBridge || (!engaged && !living.some(l => distXZ(l.man.pos, ctx.player!.pos) <= 6 && l.man.pos.z <= b.z1))) continue;
+        const floor = living[0].path[living[0].path.length - 1].y;
+        if (!engaged) call.tide!.meet!(box3(b.x0, floor - 0.1, b.z0, b.x1, floor + 5, b.z1));
+        for (const l of living) {
+          // Those still behind the pines keep crossing. Nobody can back off onto winter's bank.
+          const p = l.man.pos;
+          if (!fighting.has(l.man.id) && p.z > b.z1) continue;
+          fighting.add(l.man.id);
+          p.x = clamp(p.x, b.x0 + 0.35, b.x1 - 0.35);
+          p.z = clamp(p.z, b.z0 + 1.1, b.z1);
+        }
+      }
+    }
     for (const [id, l] of leads) {
-      if (!(l.man.hp() >= l.hp)) {
-        leads.delete(id); // (struck on his way: he goes on by himself, or falls)
+      // A white has no body during a vanish, but still belongs to the crossing.
+      if (crossing.has(id) && !l.man.alive() && l.man.hp() > 0) continue;
+      if (fighting.has(id) && l.man.hp() > 0) {
+        if (ctx?.player) defend(l, ctx.player);
         continue;
       }
+      // A wound on the coping cannot shorten the sign or strand a survivor in midair.
+      const before = share(l) * l.secs;
+      const mustFinish = (l.wallSign && before < l.dropSecs) || crossing.has(id);
+      if (mustFinish ? l.man.hp() <= 0 : !(l.man.hp() >= l.hp)) {
+        leads.delete(id);
+        continue;
+      }
+      if (ctx && crossing.has(id) && ctx.player?.alive()) {
+        const exit = l.path[l.path.length - 1];
+        if (isNinja(l.man)) l.man.followCall(ctx, exit);
+        else if (!l.t) (l.man as Member).notice?.(ctx, exit, 'group');
+      }
       l.t += dt;
-      const u = share(l), { pos } = wayAt(l, u), was = l.man.pos;
+      if (l.wallSign && l.t <= l.wait + 1e-9) {
+        climbLip(l);
+        continue;
+      }
+      const u = share(l), { pos, leaping } = wayAt(l, u), was = l.man.pos;
+      // A chord between waypoints cuts through the arch. Sample only the walking feet.
+      if (crossing.has(id) && !leaping) pos.y = sim.physics.groundHeight(pos.x, pos.z, pos.y + 0.6, deck).y;
       put(l.man, pos, u > 0 && u < 1 ? { x: (pos.x - was.x) / dt, y: (pos.y - was.y) / dt, z: (pos.z - was.z) / dt } : undefined);
+      if (ctx && l.wallSign && before < l.dropSecs && u * l.secs >= l.dropSecs) {
+        ctx.events.emit('land', { id, pos: copy3(l.path[1]), impact: DROP_IMPACT });
+      }
+      if (ctx?.player && crossing.has(id) && defend(l, ctx.player)) continue;
       if (ctx) squadFor(ctx.physics, groupId).turn?.hold(id, ctx.time + WALL_WAVE.landingQuiet);
-      if (u >= 1) leads.delete(id);
+      if (u >= 1 && !(ctx?.player && runPast(l, pos, ctx.player.pos))) leads.delete(id);
     }
   }
   /** Everybody who is led stands where his way ends. */
@@ -683,6 +834,25 @@ export function createGardenGroupsBattle(opts: GardenGroupsOptions): GardenGroup
     leads.clear();
   }
 
+  /** The return camera is not the film camera, nor the input recorded before the film. */
+  function covered(call: ArrivalCall, eye = tideEye(sim.player!)): void {
+    const { ids, hideId, tide } = call, act = asSeason(call.act);
+    endSigns(act);
+    const places = tide!.spots!(eye);
+    for (const [k, id] of ids.entries()) {
+      const c = fromHide(id, hideId, k, ids.length, ids)!;
+      // A shore fighter fans directly from cover. On the bridge keep four narrow lanes.
+      const dx = (k - (ids.length - 1) / 2) * 0.85;
+      const lane = (p: Vec3) => ({ ...p, x: p.x + dx });
+      const by = tide!.by?.map(lane);
+      const to = by ? lane(stage.hides.find(h => h.id === hideId)!.exit) : places[k];
+      if (by) crossing.set(id, act);
+      comeIn(act, { ...c, from: places[k], to, by }, false);
+      const lead = leads.get(id);
+      if (by && lead) lead.crossingLane = dx;
+    }
+    if (tide!.by) crossings.add(call);
+  }
   /** The runner calls these of a season: each comes by the way the level has for him, and a red without one down the wall. `opening`: as the season opens, and its door with it. */
   function arrive(act: Season, ids: readonly number[], caster: number | undefined, hideId: string | undefined, opening: boolean): void {
     if (hideId !== undefined) endSigns(act);
@@ -702,7 +872,8 @@ export function createGardenGroupsBattle(opts: GardenGroupsOptions): GardenGroup
         continue;
       }
       if (!c) throw new Error(`the garden's groups: the level has no way in for ${id} in season ${act}`);
-      comeIn(act, c, opening);
+      const wall = hideId && ledTides.has(id) && stage.hides.find(h => h.id === hideId)?.sign === 'wall';
+      comeIn(act, c, opening, wall ? GARDEN.hideSignSec : undefined);
     }
     if (wallReds.length) callWave(act, wallReds);
   }
@@ -723,8 +894,11 @@ export function createGardenGroupsBattle(opts: GardenGroupsOptions): GardenGroup
     } else if (hide.sign === 'door') {
       u = (k - (n - 1) / 2) * ABREAST;
     }
-    const beside = (p: Vec3): Vec3 => ({ x: p.x + f.z * u, y: p.y, z: p.z - f.x * u });
-    return { id, class: cls, from: beside(hide.at), to: beside(hide.exit), yaw, after, ...(cls !== 'lieutenant' ? { fodder: true } : {}) };
+    // (a tide out of wood and bamboo comes as its place has room for it, or its four would come out as one body)
+    let behind = 0;
+    if (hide.sign !== 'door' && inTide.has(id)) [u, behind] = tideForm(hide, n)[k];
+    const beside = (p: Vec3): Vec3 => ({ x: p.x + f.z * u - f.x * behind, y: p.y, z: p.z - f.x * u - f.z * behind });
+    return { id, class: cls, from: beside(hide.at), to: beside(hide.exit), ...(hide.by ? { by: hide.by.map(beside) } : {}), yaw, after, ...(cls !== 'lieutenant' ? { fodder: true } : {}) };
   }
   /** Winter's wraith: it waits in the ground and rises by itself, from the grave in his view. */
   function raise(act: Season, id: number): void {
@@ -871,7 +1045,9 @@ export function createGardenGroupsBattle(opts: GardenGroupsOptions): GardenGroup
     if (warping !== null && ids.includes(warping)) warping = null;
     for (const id of ids) {
       drops.delete(id);
-      leads.delete(id);
+      // A season can end while they crouch. Finish the silent descent, then take
+      // the same way home as every other survivor, never steer from the coping.
+      if (!leads.get(id)?.wallSign) leads.delete(id);
       const man = inSim(id);
       const act = seasonOf.get(id);
       if (man && man.hp() > 0 && act) leaving.set(id, { man, act, goal: copy3(stage.doors[act].inside), wp: 0, runs: false, t: 0, fade: 0, lastPos: copy3(man.pos), stuckFor: 0 });
@@ -888,6 +1064,7 @@ export function createGardenGroupsBattle(opts: GardenGroupsOptions): GardenGroup
       sim.events.emit('teleport', { actorId: id, phase: 'vanish', from: copy3(l.man.pos), to: copy3(to), duration: 0.45 });
     };
     for (const [id, l] of leaving) {
+      if (leads.has(id)) continue;
       l.t += dt;
       const fell = !(l.man.hp() > 0); // (he was struck down on his way: his body stays, as anybody's)
       if (fell) {
@@ -1136,6 +1313,9 @@ export function createGardenGroupsBattle(opts: GardenGroupsOptions): GardenGroup
           put(sim.player, { x: 31, y: gy, z: 864 });
           opts.placed?.(sim.player.id);
         }
+        for (const call of shore) covered(call, entrance.returnEye);
+        shore = [];
+        handBack();
         battles.releaseEntrance(context(), groupId);
         if (!watches) fightOpens(act);
         if (keeper) opts.placed?.(keeper.id);
@@ -1543,11 +1723,16 @@ export function createGardenGroupsBattle(opts: GardenGroupsOptions): GardenGroup
   }
   /** As before the first season he has not won. `liveRestart`: true when the player left the ground while alive (`onReset`); false on death/rewind. */
   function startOver(liveRestart = false): void {
+    shore = [];
+    crossings.clear();
+    crossing.clear();
+    fighting.clear();
     cancelEntrance();
     needReturn = liveRestart && !!sim.player?.alive() && wonSeasons < SEASONS.length;
     sealCheckedAt = -Infinity;
     signs = [];
     leads.clear();
+    handBack(true);
     choosing = [];
     standing = [];
     whites = [];
@@ -1627,6 +1812,7 @@ export function createGardenGroupsBattle(opts: GardenGroupsOptions): GardenGroup
       for (const { act } of mine(out.actWon)) winSeason(asSeason(act), ctx);
       for (const { ids } of mine(out.breakOff)) breakOff(ids);
       const arrivals = mine(out.arrivals), opening = mine(out.entrance);
+      for (const { tide, ids } of arrivals) if (tide) for (const id of ids) ledTides.set(id, tide.handBack);
       for (const { act } of opening) begin(asSeason(act), arrivals.filter((a) => a.act === act && a.hideId === undefined));
       if (opening.some((e) => e.act === 1)) springOpened = true;
       const direct = arrivals.filter((a) => a.hideId !== undefined || !opening.some((e) => e.act === a.act)), doorSigns = mine(out.hideSigns).filter((h) => h.sign === 'door');
@@ -1635,13 +1821,19 @@ export function createGardenGroupsBattle(opts: GardenGroupsOptions): GardenGroup
       const spring = direct.filter((a) => a.act === 1 && a.hideId === undefined), leaps = spring.some((a) => a.ids.includes(butcher.id)), opens = !leaps && !springOpened && spring.length > 0;
       if (leaps) butcherLeaps(spring, doorSigns.filter((h) => h.ids.every((id) => seasonOf.get(id) === 1)), ctx);
       else if (opens) openSpring(spring);
-      for (const a of direct) if (!((leaps || opens) && spring.includes(a))) arrive(asSeason(a.act), a.ids, a.caster, a.hideId, false);
+      for (const a of direct) if (!((leaps || opens) && spring.includes(a))) {
+        if (a.tide?.spots) {
+          if (a.tide.opening && entrance.active) shore.push(a);
+          else covered(a);
+        } else arrive(asSeason(a.act), a.ids, a.caster, a.hideId, false);
+      }
       for (const { ids, forSec } of doorSigns) {
         const act = seasonOf.get(ids[0]);
         if (act) signs.push({ act, left: forSec });
       }
       for (const { wave, ids } of mine(out.waves)) callWave(asSeason(wave), ids);
       stepArrivals(ctx);
+      if (!entrance.active) handBack();
       stepWisps(ctx);
       stepShutter(ctx.dt);
       stepPagoda(ctx.dt);
@@ -1661,7 +1853,10 @@ export function createGardenGroupsBattle(opts: GardenGroupsOptions): GardenGroup
         const dx = l.goal.x - l.man.pos.x, dz = l.goal.z - l.man.pos.z;
         if (l.runs && l.fade === 0) Object.assign(v, { anim: 'run', animTime: l.t, animProgress: 0, grounded: true, yaw: yawOf({ x: dx, y: 0, z: dz }) });
       }
-      const c = leads.get(v.id), u = c ? share(c) : 0;
+      const c = fighting.has(v.id) ? undefined : leads.get(v.id), u = c ? share(c) : 0;
+      if (c?.wallSign && c.man.alive() && u === 0) {
+        Object.assign(v, { anim: c.t < 0.55 ? 'climb' : 'crouch', animTime: c.t, animProgress: clamp(c.t / 0.55, 0, 1), grounded: c.t >= 0.55 });
+      }
       if (c && c.man.hp() > 0 && u > 0 && u < 1) {
         const { pos, leaping } = wayAt(c, u), next = wayAt(c, Math.min(1, u + 0.02)).pos;
         Object.assign(v, { anim: leaping ? 'jump' : c.len / c.secs > RUNS_FROM ? 'run' : 'walk', animTime: c.t - c.wait, animProgress: 0, grounded: !leaping, yaw: yawOf({ x: next.x - pos.x, y: 0, z: next.z - pos.z }) });

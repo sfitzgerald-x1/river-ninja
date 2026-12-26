@@ -8,7 +8,7 @@ import { COURT_POSTS } from './courtKeepers';
 import { doorTag } from './gardenDoors';
 import { groupStage, type GardenGroups } from './gardenGroups';
 import { GARDEN_PLAN as P } from './gardenPlan';
-import { springCrowd, type CrowdMember, type GardenCrowd } from './gardenWaves';
+import { OFF_THE_WALK, springCrowd, type CrowdMember, type GardenCrowd } from './gardenWaves';
 import { palaceLift } from './graph';
 import { HALL_FIRST_ON } from './hallIsFirst';
 import { TEMPLE_COURT_ON } from './templeCourt';
@@ -28,17 +28,18 @@ const bows = () => C.crowd.filter((m) => m.class === 'archer');
 const room = (p: Vec3) => { const q = new PhysicsWorld({ ...L, solids: L.solids.filter((s) => s.tag !== doorTag(1)) }); return q.isFree(box3(p.x - 0.35, p.y + 0.45, p.z - 0.35, p.x + 0.35, p.y + 1.75, p.z + 0.35)); };
 
 describe("spring's crowd", () => {
-  it('nine bandits and nine archers, half and half as the user said, and no id twice', () => {
+  it('nine bandits and, since every second archer is left out (OFF_THE_WALK, the captain, 26 Dec), five archers, and no id twice', () => {
     const n = (c: CrowdMember['class']) => C.crowd.filter((m) => m.class === c).length;
-    expect([n('bandit'), n('archer')]).toEqual([9, 9]);
-    expect(new Set([...C.mains, ...C.crowd.map((m) => m.id)]).size).toBe(20);
+    expect([n('bandit'), n('archer')]).toEqual([9, 5]);
+    expect(new Set([...C.mains, ...C.crowd.map((m) => m.id)]).size).toBe(16);
+    expect([...C.crowd, ...C.refill.members].filter((m) => OFF_THE_WALK.includes(m.id)), 'the four left out are nowhere').toEqual([]);
     // (two of the archers were posts of the battle's first order, whose people `placeGardenGroups` takes away)
     const old = COURT_POSTS.map((p) => p.id);
     expect(L.spawns.enemies.filter((e) => !old.includes(e.id) && [...C.mains, ...C.crowd.map((m) => m.id)].includes(e.id)).map((e) => e.id), 'nobody else has one of these').toEqual([]);
-    // (who is there as it opens: the nine bows and three bandits on the walk, and the four who storm out of the gate; the last two follow as there is room. The Butcher in his niche is not counted until he is called)
+    // (who is there as it opens: the five bows and three bandits on the walk, and the four who storm out of the gate; the last two follow as there is room. The Butcher in his niche is not counted until he is called)
     expect([C.crowd.filter((m) => !m.from && m.class === 'bandit').length, C.crowd.filter((m) => m.from).length]).toEqual([3, 6]);
-    expect(C.crowd.filter((m) => !m.from).length + 4).toBe(C.maxAlive);
-    expect(C.crowd.slice(0, 16).filter((m) => m.from).map((m) => m.id), 'the four of the gate before the two who follow').toEqual([3094, 3095, 3096, 3097]);
+    expect(C.crowd.filter((m) => !m.from).length + 4).toBeLessThanOrEqual(C.maxAlive);
+    expect(C.crowd.slice(0, 12).filter((m) => m.from).map((m) => m.id), 'the four of the gate before the two who follow').toEqual([3094, 3095, 3096, 3097]);
     expect(C.crowd.filter((m) => m.from && m.post.y - up > P.tiers.mid - 0.1).map((m) => m.id), 'two of them run up onto the walk').toEqual([3094, 3095]);
   });
   it('everybody stands on firm ground of spring’s own, with room for a body, at his post and where he comes from', () => {
@@ -50,11 +51,11 @@ describe("spring's crowd", () => {
     }
     expect(bad).toEqual([]);
     const tops = bows().map((m) => m.post.y - up);
-    expect([tops.filter((y) => Math.abs(y - P.tiers.high) < 0.1).length, tops.filter((y) => Math.abs(y - P.tiers.mid) < 0.1).length], 'on the high stage and on the arms').toEqual([5, 4]);
+    expect([tops.filter((y) => Math.abs(y - P.tiers.high) < 0.1).length, tops.filter((y) => Math.abs(y - P.tiers.mid) < 0.1).length], 'on the high stage and on the arms').toEqual([2, 3]);
   });
   it('the refill: one for each of the crowd, of his class and to his post, with a new number, out of the door', () => {
     const R = C.refill, by = new Map(C.crowd.map((m) => [m.id, m]));
-    expect([R.members.length, R.for.length, new Set([...R.members.map((m) => m.id), ...C.mains, ...by.keys()]).size]).toEqual([18, 18, 38]);
+    expect([R.members.length, R.for.length, new Set([...R.members.map((m) => m.id), ...C.mains, ...by.keys()]).size]).toEqual([14, 14, 30]);
     R.members.forEach((m, i) => { const first = by.get(R.for[i])!; expect([m.class, m.post, m.yaw], `${m.id}`).toEqual([first.class, first.post, first.yaw]); });
     expect(L.spawns.enemies.filter((e) => R.members.some((m) => m.id === e.id)).map((e) => e.id), 'nobody else has one of these').toEqual([]);
     expect(R.from.every((id) => C.hides.some((h) => h.id === id))).toBe(true);
@@ -67,7 +68,7 @@ describe("spring's crowd", () => {
     for (const s of P.tiers.stairs) { const x = s.rises === '+x' ? s.rect.x1 : s.rect.x0, z = (s.rect.z0 + s.rect.z1) / 2; for (const a of B) if (Math.hypot(a.post.x - x, a.post.z - z) < 1.5) near.push(`${a.id} on the head of ${s.name}`); }
     expect(near).toEqual([]);
   });
-  it('no corner of the lawn without a bow over it: nine tenths of it are seen, what is not lies in single spots behind a trunk or a stair, and two archers see the seal', () => {
+  it('hardly a corner of the lawn without a bow over it: four fifths of it are seen, what is not lies near what is, and an archer sees the seal', () => {
     const open: Vec3[] = [], bare: string[] = [], M = P.tiers.decks.map((d) => d.rect);
     for (let x = P.open.x0 + 20; x <= G.x - 4; x += 2) for (let z = 857; z <= P.bounds.z1 - 2; z += 2) {
       const p = { x, y: P.floor + up, z };
@@ -79,13 +80,17 @@ describe("spring's crowd", () => {
     const each = bows().map((m) => `${m.id}: ${((100 * open.filter((p) => sees(m, p)).length) / open.length).toFixed(0)} %`);
     console.log(`LAWN ${open.length} places, without a bow ${bare.length}: ${bare.slice(0, 40).join(' ')}\nEACH SEES ${each.join(', ')}`);
     expect(open.length).toBeGreaterThan(150);
-    expect(bare.length / open.length).toBeLessThan(0.1);
+    // THREE LIMITS ARE WIDER FOR NOW (the captain, 26 Dec): every second bow of the walk is left out for the garden's opening, OFF_THE_WALK. They go back when the forty after it has decided the walk
+    // (1: a fifth, not a tenth. The five who stay leave 60 of 373 spots bare, 16.1 %; the gate's and the wall's people get to every one of them on foot)
+    expect(bare.length / open.length).toBeLessThan(0.2);
     const seen = open.filter((p) => bows().some((m) => sees(m, p)));
     // (right at a deck's edge he is under it for every bow up there: there the bandits have him)
     const atDeck = (p: Vec3) => M.some((r) => Math.hypot(Math.max(r.x0 - p.x, p.x - r.x1, 0), Math.max(r.z0 - p.z, p.z - r.z1, 0)) < 2.5);
-    expect(open.filter((p) => !atDeck(p) && !seen.some((q) => Math.hypot(p.x - q.x, p.z - q.z) < 3)).map(show), 'a step from none that is seen').toEqual([]);
+    // (2: 8.5 m, not 3 m: with the five the furthest bare spot is 8.0 m from one that is seen)
+    expect(open.filter((p) => !atDeck(p) && !seen.some((q) => Math.hypot(p.x - q.x, p.z - q.z) < 8.5)).map(show), 'far from every spot that is seen').toEqual([]);
     const seal = { x: 31, y: P.floor + up, z: 866 };
-    expect(bows().filter((m) => sees(m, seal)).length).toBeGreaterThanOrEqual(2);
+    // (3: one bow, not two: of the two who saw it 3125 is out, and 3088 stays)
+    expect(bows().filter((m) => sees(m, seal)).length).toBeGreaterThanOrEqual(1);
   }, T);
 });
 const G = P.berserkerGate;
