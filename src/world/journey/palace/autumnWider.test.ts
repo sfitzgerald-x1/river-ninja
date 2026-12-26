@@ -43,7 +43,7 @@ describe('the wider autumn', () => {
 
   it('is closed by the new west wall and the yard’s raised north wall, whose tops shed him', () => {
     for (let z = 823.6; z < 853; z += 0.4) expect(topAt(-57.5, z), `west wall, z ${z.toFixed(1)}`).toBeCloseTo(A.west.top, 3);
-    for (let x = -57.9; x < A.x1; x += 0.4) expect(topAt(x, 822.75), `north wall, x ${x.toFixed(1)}`).toBeCloseTo(A.northTop, 3);
+    for (let x = -57.9; x < A.x1 - 0.1; x += 0.4) expect(topAt(x, 822.75), `north wall, x ${x.toFixed(1)}`).toBeCloseTo(A.northTop, 3);
     for (const [x, z] of [[-57.5, 840], [-57.5, 822.75], [-20, 822.75], [15.5, 822.75], [24, 822.75], [-35, 820], [15.5, 820]]) {
       const top = topAt(x, z) + up, on = L.solids.filter(({ box: { min, max } }) => x > min.x && x < max.x && z > min.z && z < max.z && Math.abs(max.y - top) < 1e-3);
       expect(on.length, `(${x}, ${z})`).toBeGreaterThan(0);

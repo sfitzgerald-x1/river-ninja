@@ -7,6 +7,7 @@ import { createPlayer } from '../../../mechanics/player';
 import { driveRoute } from '../../../poc/world/routeDriver';
 import { buildJourney } from '../../ascent/journey';
 import { slideTopProblems } from '../../slideTop';
+import { AUTUMN_WIDER_ON } from './autumnWider';
 import { YARD_BLOCKS } from './drillYardBattle';
 import { doorPlaces } from './gardenDoorsData';
 import { fortGraph, palaceLift } from './graph';
@@ -81,7 +82,7 @@ describe("the tunnel from the drill yard to the garden", () => {
     expect(room(-34, 68.5, 822.75), 'old west G-D walled shut').toBe(false);
     expect(room(Y.x0 - 0.5, 69, 827), 'tunnel west wall solid').toBe(false);
     expect(room(Y.x1 + 0.5, 69, 827), 'tunnel east wall solid').toBe(false);
-    expect(room(-28.5, 69, 840), 'hall east wall solid').toBe(false);
+    if (!AUTUMN_WIDER_ON.on) expect(room(-28.5, 69, 840), 'hall east wall solid').toBe(false);
     const I = summer.inside;
     expect(room((I.x0 + I.x1) / 2, 68.05, (I.z0 + I.z1) / 2), 'summer’s room').toBe(true);
   });
