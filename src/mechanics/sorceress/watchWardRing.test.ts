@@ -201,7 +201,7 @@ describe('Watch ward ring BarredGate #25 (peonyWard, openFrom=95) on 01c98d1d', 
     const sim = new Sim(lv);
     const route = routeFacts(lv, sim.physics);
     const mk = (shrine: number, shrines: number[], killed: number[]): RunSave => ({
-      v: 2, edition: 13, seed: 1, shrine, shrines, pose: null, killed, counted: [...killed], beaten: [], opened: [], found: [], seenEntrances: [], powers: [], maxHp: 6, ammo: 5, time: 0, deaths: 0,
+      v: 2, edition: 13, seed: 1, shrine, shrines, pose: null, killed, counted: [...killed], beaten: [{ fortId: 1, boss: 'banditKing' }, { fortId: 2, boss: 'dragonEmpress' }], opened: [], found: [], seenEntrances: [], powers: [], maxHp: 6, ammo: 5, time: 0, deaths: 0,
     } as unknown as RunSave);
     // (a) Saved before the tower on edition 13 (shrine #15): finds #2158 & ward #25 shut, resumes at #15
     const sBefore = mk(15, [1, 31, 8, 10, 13, 15], [2140, 2141]);
