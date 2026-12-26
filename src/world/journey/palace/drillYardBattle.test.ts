@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { buildJourney } from '../..';
 import { BarredGates, courtFloor, memberIds } from '../../../core/barredGates';
 import type { EnemySpawn, Level } from '../../../core/contract';
-import { box3, type Box3 } from '../../../core/math';
+import { box3, forwardFromYaw, type Box3 } from '../../../core/math';
 import { PhysicsWorld } from '../../../core/physics';
 import { Sim } from '../../../core/sim';
 import { MAP_EDITIONS, carryOver, currentEdition, unseenEditions } from '../../../game/mapEdition';
@@ -39,8 +39,9 @@ describe('the drill yard, one battle of 36', () => {
       const lead = post(b.leader.id), ranks = b.men.ids.map(post);
       expect([lead.class, lead.fodder, lead.hpMul], name).toEqual([b.leader.class, undefined, b.leader.hpMul]);
       expect(ranks.map((e) => [e.class, e.fodder, e.hpMul]), name).toEqual(ranks.map(() => [b.men.class, true, undefined]));
-      // (they look south: he stands south of both rows, the berserker beside his archers' line to the drill posts)
-      for (const e of ranks) expect(lead.pos.z - e.pos.z, `${name}: ${e.id} stands before his leader`).toBeGreaterThan(2);
+      // (before them the way they look; the berserker stands beside his archers' line to the drill posts, towards which they shoot)
+      const ahead = forwardFromYaw(ranks[0].yaw);
+      for (const e of ranks) expect((lead.pos.x - e.pos.x) * ahead.x + (lead.pos.z - e.pos.z) * ahead.z, `${name}: ${e.id} stands before his leader`).toBeGreaterThan(1);
       expect(ranks.map((e) => e.snowAssassin), `${name}: white only the white assassins`).toEqual(ranks.map(() => (b.men.class === 'phantom' ? true : undefined)));
       for (const e of [lead, ...ranks]) expect([e.ambush, e.patrol, e.rest], `${e.id}: at ease in this first build`).toEqual([undefined, undefined, undefined]);
     }
@@ -65,9 +66,24 @@ describe('the drill yard, one battle of 36', () => {
     }
     console.log(`YARD: nearest to a walk's edge ${walks.toFixed(1)} m, to the shrine ${home.toFixed(1)} m, two blocks ${apart.toFixed(1)} m apart`);
     expect(out).toEqual([]);
-    expect(walks).toBeGreaterThan(8);
-    expect(home).toBeGreaterThan(20);
-    expect(apart).toBeGreaterThan(9.5);
+    expect(walks, 'the Lead: 5 m').toBeGreaterThanOrEqual(5);
+    expect(home, 'the captain: about 12 m').toBeGreaterThan(11.9);
+    expect(apart).toBeGreaterThan(5.9);
+  });
+
+  it('no block looks into another, and nobody at the doorstep or the way in: he sees them before they can see him', T, () => {
+    // (m a class sees at ease, and 50 degrees to either side: the page's; a leader's, then a man's)
+    const FAR: Record<string, [number, number]> = { A: [18, 16], B: [18, 16], C: [14, 16], D: [18, 18] }, out: string[] = [];
+    const sees = (e: EnemySpawn, p: { x: number; z: number }, m: number): boolean => {
+      const d = flat(e.pos, p), f = forwardFromYaw(e.yaw);
+      return d <= m && ((p.x - e.pos.x) * f.x + (p.z - e.pos.z) * f.z) / d > Math.cos((50 * Math.PI) / 180);
+    };
+    for (const [name, b] of blocks) for (const [k, id] of [b.leader.id, ...b.men.ids].entries()) {
+      const e = post(id), m = FAR[name][k ? 1 : 0];
+      for (const q of YARD) if (![b.leader.id, ...b.men.ids].includes(q.id) && sees(e, q.pos, m)) out.push(`${name} ${id} looks at ${q.id}`);
+      for (let x = 24; x <= 33; x += 1) for (let z = 783; z <= YARD_DOORSTEP.z1; z += 1) if (sees(e, { x, z }, m)) out.push(`${name} ${id} looks at (${x}, ${z})`);
+    }
+    expect(out).toEqual([]);
   });
 
   it('every one of them can walk to him and back: one floor from the doorstep to all 36 posts, and up to both walks', T, () => {
@@ -89,7 +105,7 @@ describe('the drill yard, one battle of 36', () => {
     const b = L.battles!.filter((q) => q.groupId === YARD_GROUP), shrine = L.checkpoints.find((c) => c.id === 22)!.pos;
     expect(b.length).toBe(1);
     expect(b[0].pressing).toEqual({ max: 4, within: 6 });
-    expect(b[0].yard).toEqual({ blocks: blocks.map(([, q]) => ({ leader: q.leader.id, ranks: q.men.ids })), raiseSec: 0, waysPerStep: 3 });
+    expect(b[0].yard).toEqual({ blocks: blocks.map(([, q]) => ({ leader: q.leader.id, ranks: q.men.ids })), raiseSec: 1.5, waysPerStep: 3 });
     expect(b[0].lanes?.far).toEqual(YARD_BLOCKS.A.men.ids);
     expect([b[0].acts, b[0].standBy, b[0].up, b[0].keeps, b[0].opening]).toEqual([undefined, undefined, undefined, undefined, undefined]);
     const g = yardGround();

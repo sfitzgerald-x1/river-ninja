@@ -21,6 +21,7 @@ import { GARRISON, placeGarrison, REPOSTED, RETIRED, RISERS, WAITERS } from './g
 import { FORECOURT } from './forecourt';
 import { COURT_POSTS } from './courtKeepers';
 import { GARDEN_PLAN } from './gardenPlan';
+import { YARD_GROUP } from './drillYardBattle';
 import { fortGraph, palaceLift, type FortSpace } from './graph';
 import { asBuilt } from './lift.testkit';
 import { HALL_FIRST, hallIsFirst } from './hallIsFirst';
@@ -224,13 +225,14 @@ describe("the palace fortress's garrison (seed 1)", () => {
     expect(bad).toEqual([]);
   });
 
-  it(`no post within ${SHRINE_CLEAR} m of a shrine; nobody in the Shogun's hall`, T, () => {
+  it(`no post within ${SHRINE_CLEAR} m of a shrine, but for the drill yard's 36, 12 m from theirs; nobody in the Shogun's hall`, T, () => {
     const bad: string[] = [];
     const shrines = shrinesOf(L);
     expect(shrines.map((s) => s.key)).toEqual(['SANMON', 'GARDEN GATE', 'FORECOURT']);
     for (const e of ours) for (const { key: name, x, z } of shrines) {
       const d = Math.hypot(e.pos.x - x, e.pos.z - z);
-      if (d < SHRINE_CLEAR) bad.push(`${at(e)}: ${d.toFixed(2)} m from ${name}`);
+      // (the drill yard's: the Mechanics Lead, 2026-12-26, because there he is noticed neither standing nor strolling nor running in: yardRest.test.ts)
+      if (d < (name === 'SANMON' && e.groupId === YARD_GROUP ? 11.9 : SHRINE_CLEAR)) bad.push(`${at(e)}: ${d.toFixed(2)} m from ${name}`);
     }
     const hall = space.get('BOSS')!.box, fort = L.forts.find((f) => f.id === 4)!;
     for (const e of ours) if (inXZ(e.pos, hall) || inXZ(e.pos, fort.sealInside ?? fort.courtyard)) bad.push(`${at(e)}: in the Shogun's hall`);
