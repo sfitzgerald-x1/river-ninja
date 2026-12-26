@@ -135,15 +135,15 @@ describe('the drill yard, one battle of 23', () => {
     expect(of(A.men.ids).map((e) => +e.pos.x.toFixed(2))).toEqual(targets.map((x) => +x.toFixed(2)));
   });
 
-  it('the shrine before it is a rest: he sprints in through the sanmon, stands 10 s and wanders 10 s within 3 m, and nobody of the 23 notices him, 10 of 10', T, () => {
-    const told: string[] = [], low = new Sim(structuredClone(L)).physics.groundHeight(28, 781, cp.pos.y + 1).y;
+  it('the shrine before it is a rest: he sprints in from the rooms’ last hall, up the stair and through the sanmon, stands 10 s and wanders 10 s within 3 m, and nobody of the 23 notices him, 10 of 10', T, () => {
+    const told: string[] = [], low = new Sim(structuredClone(L)).physics.groundHeight(18, 784, cp.pos.y + 1).y;
     for (let n = 0; n < 10; n++) {
-      const w = world({ x: 28, y: low + 0.02, z: 781 }, pt.yaw), seen = () => w.foes().filter((a) => a.awareness() !== 'unaware'), until = () => (seen().length ? 'seen' : null);
+      const w = world({ x: 18, y: low + 0.02, z: 784 }, pt.yaw), seen = () => w.foes().filter((a) => a.awareness() !== 'unaware'), until = () => (seen().length ? 'seen' : null);
       expect(w.foes().length).toBe(23);
       w.wait(0.5 + n * 0.9);
       const step = w.sim.step.bind(w.sim), rng = new Rng(0x5e17 + n * 977);
       w.sim.step = (given, dt) => { const i = given ?? emptyInput(); return step({ ...i, down: { ...i.down, sprint: true }, held: { ...i.held, sprint: 1 } }, dt); };
-      const r = driveRoute(w.sim, w.player, [{ x: 28, z: 781 }, { x: 28, z: 789 }, { x: 29 + (n % 4) * 0.5, z: 796.5 }], { legTimeout: 8, arrive: 0.5, onStep: until });
+      const r = driveRoute(w.sim, w.player, [{ x: 18, z: 784 }, { x: 27, z: 783.5 }, { x: 28, z: 785 }, { x: 28, z: 789 }, { x: 29 + (n % 4) * 0.5, z: 796.5 }], { legTimeout: 8, arrive: 0.5, onStep: until });
       w.sim.step = step;
       w.wait(10, () => seen().length > 0);
       const t0 = w.sim.time;

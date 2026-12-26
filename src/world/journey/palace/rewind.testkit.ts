@@ -27,6 +27,8 @@ export interface RewindRun {
   runSpawn: { pos: Vec3; yaw: number };
   /** A run started from a save: who is dead in it. */
   killed?: readonly number[];
+  /** What else forgets the life before (the battles). */
+  forget?: () => void;
 }
 
 export interface WorldRewind {
@@ -68,6 +70,7 @@ export function worldRewind(run: RewindRun): WorldRewind {
           forgetWhites(sim.physics);
           dropInFlightProjectiles(sim);
           fireField(sim.physics).clear(ctx());
+          run.forget?.();
         },
         shut: (opened) => gates.reset(opened),
         refill: () => [], // (no pickup is ever taken in these runs)

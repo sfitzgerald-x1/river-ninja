@@ -63,7 +63,7 @@ export function mazeBattles(): Battle[] {
     { groupId: MAZE_GROUPS.stores, room: true, gap: 0.5, lanes: { ...twoBlades }, ground: [box3(36, 65, 771, 53, 73, 786), box3(53, 65, 778, 61, 73, 786)] },
     { groupId: MAZE_GROUPS.beams, room: true, gap: 0.5, lanes: { far: [3512, 3513, 3514, 3515] }, ground: [box3(-2, 65, 753, 22, 79, 774)] },
     { groupId: MAZE_GROUPS.armoury, room: true, gap: 0.5, lanes: { ...twoBlades }, ground: [box3(-28, 65, 753, -9, 74, 770)] },
-    { groupId: MAZE_GROUPS.knights, room: true, gap: 0.5, ground: [box3(-28, 65, 771, -3, 75, 786), box3(-3, 65, 782, 34, 75, 787.8)] },
+    { groupId: MAZE_GROUPS.knights, room: true, gap: 0.5, ground: [box3(-28, 65, 771, -3, 75, 786), box3(-3, 65, 782, 34, 75, 787.8), box3(D.exit.x0, 65, D.exit.z1, D.exit.x1, 75, INNER_MAZE.fightTo)] },
   ];
 }
 
