@@ -11,7 +11,7 @@ import { palaceLift } from './graph';
 /** One of the crowd: `post`, his feet where he stands from the start or runs to; `from`: behind the door, for those who come later. */
 export interface CrowdMember { id: number; class: 'bandit' | 'archer' | 'blade'; post: Vec3; yaw: number; from?: Vec3; by?: Vec3[] }
 /** Where somebody comes from who is not there yet: `at` he appears, unseen, and leaves by `exit`; `sign`: what is seen there before (3 s, the runner's). */
-export interface CrowdHide { id: string; at: Vec3; exit: Vec3; maxAtOnce: number; sign: 'bamboo' | 'wood' | 'sand' | 'ice' | 'door' }
+export interface CrowdHide { id: string; at: Vec3; exit: Vec3; maxAtOnce: number; sign: 'bamboo' | 'wood' | 'sand' | 'ice' | 'bridge' | 'door' }
 /** `crowd`: the eighteen of the walk, nine bows and nine bandits (`bandits`). `refill`: who comes back, once, as the Butcher falls: each for one of the first crowd (`for`), to his post, out of the door. `mains`: the Butcher, and the
  *  lieutenant, who comes as he falls. `reds`: at how many fallen of the crowd the first and the second three of them come */
 /** ... `storm`: the three reds who burst out of the gate with the first three bandits, over and above all other reds. `company`: everybody of the first crowd and they, in the order they are called: whoever is behind the first fifteen comes as there is room.
