@@ -9,8 +9,8 @@
 //    from the grate to the EXIT GATE on the road out (x −22); along the foot of the bank behind the village (z 157) to the
 //    tall rock; and from the grate down the village's side of the river, its foot in the water, to the south wall (z 84) and
 //    the valley rock there;
-//  - THE MAIN GATE stands in the river side at the new bridge's end; both gateways are open here unless `SUMMER_TOWN.shut`
-//    names them (then a plain bar stands in them, a stand-in until the barred gates' controller takes them over);
+//  - THE MAIN GATE stands in the river side at the new bridge's end; the pieces here leave both gateways open: their bars are barred gates of the
+//    finished level (summerRoad.ts: `gateBar` 23, `villageExit` 24). `SUMMER_TOWN.shut` puts a plain solid in one instead, for tests without the gates' controller;
 //  - every top is slide-off (`slideTop`): nobody stands on, grabs or runs along it (each box ≤ 1.5 m across its short side, the contract's
 //    rule for `slideTop`). It is no second lock: only the height keeps him out;
 //  - HEIGHT (the Mechanics Lead: 8.2 m over the highest place he can stand within `reach`, 40 m): `top`. It holds only on the ground
@@ -63,8 +63,9 @@ export const SUMMER_TOWN = {
   },
   main: { x: -38.4, z0: 135.5, z1: 139.5, head: 28.5 },
   exit: { x: -22, z0: 147.6, z1: 151.6, head: 29 },
-  /** the barred gates' ids (`Level.barredGates`), FIXED FOR GOOD: a save keeps them. The main gate's bar stands only with the keepers (`gateBar` in summerRoad.ts) */
-  gates: { main: 23 },
+  /** the barred gates' ids (`Level.barredGates`), FIXED FOR GOOD: a save keeps them. The main gate's bar stands only with the keepers (`gateBar` in summerRoad.ts),
+   *  the exit's whenever the village does (`villageExit`, ibid.) */
+  gates: { main: 23, exit: 24 },
   /** ground cleared of trunks, rocks and outcrops this far each side of the wall (a rock beside it would be a step up it) */
   clear: 6,
 } as const;

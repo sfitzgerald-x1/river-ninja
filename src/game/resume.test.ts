@@ -7,7 +7,7 @@ import { PhysicsWorld } from '../core/physics';
 import { Sim } from '../core/sim';
 import { terrainFromFn } from '../core/terrain';
 import { createPlayer } from '../mechanics/player';
-import { BossFights, SHRINE_CHEST, SHRINE_DY, SHRINE_RADIUS, ShrineTracker, groupActorIds, replaceGroups, retireGroups, type RetiringActor, resolveResumePose, resumePoint, resumeYaw, shrinesOf, validReturnPose } from './resume';
+import { BossFights, gatesPassed, SHRINE_CHEST, SHRINE_DY, SHRINE_RADIUS, ShrineTracker, groupActorIds, replaceGroups, retireGroups, type RetiringActor, resolveResumePose, resumePoint, resumeYaw, shrinesOf, validReturnPose } from './resume';
 
 /** Flat ground at y 0 (x, z in −40..40), a kill volume pit at x 10..20, a 3 m crate at x −10. */
 function flatLevel(checkpoints: Checkpoint[] = []): Level {
@@ -23,6 +23,20 @@ function flatLevel(checkpoints: Checkpoint[] = []): Level {
     decor: [],
   } as unknown as Level;
 }
+
+describe('a gate built after he had passed there (BarredGate.openFrom)', () => {
+  const at = (id: number, z: number) => ({ id, pos: { x: 0, y: 0, z }, shrine: true });
+  const level = {
+    checkpoints: [at(1, 0), at(94, 10), { id: 7, pos: { x: 0, y: 0, z: 15 } }, at(10, 20), at(11, 30)], retiredShrines: [{ id: 8, to: 1 }, { id: 9, to: 11 }],
+    barredGates: [{ id: 23 }, { id: 24, openFrom: 10 }, { id: 25, openFrom: 77 }],
+  } as unknown as Level;
+  const passed = (shrine: number | null, shrines: number[]) => gatesPassed(level, { shrine, shrines });
+
+  it('open for a run that has reached the first resume point beyond it, or a later one, today or where a retired one leads; shut for every other', () => {
+    expect([passed(null, []), passed(1, [1]), passed(94, [1, 94]), passed(8, [1, 8])]).toEqual([[], [], [], []]);
+    expect([passed(10, [1, 10]), passed(11, [1, 11]), passed(9, [1, 9]), passed(94, [1, 10, 94])]).toEqual([[24], [24], [24], [24]]);
+  });
+});
 
 describe('resume pose', () => {
   it('a plain spot on flat ground validates; a spot in / beside a hazard, inside a solid or off the level does not', () => {

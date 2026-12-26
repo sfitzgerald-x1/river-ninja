@@ -55,6 +55,13 @@ export const shrinesOf = (level: Pick<Level, 'checkpoints'>): Checkpoint[] => le
 /** Every resume point in the level's route order: the shrines, and the mini-bosses' exits (Checkpoint.bossExit). */
 export const resumePointsOf = (level: Pick<Level, 'checkpoints'>): Checkpoint[] => level.checkpoints.filter((c) => c.shrine || c.bossExit !== undefined);
 
+/** The gates this run had passed before they were built (`BarredGate.openFrom`): it has reached the first resume point beyond, or a later one. */
+export function gatesPassed(level: Pick<Level, 'checkpoints' | 'retiredShrines' | 'barredGates'>, save: { shrine: number | null; shrines: readonly number[] }): number[] {
+  const order = resumePointsOf(level).map((c) => c.id);
+  const far = Math.max(-1, ...reachedToday(level, [...save.shrines, ...(save.shrine === null ? [] : [save.shrine])]).map((id) => order.indexOf(id)));
+  return (level.barredGates ?? []).filter((g) => g.openFrom !== undefined && order.includes(g.openFrom) && far >= order.indexOf(g.openFrom)).map((g) => g.id);
+}
+
 /** What stands today for the resume point `id` of an earlier map: itself while the level has it, else where
  *  `Level.retiredShrines` sends it, through a chain too: null = the run's start, because the table says so; undefined = nobody
  *  knows (no entry, or a circle). */
