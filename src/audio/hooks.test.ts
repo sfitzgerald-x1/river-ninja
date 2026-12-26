@@ -904,8 +904,12 @@ describe('his powers', () => {
   it('a Phase step is told by its teleport alone: from the place he left, and at him once he is there', () => {
     const hear = ears();
     expect(hear('abilityUsed', used('phase', { to: v3(7, 0, 2) }))).toBeNull();
-    expect(hear('teleport', step('vanish'))).toMatchObject({ name: 'phase-out', x: 1, own: false, after: 0 });
-    expect(hear('teleport', step('appear'))).toMatchObject({ name: 'phase-in', x: 7, own: true, after: 0.1 });
+    const gone = { ...hear('teleport', step('vanish'))! };
+    expect(gone).toMatchObject({ name: 'phase-out', x: 1, own: false, after: 0 });
+    const there = { ...hear('teleport', step('appear'))! };
+    expect(there).toMatchObject({ name: 'phase-in', x: 7, own: true, after: 0.1 });
+    // (at the level of its file the user's own step was 1 to 4 dB above what is round him)
+    for (const c of [gone, there]) expect(20 * Math.log10(c.gain)).toBeCloseTo(6);
     expect(hear('jump', { id: ME, pos: v3(), kind: 'ground' })?.after, 'the next sound is at once again').toBe(0);
   });
 
@@ -923,11 +927,12 @@ describe('his powers', () => {
     const there = hear('teleport', step('appear', 501));
     expect(there).toHaveLength(1);
     expect(there[0]).toMatchObject({ name: 'phase-in', x: 7, z: 2, owner: 501, own: false, after: 0 });
-    // (under it, the user heard no warp: it begins with his warning. And no more than a little over it: a warning is steel, and is heard above 2 kHz)
+    // (under it, the user heard no warp: it begins with his warning. And no more than a little over it, "slightly" louder than it was with its wood: a warning is steel, and is heard above 2 kHz)
     for (const [n, c] of [['phase-out', gone[0]], ['phase-in', there[0]]] as const) {
       const over = SOUNDS[n].level + 20 * Math.log10(c.gain) - SOUNDS['warn-light'].level;
-      expect(over, n).toBeGreaterThanOrEqual(0);
-      expect(over, n).toBeLessThanOrEqual(2.01);
+      expect(over, n).toBeGreaterThanOrEqual(4);
+      expect(over, n).toBeLessThanOrEqual(5);
+      expect(c.gain, 'his own is softer').toBeGreaterThan(dB(6));
     }
   });
 

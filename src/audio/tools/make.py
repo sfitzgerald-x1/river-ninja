@@ -36,9 +36,9 @@ PACKS = {
     "kenney-rpg": ("RPG Audio", "Kenney Vleugels (www.kenney.nl)", "https://kenney.nl/assets/rpg-audio", ""),
     "rubberduck-100": ("100 CC0 SFX", "rubberduck", "https://opengameart.org/content/100-cc0-sfx", ""),
 }
-# The warp, as the user chose it on 25 December 2026: a wooden clap and a puff of smoke where somebody vanishes, two claps where he is there. Its takes are mixed beforehand
-# from a chopping block ("chop") and a wooden box ("wooded_box_open"), slowed down, synthesised air, and a little of the phase step made with OpenAI.
-MIXED = {"phase-out": ("kenney-rpg", "rubberduck-100"), "phase-in": ("kenney-rpg", "rubberduck-100")}
+# The warp: a puff of smoke where somebody vanishes and where he is there (the user, 26 December 2026: "if you removed the wood sound and upped the volume slightly,
+# todays would be good"). Its takes are mixed beforehand from synthesised air and a little of the phase step made with OpenAI, and stay whole. Sound: the CC0 packs in it.
+MIXED = {"phase-out": (), "phase-in": ()}
 OPENAI = "openai"  # folder of what is made with OpenAI's sound generation: no CC0, named apart in the credits
 
 
@@ -238,8 +238,8 @@ GIVEN = {
     "petal-swell": ("a", -5, 1.0, 0.02),
     "petal-wave": ("a", -8, 2.0, 0.2),
     "breath-out": ("x", -9, 1.0, 0.2),
-    "phase-out": ("y", -20, 0.5, 0.05),
-    "phase-in": ("y", -20, 0.5, 0.05),
+    "phase-out": ("z", -20, 0.5, 0.05),
+    "phase-in": ("z", -20, 0.5, 0.05),
     "phase-still": ("b", -20, 0.65, 0.15),
     "bar-lift": ("b", -9, 1.25, 0.2),
     "gate-swing": ("b", -12, 0.95, 0.05),
