@@ -1550,6 +1550,40 @@ describe('3D character renderer', () => {
       renderer.dispose();
     }
   });
+  it('outside his view a fighter beyond 12 m moves his bones in every third picture, in the picture that shows him at once', async () => {
+    const renderer = new InkCharacterRenderer(), scene = new T.Scene(), camera = new T.PerspectiveCamera(60, 2, 0.1, 500);
+    renderer.init(scene);
+    await renderer.ready;
+    const me = hero();
+    const foe: CharacterView = { ...hero(), id: 4, kind: 'ninja', anim: 'run', awareness: 'alert', targetId: me.id };
+    const spy = vi.spyOn(Rig.prototype, 'pose');
+    let tick = 0;
+    /** Is he posed in this picture? The camera stands at the player and looks along z. */
+    const posed = (z: number, look: 1 | -1) => {
+      Object.assign(foe.pos, { x: 0, z: z + 0.05 * ++tick });
+      camera.position.set(0, 1.5, 0);
+      camera.lookAt(0, 1.5, look);
+      const before = spy.mock.calls.filter(([v]) => v.id === foe.id).length;
+      renderer.sync([foe, me], FIXED_DT, tick * FIXED_DT);
+      return spy.mock.calls.filter(([v]) => v.id === foe.id).length > before;
+    };
+    const share = (z: number, look: 1 | -1) => Array.from({ length: 9 }, () => posed(z, look)).filter(Boolean).length;
+    try {
+      expect(share(20, -1), 'before anything has been drawn the view is unknown').toBe(9);
+      camera.userData.cinematic = false; // (as main.ts marks its camera)
+      const coat = scene.getObjectByName('ninja')!.children[0] as T.Mesh;
+      coat.onBeforeRender(null!, scene, camera, coat.geometry, coat.material as T.Material, null!);
+      expect(share(20, 1), 'in the view').toBe(9);
+      expect(share(20, -1), 'behind him').toBe(3);
+      expect(posed(20, 1), 'the picture that shows him again').toBe(true);
+      expect(share(8, -1), 'close behind him').toBe(9);
+      foe.telegraph = 'slash';
+      expect(share(20, -1), 'with a warning').toBe(9);
+    } finally {
+      spy.mockRestore();
+      renderer.dispose();
+    }
+  });
   it('fades troops and sibling scarves through held frames, culling at 300 horizontal metres but resting only past 315 m', async () => {
     const renderer = new InkCharacterRenderer(),
       scene = new T.Scene();

@@ -96,6 +96,15 @@ const untilTell = (f: Fight, id: number, secs = 15) => {
 };
 
 describe('garden fodder', () => {
+  it('a marked yard white keeps class HP and the warning mark; a marked white in another battle still has 20', () => {
+    const rank = { fodder: true, snowAssassin: true, rest: 'drill' } as const;
+    const f = build([guard(3007, 0, 8, rank), guard(3008, 2, 8, { ...rank, groupId: G + 1 })], at(0, 0, 2), [
+      ...battle({ ground: [GROUND], yard: { blocks: [{ leader: 3409, ranks: [3007] }], raiseSec: 1.5, waysPerStep: 3 } }),
+      { groupId: G + 1, gap: GAP },
+    ]);
+    expect(f.a.map(a => [a.fodder, a.hp(), a.maxHp()])).toEqual([[true, PHANTOM.hp, PHANTOM.hp], [true, 20, 20]]);
+  });
+
   it('caps both kinds of white at 20 without changing unmarked or debug spawns', () => {
     const f = build([guard(1_101, 0, 8), white(1_102, 2, 8), guard(1_103, 4, 8, { fodder: true }),
       white(1_104, 6, 8, false, { fodder: true }), white(1_105, 8, 8, false, { fodder: true, debugHp: 40 })], at(0, 0, 2));

@@ -175,12 +175,12 @@ export class PalaceBuilder {
   }
   /** a broken parapet along one edge of a deck: merlons `len` long with `gap` between, `thick` deep, 1.2 m over the deck,
    *  skipping any span listed in `skip` (stair heads, doors) */
-  merlons(alongX: boolean, a0: number, a1: number, w0: number, w1: number, deck: number, skip: [number, number][] = [], len = 2.5, gap = 1.5): Solid[] {
+  merlons(alongX: boolean, a0: number, a1: number, w0: number, w1: number, deck: number, skip: [number, number][] = [], len = 2.5, gap = 1.5, high: number = LADDER.parapet): Solid[] {
     const out: Solid[] = [];
     for (let a = a0; a + 0.5 <= a1; a += len + gap) {
       const e = Math.min(a + len, a1);
       if (skip.some(([s0, s1]) => e > s0 - 1e-6 && a < s1 + 1e-6)) continue;
-      out.push(this.slab(alongX ? a : w0, deck, alongX ? w0 : a, alongX ? e : w1, deck + LADDER.parapet, alongX ? w1 : e, 'stone', 'merlon'));
+      out.push(this.slab(alongX ? a : w0, deck, alongX ? w0 : a, alongX ? e : w1, deck + high, alongX ? w1 : e, 'stone', 'merlon'));
     }
     return out;
   }

@@ -258,4 +258,37 @@ describe('fodder kills: quarter spill and quarter streak, whole score kill', () 
     expect((ev(w, 'inkSpill') as { fire: number }[]).map((e) => e.fire)).toEqual([2, 2, 2, 3, 3, 3]);
     expect(ev(w, 'playerKill')).toHaveLength(6);
   });
+
+  it('drill yard (Battle.yard): a marked fodder kill counts as a whole kill for spill and streak; without yard it stays a quarter', () => {
+    const yardSpawns: EnemySpawn[] = [
+      { id: 50, kind: 'ninja', pos: AT(-20, 4), yaw: 0, groupId: 77, fodder: true },
+      { id: 51, kind: 'ninja', pos: AT(-20, 4.5), yaw: 0, groupId: 78, fodder: true },
+    ];
+    const w = setup(yardSpawns, 2);
+    (w.sim.level as { battles?: unknown[] }).battles = [
+      { groupId: 77, members: [50], active: 1, gap: 0.5, yard: { blocks: [{ leader: 50, ranks: [] }], raiseSec: 0.5, waysPerStep: 0 } },
+      { groupId: 78, members: [51], active: 1, gap: 0.5 },
+    ];
+    (w.ds[0] as unknown as { fodder?: boolean; groupId?: number }).fodder = true;
+    (w.ds[0] as unknown as { groupId?: number }).groupId = 77;
+    (w.ds[1] as unknown as { fodder?: boolean; groupId?: number }).fodder = true;
+    (w.ds[1] as unknown as { groupId?: number }).groupId = 78;
+    const ab = w.kit.combat.ab;
+
+    // Group 77 (Battle.yard): full 2.0 s Fire spill and +1 whole streak
+    ab.fireCharges = 0;
+    ab.fireRecharge = ABILITY.fire.recharge;
+    w.clear();
+    kill(w, 0);
+    expect((ev(w, 'inkSpill')[0] as { fire: number }).fire).toBeCloseTo(REWARD.spill.fire, 10);
+    expect(w.kit.combat.streak.count).toBe(1);
+
+    // Group 78 (no Battle.yard): quarter 0.5 s Fire spill and streak stays 1 (1/4 partial step)
+    ab.fireCharges = 0;
+    ab.fireRecharge = ABILITY.fire.recharge;
+    w.clear();
+    kill(w, 1);
+    expect((ev(w, 'inkSpill')[0] as { fire: number }).fire).toBeCloseTo(REWARD.spill.fire * 0.25, 10);
+    expect(w.kit.combat.streak.count).toBe(1);
+  });
 });

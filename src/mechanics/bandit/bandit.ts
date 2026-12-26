@@ -17,6 +17,7 @@ import type { Box3, Vec3 } from '../../core/math';
 import { angleDiff, boxContains, boxesOverlap, clamp, dist3, distXZ, forwardFromYaw, Rng, wrapAngle } from '../../core/math';
 import { bodyBox, type Body, type PhysicsWorld, type WallContact } from '../../core/physics';
 import { groundTopY } from '../enemies/steer';
+import { drillOrder } from '../enemies/drillYard';
 import { keepOnSide } from '../enemies/edge';
 import { FODDER_HP } from '../enemies/ninja';
 import { JUMP_CLEARANCE, NinjaActor, Squad, squadFor, STEER, Steering, type SteerResult } from '../enemies';
@@ -503,7 +504,7 @@ export class BanditActor implements EnemyActor, HoldMember {
   readonly faction = 'enemy' as const;
   groupId: number;
   readonly health = new Health(BANDIT.hp);
-  /** One of the garden's many (EnemySpawn.fodder): FODDER_HP health, and a longer warning from behind the player's back. */
+  /** One of the garden's many (EnemySpawn.fodder): FODDER_HP health (not in the drill yard), and a longer warning from behind the player's back. */
   readonly fodder: boolean;
   /** UNSEEN THROW: what hits thrown from farther off than he can see have cost him since he last saw the player. */
   private readonly unseenThrow = new UnseenThrow();
@@ -585,6 +586,12 @@ export class BanditActor implements EnemyActor, HoldMember {
   private readonly lastLook = new LastLook();
   private playerId: number | null = null;
   protected seated: boolean;
+  /** TRAINING AT HIS POST (EnemySpawn.rest 'drill'): a pose and nothing else ('drill', on the sim's clock). In everything he does and notices he is a standing
+   *  sentry, so he asks the world nothing for it and sleeps like one. */
+  private drills = false;
+  /** THE DRILL YARD's word to him in this step (enemies/drillYard.ts), undefined everywhere else: `close`, he has fallen behind, far from the player; `last`, he is
+   *  one of the last alive. Either way he knows where the player is, as from a mate's word, and comes by a route (chaseGoal). His turn he asks for as ever. */
+  private order: ReturnType<typeof drillOrder>;
   private bodyAt: Vec3 | null = null;
   private readonly bodiesSeen = new Set<number>();
 
@@ -709,18 +716,21 @@ export class BanditActor implements EnemyActor, HoldMember {
   constructor(
     spawn: EnemySpawn,
     private readonly deps: EnemyDeps,
+    level?: Level,
   ) {
     this.id = spawn.id;
     this.groupId = spawn.groupId;
     this.fodder = spawn.fodder === true && spawn.class !== 'lieutenant'; // (he has his own health)
     // (as the red's: where `debugHp` is set it is a test's, and his health is left alone)
-    if (this.fodder && spawn.debugHp === undefined) this.health.hp = this.health.max = Math.min(this.health.max, FODDER_HP);
+    // (in the drill yard's battle, `yard`, a marked man has his class's health, the user's word: there the mark is for the turn and the warnings alone)
+    if (this.fodder && spawn.debugHp === undefined && !(level && battleOf(level, spawn.groupId)?.yard)) this.health.hp = this.health.max = Math.min(this.health.max, FODDER_HP);
     this.pos = { ...spawn.pos };
     this.post = { ...spawn.pos };
     this.topHome = { ...spawn.pos };
     this.yaw = this.wantYaw = this.postYaw = spawn.yaw;
     this.rests = spawn.rest === 'sit';
     this.seated = this.rests;
+    this.drills = spawn.rest === 'drill';
     this.route = spawn.patrol && spawn.patrol.length > 1 ? spawn.patrol.map((p) => ({ ...p })) : null;
     this.rng = new Rng((Math.imul(spawn.id, 2246822519) ^ 0xba4d) >>> 0);
     this.steer = new Steering(this.rng.chance(0.5) ? 1 : -1);
@@ -1447,6 +1457,7 @@ export class BanditActor implements EnemyActor, HoldMember {
     this.post = { ...pos };
     this.postYaw = yaw;
     this.rests = rest;
+    this.drills = false; // (his training belongs to the post the level gave him)
     this.dropHome();
   }
   /**
@@ -1947,7 +1958,7 @@ export class BanditActor implements EnemyActor, HoldMember {
     const t = this.mine()?.turn;
     if (!t) return;
     if (this.dead) t.drop(this.id, ctx.time);
-    else if (t.current() === this.id && this.action !== 'windup' && this.action !== 'active') t.end(this.id, ctx.time);
+    else if (t.mine(this.id) && this.action !== 'windup' && this.action !== 'active') t.end(this.id, ctx.time);
   }
   /** The battle calls him off: an open warning is over in this very call; a cut already falling still lands. */
   callOff(ctx: SimContext): void {
@@ -2062,7 +2073,8 @@ export class BanditActor implements EnemyActor, HoldMember {
     this.ringGo = d < A.ringMin + (this.ringGo === 'back' ? 0.5 : 0) ? 'back' : d > A.ringMax - (this.ringGo === 'on' ? 1 : 0) ? 'on' : null;
     if (this.ringGo === 'back') this.backsOff(ctx, at);
     else if (this.ringGo === 'on') {
-      if (this.moveTo(ctx, { ...at }, BANDIT.chaseSpeed, A.ringMax - 1) === 'blocked') this.steer.resetEpisode();
+      const to = { ...at }, wp = this.order ? this.chaseGoal(ctx, to) : to;
+      if (this.moveTo(ctx, wp, BANDIT.chaseSpeed, wp === to ? A.ringMax - 1 : 0.4) === 'blocked') this.steer.resetEpisode();
     } else if (!this.clearFrom(ctx, this.pos, at)) {
       if (ctx.time >= this.ringAt) {
         this.ringAt = ctx.time + 0.5;
@@ -2227,6 +2239,7 @@ export class BanditActor implements EnemyActor, HoldMember {
     this.seen = false;
     this.heard = false;
     this.playerId = p ? p.id : null;
+    this.order = drillOrder(this);
     // standing down after its King's latched reset (K8a.5): the player he could not reach is not pursued from home
     if (!p || this.ignorePlayer?.(p.pos)) {
       this.sinceSeen += dt;
@@ -2252,6 +2265,7 @@ export class BanditActor implements EnemyActor, HoldMember {
     // never sends it searching or home (a Phased / invisible player: it searches round his last known position)
     const tracked = !!this.pursuingKing() && !isPhased(p) && !stealthOf(p).untargetable;
     if (tracked && this.aware !== 'alert' && !this.lurking && this.action !== 'vault') this.becomeAlert(ctx, 'boss', p.pos);
+    const sent = !!this.order && (this.order.last || (this.order.close && alertish)) && !this.apart(ctx, p) && !isPhased(p) && !stealthOf(p).untargetable;
     if (s.seen) {
       this.seen = true;
       if (this.rearInquiry) this.rearInquiry = 'seen';
@@ -2267,13 +2281,16 @@ export class BanditActor implements EnemyActor, HoldMember {
       this.sinceSeen += dt;
       if (this.aware !== 'alert') this.meter = Math.max(0, this.meter - NINJA.detectDrain * dt);
     }
-    const told = !this.seen && alertish && !this.apart(ctx, p) && this.toldAbove(ctx);
+    const told = !this.seen && (sent ? { ...p.pos } : alertish && !this.apart(ctx, p) && this.toldAbove(ctx));
     if (told) this.know(told, ctx.time, BANDIT_KNOW.relayed);
+    // (as the yard's word ends he has the usual time to see the player for himself, or he would start searching in that very step)
+    if (told && sent) this.sinceSeen = Math.min(this.sinceSeen, NINJA.trackGrace + ctx.dt);
     if (this.seen) this.unseenThrow.saw(); // UNSEEN THROW: he saw him (or his King's pursuit made him know)
     switch (this.aware) {
       case 'unaware':
       case 'suspicious':
         if (this.meter >= 1) this.becomeAlert(ctx, 'sight', p.pos);
+        else if (told) this.becomeAlert(ctx, 'group', told); // (one of the yard's last: he comes, whatever he was at)
         else if (s.seen && this.meter >= NINJA.suspiciousAt) this.becomeSuspicious(ctx, p.pos, 'sight');
         else if (this.heard) {
           if (this.aware === 'unaware' && !s.seen && inRearArc(this, p) && !isMajorEnemy(this)) {
@@ -2795,7 +2812,8 @@ export class BanditActor implements EnemyActor, HoldMember {
   }
   protected combat(ctx: SimContext): void {
     if (this.apart(ctx, ctx.player)) return this.looksAfter();
-    const perch = this.leadersPerch();
+    // (one whom the drill yard sends comes on: its word is before his lieutenant's cover, or he would stand behind something at the yard's other end for good)
+    const perch = this.order?.close || this.order?.last ? null : this.leadersPerch();
     if (perch) {
       this.dropWay(); // (it stands elsewhere when the siege ends)
       this.keepOutOfLine(ctx, LEADER_OF_SQUAD.get(this.squad!)!, perch);
@@ -2819,7 +2837,7 @@ export class BanditActor implements EnemyActor, HoldMember {
         this.moveTo(ctx, king.campWaypoint(ctx, this.pos, this.searchGoal), NINJA.investigateSpeed, 0.6);
         return;
       }
-      if (this.lastKnown) this.moveTo(ctx, this.lastKnown, BANDIT.chaseSpeed, 0.8);
+      if (this.lastKnown) this.moveTo(ctx, this.order ? this.chaseGoal(ctx, this.lastKnown) : this.lastKnown, BANDIT.chaseSpeed, 0.8);
       return;
     }
     const tp = t.at;
@@ -3184,13 +3202,26 @@ export class BanditActor implements EnemyActor, HoldMember {
   protected railBetween(ctx: SimContext, t: { actor: Actor; at: Vec3 }, d: number): boolean {
     return this.deckRule && d > BANDIT_AI.swingStart && this.walksWays() && this.onDeck(ctx, t, t.at) && this.barredAhead(ctx, t.at, d);
   }
+  /** IN THE DRILL YARD'S BATTLE (`yard`) a planner of his own is told which ground is not his: beyond the battle's edge. Else the shortest way might lead over it, and a
+   *  way that does is none for him (askWay). Everywhere else nothing is asked: the garden's seasons are counted without it, and ten of spring's twelve fights moved. */
+  protected keepsGround(ctx: SimContext, g: GroundPlanner): GroundPlanner {
+    g.off = this.steer.closed && this.inYard(ctx) ? (x, z, y) => this.notHis(ctx, { x, y, z }) : null;
+    return g;
+  }
+  private inYard(ctx: SimContext): boolean {
+    return !!battleOf(ctx.physics.level, this.groupId)?.yard;
+  }
+  private notHis(ctx: SimContext, q: Readonly<Vec3>): boolean {
+    return this.barred(q.x, q.z) || this.leavesArena(ctx, q.x, q.z, q.y);
+  }
   /** The map that keeps one floor a place: the higher one for a player `high` over the ground. */
   private firstMap(ctx: SimContext, high: boolean): GroundPlanner {
-    return high ? (this.highGround ??= gentlePlanner(ctx.physics, R, this.stand, GRID.maxRise, true, 1, true)) : (this.wayGround ??= gentlePlanner(ctx.physics, R, this.stand, GRID.maxRise, false, 1, true));
+    const g = high ? (this.highGround ??= gentlePlanner(ctx.physics, R, this.stand, GRID.maxRise, true, 1, true)) : (this.wayGround ??= gentlePlanner(ctx.physics, R, this.stand, GRID.maxRise, false, 1, true));
+    return this.keepsGround(ctx, g);
   }
   /** …and the one that keeps two. (`backwards`: asked from the player down to itself) */
   private twoMap(ctx: SimContext): GroundPlanner {
-    return (this.twoGround ??= gentlePlanner(ctx.physics, R, this.stand, GRID.maxRise, true, 2, true));
+    return this.keepsGround(ctx, (this.twoGround ??= gentlePlanner(ctx.physics, R, this.stand, GRID.maxRise, true, 2, true)));
   }
 
   // ---------------------------------------------------------------- along, up and down a raised walk
@@ -3824,7 +3855,7 @@ export class BanditActor implements EnemyActor, HoldMember {
   }
   /** Is this point of a way to the player, or the leg to it `from` the one before, no place for it? */
   protected offLimits(ctx: SimContext, q: Readonly<Vec3>, _from: Readonly<Vec3>): boolean {
-    return this.barred(q.x, q.z) || this.leavesArena(ctx, q.x, q.z, q.y);
+    return this.notHis(ctx, q);
   }
   /** The last known place, on the floor there: he may have been seen, or told of, in mid-jump, and nobody stands up there. (The
    *  highest floor under his whole body: at a rim his middle may be over nothing.) */
@@ -3854,7 +3885,9 @@ export class BanditActor implements EnemyActor, HoldMember {
     // its own copy (the route is the planner's), turned round: from beside it (the last point is where it stood) up to him
     const path: WayPoint[] = [];
     for (let k = r.length - 2; k >= -1; k--) this.addWayPoint(ctx, path, k >= 0 ? r[k] : from);
-    if (path.some((q, k) => this.offLimits(ctx, q, k ? path[k - 1] : this.pos))) return this.refuseWay(from, gen, null, high);
+    const off = path.findIndex((q, k) => this.offLimits(ctx, q, k ? path[k - 1] : this.pos));
+    // (in the drill yard, over ground that is not his: from another place there may be a way round it, so he asks again once he stands elsewhere)
+    if (off >= 0) return this.refuseWay(from, gen, this.inYard(ctx) && this.notHis(ctx, path[off]) ? { ...this.pos } : null, high);
     for (let k = path.length - 2; k >= 0; k--) path[k].rest = path[k + 1].rest + distXZ(path[k], path[k + 1]);
     // it has walked on while the search ran: in at the nearest point of the open ground before the first tight one
     let i = 0;
@@ -4452,11 +4485,11 @@ export class BanditActor implements EnemyActor, HoldMember {
    * OPEN CAMP: the way to `goal` while its King pursues — through his camp's wall by an open entrance; and when its
    * straight steering makes no progress for 1.0 s, or a solid stands on the straight line, by the ground planner's route
    * (groundPath.ts, sized for its own body: the same cell cache as every bandit's), as the King follows his. Else the
-   * goal itself.
+   * goal itself. One whom the drill yard sends (`order`) goes the same way, without a camp's wall.
    */
   private chaseGoal(ctx: SimContext, goal: Vec3): Vec3 {
     const k = this.pursuingKing();
-    if (!k) return goal;
+    if (!k && !this.order?.close && !this.order?.last) return goal;
     const d = distXZ(this.pos, goal);
     if (!this.prog || distXZ(this.prog.goal, goal) > 4 || d < this.prog.best - 0.5) this.prog = { goal: { ...goal }, best: d, t: ctx.time };
     const stuck = ctx.time - this.prog.t >= 1.0;
@@ -4465,7 +4498,7 @@ export class BanditActor implements EnemyActor, HoldMember {
       const wp = this.routeWaypoint(ctx, goal);
       if (wp) return wp;
     }
-    return k.campWaypoint(ctx, this.pos, goal);
+    return k ? k.campWaypoint(ctx, this.pos, goal) : goal;
   }
   private prog: { goal: Vec3; best: number; t: number } | null = null;
   private planUntil = -Infinity;
@@ -4479,6 +4512,7 @@ export class BanditActor implements EnemyActor, HoldMember {
   private routeAsk: { goal: Vec3; at: number } | null = null;
   private routeWaypoint(ctx: SimContext, goal: Vec3): Vec3 | null {
     if (!this.planner) this.planner = new GroundPlanner(ctx.physics, R, this.stand, BANDIT_AI.maxDrop);
+    this.keepsGround(ctx, this.planner);
     // a gate or seal opened or closed since this route was made: it is void
     const g = this.planner.sync();
     if (g !== this.planGen) {
@@ -5045,7 +5079,11 @@ export class BanditActor implements EnemyActor, HoldMember {
     if (sp > 4.2) return 'run';
     if (sp > 0.3) return 'walk';
     if (this.aware === 'suspicious' || this.aware === 'searching') return 'suspicious';
-    return 'idle';
+    return this.drilling() ? 'drill' : 'idle';
+  }
+  /** He trains only unaware, at his post and facing as the level put him: not on his way home, nor while he still turns. */
+  private drilling(): boolean {
+    return this.drills && this.aware === 'unaware' && !this.arriving && distXZ(this.pos, this.post) <= 0.4 && Math.abs(angleDiff(this.yaw, this.postYaw)) < 0.2;
   }
 
   /**
@@ -5058,7 +5096,7 @@ export class BanditActor implements EnemyActor, HoldMember {
   private stepAnimClock(ctx: SimContext): void {
     if (this.animStep === ctx.time) return;
     this.animStep = ctx.time;
-    this.animTime += ctx.dt;
+    this.animTime = this.anim === 'drill' ? ctx.time : this.animTime + ctx.dt;
   }
   /** The sim time whose dt the clip clock already holds (see stepAnimClock). */
   private animStep = NaN;
@@ -5066,11 +5104,12 @@ export class BanditActor implements EnemyActor, HoldMember {
     const a = this.currentAnim();
     if (a !== this.anim) {
       this.anim = a;
-      this.animTime = 0;
+      // (the drill runs on the sim's clock: whoever comes back to his post falls in with his mates)
+      this.animTime = a === 'drill' ? this.now : 0;
     } else if (this.animStep !== this.now) {
       // its update saw the step first (activation off; or a hit's pose call, dt 0): main's `+= dt`
       this.animStep = this.now;
-      this.animTime += dt;
+      this.animTime = a === 'drill' ? this.now : this.animTime + dt;
     }
   }
 
@@ -5139,8 +5178,8 @@ export class BanditActor implements EnemyActor, HoldMember {
 }
 
 /** EnemyFactory for bandits (wire it as byClass({ …, bandit: createBandit })). Actor id = spawn.id. */
-export const createBanditActor = (spawn: EnemySpawn, _level: Level, deps: EnemyDeps): BanditActor => {
+export const createBanditActor = (spawn: EnemySpawn, level: Level, deps: EnemyDeps): BanditActor => {
   warmUpSearch(); // (once a visit, while the level is being filled)
-  return new BanditActor(spawn, deps);
+  return new BanditActor(spawn, deps, level);
 };
 export const isBandit = (a: Actor): a is BanditActor => a instanceof BanditActor;

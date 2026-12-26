@@ -7,9 +7,10 @@ import { isArcher } from '../archer';
 import { bowFanPlace } from '../archer/bowFanPlace';
 import { bowInside, fanRun, footPlace, forgetFan, spread, tideFan } from './tideFan';
 import { TideChain } from './tides';
+import { DrillYard } from './drillYard';
 import { passes, spots } from './tidePlaces';
 import { isPhantom } from '../phantom';
-import { battleOf, companiesOf, edgeBetween, setBridgeFight, groundParts, inPassage, onActiveGround, onGround, setActiveActGround, setArrivedInAct, setBattleAsleep, setBattleWon, setCompanyFallen, setCompanyWaits, setGroundPartOff, setStandsBy, standsBy, struckStandingBy, type BattleCompany, type BattlePassageV2, type GardenActV2, type GardenBattleV2 } from '../shared/battle';
+import { battleOf, companiesOf, edgeBetween, setBridgeFight, groundParts, inPassage, onActiveGround, onGround, setActiveActGround, setArrivedInAct, setBattleAsleep, setBattleWon, setCompanyFallen, setCompanyWaits, setGroundPartOff, setStandsBy, setYardAlarm, tellAcrossYard, standsBy, struckStandingBy, type BattleCompany, type BattlePassageV2, type GardenActV2, type GardenBattleV2 } from '../shared/battle';
 import type { HitResultEx } from '../shared/damage';
 import { isBossActor } from '../shared/enemy';
 import { arriveOnCap } from '../shared/kinematics';
@@ -1560,6 +1561,9 @@ interface Held { stopped: Set<Actor>; waits: Set<number>; unshield: () => void }
 interface Company { ids: ReadonlySet<number>; ground: BattleCompany['ground']; down: boolean }
 interface Run {
   spec: Battle;
+  drill?: DrillYard;
+  /** The yard's leaders share the ranks' warning rule, not their mark or rewards. */
+  pictureLeaders?: ReadonlySet<number>;
   /** its acts and waves; null: it has none */
   garden: Garden | null;
   /** an entrance is being shown: nothing of it goes on (holdEntrance); null: none is */
@@ -1635,7 +1639,7 @@ export class Battles {
   private readonly runs: Run[];
   private readonly ahead: AheadOfBattle;
   /** The shell can spawn a wave after step() and kill it before the next one. Remember bodies across restarts, not ids: a fresh arrival can fall at once, an old corpse cannot. */
-  private readonly seenInGarden = new WeakSet<Actor>();
+  private readonly seenArrival = new WeakSet<Actor>();
   private now = 0;
   private physics: PhysicsWorld | null = null;
   private bossUntil = -Infinity;
@@ -1668,7 +1672,8 @@ export class Battles {
         : null;
       const escorts = ids.map((id) => ({ id, pos: { x: 0, y: 0, z: 0 }, dead: false, isDead(): boolean { return this.dead; } }));
       if (coven) report.wisps = { risen: 0, of: ids.length + 1 };
-      return [{ spec, garden, held: null, keeps, companies, active: null, partsOff: new Set<number>(), idle: new Set<number>(), cutOff: new Map<number, Vec3>(), cutOffSeen: new Map<number, number>(), rested, joined: new Set<number>(), ids: new Set(garden ? [...ids, ...garden.ids()] : ids), fodderIds: new Set(level.spawns.enemies.filter((e) => e.groupId === spec.groupId && e.fodder === true).map((e) => e.id)), report, coven, escorts, lost: false, began: -Infinity, standing, bladesHeld: false, fallen: new Set<number>(), stood: new Set<Actor>(), had: new Map<number, number>(), again: false, visited: 0, gone: 0, visit: 0, passageT: 0, toldT: 0, passageRefill: 0, passageRefillT: 0, passageSpent: false, away: new Set<number>(), everGone: 0 }];
+      const pictureLeaders = spec.yard && new Set(spec.yard.blocks.map(b => b.leader));
+      return [{ spec, garden, drill: spec.yard && new DrillYard(spec.yard), pictureLeaders, held: null, keeps, companies, active: null, partsOff: new Set<number>(), idle: new Set<number>(), cutOff: new Map<number, Vec3>(), cutOffSeen: new Map<number, number>(), rested, joined: new Set<number>(), ids: new Set(garden ? [...ids, ...garden.ids()] : ids), fodderIds: new Set(level.spawns.enemies.filter((e) => e.groupId === spec.groupId && e.fodder === true).map((e) => e.id)), report, coven, escorts, lost: false, began: -Infinity, standing, bladesHeld: false, fallen: new Set<number>(), stood: new Set<Actor>(), had: new Map<number, number>(), again: false, visited: 0, gone: 0, visit: 0, passageT: 0, toldT: 0, passageRefill: 0, passageRefillT: 0, passageSpent: false, away: new Set<number>(), everGone: 0 }];
     });
   }
 
@@ -1722,15 +1727,16 @@ export class Battles {
       setBattleAsleep(ctx.physics, spec.groupId, asleep);
     }
     for (const run of this.runs) {
-      const { spec, ids, report, coven, escorts, garden } = run;
+      const { spec, ids, report, coven, escorts, garden, drill } = run;
       if (report.state === 'won' && garden?.quieted) garden.hush(squadFor(ctx.physics, spec.groupId).turn);
       if (report.state === 'won' || report.state === 'asleep') continue;
       const here = ctx.actors.filter((a): a is Member => ids.has(a.id));
       // (hp, not alive(): a white between two portals is there)
       const left = here.filter((a) => (a.hp ? a.hp() > 0 : a.alive()));
+      drill?.listen(ctx, left);
       for (const a of here) {
-        const fresh = garden && !this.seenInGarden.has(a);
-        if (fresh) this.seenInGarden.add(a);
+        const fresh = (garden || drill) && !this.seenArrival.has(a);
+        if (fresh) this.seenArrival.add(a);
         if (!left.includes(a) && (fresh || run.stood.has(a))) {
           run.fallen.add(a.id);
           run.away.delete(a.id);
@@ -1773,20 +1779,26 @@ export class Battles {
         // (after a rest its old dead are no new fall)
         const fell = run.rested.on ? run.fallen.size > run.rested.fallen : spec.ground && !garden ? left.length !== ids.size : here.some((a) => !left.includes(a) && run.stood.has(a));
         if (!spec.ground && run.again) for (const a of left) if (a.hp && !run.had.has(a.id)) run.had.set(a.id, a.hp());
-        const struck = fell || left.some((a) => this.hurt(run, a));
+        const struck = fell || (!drill && left.some((a) => this.hurt(run, a)));
         // (one in acts begins as he steps on its floor, seen or not; one with a mark, `starts`, there and nowhere else, whatever was struck)
-        if ((!struck || (garden && (spec as GardenBattleV2).starts)) && !(garden ? !!ctx.player?.alive() && this.on(run, ctx.player.pos) : this.meets(ctx, run, left))) continue;
+        if (drill) {
+          if (!drill.alarm(ctx, spec, left, run.fallen)) continue;
+          setYardAlarm(ctx.physics, spec.groupId, true);
+          drill.begin(ctx, left, squadFor(ctx.physics, spec.groupId).turn!);
+          for (const a of left) if (a.awareness() !== 'alert') tellAcrossYard(a, () => tell(ctx, a, { ...ctx.player!.pos }));
+        } else if ((!struck || (garden && (spec as GardenBattleV2).starts)) && !(garden ? !!ctx.player?.alive() && this.on(run, ctx.player.pos) : this.meets(ctx, run, left))) continue;
         report.state = 'fighting';
         run.rested.on = false;
         coven?.arm(ctx.time);
         // HIS FIRST BLOW BEGINS IT FOR ALL OF THEM, in this very step (the Lead, ccbc86c6): else he takes them from behind one after another, as long as each
         // looks away. They know of him, also of one who threw and has stepped out; nobody warns for a moment. (Without a ground they may stand far apart.)
-        if (struck && spec.ground && ctx.player) for (const a of left) {
+        if (!drill && struck && spec.ground && ctx.player) for (const a of left) {
           squadFor(ctx.physics, spec.groupId).turn?.hold(a.id, ctx.time + BATTLE.joinAfter);
           if (a.awareness?.() !== 'alert') tell(ctx, a, { ...ctx.player.pos });
         }
         this.begin(ctx, run, left);
       }
+      if (drill && !run.lost && ctx.player?.alive()) drill.step(ctx, spec, left, run.fallen, squadFor(ctx.physics, spec.groupId).turn!);
       if (spec.lanes && (left.length || coven)) {
         // Give the far lane one chance to draw. Changing pose cannot buy another: only a warning buys time.
         const turn = squadFor(ctx.physics, spec.groupId).turn;
@@ -1816,7 +1828,7 @@ export class Battles {
       if (garden && !done) garden.step(ctx, left, run.fallen, squadFor(ctx.physics, spec.groupId).turn, out);
       for (const a of left) if (a.fodder) run.fodderIds.add(a.id);
       if (!done && (garden?.holds() || run.cutOff.size)) this.cutOffs(ctx, run, left);
-      if (run.fodderIds.size > 0) this.fodderView(ctx, run, left);
+      if (drill || run.fodderIds.size > 0) this.fodderView(ctx, run, left);
       if (done && !coven?.pending(escorts)) {
         report.state = 'won';
         setBattleWon(ctx.physics, spec.groupId, true);
@@ -2159,17 +2171,21 @@ export class Battles {
   /** FODDER WARNS ONLY INSIDE HIS PICTURE (turn.ts setFodderView), each step of a fight that has any: which of those who fight are outside it and which are in it (per lane). */
   private fodderView(ctx: SimContext, run: Run, left: readonly Member[]): void {
     if (run.report.state !== 'fighting' || !ctx.player?.alive()) return;
+    const turn = squadFor(ctx.physics, run.spec.groupId).turn;
+    if (!turn) return;
     const out = new Set<number>(), seen = new Set<number>();
     for (const a of left) {
       // (a holder counts as neither in nor out of his picture, as one who stands by: Lead b419865f)
-      if (!run.fodderIds.has(a.id) || standsBy(ctx.physics, a) || run.idle.has(a.id) || run.cutOff.has(a.id) || (run.garden && !run.garden.activeInAct(a.id))) continue;
+      if (!run.fodderIds.has(a.id) && !run.pictureLeaders?.has(a.id)) continue;
+      if (standsBy(ctx.physics, a) || run.idle.has(a.id) || run.cutOff.has(a.id) || (run.garden && !run.garden.activeInAct(a.id))) continue;
       if (!inMemberPicture(ctx, a)) out.add(a.id);
+      // A visible yard guard who isn't bidding cannot answer the player. Don't reset his lane's grace.
+      else if (run.spec.yard && !turn.bidding(a.id, ctx.time)) continue;
       // A garden bow in view without a shot must not keep resetting the grace for every unseen bow.
       else if (!run.garden || !isArcher(a) || (a.couldDraw?.(ctx) ?? true)) seen.add(a.id);
     }
-    const turn = squadFor(ctx.physics, run.spec.groupId).turn;
-    turn?.setCloseQuarters(run.garden?.closeQuarters(ctx.player.pos) ?? false);
-    turn?.setFodderView(out, seen, ctx.time);
+    turn.setCloseQuarters(run.garden?.closeQuarters(ctx.player.pos) ?? false);
+    turn.setFodderView(out, seen, ctx.time);
   }
   /** FODDER OFF ITS TURN CUTS HIM OFF (an act's `holds`), each step of a fight that has any: a point in the player's view, neither too near him nor too far, goes to the nearest fodder whose class reads
    *  cutOffFor (`canCutOff`, today the reds), and he keeps it from step to step (with GARDEN.holdGraceSec of camera-turn grace once the point leaves his picture). He gives it up immediately as the
@@ -2236,9 +2252,11 @@ export class Battles {
     if (run.bladesHeld) squadFor(world, run.spec.groupId).turn?.setBladesHold(false);
     run.bladesHeld = false;
     run.farPressureAt = undefined;
-    if (run.fodderIds.size > 0) squadFor(world, run.spec.groupId).turn?.setFodderView(NOBODY, NOBODY, this.now);
+    if (run.drill || run.fodderIds.size > 0) squadFor(world, run.spec.groupId).turn?.setFodderView(NOBODY, NOBODY, this.now);
     run.active = null;
     run.garden?.dismiss(world, this.now);
+    if (run.drill) setYardAlarm(world, run.spec.groupId, false);
+    run.drill?.dismiss(world, squadFor(world, run.spec.groupId).turn, this.now);
     if (!run.idle.size) return;
     const turn = squadFor(world, run.spec.groupId).turn;
     for (const id of run.idle) {

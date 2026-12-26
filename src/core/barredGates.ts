@@ -56,7 +56,7 @@
 import type { Actor, BarredGate, GameEvents, Level, SimContext, Solid } from './contract';
 import { CROUCH_HEIGHT, FIXED_DT, MAX_WALK_SLOPE_DEG } from './contract';
 import { emptyInput } from './input';
-import type { Box3, Vec3 } from './math';
+import { boxesOverlap, type Box3, type Vec3 } from './math';
 import type { PhysicsWorld } from './physics';
 import type { Sim } from './sim';
 import { FLOOR_SLACK, Joined, STEP, WALK_M, WalkAreas, WAYS_HOP } from './walkAreas';
@@ -306,6 +306,12 @@ function unionCentre(boxes: readonly Box3[]): Vec3 {
   const mid = (k: 'x' | 'y' | 'z') => (Math.min(...boxes.map((b) => b.min[k])) + Math.max(...boxes.map((b) => b.max[k]))) / 2;
   return { x: mid('x'), y: mid('y'), z: mid('z') };
 }
+
+/** The court and what its members count on beside it: EDGE_M out, down into a moat, up onto a wall-walk. */
+function waysBox({ min, max }: Box3): Box3 {
+  return { min: { x: min.x - EDGE_M, y: min.y - WAYS_M, z: min.z - EDGE_M }, max: { x: max.x + EDGE_M, y: max.y + WAYS_M, z: max.z + EDGE_M } };
+}
+const boxKey = ({ min, max }: Box3): string => `${min.x},${min.y},${min.z},${max.x},${max.y},${max.z}`;
 
 /** The connected floor areas `p` stands on (or within a low prop of); empty = off the court's reachable floor. */
 export type CourtFloor = (p: Vec3) => ReadonlySet<number>;
@@ -610,7 +616,6 @@ export class BarredGates {
       g.redraw = !!g.def.shutsBehind;
       g.shut = startsShut(g);
       g.swing = g.outside = null;
-      if (g.mates.some((q) => q.def.shutsBehind)) g.ways = undefined; // (an ordinary court's bars stand as they did)
       g.clearSince = null;
       g.held = NONE;
       g.holders = null; // (nobody has been counted yet)
@@ -755,7 +760,6 @@ export class BarredGates {
     g.swing = g.outside = null;
     if (g.shut === solid) return;
     g.shut = solid;
-    for (const q of g.mates) q.ways = undefined; // (they lead through this gateway, or no longer do)
     this.rebuild();
   }
 
@@ -787,7 +791,8 @@ export class BarredGates {
     const since = (m: Map<number, number>) => now - (m.get(a.id) ?? -Infinity);
     const fighting = since(this.struck) < FIGHT_S - EPS || since(this.attacked) < FIGHT_S - EPS;
     const withdrawn = !!(a as Alertable).withdrawn?.(); // (no body, only the place it is kept at)
-    const away = !withdrawn && Number.isFinite(x + y + z) && !inside && !!him?.alive() && inXZ(him.pos, g.def.court);
+    // (the player by the same measure as a member: up on the court's wall-walk, before its second gate, he waits just as well)
+    const away = !withdrawn && Number.isFinite(x + y + z) && !inside && !!him?.alive() && this.inCourt(g, him);
     // asked on every step: time in which he had a way back is no time without one (on unknown ground only the watchdog gives him up)
     const way = away ? this.wayIn(g, a) : false;
     const cutOff = away && way === false;
@@ -1002,16 +1007,44 @@ export class BarredGates {
     return its.size > 0 && (!his.size || [...its].some((k) => his.has(k)));
   }
 
-  /** The court's ways on foot, made once (again after a way in has turned), the first time they are asked for (≈ 0.1 s): when a court has
-   *  stalled, or a member off its floor has not fought for FIGHT_S. Never in the middle of a fight. */
+  /** The court's ways on foot, with the bars round it as they stand now. The search takes ≈ 0.1 s, so `prepareWays` makes it behind the
+   *  loading veil for every way they can stand, and in play one is only looked up; one nobody foresaw is still searched for, and kept. */
   private ways(g: Gate): CourtFloor {
-    const { min, max } = g.def.court;
-    return (g.ways ??= courtFloor(
-      this.sim.physics,
-      { min: { x: min.x - EDGE_M, y: min.y - WAYS_M, z: min.z - EDGE_M }, max: { x: max.x + EDGE_M, y: max.y + WAYS_M, z: max.z + EDGE_M } },
-      min.y + COURT_BELOW,
-      WAYS_HOP,
-    ));
+    return (g.ways ??= this.waysNow(g.def.court));
+  }
+  private waysNow(court: Box3): CourtFloor {
+    const box = waysBox(court);
+    // (two gates may have the same bar: what counts is what stands there, not whose it is)
+    const stand = new Set(this.sim.physics.dynamicSolids().filter((s) => boxesOverlap(s.box, box)).map((s) => (s.tag === 'gate' ? boxKey(s.box) : `${s.id}:${boxKey(s.box)}`)));
+    const key = [boxKey(court), ...[...stand].sort()].join('|');
+    let ways = this.known.get(key);
+    if (!ways) this.known.set(key, (ways = courtFloor(this.sim.physics, box, court.min.y + COURT_BELOW, WAYS_HOP)));
+    return ways;
+  }
+  private readonly known = new Map<string, CourtFloor>();
+
+  /** BEHIND THE LOADING VEIL, once everything movable is in the world: every court's `ways`, with its way out shut and any other bar that
+   *  reaches it (its way in, a neighbour's) both down and gone. Yields after each court. (A gate with keepers never asks for them.) */
+  *prepareWays(): Generator<void> {
+    const { physics } = this.sim;
+    const done = new Set<string>();
+    for (const { def } of this.gates) {
+      if (def.keepers || done.has(boxKey(def.court))) continue;
+      done.add(boxKey(def.court));
+      const box = waysBox(def.court);
+      const now = physics.dynamicSolids();
+      const others = now.filter((s) => !this.bars.includes(s));
+      const own = this.gates.filter((g) => !g.def.shutsBehind && !g.def.keepers && boxKey(g.def.court) === boxKey(def.court)).flatMap((g) => g.solids);
+      const turn = new Map<string, Solid>(); // (by place: two gates may share a bar)
+      for (const g of this.gates) for (const s of g.solids) if (!own.includes(s) && boxesOverlap(s.box, box)) turn.set(boxKey(s.box), s);
+      const groups = [...new Set(this.gates.map((g) => g.solids.filter((s) => turn.get(boxKey(s.box)) === s)).filter((l) => l.length))];
+      for (let k = 0; k < 1 << groups.length; k++) {
+        physics.setDynamicSolids([...others, ...own, ...groups.filter((_, i) => k & (1 << i)).flat()]);
+        this.waysNow(def.court);
+      }
+      physics.setDynamicSolids([...now]);
+      yield;
+    }
   }
 
   /** Can a member outside the court get back to its own floor, through the gates that are not barred now? One in the air flies;
@@ -1108,6 +1141,7 @@ export class BarredGates {
     this.joined = new Joined(this.walks?.count ?? 0);
     for (const g of this.gates) if (!g.shut) for (const k of g.sides) this.joined.join(k, g.sides[0]);
     this.recompose();
+    for (const g of this.gates) g.ways = undefined; // (a bar has turned: they may lead elsewhere now)
   }
 }
 

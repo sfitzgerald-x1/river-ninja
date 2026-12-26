@@ -23,6 +23,7 @@ import { clearStarGuard, makeStarGuard, starEvadeView, type StarEvasion, type St
 import { COMBAT, KNOCKDOWN, LAUNCH, MOVE, NINJA, REWARD, STAR, STEALTH } from '../shared/tuning';
 import { earsFor } from './ears';
 import { cutOffFor } from './cutOff';
+import { drillOrder } from './drillYard';
 import { fanRun } from './tideFan';
 import { INDOORS, indoorPlanner, indoorsOn, IndoorWay, underRoof } from './indoorWay';
 export { INDOORS, indoorPlanner };
@@ -607,6 +608,7 @@ export class NinjaActor implements EnemyActor {
   private dead = false;
   private assassinated = false;
   private deadTime = 0;
+  private readonly drills: boolean;
   private anim: AnimState = 'idle';
   private animTime = 0;
 
@@ -619,7 +621,10 @@ export class NinjaActor implements EnemyActor {
     this.groupId = spawn.groupId;
     this.fodder = !!spawn.fodder;
     // (a red has never read `debugHp`, the bosses' own; where one is set it is a test's, and his health is left alone)
-    if ((spawn as EnemySpawn & { fodder?: boolean }).fodder && spawn.debugHp === undefined) this.health.hp = this.health.max = Math.min(this.health.max, FODDER_HP);
+    // The yard keeps the crowd's warning rules but fights at ordinary class health.
+    if (this.fodder && spawn.debugHp === undefined && !(level && battleOf(level, this.groupId)?.yard)) {
+      this.health.hp = this.health.max = Math.min(this.health.max, FODDER_HP);
+    }
     this.pos = { ...spawn.pos };
     this.post = { ...spawn.pos };
     this.spawnPos = { ...spawn.pos };
@@ -628,6 +633,7 @@ export class NinjaActor implements EnemyActor {
     this.alarm = spawn.alarm?.gates.length && !spawn.ambush && !spawn.guardBox && !spawn.reserve ? spawn.alarm.gates : null;
     this.yaw = this.wantYaw = this.postYaw = spawn.yaw;
     this.rests = spawn.rest === 'sit';
+    this.drills = spawn.rest === 'drill';
     this.seated = this.rests;
     this.ambush = spawn.ambush ? { at: { ...spawn.ambush.at }, radius: spawn.ambush.radius } : null;
     this.neverSleeps = neverSleeps(spawn, level);
@@ -2897,8 +2903,17 @@ export class NinjaActor implements EnemyActor {
     const aim = target ?? (p ? this.lastKnown : null);
     if (this.guardBox !== null && aim && !this.guardReaches(ctx, aim, this.seen)) return this.holdGround(ctx, aim);
     if (aim && indoorsOn(ctx, this.groupId) && this.goIndoors(ctx, aim)) return;
-    if (aim && this.pursue(ctx, aim)) return;
-    if (aim && this.leaveTakeoff(ctx, aim)) return;
+    // Last reds at the well: the lid is a different walking surface, but a blade reaches across its lip.
+    // Stop routing, not the footing, token, turn or warning checks below.
+    if (p && this.seen && this.grounded && drillOrder(this)?.last
+        && Math.abs(p.pos.y - this.pos.y) <= NINJA_AI.meleeLevel && distXZ(this.pos, p.pos) <= this.slashStart(ctx)
+        && this.mySurface(ctx) !== surfaceAt(ctx.physics, p.pos) && ctx.physics.lineOfSight(chestOf(this), chestOf(p))) {
+      this.clearRoute();
+      if (this.unreachable) {
+        this.unreachable = false;
+        this.resetProgress();
+      }
+    } else if (aim && (this.pursue(ctx, aim) || this.leaveTakeoff(ctx, aim))) return;
     // footing: a ninja that just arrived (on the player's surface) needs PURSUIT.footing before it may attack
     if (this.footingT > 0) {
       this.role = 'none';
@@ -2987,8 +3002,7 @@ export class NinjaActor implements EnemyActor {
       // with TACTICS.longWindup the telegraph starts from the edge of the slash reach (the lunge closes in):
       // slashReach() − 0.1 = NINJA.meleeRange + slashLunge × slashLungeTime − 0.1 ≈ 2.88 m
       // PUNISH RECOVERY: a player seen recovering from a swipe / spin is attacked from anywhere inside the slash reach
-      const startAt = TACTICS.punishRecovery && this.playerRecovering(ctx) ? slashReach() : TACTICS.longWindup ? slashReach() - 0.1 : NINJA.meleeRange;
-      if (dxz <= startAt && Math.abs(dy) <= NINJA_AI.meleeLevel && this.grounded && this.seen) {
+      if (dxz <= this.slashStart(ctx) && Math.abs(dy) <= NINJA_AI.meleeLevel && this.grounded && this.seen) {
         this.wantYaw = yawToward(this.pos, target);
         if (squad.canSlash(this.id, ctx.time + this.slashWarning(ctx), ctx.time) && this.surfaceReady(ctx) && this.myTurn(ctx, this.slashWarning(ctx))) this.startWindup(ctx);
       } else {
@@ -3013,7 +3027,8 @@ export class NinjaActor implements EnemyActor {
       const cap = NINJA.visionRangeAlert - 1;
       const impossible = sightMin > cap - 1;
       const bandMin = Math.min(Math.max(NINJA.throwRangeMin, sightMin), cap - 1);
-      const bandMax = Math.min(Math.max(NINJA.throwRangeMax, bandMin + 2), cap);
+      // A yard thrower closes with the others instead of settling eighteen metres away.
+      const bandMax = Math.min(Math.max(this.fodder && drillOrder(this) ? 12 : NINJA.throwRangeMax, bandMin + 2), cap);
       let goal: Vec3 | null = null;
       const away = norm3({ x: this.pos.x - target.x, y: 0, z: this.pos.z - target.z });
       const ringAt = (d: number): Vec3 => ({ x: target.x + away.x * d, y: this.pos.y, z: target.z + away.z * d });
@@ -3817,6 +3832,10 @@ export class NinjaActor implements EnemyActor {
     return this.action === 'windup' && this.actionT >= TACTICS.commitFrac * this.slashTell - 1e-9;
   }
 
+  private slashStart(ctx: SimContext): number {
+    return TACTICS.punishRecovery && this.playerRecovering(ctx) ? slashReach() : TACTICS.longWindup ? slashReach() - 0.1 : NINJA.meleeRange;
+  }
+
   /**
    * The player is SEEN in a recovery: a ground / air swipe past its startup + active frames (animTime; whatever the
    * recovery's length — whiffs recover longer), or a charge spin past its active frames.
@@ -4410,7 +4429,7 @@ export class NinjaActor implements EnemyActor {
   /** Its turn is over when it no longer winds up or strikes and none of its shurikens can still reach him. */
   private settleTurn(ctx: SimContext): void {
     const t = this.squad?.turn;
-    if (!t || t.current() !== this.id || (!this.dead && (this.action === 'windup' || this.action === 'strike' || this.action === 'throwWindup'))) return;
+    if (!t || !t.mine(this.id) || (!this.dead && (this.action === 'windup' || this.action === 'strike' || this.action === 'throwWindup'))) return;
     if (!this.turnShots.some((q) => shotLive(q, ctx.player))) t.end(this.id, ctx.time);
   }
   /** s of warning before a slash begun now: one of the fodder who may strike from behind the player's back warns longer (turn.ts behindWarning; only fodder asks it). */
@@ -5317,14 +5336,18 @@ export class NinjaActor implements EnemyActor {
   }
 
   view(): CharacterView {
+    // Training is a picture of an idle sentry, never an action. A shout after his update ends it in this very step.
+    const drill = this.drills && this.anim === 'idle' && this.aware === 'unaware' && this.grounded
+      && distXZ(this.pos, this.post) <= 0.4 && Math.abs(angleDiff(this.yaw, this.postYaw)) < 0.2;
     const v: CharacterView = {
       id: this.id,
       kind: 'ninja',
       pos: { ...this.pos },
       vel: { ...this.vel },
       yaw: this.yaw,
-      anim: this.anim,
-      animTime: this.animTime,
+      anim: drill ? 'drill' : this.anim,
+      // update, canSleep and sleepsOn all give the squad this step, even when no member updates.
+      animTime: drill ? (this.squad?.lastContext as SimContext | null)?.time ?? Math.max(0, this.lastUpdateAt) : this.animTime,
       animProgress: this.dead ? clamp(this.deadTime / NINJA.corpseTime, 0, 1) : this.progress(),
       comboIndex: 0,
       charge: 0,

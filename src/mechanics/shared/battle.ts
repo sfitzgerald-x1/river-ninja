@@ -214,9 +214,17 @@ function onCompanies(world: PhysicsWorld, groupId: number, cs: readonly BattleCo
   const down = FALLEN.get(world)?.get(groupId);
   return cs.some((c, i) => !down?.has(i) && onGround(c.ground, x, z));
 }
-/** Does he stand by now: his battle is being fought, too few of the others are down, and the player has not attacked him? Or his company waits. */
+/** Waiting for his way in the drill yard: he faces the player at his post like one who stands by, but turns NO blow (turnsStandingBy). */
+const GATHERING = new WeakMap<PhysicsWorld, Set<number>>();
+export function setGathering(world: PhysicsWorld, id: number, on: boolean): void {
+  let ids = GATHERING.get(world);
+  if (!on) { ids?.delete(id); return; }
+  if (!ids) GATHERING.set(world, (ids = new Set()));
+  ids.add(id);
+}
+/** Does he stand by now: waiting for the others, his company or his way? */
 export function standsBy(world: PhysicsWorld, actor: { readonly id: number }): boolean {
-  return !!world.level.battles && (STANDING.get(world)?.get(actor.id) === null || !!WAITING.get(world)?.has(actor.id));
+  return !!world.level.battles && (STANDING.get(world)?.get(actor.id) === null || !!WAITING.get(world)?.has(actor.id) || !!GATHERING.get(world)?.has(actor.id));
 }
 /** When the player's blow reached him as he stood by (null: none has). */
 export const struckStandingBy = (world: PhysicsWorld, id: number): number | null => STANDING.get(world)?.get(id) ?? null;
@@ -303,7 +311,7 @@ export function nearestInArena(world: PhysicsWorld, member: object, from: Vec3):
 /** Is x/z on the wrong side of an unwon battle's edge for this enemy: a member off his ground, anyone else on it? With companies a member's
  *  ground is his own company's alone, and a fallen company's is closed to nobody. (A wisp has no company: all their grounds are its own, to the end.)
  *  `his`: x/z is where the player stands or threw from, no place of the enemy's own; only then is a part whose `ids` are down (GroundWhileAlive) outside for a member. */
-export function wrongSide(world: PhysicsWorld, enemy: object, x: number, z: number, his = false, y?: number): boolean {
+export function wrongSide(world: PhysicsWorld, enemy: object, x: number, z: number, his = false, y?: number, strike = false): boolean {
   const all = world.level.battles;
   if (!all) return false;
   const g = groupOf(enemy), won = WON.get(world), asleep = ASLEEP.get(world);
@@ -312,6 +320,7 @@ export function wrongSide(world: PhysicsWorld, enemy: object, x: number, z: numb
     const cs = companiesOf(b);
     if (!cs) {
       const mine = b.groupId === g;
+      if (mine && his && b.yard && (strike ? !ALARM.get(world)?.has(b.groupId) : SHOUT.has(enemy))) continue;
       if (!mine && !his && unbegun(world, b)) continue; // (an outsider walks over the mark as over any floor)
       if (b.ground && (mine && !his ? onGround(memberGround(b)!, x, z) : onActiveGround(world, b, x, z, y)) !== mine) return true;
     } else if (b.groupId !== g) {
@@ -365,9 +374,9 @@ export function atArmsLength(ctx: SimContext, enemy: object, him: { pos: Vec3 })
  *  player's hits, so that they cannot drift apart. SLEEP holds for every member of the sleeping battle, with a ground or without, whatever his class. The
  *  EDGE is there only for an enemy who keeps to it himself: any other is an ordinary enemy to the player in both directions, wherever the two stand (the
  *  Lead 859f8e5e, fba43511: she could not see him, and his throws struck her all the same). */
-export function edgeBetween(ctx: SimContext, enemy: object, him: { id: number; pos: Vec3 } | null): boolean {
+export function edgeBetween(ctx: SimContext, enemy: object, him: { id: number; pos: Vec3 } | null, strike = false): boolean {
   return !!ctx.level.battles && !!him && him.id === ctx.player?.id
-    && (!!ASLEEP.get(ctx.physics)?.has(groupOf(enemy)!) || (!onBridgeTogether(ctx.physics, enemy, him.pos) && wrongSide(ctx.physics, enemy, him.pos.x, him.pos.z, true, him.pos.y) && keepsToEdge(ctx.physics, enemy as Actor) && !looksOn(ctx.physics, enemy, him.pos.x, him.pos.z) && !atArmsLength(ctx, enemy, him)));
+    && (!!ASLEEP.get(ctx.physics)?.has(groupOf(enemy)!) || (!onBridgeTogether(ctx.physics, enemy, him.pos) && wrongSide(ctx.physics, enemy, him.pos.x, him.pos.z, true, him.pos.y, strike) && keepsToEdge(ctx.physics, enemy as Actor) && !looksOn(ctx.physics, enemy, him.pos.x, him.pos.z) && !atArmsLength(ctx, enemy, him)));
 }
 const classOf = (e: EnemySpawn): string => e.boss ?? (e.kind === 'ninja' ? e.class ?? 'blade' : e.kind);
 const KEEPS = new WeakMap<Actor, boolean>();
@@ -394,7 +403,21 @@ export const feetOfThrow = (from: Vec3): Vec3 => ({ x: from.x, y: from.y - THROW
  *  Everything else, ground he left burning too, belongs to where he stands as it lands. */
 export const hitCrossesEdge = (ctx: SimContext, target: Actor, attackerId: number, from?: Vec3): boolean =>
   !!ctx.level.battles && !!ctx.player && attackerId === ctx.player.id && target.faction === 'enemy'
-  && (edgeBetween(ctx, target, from ? { id: attackerId, pos: feetOfThrow(from) } : ctx.player) || notBegun(ctx.physics, target));
+  && (edgeBetween(ctx, target, from ? { id: attackerId, pos: feetOfThrow(from) } : ctx.player, true) || notBegun(ctx.physics, target));
+/** The first blow into a quiet drill yard may come from the doorstep. Close its edge as the alarm goes up. */
+const ALARM = new WeakMap<PhysicsWorld, Set<number>>();
+// Only the member being told of the first blow may hear of a player across this edge. Not his steps or the next blow.
+const SHOUT = new WeakSet<object>();
+export function tellAcrossYard(member: object, tell: () => void): void {
+  SHOUT.add(member);
+  try { tell(); } finally { SHOUT.delete(member); }
+}
+export function setYardAlarm(world: PhysicsWorld, group: number, raised: boolean): void {
+  let ids = ALARM.get(world);
+  if (!raised) { ids?.delete(group); return; }
+  if (!ids) ALARM.set(world, (ids = new Set()));
+  ids.add(group);
+}
 /** A battle that begins on a mark (`starts`) and has not. TODAY THAT IS THE GARDEN'S ALONE (the four seasons): from everywhere else its edge turns his blows already, and on the mark they do nothing either
  *  until it has begun (one step). Nobody notices anything by this. (Whoever gives another battle a mark decides whether a first star from afar shall count there.) */
 function notBegun(world: PhysicsWorld, target: object): boolean {

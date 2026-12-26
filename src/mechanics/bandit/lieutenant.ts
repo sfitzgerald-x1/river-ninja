@@ -35,7 +35,7 @@ import { groundTopY, JUMP_CLEARANCE, type SteerResult } from '../enemies/steer';
 
 import { heldGround } from '../shared/battle';
 import { BERSERK_RESPECT, BerserkRespect, inBerserk } from '../shared/berserkRespect';
-import { Health, isThrownHit, type HitResultEx, type MechanicsHitInfo } from '../shared/damage';
+import { Health, isThrownHit, scaledHp, type HitResultEx, type MechanicsHitInfo } from '../shared/damage';
 import type { EnemyDeps } from '../shared/enemy';
 import { boxInWedge, clearPath, facingWedge, type Wedge } from '../shared/hitbox';
 import { applyGravity } from '../shared/kinematics';
@@ -193,7 +193,7 @@ const wayPlanner = (p: GroundPlanner): WayPlanner => ({
 });
 
 export class LieutenantActor extends BanditActor implements SquadLeader {
-  override readonly health = new Health(LIEUTENANT.hp);
+  override readonly health: Health;
   protected override readonly stand = LIEUTENANT.height;
   /** Shared isMajorEnemy: a stealth strike is never a kill. */
   readonly major = true;
@@ -252,7 +252,7 @@ export class LieutenantActor extends BanditActor implements SquadLeader {
   private outT = 0;
   private runUntil = -Infinity;
   /** THE PLAYER IN BERSERK: what he does about it now, and what it has cost him. */
-  private readonly respect = new BerserkRespect(LIEUTENANT.hp, 'lieutenant');
+  private readonly respect: BerserkRespect;
   /** No attack begins before this. */
   private calmUntil = -Infinity;
   /** The way he gives ground along (unit), since when; when he may look round again; the posts of others near by, as of the last look. */
@@ -285,6 +285,12 @@ export class LieutenantActor extends BanditActor implements SquadLeader {
   private hangsFrom: { at: Vec3; top: Vec3 | null; t: number } | null = null;
   /** Bench counters. */
   readonly stats = { guards: 0, breaks: 0, bounces: 0, reaps: 0, swings: 0, sieges: 0 };
+
+  constructor(spawn: EnemySpawn, deps: EnemyDeps) {
+    super(spawn, deps);
+    this.health = new Health(scaledHp(LIEUTENANT.hp, spawn)); // (EnemySpawn.hpMul, like the other leaders)
+    this.respect = new BerserkRespect(this.health.max, 'lieutenant');
+  }
 
   // ---------------------------------------------------------------- the guard
   guardLevel(): 'deflect' | 'open' {

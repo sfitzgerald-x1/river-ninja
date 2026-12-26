@@ -37,11 +37,12 @@ import { isOpenRail } from '../../core/physics';
 import type { Actor, AnimState, Awareness, CharacterView, EnemySpawn, HitInfo, Level, ProjectileLike, SimContext } from '../../core/contract';
 import { ACTIVATION, BODY_SIZE, FIXED_DT, MAX_WALK_SLOPE_DEG } from '../../core/contract';
 import type { Vec3 } from '../../core/math';
-import { clamp, dampAngle, dist3, distXZ, forwardFromYaw, Rng, wrapAngle, yawOf, type Box3 } from '../../core/math';
+import { angleDiff, clamp, dampAngle, dist3, distXZ, forwardFromYaw, Rng, wrapAngle, yawOf, type Box3 } from '../../core/math';
 import { bodyBox, type Body, type PhysicsWorld } from '../../core/physics';
 import { groundTop, hazardAt, JUMP_CLEARANCE, NinjaActor, Squad, squadFor, Steering, type SquadMember, type SteerResult } from '../enemies';
 import { GroundNear, type GroundAsked } from '../enemies/steer';
 import { keepOnSide } from '../enemies/edge';
+import { drillOrder } from '../enemies/drillYard';
 import { fanHold, fanRun, tideFan } from '../enemies/tideFan';
 import { emptyTideRepoStats, findTideSpot, TIDE_REPO } from './tideReposition';
 import { groundTopY, type GroundTop } from '../enemies/steer';
@@ -470,6 +471,15 @@ export function isBusyHands(ctx: SimContext, p: Actor): boolean {
   return AIR_ANIMS.has(anim) && p.pos.y - ctx.physics.groundHeight(p.pos.x, p.pos.z, p.pos.y + 0.1).y >= ARCHER_AI.climbDrop;
 }
 
+const DRILL_NO_SHOT_SEC = 1.0;
+const DRILL_SPOT_SEP = 3.5;
+const DRILL_FRIENDLY_HIGH_DELTA = 2.3; // m: yard-only elevation earning the 3 m small-friend stop-short (2.5 m wall-walk; Lead 9b6c0f8f)
+const DRILL_WALK_LEVEL_DY = 1.0;       // m: yard ring fallback stays on the archer's own walk level (Lead 9b6c0f8f)
+const DRILL_HIGH_HOLD_DY = 1.5;
+const DRILL_DECK_DY = 0.35;            // m: max height delta from starting raised deck (refuses ramps & stairs; Lead 7796ce86)
+const DRILL_DECK_MIN_SEP = 2.5;        // m: min XZ separation while moving on a raised deck (guarantees >= 2.0 m final; Lead 7d734a22)
+/** Per-search query counters for drillSpot (printed in drill.test.ts; Lead 7d734a22). */
+export const drillSpotStats = { searches: 0, groundProbes: 0, sightLines: 0 };        // m: last-three yard archer >= 1.5 m above player stays on the walk and shoots (Lead 9b6c0f8f)
 const R = BODY_SIZE.ninja.radius;
 const H = BODY_SIZE.ninja.height;
 /** The footprint trunkUnder samples (x, z pairs): groundTop's own (the centre and the four corners at one body radius). */
@@ -614,6 +624,9 @@ function turnHeld(self: ArcherActor, ids: ReadonlySet<number> | undefined, ctx: 
   return false;
 }
 
+/** `isSmallFriend`, per man. */
+const SMALL_FRIEND = new WeakMap<Actor, { battles: SimContext['level']['battles']; small: boolean }>();
+
 // ---------------------------------------------------------------- ARCH-RETIRE.1: one live archer per spawn id per sim
 /** The archer that holds each spawn id in a simulation (its physics world): the adoption / duplicate rule. */
 const LIVE_ARCHERS = new WeakMap<object, Map<number, ArcherActor>>();
@@ -645,6 +658,8 @@ export class ArcherActor implements EnemyActor, PressureArcher {
   private readonly authoredPost: Vec3;
   /** Garden/siege fodder mark (`EnemySpawn.fodder`; read by `PlayerCombat.onKill` for quarter kills). */
   readonly fodder: boolean;
+  /** Spawn belongs to a battle with `yard` (drill-yard rules: normal HP, 2.3 m friend allowance, walk hold; Lead 53275c51 / 9b6c0f8f). */
+  private yardBat: boolean;
   /** EnemySpawn.tightFriendArc: every friend check of hers is the solved arc's, with friendlyClearTight (friendOnPath). */
   private readonly tightFriendArc: boolean;
   readonly health: Health;
@@ -711,6 +726,13 @@ export class ArcherActor implements EnemyActor, PressureArcher {
   private returning = false;
   private flourish = 0;
   private sitting = false;
+  /** TRAINING AT HER POST (EnemySpawn.rest 'drill'): a pose on the sim's clock; no arrow loosed and no warning opened. */
+  private drills = false;
+  /** Seconds standing in a drill-yard battle without a clear shot (replan threshold = DRILL_NO_SHOT_SEC). */
+  private drillNoShotT = 0;
+  /** Starting Y of a raised deck in a yard battle: once set, she never leaves this deck (not even down a ramp/stair; Lead 7796ce86). */
+  private deckY: number | null = null;
+  private deckChecked = false;
   private standT = 0;
   private shoutIn: number | null = null;
   private alertReason: AlertReason = 'sight';
@@ -909,13 +931,17 @@ export class ArcherActor implements EnemyActor, PressureArcher {
   constructor(
     spawn: EnemySpawn,
     private readonly deps: EnemyDeps,
+    level?: Level,
   ) {
     this.id = spawn.id;
     this.groupId = spawn.groupId;
     this.fortId = spawn.fortId;
     this.fodder = !!spawn.fodder;
     this.tightFriendArc = !!spawn.tightFriendArc;
-    this.health = new Health(spawn.debugHp ?? (this.fodder ? ARCHER_AI.fodderHp : ARCHER.hp));
+    // Lead 53275c51: in a drill-yard battle (`battle.yard`), marked (`fodder: true`) archers keep the mark
+    // (picture & friend allowance) but take ordinary ARCHER.hp (28); garden fodder stays at ARCHER_AI.fodderHp (20).
+    this.yardBat = !!(level && battleOf(level, spawn.groupId)?.yard);
+    this.health = new Health(spawn.debugHp ?? (this.fodder && !this.yardBat ? ARCHER_AI.fodderHp : ARCHER.hp));
     this.guardBox = spawn.guardBox ?? null;
     this.authoredPost = { ...spawn.pos };
     this.pos = { ...spawn.pos };
@@ -933,6 +959,7 @@ export class ArcherActor implements EnemyActor, PressureArcher {
     }
     this.rests = spawn.rest === 'sit' && !this.route;
     this.sitting = this.rests && !this.returning;
+    this.drills = spawn.rest === 'drill' && !this.route;
     this.rng = new Rng((Math.imul(spawn.id, 2654435761) ^ 0x5a17) >>> 0);
     this.steer = new Steering(this.rng.chance(0.5) ? 1 : -1);
     this.variance = classVariance(spawn.id);
@@ -1253,7 +1280,9 @@ export class ArcherActor implements EnemyActor, PressureArcher {
     if (ctx.time < this.distractUntil) return false;
     // A-SLEEP.1: any other living body close enough to push it by separation keeps it awake (shared/rest)
     if (bodyNearby(ctx, this)) return false;
-    return groupAtRest(this, this.squad, ctx);
+    const rest = groupAtRest(this, this.squad, ctx);
+    if (rest && this.drilling()) { this.anim = 'drill'; this.animTime = ctx.time; }
+    return rest;
   }
   /**
    * A LOOKOUT ASLEEP: beyond ACTIVATION.full she neither sees (watchRange) nor hears him, and all her update does is run her
@@ -1816,7 +1845,22 @@ export class ArcherActor implements EnemyActor, PressureArcher {
     this.keeps = bound && !this.dead && standsBy(ctx.physics, this);
     this.step(ctx);
     if (this.admission !== 'admitted') return;
+    if (!this.yardBat && battleOf(ctx.level, this.groupId)?.yard) this.yardBat = true;
+    if (!this.deckChecked && this.placed && this.grounded && this.yardBat) {
+      this.deckChecked = true;
+      if (this.isRaisedDeck(ctx.physics)) this.deckY = this.pos.y;
+    }
     keepOnSide(ctx, this.steer.closed, from, this, R, H); // (the edge stops whatever moved her, as a wall does)
+    if (this.deckY !== null && Math.abs(this.pos.y - this.deckY) > DRILL_DECK_DY) {
+      if (!this.grounded || Math.abs(from.y - this.deckY) > DRILL_DECK_DY) {
+        // Knocked off the deck by a blow / charged circle: release the deck lock once she lands on the floor so she fights normally there.
+        if (this.grounded && Math.abs(this.pos.y - this.deckY) > 1.0) this.deckY = null;
+      } else {
+        // Voluntary step onto a ramp/stair: stop cleanly at the deck's edge without stepping down.
+        this.pos.x = from.x; this.pos.y = from.y; this.pos.z = from.z;
+        this.vel.x = 0; this.vel.z = 0;
+      }
+    }
     if (this.actArrived && wasOnAct) {
       this.actGroundChecks++;
       if (!inArena(ctx.physics, this, this.pos.x, this.pos.z, this.pos.y)) {
@@ -2703,6 +2747,139 @@ export class ArcherActor implements EnemyActor, PressureArcher {
    * middle, little travel, high ground; a path passing within retreatWithin of the player is refused.
    * Cost: ≤ 3 × 12 + 2 = 38 candidates, each ≤ 27 path samples (5 ground probes + 1 box query) and one sight ray.
    */
+  /** True when another living archer in this squad stands within `minSep` m in XZ (prevents stopping on a mate's lap mid-walk). */
+  private nearOtherBow(minSep: number): boolean {
+    if (!this.squad) return false;
+    for (const m of this.squad.members.values()) {
+      if (m !== this && m.alive() && m instanceof ArcherActor && distXZ(this.pos, m.pos) < minSep) return true;
+    }
+    return false;
+  }
+
+  /** Step 3 m along her own raised deck away from the nearest crowding archer (keeps minPair >= 2 m without leaving the deck). */
+  private deckStepAway(phys: PhysicsWorld): Vec3 | null {
+    if (!this.squad || this.deckY === null) return null;
+    let nearest: Vec3 | null = null;
+    let bestD = Infinity;
+    for (const m of this.squad.members.values()) {
+      if (m === this || !m.alive() || !(m instanceof ArcherActor)) continue;
+      const d = distXZ(this.pos, m.pos);
+      if (d < bestD) { bestD = d; nearest = m.pos; }
+    }
+    if (!nearest) return null;
+    const dirs: readonly [number, number][] = [[1, 0], [-1, 0], [0, 1], [0, -1]];
+    let best: Vec3 | null = null;
+    let bestDist = Infinity;
+    let fallback: Vec3 | null = null;
+    let fallbackScore = bestD;
+    for (const [dx, dz] of dirs) {
+      if (dx * (this.pos.x - nearest.x) + dz * (this.pos.z - nearest.z) < -0.1) continue;
+      for (let step = 2.5; step <= 20; step += 2.5) {
+        const x = this.pos.x + dx * step, z = this.pos.z + dz * step;
+        const g = groundTop(phys, x, z, this.deckY + 1.0);
+        if (!g || g.trunk || Math.abs(g.y - this.deckY) > DRILL_DECK_DY) break;
+        const cand = { x, y: g.y, z };
+        if (hazardAt(phys, cand) || !phys.isFree(bodyBox({ pos: cand, radius: R, height: H }))) continue;
+        let minM = Infinity;
+        for (const m of this.squad.members.values()) {
+          if (m !== this && m.alive() && m instanceof ArcherActor) minM = Math.min(minM, distXZ(cand, m.pos));
+        }
+        if (minM >= DRILL_DECK_MIN_SEP && step < bestDist) { bestDist = step; best = cand; }
+        if (minM > fallbackScore) { fallbackScore = minM; fallback = cand; }
+      }
+    }
+    return best ?? fallback;
+  }
+
+  /** True when the archer stands on a narrow raised deck (a drop > stepDown lies within 2.5 m along any cardinal axis). */
+  private isRaisedDeck(phys: PhysicsWorld): boolean {
+    const dirs: readonly [number, number][] = [[2.5, 0], [-2.5, 0], [0, 2.5], [0, -2.5]];
+    for (const [dx, dz] of dirs) {
+      const g = groundTop(phys, this.pos.x + dx, this.pos.z + dz, this.pos.y + 1.0);
+      if (!g || this.pos.y - g.y > ARCHER_AI.stepDown) return true;
+    }
+    return false;
+  }
+
+  /** Find a clear-LOS yard spot for a drill-yard archer (near or far), keeping >= DRILL_SPOT_SEP from other bows and their goals.
+   *  On a raised deck, probes ONLY along her own deck (±X / ±Z at deckY ± DRILL_DECK_DY, stopping at deck edges/ramps); returns null if none. */
+  private drillSpot(ctx: SimContext, P: Vec3, onDeck = false): Vec3 | null {
+    drillSpotStats.searches++;
+    const taken: Vec3[] = [];
+    if (this.squad) {
+      for (const m of this.squad.members.values()) {
+        if (m === this || !m.alive()) continue;
+        if (m instanceof ArcherActor) {
+          taken.push(m.pos);
+          if (m.goal) taken.push(m.goal);
+        }
+      }
+    }
+    const farEnough = (pt: Vec3) => taken.every((q) => distXZ(pt, q) >= DRILL_SPOT_SEP);
+    const phys = ctx.physics;
+    const pChest = { x: P.x, y: P.y + 1.2, z: P.z };
+    const reach = this.reachNow(ctx) - 1.0;
+
+    if (onDeck) {
+      const dyRef = this.deckY ?? this.pos.y;
+      let best: Vec3 | null = null;
+      let bestD = Infinity;
+      const dirs: readonly [number, number][] = [[1, 0], [-1, 0], [0, 1], [0, -1]];
+      for (const [dx, dz] of dirs) {
+        for (let step = 4; step <= 60; step += 4) {
+          const x = this.pos.x + dx * step;
+          const z = this.pos.z + dz * step;
+          drillSpotStats.groundProbes++;
+          const g = groundTop(phys, x, z, dyRef + 1.0);
+          if (!g || g.trunk || Math.abs(g.y - dyRef) > DRILL_DECK_DY) break; // deck edge, ramp, or stair
+          const cand = { x, y: g.y, z };
+          if (this.actGroundBat && !inArena(phys, this, x, z, g.y)) continue;
+          if (distXZ(cand, P) > reach) continue;
+          if (!farEnough(cand)) continue;
+          const dMe = distXZ(this.pos, cand);
+          if (dMe >= bestD) continue;
+          if (hazardAt(phys, cand)) continue;
+          if (!phys.isFree(bodyBox({ pos: cand, radius: R, height: H }))) continue;
+          const from = { x, y: g.y + 1.3, z };
+          drillSpotStats.sightLines++;
+          if (!phys.lineOfSight(from, pChest, isOpenRail)) continue;
+          best = cand;
+          bestD = dMe;
+        }
+      }
+      return best;
+    }
+
+    const local = this.planBand(ctx, P) ?? this.planBand(ctx, P, ARCHER_AI.farRadii);
+    if (local && farEnough(local)) return local;
+
+    let best: Vec3 | null = null;
+    let bestD = Infinity;
+    for (const r of [10, 14, 18, 24, 30, 36]) {
+      for (let i = 0; i < 12; i++) {
+        const ang = (i / 12) * Math.PI * 2;
+        const x = P.x + Math.sin(ang) * r;
+        const z = P.z + Math.cos(ang) * r;
+        drillSpotStats.groundProbes++;
+        const g = groundTop(phys, x, z, this.pos.y + 2.5);
+        if (!g || g.trunk || Math.abs(g.y - this.pos.y) > DRILL_WALK_LEVEL_DY) continue;
+        const cand = { x, y: g.y, z };
+        if (this.actGroundBat && !inArena(phys, this, x, z, g.y)) continue;
+        if (!farEnough(cand)) continue;
+        const dMe = distXZ(this.pos, cand);
+        if (dMe >= bestD) continue;
+        if (hazardAt(phys, cand)) continue;
+        if (!phys.isFree(bodyBox({ pos: cand, radius: R, height: H }))) continue;
+        const from = { x, y: g.y + 1.3, z };
+        drillSpotStats.sightLines++;
+        if (!phys.lineOfSight(from, pChest, isOpenRail)) continue;
+        best = cand;
+        bestD = dMe;
+      }
+    }
+    return best ?? local;
+  }
+
   private planBand(ctx: SimContext, P: Vec3, radii: readonly number[] = ARCHER_AI.ringRadii): Vec3 | null {
     this.searches++;
     this.lastPlanStep = Math.round(ctx.time / FIXED_DT);
@@ -3032,6 +3209,74 @@ export class ArcherActor implements EnemyActor, PressureArcher {
             return;
           }
         }
+      }
+    }
+
+    // DRILL YARD ORDERS (Lead d1ff1f07 / 7e35cd34): undefined outside the drill yard's battle (0 effect anywhere else).
+    const drill = drillOrder(this);
+    if (!drill || hasShotHere) this.drillNoShotT = 0;
+    else this.drillNoShotT += ctx.dt;
+    if (drill) {
+      if (this.deckY !== null) {
+        // Raised-deck yard archer (Lead 7d734a22 / 7796ce86): NEVER leaves her starting deck (not for `last`, not down a ramp).
+        const crowded = this.nearOtherBow(DRILL_DECK_MIN_SEP);
+        if (crowded) {
+          // Step away along her own deck first so no two bows ever grind or end within 2 m of each other.
+          const away = this.deckStepAway(ctx.physics);
+          if (away) {
+            this.goal = null;
+            this.role = 'reposition';
+            this.moveTo(ctx, away, speed, ARCHER_AI.arrive, false);
+            this.wantYaw = facing;
+            return;
+          }
+        }
+        if (!hasShotHere) {
+          if (this.nextPlan <= 0 && takePlanTicket(ctx) && (drill.close || this.drillNoShotT >= DRILL_NO_SHOT_SEC)) {
+            this.goal = this.drillSpot(ctx, P, true);
+            this.nextPlan = ARCHER_AI.replan;
+          }
+          if (this.goal) {
+            this.role = 'reposition';
+            const st = this.moveTo(ctx, this.goal, speed, ARCHER_AI.arrive, false);
+            if (st === 'blocked' || st === 'arrived') {
+              this.goal = null;
+              this.nextPlan = Math.max(this.nextPlan, ARCHER_AI.replan);
+            }
+          } else {
+            this.role = 'guard';
+            this.vel.x = 0;
+            this.vel.z = 0;
+          }
+        } else {
+          // Has a clear line and >= 2.2 m from other deck bows: hold her deck spot and shoot (never retreat off a ramp).
+          this.goal = null;
+          this.role = 'guard';
+          this.vel.x = 0;
+          this.vel.z = 0;
+        }
+        this.wantYaw = facing;
+        return;
+      }
+      if (drill.last && d > 11.2 && this.pos.y - P.y < DRILL_HIGH_HOLD_DY) {
+        // Last three alive on his level: close in to 9–12 m even with a clear line (still asks the far lane before drawing above).
+        this.role = 'reposition';
+        this.moveTo(ctx, P, speed, 10.5, false);
+        this.wantYaw = facing;
+        return;
+      }
+      if (!hasShotHere && (drill.close || this.drillNoShotT >= DRILL_NO_SHOT_SEC)) {
+        // Yard-floor archer without a shot (near or far): replan at her normal replan rhythm through takePlanTicket.
+        if (this.nextPlan <= 0 && takePlanTicket(ctx)) {
+          this.goal = this.drillSpot(ctx, P, false) ?? P;
+          this.nextPlan = ARCHER_AI.replan;
+        }
+        const to = this.goal ?? P;
+        this.role = 'reposition';
+        const st = this.moveTo(ctx, to, speed, to === P ? 10.5 : ARCHER_AI.arrive, false);
+        if (st === 'blocked' || st === 'arrived') this.nextPlan = Math.max(this.nextPlan, ARCHER_AI.replan);
+        this.wantYaw = facing;
+        return;
       }
     }
 
@@ -3738,6 +3983,12 @@ export class ArcherActor implements EnemyActor, PressureArcher {
   /** Small friend eligible for the elevated 3 m early-end (Lead e5a177d5): fodder or small class (`blade`, `bandit`, `archer`)
    *  that is NOT listed in any battle's `mains` and NOT a boss or major class (heavy, berserker, lieutenant, ronin, etc.). */
   private isSmallFriend(ctx: SimContext, a: Actor): boolean {
+    // (what he is never changes, and his view is dear to build: asked once per man and per list of battles)
+    let known = SMALL_FRIEND.get(a);
+    if (known?.battles !== ctx.level.battles || !known) SMALL_FRIEND.set(a, (known = { battles: ctx.level.battles, small: this.looksSmall(ctx, a) }));
+    return known.small;
+  }
+  private looksSmall(ctx: SimContext, a: Actor): boolean {
     if (ctx.level.battles) {
       for (const b of ctx.level.battles) {
         if (b.acts?.some((act) => act.mains?.includes(a.id))) return false;
@@ -3774,12 +4025,14 @@ export class ArcherActor implements EnemyActor, PressureArcher {
   }
   /** Distance (m) before the target where the friend check ends for small friends: 3 m for an elevated fodder archer, 0.5 m otherwise. */
   private smallStopShort(targetFeetY?: number, fromY = this.pos.y): number {
-    return this.fodder && targetFeetY !== undefined && fromY - targetFeetY >= ARCHER_AI.friendlyHighDelta
+    const highDelta = this.yardBat ? DRILL_FRIENDLY_HIGH_DELTA : ARCHER_AI.friendlyHighDelta;
+    return this.fodder && targetFeetY !== undefined && fromY - targetFeetY >= highDelta
       ? ARCHER_AI.friendlyStopShortHigh : ARCHER_AI.friendlyStopShort;
   }
   /** Straight-line friend check used in planBand, couldDraw, eligibility, and atBay (stops 3 m short for small friends on elevated fodder).
    *  With `tightFriendArc` there is no straight line: it asks friendOnPath about the arrow she would loose, as the release does. */
   private friendOnLine(ctx: SimContext, bow: Vec3, chest: Vec3, targetFeetY?: number, fromY = this.pos.y, pre?: { small: Box3[]; major: Box3[] }): boolean {
+    if (this.yardBat) return false; // (Lead cc64cbd2: yard bows shoot past their own side; stones still stop them)
     if (this.tightFriendArc) return this.friendOnPath(ctx, bow, solveShot(bow, chest, this.arrowParams()), targetFeetY, fromY, pre);
     const d = dist3(bow, chest);
     if (d <= 0.01) return false;
@@ -3799,6 +4052,7 @@ export class ArcherActor implements EnemyActor, PressureArcher {
   /** Solved-arc friend check at release (same elevated 3 m early-end for small friends on fodder archers; non-fodder identical to main).
    *  With `tightFriendArc` it is her ONE friend check, from the choice of her place to the release: friendlyClearTight round the arc, cut at its end. */
   friendOnPath(ctx: SimContext, bow: Vec3, shot: ArrowShot, targetFeetY = ctx.player?.pos.y, fromY = this.pos.y, pre?: { small: Box3[]; major: Box3[] }): boolean {
+    if (this.yardBat) return false; // (Lead cc64cbd2: yard bows never abort a draw for their own side)
     const sp = Math.hypot(shot.vel.x, shot.vel.y, shot.vel.z) || 1;
     const untilMajor = Math.max(0, shot.flight - ARCHER_AI.friendlyStopShort / sp);
     if (untilMajor <= 0) return false;
@@ -4387,15 +4641,22 @@ export class ArcherActor implements EnemyActor, PressureArcher {
     if (speed > NINJA.investigateSpeed + 0.5) return 'run';
     if (speed > 0.3) return 'walk';
     if (this.aware === 'suspicious' || this.aware === 'searching') return 'suspicious';
-    return 'idle';
+    return this.drilling() ? 'drill' : 'idle';
+  }
+  /** She trains only unaware, at her post and facing postYaw: never on her way home or while turning. */
+  private drilling(): boolean {
+    return this.drills && this.aware === 'unaware' && !this.returning && distXZ(this.pos, this.post) <= 0.4 && Math.abs(angleDiff(this.yaw, this.postYaw)) < 0.2;
   }
 
   private updateAnim(dt: number): void {
     const a = this.currentAnim();
+    const now = this.lastCtx?.time ?? 0;
     if (a !== this.anim) {
       this.anim = a;
-      this.animTime = 0;
-    } else this.animTime += dt;
+      this.animTime = a === 'drill' ? now : 0;
+    } else {
+      this.animTime = a === 'drill' ? now : this.animTime + dt;
+    }
   }
 
   view(): CharacterView {
@@ -4493,7 +4754,7 @@ function segPointDistXZ(a: Vec3, b: Vec3, p: Vec3): number {
 }
 
 /** EnemyFactory for archers (wire it as byClass({ blade: createNinja, archer: createArcher, … })). Actor id = spawn.id. */
-export const createArcher = (spawn: EnemySpawn, _level: Level, deps: EnemyDeps): ArcherActor => new ArcherActor(spawn, deps);
+export const createArcher = (spawn: EnemySpawn, level: Level, deps: EnemyDeps): ArcherActor => new ArcherActor(spawn, deps, level);
 
 export const isArcher = (a: Actor): a is ArcherActor => a instanceof ArcherActor;
 

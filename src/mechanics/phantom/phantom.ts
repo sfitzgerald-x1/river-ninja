@@ -33,6 +33,7 @@ import { TURN } from '../shared/turn';
 import { keepOnSide } from '../enemies/edge';
 import { FODDER_HP } from '../enemies/ninja';
 import { hazardAt, NinjaActor, safeFooting, Squad, squadFor, Steering, type SteerResult } from '../enemies';
+import { drillOrder } from '../enemies/drillYard';
 import { fanRun } from '../enemies/tideFan';
 import { deliverHit, Health, launchOf, makeHit, NO_HIT, type HitResultEx } from '../shared/damage';
 import { classVariance, fortOf, isBossActor, isEnemyActor, type AlertReason, type EnemyActor, type EnemyDeps } from '../shared/enemy';
@@ -510,6 +511,8 @@ export class PhantomActor implements EnemyActor, Hunter {
   /** #470: where it goes if every exit off an un-standable top is blocked (its validated spawn). */
   private readonly topHome: Vec3;
   private readonly postYaw: number;
+  private readonly drills: boolean;
+  private order: ReturnType<typeof drillOrder>;
   /** Its post as its spawn has it (`post` may move): where `restart` puts it. */
   private readonly firstPost: Vec3;
   private route: Vec3[] | null;
@@ -718,11 +721,13 @@ export class PhantomActor implements EnemyActor, Hunter {
     // the plain phantom's
     this.fodder = !!spawn.fodder;
     const hp = this.ambush ? PHANTOM.snow.hp : PHANTOM.hp;
-    this.health = new Health(this.fodder && spawn.debugHp === undefined ? Math.min(hp, FODDER_HP) : hp);
+    // Yard ranks keep the offscreen warning rule, not the garden's health cap.
+    this.health = new Health(this.fodder && spawn.debugHp === undefined && !(level && battleOf(level, this.groupId)?.yard) ? Math.min(hp, FODDER_HP) : hp);
     this.pos = { ...spawn.pos };
     this.post = { ...spawn.pos };
     this.topHome = { ...spawn.pos };
     this.yaw = this.wantYaw = this.postYaw = spawn.yaw;
+    this.drills = spawn.rest === 'drill';
     const route = spawn.patrol?.map((p) => ({ ...p })) ?? [];
     if (route.length === 1) {
       this.post = route[0];
@@ -2361,7 +2366,7 @@ export class PhantomActor implements EnemyActor, Hunter {
    *  step and of every sequence. The recovery is not part of the turn. */
   private settleTurn(ctx: SimContext): void {
     const t = this.squad?.turn;
-    if (!t || t.current() !== this.id || (!this.dead && ((this.seq === 'tell' && !this.returnPlain) || this.seq === 'leap'))) return;
+    if (!t || !t.mine(this.id) || (!this.dead && ((this.seq === 'tell' && !this.returnPlain) || this.seq === 'leap'))) return;
     if (this.squad!.members.get(this.id) === (this as unknown)) t.end(this.id, ctx.time); // (a corpse never ends the turn of a fresh one)
   }
   /** Would he see it arrive at `q`: its whole figure in his picture, and as the battle's runner asks it (a clear line to its middle)? */
@@ -2944,6 +2949,10 @@ export class PhantomActor implements EnemyActor, Hunter {
     });
     const beyond = this.edge(ctx, p); // (canSee asks it itself)
     this.heard = canHear(this.pos, p) && !beyond;
+    // A released fighter gets a group report, not new sight or hearing.
+    const order = drillOrder(this);
+    this.order = order && (order.last || order.close) && !beyond && !isPhased(p) && !stealthOf(p).untargetable ? order : undefined;
+    if (this.order && (!s.seen || this.aware !== 'alert')) this.becomeAlert(ctx, 'group', p.pos, p.vel);
     // (on patrol or standing, not yet alert) a LOUD player it hears or sees
     // (`hears`: on the ground just what `heard` says; through a hop out of a run, by the radius that run had)
     const radius = this.ambush ? 0 : loudRadius(this.loudness, p, ctx.time, dt);
@@ -3303,6 +3312,13 @@ export class PhantomActor implements EnemyActor, Hunter {
       const l = d || 1, far = off + 1;
       goal = d < off || d > off + 3 ? this.leashed({ x: target.x + ((this.pos.x - target.x) / l) * far, y: this.pos.y, z: target.z + ((this.pos.z - target.z) / l) * far }) : { ...this.pos };
       arrive = 0.4;
+    }
+    // A straggler makes for the player rather than a stale ring slot. Of
+    // the last three, walk into leap range even without a pressing place.
+    // No change to portal choice or the turn check on either kind of tell.
+    if (this.order && d > (this.order.last ? PHANTOM_AI.groundLeapMax : 12)) {
+      goal = this.leashed(target);
+      arrive = this.order.last ? PHANTOM_AI.groundLeapMax - 1 : 9;
     }
     // (the door line) never a ring slot / take-off / approach point that rests in the doorway while the close is pending
     const doorFix = !!this.doorFort && (inDoorway(this.doorFort, this.pos, R, 0.1) || inDoorway(this.doorFort, goal, R, 0.1));
@@ -5839,6 +5855,8 @@ export class PhantomActor implements EnemyActor, Hunter {
   }
 
   view(): CharacterView {
+    const drill = this.drills && !this.route && this.anim === 'idle' && this.aware === 'unaware' && this.grounded
+      && distXZ(this.pos, this.post) <= 0.4 && Math.abs(wrapAngle(this.yaw - this.postYaw)) < 0.2;
     return {
       id: this.id,
       kind: 'ninja',
@@ -5858,9 +5876,10 @@ export class PhantomActor implements EnemyActor, Hunter {
       pos: { ...this.pos },
       vel: { ...this.vel },
       yaw: this.yaw,
-      anim: this.anim,
+      anim: drill ? 'drill' : this.anim,
       // (main's clock; with activation on the same, asleep or awake — see animTime)
-      animTime: this.animTime,
+      // animStep observes the same ctx.time on updates and sleptStep alike.
+      animTime: drill ? Math.max(0, this.animStep) : this.animTime,
       animProgress: this.dead ? clamp(this.deadTime / NINJA.corpseTime, 0, 1) : this.progress(),
       comboIndex: 0,
       charge: 0,
