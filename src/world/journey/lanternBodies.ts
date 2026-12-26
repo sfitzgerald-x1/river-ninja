@@ -4,7 +4,7 @@
 // THE BODY is one upright cylinder. The drawing (render/world/architecture.ts, at scale 1): the foot 0.40 m from the middle to its edge, the roof's edge 0.595 m out at 1.84 to
 // 1.97 m, its point 2.24 m up. A radius of 0.45 is 5 cm outside the foot and under 15 cm inside the roof's edge. The top sheds whoever lands on it, and on a hunt's
 // ground it stays within the hunters' reach (2 m over the lowest ground at its foot: `huntMembership().tops`). The camera looks past it, and the renderer fades the lantern before the lens.
-import type { Level, Solid } from '../../core/contract';
+import type { Checkpoint, Level, Solid } from '../../core/contract';
 import { box3 } from '../../core/math';
 import { Heightfield } from '../../core/terrain';
 import { insidePolygon } from '../growthRules';
@@ -36,11 +36,28 @@ export const LANTERN_BODIES = {
     { from: [-15, 238], to: [-13.7, 238.5] },
     // the waystation's square: it stood on the fight ground of the squad there. The nearest place off it, off the blade's patrol and off the road
     { from: [53.5, 388], to: [58.5, 386.2], ground: true },
+    // the camp at the bamboo's junction J3: 6 m round its middle are kept free for a squad, and its body reached 8 cm into them
+    { from: [-15.51, 599.55], to: [-15.41, 599.62], ground: true },
+    // the Fort shrine's own: he ran into the corner between it and the toll gate's wall, and got no further (saveLanterns.test.ts)
+    { from: [29.6, -150.5], to: [29.53, -150.57] },
+    // the save lantern at the head of the garden's great stair: off the stair's last tread
+    { from: [-1.3, 912.6], to: [-1.3, 912.76] },
   ] as readonly { from: readonly [number, number]; to: readonly [number, number]; ground?: boolean }[],
 } as const;
 
 /** is this solid a lantern's body from here? */
 export const isLanternBody = (s: Solid): boolean => s.tag === LANTERN_BODIES.tag;
+/** The number of the body of a save point's OWN lantern, the one that marks it (`SHRINE.markerTag`, the nearest within 4 m), or null. It belongs beside its save point, so the
+ *  rules for the open ground there leave out this one piece and nothing else (the captain, 2026-12-26); that he gets away from it is played: saveLanterns.test.ts */
+export function ownLanternBody(level: Level, c: Pick<Checkpoint, 'pos'>): number | null {
+  let [best, id]: [number, number | null] = [4, null];
+  for (const d of level.decor) {
+    if (d.kind !== 'stoneLantern' || d.tag !== 'resume-shrine') continue;
+    const m = Math.hypot(d.pos.x - c.pos.x, d.pos.z - c.pos.z);
+    if (m < best) [best, id] = [m, LANTERN_BODIES.ids - d.id];
+  }
+  return id;
+}
 
 const r3 = (v: number) => Math.round(v * 1000) / 1000;
 

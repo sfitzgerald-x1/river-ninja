@@ -12,6 +12,7 @@ import { farPatches, shutGates } from '../../../game/shrineBarriers';
 import { createPlayer } from '../../../mechanics/player';
 import { driveRoute } from '../../../poc/world/routeDriver';
 import { buildJourney } from '../../ascent/journey';
+import { ownLanternBody } from '../lanternBodies';
 import { STRETCH_OF } from '../../stretch';
 import { longForm } from '../mode';
 import { fortGraph, palaceLift } from './graph';
@@ -99,9 +100,11 @@ describe("the palace's shrines", () => {
         expect(Math.hypot(pose!.x - c.pos.x, pose!.z - c.pos.z), s.key).toBeLessThan(1e-6);
         expect(Math.abs(pose!.y - c.pos.y), s.key).toBeLessThan(0.02);
         // 3 m of open ground: 1.5 m round him clear of every solid at body height, the floor level
-        const wall = Math.min(...L.solids.filter((q) => q.box.max.y > c.pos.y + 0.4 && q.box.min.y < c.pos.y + 1.7).map((q) => Math.hypot(Math.max(q.box.min.x - c.pos.x, c.pos.x - q.box.max.x, 0), Math.max(q.box.min.z - c.pos.z, c.pos.z - q.box.max.z, 0))));
+        // (but for its own lantern, by its number: that he gets away from it is played in saveLanterns.test.ts)
+        const own = ownLanternBody(L, c), floor = new PhysicsWorld({ ...L, solids: L.solids.filter((q) => q.id !== own) });
+        const wall = Math.min(...L.solids.filter((q) => q.id !== own && q.box.max.y > c.pos.y + 0.4 && q.box.min.y < c.pos.y + 1.7).map((q) => Math.hypot(Math.max(q.box.min.x - c.pos.x, c.pos.x - q.box.max.x, 0), Math.max(q.box.min.z - c.pos.z, c.pos.z - q.box.max.z, 0))));
         let level = 0;
-        const flat = (r: number) => Array.from({ length: 32 }, (_, i) => (i / 32) * 2 * Math.PI).every((a) => Math.abs(ph.groundHeight(c.pos.x + Math.cos(a) * r, c.pos.z + Math.sin(a) * r, c.pos.y + 1.5).y - c.pos.y) < 0.3);
+        const flat = (r: number) => Array.from({ length: 32 }, (_, i) => (i / 32) * 2 * Math.PI).every((a) => Math.abs(floor.groundHeight(c.pos.x + Math.cos(a) * r, c.pos.z + Math.sin(a) * r, c.pos.y + 1.5).y - c.pos.y) < 0.3);
         while (level < 6 && flat(level + 0.1)) level += 0.1;
         console.log(`PALACE SHRINES seed ${seed} ${s.key}: (${c.pos.x}, ${c.pos.y}, ${c.pos.z}), nearest solid ${wall.toFixed(2)} m, level floor to ${level.toFixed(1)} m`);
         expect(wall, s.key).toBeGreaterThanOrEqual(1.5);
@@ -121,7 +124,7 @@ describe("the palace's shrines", () => {
         expect(Math.hypot(dx, dz)).toBeGreaterThan(1);
         expect(Math.hypot(dx, dz)).toBeLessThan(1.5);
         expect(dx * Math.sin(yaw) + dz * Math.cos(yaw), `${s.key} lantern ahead`).toBeLessThan(0.5);
-        expect(Math.abs(l[0].pos.y - ph.groundHeight(l[0].pos.x, l[0].pos.z, c.pos.y + 1).y)).toBeLessThan(0.01);
+        expect(Math.abs(l[0].pos.y - floor.groundHeight(l[0].pos.x, l[0].pos.z, c.pos.y + 1).y)).toBeLessThan(0.01);
         const way = [...mainWay(L), ...WEST_WAY];
         let off = Infinity;
         for (let i = 1; i < way.length; i++) for (let t = 0; t <= 1; t += 0.01) off = Math.min(off, Math.hypot(way[i - 1][0] + (way[i][0] - way[i - 1][0]) * t - l[0].pos.x, way[i - 1][1] + (way[i][1] - way[i - 1][1]) * t - l[0].pos.z));
@@ -254,7 +257,8 @@ describe("the palace's shrines", () => {
     it(`seed ${seed}: the Forecourt shrine stands 1.90 m from his court's south wall, nothing nearer, 15.62 m from the west red and ≥ 16 m from the other four and the stair's squad`, T, () => {
       const L = journey(seed), c = at(L, 'Forecourt shrine').pos;
       const gap = (q: Level['solids'][number]) => Math.hypot(Math.max(q.box.min.x - c.x, c.x - q.box.max.x, 0), Math.max(q.box.min.z - c.z, c.z - q.box.max.z, 0));
-      const near = L.solids.filter((q) => q.box.max.y > c.y + 0.3 && q.box.min.y < c.y + 2.5).sort((a, b) => gap(a) - gap(b))[0];
+      const own = ownLanternBody(L, at(L, 'Forecourt shrine')); // (its own lantern stands beside it)
+      const near = L.solids.filter((q) => q.id !== own && q.box.max.y > c.y + 0.3 && q.box.min.y < c.y + 2.5).sort((a, b) => gap(a) - gap(b))[0];
       expect(near.tag).toBe('temple-wall');
       expect(near.box.max.z, "the south wall's inner face").toBeCloseTo(906.6, 3);
       expect(gap(near)).toBeCloseTo(1.9, 2);

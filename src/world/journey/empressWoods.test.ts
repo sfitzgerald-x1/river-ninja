@@ -9,6 +9,7 @@ import { buildJourney, JOURNEY_PARTS } from '../ascent/journey';
 import { legBudgetProblems } from '../relief';
 import { inShort, levelDiff } from '../featureOnly.testkit';
 import { DEN_WAY_ON, EMPRESS_WOODS, EMPRESS_WOODS_ON, EMPRESS_WOODS_TAG, empressOpen, inCrownLane } from './empressWoods';
+import { LANTERN_BODIES_ON } from './lanternBodies';
 import { lateFaults, lateOwn, within, without } from './latePieces.testkit';
 import { longForm } from './mode';
 
@@ -19,11 +20,15 @@ const mid = (s: Solid) => ({ x: (s.box.min.x + s.box.max.x) / 2, z: (s.box.min.z
 const gap = (a: Solid, b: Solid) => Math.hypot(Math.max(a.box.min.x - b.box.max.x, 0, b.box.min.x - a.box.max.x), Math.max(a.box.min.z - b.box.max.z, 0, b.box.min.z - a.box.max.z));
 
 function build(seed: number) {
-  EMPRESS_WOODS_ON.on = false;
-  let off: Level;
-  try { off = buildJourney(seed); } finally { EMPRESS_WOODS_ON.on = true; }
-  const t0 = performance.now();
-  const on = buildJourney(seed);
+  // (without the lanterns' bodies on both sides: they come last of all and take their lanterns' numbers; lanternBodies.test.ts)
+  EMPRESS_WOODS_ON.on = LANTERN_BODIES_ON.on = false;
+  let off: Level, on: Level, t0: number;
+  try {
+    off = buildJourney(seed);
+    EMPRESS_WOODS_ON.on = true;
+    t0 = performance.now();
+    on = buildJourney(seed);
+  } finally { EMPRESS_WOODS_ON.on = LANTERN_BODIES_ON.on = true; }
   const ms = performance.now() - t0;
   // (its own pieces by the ids it was given: the stream bridge's are built after it)
   const own = lateOwn(on, (q) => q.decor.some((d) => d.tag === EMPRESS_WOODS_TAG) && !q.checks.den, 'empress woods');

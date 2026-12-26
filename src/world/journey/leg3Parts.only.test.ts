@@ -19,6 +19,7 @@ import { RONIN_WAY_WOODS_ON } from './roninWayWoods';
 import { GATE_TOPS, GATE_TOPS_ON } from './gateTops';
 import { GATES_FORK, GATES_FORK_ON } from './gatesFork';
 import { lateFaults, lateOwn, within, type LateOwn } from './latePieces.testkit';
+import { LANTERN_BODIES_ON } from './lanternBodies';
 import { KNIGHT_POSTS_ON, LEG3 } from './leg3';
 import type { LegStructures } from './types';
 
@@ -30,7 +31,8 @@ type Lists = { solids: readonly Solid[]; decor: readonly Decor[] };
 
 // ------------------------------------------------------------------------------------------------ the builds
 // (the two patches of wood are off in every build here: they keep clear of the other parts, so they differ with them; autumnPatches.test.ts)
-const SWITCHES = { bank: FAR_BANK_ON, fork: GATES_FORK_ON, tops: GATE_TOPS_ON, posts: KNIGHT_POSTS_ON, patches: AUTUMN_PATCHES_ON, maples: AUTUMN_PATH_MAPLES_ON, roninWay: RONIN_WAY_WOODS_ON };
+// (and the lanterns' bodies: they take their lanterns' numbers, which differ with the parts; lanternBodies.test.ts)
+const SWITCHES = { bank: FAR_BANK_ON, fork: GATES_FORK_ON, tops: GATE_TOPS_ON, posts: KNIGHT_POSTS_ON, patches: AUTUMN_PATCHES_ON, maples: AUTUMN_PATH_MAPLES_ON, roninWay: RONIN_WAY_WOODS_ON, lanterns: LANTERN_BODIES_ON };
 type Name = keyof typeof SWITCHES;
 const NAMES = Object.keys(SWITCHES) as Name[];
 /** what is ON in each build; every switch not named is off. (The posts are on, as shipped, wherever they are not the question) */

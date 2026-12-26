@@ -13,6 +13,7 @@ import { Sim } from '../../../core/sim';
 import { components } from '../../../game/registry';
 import { isUnstandableTop } from '../../../mechanics/shared/kinematics';
 import { buildJourney } from '../../ascent/journey';
+import { ownLanternBody } from '../lanternBodies';
 import { TEMPLE_COURT_GROUND_ON } from '../../palaceGround';
 import { SLIDE_TOP_MAX_WIDTH } from '../../slideTop';
 import { ARROW_WALK } from './arrowWalk';
@@ -378,10 +379,12 @@ describe("the temple's garden, its walls (seed 1)", () => {
     expect(new PhysicsWorld(without((s) => s.tag === tag)).isFree(room), 'the control: without it the way is open').toBe(true);
   });
 
-  it('the way in: its passage and its landing are one level floor, stone down to the ground, with no rail on it and nothing else', () => {
+  it('the way in: its passage and its landing are one level floor, stone down to the ground, with no rail on it and nothing else but the save point’s own lantern', () => {
     const { top, passage: Q, floor: F } = TERRACE;
     const wrong = (l: Level): string[] => {
-      const bad: string[] = [], ph = new PhysicsWorld(l), near = around(l);
+      // (by its number, and only this one: `ownLanternBody`)
+      const own = ownLanternBody(l, l.checkpoints.find((c) => c.name === 'Garden gate shrine')!), clear = { ...l, solids: l.solids.filter((q) => q.id !== own) };
+      const bad: string[] = [], ph = new PhysicsWorld(clear), near = around(clear);
       for (const [what, r] of [['the passage', Q], ['the landing', F]] as const) for (let x = r.x0 + 0.125; x < r.x1; x += 0.25) for (let z = r.z0 + 0.125; z < r.z1; z += 0.25) {
         // (looked at from as high as gate 3's passage lets him stand)
         const g = ph.groundHeight(x, z, top + 2.3), at = `${what} at (${x.toFixed(2)}, ${z.toFixed(2)})`;

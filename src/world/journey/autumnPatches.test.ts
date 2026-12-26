@@ -12,6 +12,7 @@ import { CHAINS, chainStep, realPlayer } from '../realTries.testkit';
 import { legBudgetProblems } from '../relief';
 import { AUTUMN_PATCHES_ON, isAutumnPatches } from './autumnPatches';
 import { AUTUMN_PATH_MAPLES_ON } from './autumnPathMaples';
+import { LANTERN_BODIES_ON } from './lanternBodies';
 import { RONIN_WAY_WOODS_ON } from './roninWayWoods';
 import { DEN } from './den';
 import { inCrownLane } from './empressWoods';
@@ -26,13 +27,15 @@ type Patch = keyof typeof PATCHES;
 const NAMES: readonly Patch[] = ['slope', 'meadow'];
 const inPatch = (n: Patch, x: number, z: number) => { const [x0, z0, x1, z1] = PATCHES[n]; return x >= x0 && x <= x1 && z >= z0 && z <= z1; };
 
-// (without #734's autumnPathMaplesAfterStretch or roninWayWoodsAfterStretch, which run later and react to what already stands)
+// (without #734's autumnPathMaplesAfterStretch or roninWayWoodsAfterStretch, which run later and react to what already stands; nor the lanterns' bodies, which come last of all:
+//  lanternBodies.test.ts holds them against walls, trails and posts)
 const build = (seed: number, on: boolean): Level => {
-  const [was, maples, ronin] = [AUTUMN_PATCHES_ON.on, AUTUMN_PATH_MAPLES_ON.on, RONIN_WAY_WOODS_ON.on];
+  const [was, maples, ronin, bodies] = [AUTUMN_PATCHES_ON.on, AUTUMN_PATH_MAPLES_ON.on, RONIN_WAY_WOODS_ON.on, LANTERN_BODIES_ON.on];
   AUTUMN_PATCHES_ON.on = on;
   AUTUMN_PATH_MAPLES_ON.on = false;
   RONIN_WAY_WOODS_ON.on = false;
-  try { return buildJourney(seed); } finally { AUTUMN_PATCHES_ON.on = was; AUTUMN_PATH_MAPLES_ON.on = maples; RONIN_WAY_WOODS_ON.on = ronin; }
+  LANTERN_BODIES_ON.on = false;
+  try { return buildJourney(seed); } finally { AUTUMN_PATCHES_ON.on = was; AUTUMN_PATH_MAPLES_ON.on = maples; RONIN_WAY_WOODS_ON.on = ronin; LANTERN_BODIES_ON.on = bodies; }
 };
 const mid = (s: Solid): XZ => [(s.box.min.x + s.box.max.x) / 2, (s.box.min.z + s.box.max.z) / 2];
 const rad = (s: Solid) => (s.box.max.x - s.box.min.x) / 2;

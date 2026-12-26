@@ -10,6 +10,7 @@ import { STRETCH_OF } from '../stretch';
 import { TRUNK_COLUMN_HEIGHT, trunkBaseRadius } from '../trunks';
 import { WATCH_V2, WATCH_V2_TAGS, WATCH_V2_WHEEL, watchV2Flights } from './watchV2';
 import { WATCH_V2_FIGHT } from './watchV2Fight';
+import { LANTERN_BODIES_ON } from './lanternBodies';
 import { RONIN_WAY_WOODS_ON } from './roninWayWoods';
 import { WATCH_V2_ON } from './watchV2On';
 import { WATCH_V2_WOODS as W, watchV2Approach, watchV2LookoutPosts, watchV2TrailNear, watchV2WoodsArea, watchV2WoodsTallest } from './watchV2Woods';
@@ -18,10 +19,11 @@ const LONG = 600_000;
 type XZ = { x: number; z: number };
 
 const build = (on: boolean): Level => {
-  const [was, ronin] = [WATCH_V2_ON.on, RONIN_WAY_WOODS_ON.on];
+  const [was, ronin, bodies] = [WATCH_V2_ON.on, RONIN_WAY_WOODS_ON.on, LANTERN_BODIES_ON.on]; // (the lanterns' bodies come last of all: lanternBodies.test.ts)
   WATCH_V2_ON.on = on;
   RONIN_WAY_WOODS_ON.on = false;
-  try { return buildJourney(1); } finally { WATCH_V2_ON.on = was; RONIN_WAY_WOODS_ON.on = ronin; }
+  LANTERN_BODIES_ON.on = false;
+  try { return buildJourney(1); } finally { WATCH_V2_ON.on = was; RONIN_WAY_WOODS_ON.on = ronin; LANTERN_BODIES_ON.on = bodies; }
 };
 const inRange = ({ id }: { id: number }) => id <= W.firstId && id >= W.lastId;
 const tower = ({ id }: Solid) => id <= WATCH_V2.firstId && id >= WATCH_V2.lastId;

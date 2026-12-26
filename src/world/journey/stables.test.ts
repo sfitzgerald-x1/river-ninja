@@ -17,6 +17,7 @@ import { driveRoute } from '../../poc/world/routeDriver';
 import { buildJourney } from '../ascent/journey';
 import { KIT_PHASE } from '../relief';
 import { STRETCH_OF } from '../stretch';
+import { LANTERN_BODIES_ON } from './lanternBodies';
 import { longForm } from './mode';
 import { STABLES, STABLES_OF, STABLES_ON, groundAt } from './stables';
 import { YARD_GROVE_ON } from './yardGrove';
@@ -27,11 +28,13 @@ const make = (seed: number, on: boolean, grove = true): Level => {
   const planted = YARD_GROVE_ON.on;
   STABLES_ON.on = on;
   YARD_GROVE_ON.on = planted && grove;
+  LANTERN_BODIES_ON.on = false; // (they come last of all and stand where the lanterns stand, the moved one too: lanternBodies.test.ts)
   try {
     return buildJourney(seed);
   } finally {
     STABLES_ON.on = true;
     YARD_GROVE_ON.on = planted;
+    LANTERN_BODIES_ON.on = true;
   }
 };
 /** the rock face's strip, foot to foot 10 m (World Terrain's): its centre lines */

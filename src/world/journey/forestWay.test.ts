@@ -15,6 +15,7 @@ import { createPlayer } from '../../mechanics/player';
 import { driveRoute } from '../../poc/world/routeDriver';
 import { buildJourney } from '../ascent/journey';
 import { FOREST_DESIGN } from './forestHunt.design';
+import { isLanternBody } from './lanternBodies';
 import { evenly, turnRadius } from './smoothWay';
 
 const node = (id: string) => FOREST_DESIGN.nodes.find((n) => n.id === id)!;
@@ -31,6 +32,7 @@ describe("the lit way through the bamboo valley", () => {
       const L = buildJourney(seed);
       const hf = new Heightfield(L.terrain);
       const phys = new PhysicsWorld(L);
+      const under = new PhysicsWorld({ ...L, solids: L.solids.filter((s) => !isLanternBody(s)) }); // (what a lantern stands on, not its own body)
       const problems: string[] = [];
       const at = (x: number, z: number) => `(${x.toFixed(1)}, ${z.toFixed(1)})`;
 
@@ -118,7 +120,7 @@ describe("the lit way through the bamboo valley", () => {
       expect(Math.hypot(glade[0].pos.x + 49.32, glade[0].pos.z - 620.66), 'it is the one by the way on (the build moves it clear of the trail)').toBeLessThan(2.5);
       for (const d of lamps) {
         for (const p of lines) for (let i = 0; i + 1 < p.points.length; i++) if (segDist(d.pos.x, d.pos.z, p.points[i], p.points[i + 1]) < p.width / 2 + 0.3) problems.push(`a lantern on ${p.id} at ${at(d.pos.x, d.pos.z)}`);
-        if (Math.abs(d.pos.y - phys.groundHeight(d.pos.x, d.pos.z).y) > 0.05 || phys.waterAt(d.pos.x, d.pos.z) || hf.slopeDeg(d.pos.x, d.pos.z) > 30) problems.push(`a lantern off its ground at ${at(d.pos.x, d.pos.z)}`);
+        if (Math.abs(d.pos.y - under.groundHeight(d.pos.x, d.pos.z).y) > 0.05 || phys.waterAt(d.pos.x, d.pos.z) || hf.slopeDeg(d.pos.x, d.pos.z) > 30) problems.push(`a lantern off its ground at ${at(d.pos.x, d.pos.z)}`);
       }
       expect([...new Set(problems)].slice(0, 40)).toEqual([]);
 
