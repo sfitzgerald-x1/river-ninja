@@ -106,7 +106,7 @@ function slot(c: Ctx, index: number, skill: AbilityView, touch: boolean) {
   // A partially filled dial is not a lockout if there's a pip left to spend.
   const refill = clamp(1 - cooldown / Math.max(cooldownMax, 0.001), 0, 1);
   const phase = skill.id === 'phase';
-  const timer = active > 0 ? clamp(active / 5, 0, 1) : refill;
+  const timer = active > 0 ? clamp(active / (phase ? 10 : 5), 0, 1) : refill; // (at most 10 s invisible, 5 s of berserk)
   seal(c, index, 0, 0, 1, phase ? 0 : timer, charges > 0);
   if (phase) {
     // Two split outer strokes show spendable halves, never fractional refill.

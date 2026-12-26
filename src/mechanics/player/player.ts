@@ -1575,6 +1575,7 @@ export class Player implements PlayerActor {
       animProgress: o?.progress ?? m.animProgress(),
       comboIndex: o?.comboIndex ?? 0,
       charge: o?.charge ?? 0,
+      swirlFire: o?.swirlFire,
       grounded: m.grounded,
       wallNormal: m.wallNormal ? { ...m.wallNormal } : null,
       climbDir: m.mode === 'climb' && m.climbDir ? { ...m.climbDir } : null,

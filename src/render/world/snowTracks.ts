@@ -18,8 +18,46 @@ const CAP = 256, LIFE = 46, HIDE = .5; // the shader fades by the same LIFE and 
 // A mark's floats, in attribute order: origin (w = when it was made), axes, pressure, hiddenAt.
 const STRIDE = 13, BORN = 3, KIND = 11, HIDDEN = 12;
 
-/** A two-cell wash: a sole (mirrored for the other foot), and brushed snow
- * dragged under a shoulder or thigh. R = hollow, G = lip, B = fresh pressure. */
+const clods=[[-.37,.55,.117],[.12,.68,.128],[.47,.42,.084]];
+
+/** The spare alpha channel of the gravel brush holds signed snow relief.
+ * Four half-height tiles: sole, shoulder, then two ends (sun ahead/behind).
+ * Bake the little windrows here, not in every overlapping fragment. */
+function powder(x:number,z:number,tile:number,grit:number) {
+  const smooth=T.MathUtils.smoothstep;
+  const u=x+.024*Math.sin(11*z+4*x)+.018*Math.sin(24*z-6*x)+grit*.043;
+  const v=z+.025*Math.sin(22*x)+grit*.04;
+  // Leave a gutter even on the shortest drag. Never print the quad boundary.
+  const edge=1-smooth(Math.max(Math.abs(x),Math.abs(z)),.81,.91);
+  if(tile===0) {
+    const ball=((u+.05)/.54)**2+((v-.30)/.405)**2;
+    const heel=((u-.02)/.4)**2+((v+.47)/.28)**2;
+    const arch=((u-.16)/.27)**2+((v+.1)/.45)**2;
+    const d=Math.sqrt(Math.min(ball,heel,arch));
+    const sole=(1-smooth(d,.5,1.03))*(.47+.31*(1-smooth(Math.min(ball,heel),.35,1.1))+.09*grit);
+    return edge*(.39*(1-smooth(Math.abs(d-1.085),0,.19))-sole);
+  }
+  // Sun is on the +u side. Across each lumpy crest its blue lee gives way to white.
+  const flank=Math.abs(u)-.61+.09*v*v+.038*Math.sin(17*v+7*u);
+  const bank=(1-smooth(Math.abs(flank),.025,.23))*(.84+.24*grit+.12*Math.sin(13*v-7*u));
+  const bed=(1-smooth(Math.abs(u)+.26*v*v,.34,.65))*(.22+.04*grit+.018*Math.cos(13*u+3*v));
+  let relief=(bank*(1.84*smooth(Math.sign(u)*flank,-.095,.025)-.88)-bed)*(1-smooth(Math.abs(v),.36,.94));
+  if(tile>=2) {
+    // A broken scallop across the nose and three little clods beyond it.
+    const crest=v-.23+.57*u*u+.075*Math.sin(14*u);
+    const cap=1-smooth(Math.abs(crest),.045,.26);
+    const light=tile===2 ? 1 : -1;
+    relief=relief*(1-smooth(crest,-.16,.04))+cap*(1-smooth(Math.abs(u),.47,.71))*
+      (1.8*smooth(crest*light+.07*u,-.13,.036)-.81+.13*grit);
+    for(const [cx,cz,r] of clods) {
+      const dx=(u-cx)/r, dz=(v-cz)/r;
+      relief+=(1-smooth(dx*dx+dz*dz,.22,1.3))*(1.8*smooth(dx+.66*light*dz,-.45,.14)-.89);
+    }
+  }
+  return edge*relief;
+}
+
+/** Gravel keeps its two original RGB cells: hollow, lip, fresh pressure. */
 function brush() {
   const n=96, bytes=new Uint8Array(n*n*2*4), smooth=T.MathUtils.smoothstep;
   let seed=1;
@@ -41,7 +79,9 @@ function brush() {
     bytes[q]=255*core;
     bytes[q+1]=255*rim*(.13+.84*Math.max(0,-x)+.16*grit);
     bytes[q+2]=k ? 0 : 255*(1-smooth(Math.min(ball,heel),.22,.91));
-    bytes[q+3]=255;
+    const tile=k+(j>=n/2 ? 2 : 0);
+    const relief=powder(x,z*2+(j<n/2 ? 1 : -1),tile,grit);
+    bytes[q+3]=128+Math.round(127*T.MathUtils.clamp(relief,-1,1));
   }
   const map=new T.DataTexture(bytes,2*n,n);
   map.magFilter=T.LinearFilter;
@@ -58,11 +98,12 @@ function trackMesh() {
   geometry.instanceCount=0;
   const material=new T.ShaderMaterial({
     transparent:true, depthWrite:false,
-    uniforms:{clock:{value:0},elapsed:{value:0},brush:{value:brush()},yard:{value:null},hasYard:{value:false}},
+    uniforms:{clock:{value:0},elapsed:{value:0},sun:{value:new T.Vector2()},brush:{value:brush()},yard:{value:null},hasYard:{value:false}},
     vertexShader:`
       attribute vec4 origin, axes, pressure;
       attribute float hiddenAt;
       uniform float clock, elapsed;
+      uniform vec2 sun;
       varying vec4 stamp;
       #ifdef RAKED_GRAVEL
         varying float sand;
@@ -73,16 +114,30 @@ function trackMesh() {
         vec2 offset=q.x*axes.xy+q.y*axes.zw;
         vec3 p=origin.xyz+vec3(offset.x,dot(offset,pressure.xy)+.016,offset.y);
         float age=clock-origin.w;
-        float alpha=abs(pressure.z)*(1.-smoothstep(0.,${LIFE}.,age));
+        float alpha=abs(pressure.z);
         alpha*=1.-smoothstep(0.,.5,elapsed-hiddenAt);
         alpha*=1.-smoothstep(14.,24.,distance(p,cameraPosition));
         float smear=pressure.w;
         #ifdef RAKED_GRAVEL
           // One instanced ring: 0/1 sole/drag in snow, 2/3 in gravel.
           sand=step(2.,smear);
-          smear-=2.*sand;
+          if(sand>.5) {
+            stamp=vec4((q.x*sign(pressure.z)+1.)*.25+.5*(smear-2.),q.y*.5+.5,
+              alpha*(1.-smoothstep(0.,${LIFE}.,age)),1.-smoothstep(1.,6.,age));
+          } else
         #endif
-        stamp=vec4((q.x*sign(pressure.z)+1.)*.25+.5*smear,q.y*.5+.5,alpha,1.-smoothstep(1.,6.,age));
+        {
+          // A negative drag is the final shoulder contact, not another instance.
+          bool end=smear<0.;
+          float column=end ? step(dot(axes.zw,sun),0.) : smear;
+          float flip=smear==0. ? sign(pressure.z) : (dot(axes.xy,sun)<0. ? -1. : 1.);
+          // Vary the shoulders within the gutter, so adjoining prints don't
+          // repeat the same scallop at every sample along a straight slide.
+          if(smear==1.) q.x*=.925+.06*fract(dot(origin.xz,vec2(3.37,5.61)));
+          vec2 uv=vec2(q.x*flip,q.y)*.25+.25+vec2(column,end ? 1. : 0.)*.5;
+          float fill=smoothstep(0.,${LIFE}.,age);
+          stamp=vec4(uv,end ? alpha*1.95 : alpha,fill*fill);
+        }
         // Same yard rectangle and alpha test as Timber.yard in stables.ts.
         yardUV=(p.xz-vec2(-6.,677.))/vec2(54.,60.);
         gl_Position=projectionMatrix*viewMatrix*vec4(p,1.);
@@ -96,22 +151,27 @@ function trackMesh() {
       #endif
       varying vec2 yardUV;
       void main(){
-        vec3 ink=texture2D(brush,stamp.xy).rgb;
+        vec4 ink=texture2D(brush,stamp.xy);
         if(hasYard && all(lessThan(abs(yardUV-.5),vec2(.5)))) {
           vec2 uv=yardUV*vec2(.75,.9375);
           if(texture2D(yard,vec2(uv.x,1.-uv.y)).a>=.42) discard;
         }
-        float hollow=ink.r+.25*ink.b*stamp.w;
-        float lip=ink.g*(.82+.74*stamp.w);
-        vec3 color=mix(vec3(.028,.05,.09),vec3(1.,.995,.948),lip/(.001+lip+hollow));
         #ifdef RAKED_GRAVEL
           if(sand>.5) {
-            // Packed grit in the hollow, displaced pale stones on the lip.
-            hollow*=1.36;
-            color=mix(vec3(.079,.054,.035),vec3(.96,.82,.61),lip/(.001+lip+hollow));
-          }
+            float hollow=(ink.r+.25*ink.b*stamp.w)*1.36;
+            float lip=ink.g*(.82+.74*stamp.w);
+            vec3 color=mix(vec3(.079,.054,.035),vec3(.96,.82,.61),lip/(.001+lip+hollow));
+            gl_FragColor=vec4(color,min(.94,stamp.z*(hollow+lip)));
+          } else
         #endif
-        gl_FragColor=vec4(color,min(.94,stamp.z*(hollow+lip)));
+        {
+          // Snow fills from the shallow margins inward. Only the deepest
+          // pockets and highest crests still break the surface near the end.
+          float relief=ink.a*(255./127.)-128./127.;
+          float depth=max(abs(relief)-stamp.w,0.);
+          vec3 color=relief>0. ? vec3(1.,.997,.974) : vec3(.36,.50,.66);
+          gl_FragColor=vec4(color,min(.96,stamp.z*depth*1.55));
+        }
         #include <colorspace_fragment>
       }`,
   });
@@ -239,13 +299,15 @@ export class SnowTracks {
   private readonly packed=new Int16Array(CAP).fill(-1); // instance → ring slot
   private readonly whites=new Map<number,number>(); // ring slot → maker, only until hidden or spent
   private readonly visible=new Set<number>();
-  private readonly drag=new Map<number,{x:number;z:number;seen:boolean}>();
+  private readonly drag=new Map<number,{x:number;z:number;seen:boolean;tip?:number}>();
   private gravelReset=0;
   private next=0;
   private last=Infinity; // the newest mark's time; Infinity = none since the ring was emptied
   constructor(level:Level,private readonly scene:T.Scene,paths?:T.DataTexture,private readonly yard?:T.MeshBasicMaterial,
     cover:readonly Box3[]=[],bare:readonly Box3[]=[],seasons?:GardenSeasons,garden?:GardenArt) {
     this.bed=new SnowBed(level,paths,cover,bare,seasons,garden);
+    const {x,z}=level.backdrop.sunDir;
+    this.mesh.material.uniforms.sun.value.set(x,z);
     if(this.bed.raked) this.mesh.material.defines.RAKED_GRAVEL=1;
   }
 
@@ -278,6 +340,7 @@ export class SnowTracks {
     if(v.snowAssassin) this.whites.set(i,v.id); else this.whites.delete(i);
     this.next=(i+1)%CAP;
     this.last=time;
+    return i;
   }
 
   /** Drop the prints whose alpha has reached zero for good and close the gaps.
@@ -324,8 +387,9 @@ export class SnowTracks {
     const yaw=d>.01 ? Math.atan2(dx,dz) : v.yaw;
     const t=v.motorAnimProgress??v.animProgress;
     const size=.6+.55*Math.sin(t*Math.PI);
-    for(let j=0;j<steps;j++) this.mark(v,time,x-dx*j/steps,z-dz*j/steps,yaw,1,.46*size,size,true);
-    if(prev) { prev.x=x; prev.z=z; } else this.drag.set(v.id,{x,z,seen:true});
+    const tip=this.mark(v,time,x,z,yaw,1,.46*size,size,true);
+    for(let j=1;j<steps;j++) this.mark(v,time,x-dx*j/steps,z-dz*j/steps,yaw,1,.46*size,size,true);
+    if(prev) { prev.x=x; prev.z=z; prev.tip=tip; } else this.drag.set(v.id,{x,z,seen:true,tip});
   }
 
   update(eye:Vec3,time:number,dt:number,actors:readonly CharacterView[]=[]) {
@@ -367,7 +431,18 @@ export class SnowTracks {
       const big=v.ninjaClass==='heavy' || v.ninjaClass==='berserker' || v.ninjaClass==='lieutenant' || v.boss==='banditKing';
       for(const f of feet) this.mark(v,time,f.x,f.z,f.yaw,f.side,(big ? 1.16 : a==='sprint' ? .99 : .9)*(f.landing ? 1.2 : 1),big ? 1.29 : 1);
     }
-    for(const [id,d] of this.drag) if(!d.seen) this.drag.delete(id);
+    for(const [id,d] of this.drag) if(!d.seen) {
+      // Cap only the last supported snow stamp. The ring may already have
+      // reused the slot, or the motion may have stopped on bare ground.
+      if(d.tip!==undefined) {
+        const i=d.tip, o=i*STRIDE;
+        if(this.state[i] && this.ring[o+KIND]===1 && this.ring[o]===Math.fround(d.x) && this.ring[o+2]===Math.fround(d.z)) {
+          this.ring[o+KIND]=-1;
+          this.state[i]=2;
+        }
+      }
+      this.drag.delete(id);
+    }
     for(const [i,id] of this.whites) if(!this.visible.has(id)) {
       this.ring[i*STRIDE+HIDDEN]=u.elapsed.value;
       this.state[i]=2;

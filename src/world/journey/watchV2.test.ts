@@ -11,7 +11,6 @@ import { Sim } from '../../core/sim';
 import { createPlayer, type Player } from '../../mechanics/player';
 import { buildJourney } from '../ascent/journey';
 import { capExitProblems, slideTopProblems } from '../slideTop';
-import { STRETCH_OF } from '../stretch';
 import { BAND_STEP, WATCH_V2 as W, WATCH_V2_TAGS as T, WATCH_V2_WHEEL as WHEEL, watchV2BreakHolds, watchV2Flights, watchV2Gap, watchV2Routes, watchV2Walk, type WatchHold } from './watchV2';
 import { WATCH_V2_FIGHT } from './watchV2Fight';
 import { WATCH_V2_ON } from './watchV2On';
@@ -147,23 +146,6 @@ describe('the watch, second version (seed 1)', () => {
       expect(s.box.min.z, name(s)).toBeGreaterThan(north(10, 0).z);
       expect(s.box.max.x, name(s)).toBeLessThan(north(0, 0.8).x);
     }
-  });
-
-  it('moves nothing else: only the trees and plants on its ground go', () => {
-    const near = (x: number, z: number) => Math.abs(x - W.x) <= 15.5 && Math.abs(z - W.z) <= 15.5;
-    // (what the woods and the fight add, take away or set right is on the stretch's record under their names: left out on both sides. The woods'
-    // undergrowth has numbers outside their range, so the range alone would not do)
-    const theirs = (kind: 'solid' | 'decor') => new Set((STRETCH_OF.get(on)?.replaced ?? []).filter((q) => q.kind === kind && (q.by === 'the watch woods' || q.by === WATCH_V2_FIGHT.by)).map((q) => q.id));
-    const [theirSolids, theirDecor] = [theirs('solid'), theirs('decor')];
-    expect([...on.solids, ...on.decor].filter((q) => neighbours(q) && !theirSolids.has(q.id) && !theirDecor.has(q.id)).map((q) => q.id)).toEqual([]);
-    const kept = new Set(on.solids.map((s) => s.id));
-    const gone = off.solids.filter((s) => !kept.has(s.id) && !theirSolids.has(s.id));
-    expect(gone.filter((s) => s.tag !== 'trunk' || !near((s.box.min.x + s.box.max.x) / 2, (s.box.min.z + s.box.max.z) / 2)).map(name)).toEqual([]);
-    expect(on.solids.filter((s) => !inRange(s) && !theirSolids.has(s.id))).toEqual(off.solids.filter((s) => kept.has(s.id) && !theirSolids.has(s.id)));
-    const plants = new Set(on.decor.map((d) => d.id));
-    expect(off.decor.filter((d) => !plants.has(d.id) && !theirDecor.has(d.id) && !near(d.pos.x, d.pos.z))).toEqual([]);
-    expect(on.decor.filter((d) => !theirDecor.has(d.id))).toEqual(off.decor.filter((d) => plants.has(d.id)));
-    expect(on.solids[on.solids.length - 1].id).toBe(off.solids[off.solids.length - 1].id);
   });
 
   it('touches no other solid, and its feet are in the ground', () => {

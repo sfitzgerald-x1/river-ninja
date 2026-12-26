@@ -132,6 +132,12 @@ export const MAP_EDITIONS: readonly MapEdition[] = [
   },
   {
     edition: 17,
+    news: 'White ninjas hunt in the snowy bamboo maze now.',
+    // the hunters' forest: 38 new ones (2400-2437), asleep at their posts until the player comes close
+    changed: { ids: [[2400, 2437]] },
+  },
+  {
+    edition: 18,
     news: "The drill yard behind the palace's first gate is full: four leaders with eight men each, and all of them come at the first alarm.",
     // the yard's five of before (3004-3008) stand in new places among 31 new ones (3400-3430); the whites' group 502 is gone, all are 501
     changed: { groups: [501, 502] },

@@ -384,3 +384,42 @@ describe('raised deck walk-along search: 8 bows on a deck + real south walk mid-
     expect(w.events('enemyTelegraph').length, 'warnings opened from the deck').toBeGreaterThan(0);
   });
 });
+
+describe('yard archer shoots past friends in the line; pillars still stop her; non-yard unchanged (Lead cc64cbd2)', () => {
+  it('on a 2.5 m deck with 3 friends at 2, 6, 10 m: yard draws, looses & arrow hits; pillar stops draw; non-yard refuses draw', { timeout: 60_000 }, () => {
+    const walk = { id: 97901, box: box3(-2, 0, 14, 2, 2.5, 18), material: 'stone' as const, tag: 'walk' };
+    const pillar = { id: 97902, box: box3(-4, 0, 7.0, 4, 6.0, 9.0), material: 'stone' as const, tag: 'pillar' };
+    const runShot = (withYard: boolean, withPillar: boolean) => {
+      const gid = withYard ? (withPillar ? 9792 : 9791) : 9793;
+      const bat: Battle = withYard
+        ? ({ groupId: gid, gap: 0.4, ground: YARD_GROUND, yard: { blocks: [{ leader: gid, ranks: [gid + 1, gid + 2, gid + 3] }], raiseSec: 0, waysPerStep: 4 } } as unknown as Battle)
+        : ({ groupId: gid, gap: 0.4, ground: YARD_GROUND } as unknown as Battle);
+      const L: Level = { ...flatLevel(withPillar ? [walk, pillar] : [walk]), battles: [bat] };
+      const w = arena([archerSpawn(gid, at(0, 2.5, 16), Math.PI, { groupId: gid, fodder: true })], at(0, 0, 0), { level: L, player: 'stub' });
+      const deps = { shuriken: () => { throw new Error('unused'); } };
+      // Three of her own pinned directly in the line at 2, 6, and 10 m from the player
+      for (const [k, z] of [[1, 2], [2, 6], [3, 10]] as const) {
+        const b = new BanditActor({ id: gid + k, kind: 'ninja', class: 'bandit', pos: at(0, 0, z), yaw: Math.PI, groupId: gid, fodder: true }, deps);
+        b.update = () => {};
+        w.sim.add(b);
+      }
+      w.run(0.1);
+      w.alertAll();
+      w.run(4.5, undefined, () => w.alertAll());
+      const warns = w.events('enemyTelegraph', (p) => p.enemyId === gid).length;
+      const releases = w.releases(gid).length;
+      const arrowHits = w.arrowHits().length;
+      return { warns, releases, arrowHits };
+    };
+
+    const yardClear = runShot(true, false);
+    const yardPillar = runShot(true, true);
+    const nonYard = runShot(false, false);
+    console.log(`[drill-friends] yardClear=${JSON.stringify(yardClear)} yardPillar=${JSON.stringify(yardPillar)} nonYard=${JSON.stringify(nonYard)}`);
+    expect(yardClear.warns, 'yard bow draws past 3 friends at 2, 6, 10 m').toBeGreaterThan(0);
+    expect(yardClear.releases, 'yard bow looses arrow past 3 friends').toBeGreaterThan(0);
+    expect(yardClear.arrowHits, 'arrow passes friends in flight and reaches player').toBeGreaterThan(0);
+    expect(yardPillar.warns, 'pillar still stops yard bow from drawing').toBe(0);
+    expect(nonYard.warns, 'same setup without yard still refuses draw as today').toBe(0);
+  });
+});

@@ -660,7 +660,7 @@ export class ArcherActor implements EnemyActor, PressureArcher {
   /** Garden/siege fodder mark (`EnemySpawn.fodder`; read by `PlayerCombat.onKill` for quarter kills). */
   readonly fodder: boolean;
   /** Spawn belongs to a battle with `yard` (drill-yard rules: normal HP, 2.3 m friend allowance, walk hold; Lead 53275c51 / 9b6c0f8f). */
-  private readonly yardBat: boolean;
+  private yardBat: boolean;
   /** Spawn belongs to a closed-room battle (`battle.room`: raised-deck lock, 2 m beam search, 2.3 m friend allowance; Lead 0c7c086a). */
   private roomBat: boolean;
   /** EnemySpawn.tightFriendArc: every friend check of hers is the solved arc's, with friendlyClearTight (friendOnPath). */
@@ -1849,8 +1849,9 @@ export class ArcherActor implements EnemyActor, PressureArcher {
     this.keeps = bound && !this.dead && standsBy(ctx.physics, this);
     this.step(ctx);
     if (this.admission !== 'admitted') return;
+    if (!this.yardBat && battleOf(ctx.level, this.groupId)?.yard) this.yardBat = true;
     if (!this.roomBat && battleOf(ctx.level, this.groupId)?.room) this.roomBat = true;
-    if (!this.deckChecked && this.placed && this.grounded && (this.yardBat || this.roomBat || !!battleOf(ctx.level, this.groupId)?.yard)) {
+    if (!this.deckChecked && this.placed && this.grounded && (this.yardBat || this.roomBat)) {
       this.deckChecked = true;
       if (this.isRaisedDeck(ctx.physics)) this.deckY = this.pos.y;
     }
@@ -4075,6 +4076,7 @@ export class ArcherActor implements EnemyActor, PressureArcher {
   /** Straight-line friend check used in planBand, couldDraw, eligibility, and atBay (stops 3 m short for small friends on elevated fodder).
    *  With `tightFriendArc` there is no straight line: it asks friendOnPath about the arrow she would loose, as the release does. */
   private friendOnLine(ctx: SimContext, bow: Vec3, chest: Vec3, targetFeetY?: number, fromY = this.pos.y, pre?: { small: Box3[]; major: Box3[] }): boolean {
+    if (this.yardBat) return false; // (Lead cc64cbd2: yard bows shoot past their own side; stones still stop them)
     if (this.tightFriendArc) return this.friendOnPath(ctx, bow, solveShot(bow, chest, this.arrowParams()), targetFeetY, fromY, pre);
     const d = dist3(bow, chest);
     if (d <= 0.01) return false;
@@ -4094,6 +4096,7 @@ export class ArcherActor implements EnemyActor, PressureArcher {
   /** Solved-arc friend check at release (same elevated 3 m early-end for small friends on fodder archers; non-fodder identical to main).
    *  With `tightFriendArc` it is her ONE friend check, from the choice of her place to the release: friendlyClearTight round the arc, cut at its end. */
   friendOnPath(ctx: SimContext, bow: Vec3, shot: ArrowShot, targetFeetY = ctx.player?.pos.y, fromY = this.pos.y, pre?: { small: Box3[]; major: Box3[] }): boolean {
+    if (this.yardBat) return false; // (Lead cc64cbd2: yard bows never abort a draw for their own side)
     const sp = Math.hypot(shot.vel.x, shot.vel.y, shot.vel.z) || 1;
     const untilMajor = Math.max(0, shot.flight - ARCHER_AI.friendlyStopShort / sp);
     if (untilMajor <= 0) return false;
