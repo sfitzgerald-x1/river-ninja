@@ -16,14 +16,14 @@ import { bodyFree, searchAppearPoint } from './appear';
 import { setupReal, upOf } from './testkit';
 
 type B = any; // eslint-disable-line @typescript-eslint/no-explicit-any
-const COURTS = [502, 507, 514, 517], T = { timeout: 600_000 };
+const COURTS = [502, 514], T = { timeout: 600_000 };
 const L = buildJourney(1), ph = new PhysicsWorld(L), UP = upOf(L);
 afterEach(() => void (NO_ARRIVAL.on = false));
 /** on its feet in its court: he can meet it */
 const back = (h: B) => h.alive() && !h.withdrawn() && h.seq === 'none' && !h.view().untargetable;
 
 describe('a court’s white back at its post on foot', () => {
-  // HE WAITS FOR IT AT ITS POST: the easiest target it will ever have (the Mechanics Lead). Every white of the four courts, alone, he
+  // HE WAITS FOR IT AT ITS POST: the easiest target it will ever have (the Mechanics Lead). Every white of the two courts (the garden took the place of 507 and 517), alone, he
   // 1.2, 2 and 3 m from its post; no arrival spot anywhere while it lasts (as the level stands there always is one: then it never needs
   // its post at all, and cuts him within 5 s of withdrawing).
   it('back at its post with him beside it: every court white is on its feet again 31.3 s after it withdrew, no cut without its full warning (as the level stands it cuts him within 5 s)', T, () => {
@@ -80,7 +80,7 @@ describe('a court’s white back at its post on foot', () => {
     expect(usual).toBeLessThan(6);
   });
 
-  it('wherever he stands in the four courts, floor or deck, there is a way back for each of their whites; and never its post in his line where it needs one (facing any way of eight, no arrival spot)', T, () => {
+  it('wherever he stands in the two courts, floor or deck, there is a way back for each of their whites; and never its post in his line where it needs one (facing any way of eight, no arrival spot)', T, () => {
     let lasts = 0;
     const steps = new Map<string, number>(), last: string[] = [], none: string[] = [], ms: number[] = [];
     for (const g of COURTS) {
@@ -169,10 +169,8 @@ describe('a court’s white back at its post on foot', () => {
 
   // TWO OF THEM, ONE HIDING PLACE (the combat coder's rest, 1 of 162 in the drill yard on a4e3aa8d): both withdrew 0.4 s apart, both
   // announced (−31.0, 68, 816.6), the second was turned away as its portal should have opened and was gone for 60.8 s.
-  // The garden's one late rest of 323 (the palace owner, a4e3aa8d): the same 60.8 s, on the moat's bank; his facing not given: all eight.
   for (const [group, spot, yaw] of [
     [502, { x: 46.75, y: 69.52 + UP, z: 814.75 }, 2.514204],
-    ...Array.from({ length: 8 }, (_, k) => [507, { x: -22.9, y: 67.12 + UP, z: 858.4 }, (k * Math.PI) / 4] as const),
   ] as const)
   it(`the whites of ${group} withdraw while he rests at (${spot.x}, ${spot.y}, ${spot.z}) facing ${yaw.toFixed(2)}: no two returns announced at one place; none is away for over 34.6 s (30, one retry of 3, the 1.6 of its warning), and one of them is back within 40 s; never more than two cues in a row without an arrival`, T, () => {
     const es = L.spawns.enemies.filter((q) => q.groupId === group);
