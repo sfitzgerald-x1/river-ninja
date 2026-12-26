@@ -195,6 +195,7 @@ describe('Watch-foot Sorceress #2158 — no-ward Arm (iii) single battle 245 (Le
       const sorc = spawnEnemies(sub, { ninja: byClass({ blade: createNinja, sorceress: createSorceress }) }, { shuriken: kit.shuriken }, (a) => sim.add(a))[0];
       const battles = new Battles(sub);
       battles.step(sim.context(scriptedInput(), FIXED_DT));
+      sorc.notice(sim.context(scriptedInput(), FIXED_DT), player.pos, 'hit');
       let moved = false, hitsAfter = 0, dispelsAfter = 0;
       sim.events.on('hit', (e) => { if (moved && e.targetId === player.id) hitsAfter++; });
       sim.events.on('projectileImpact', (e) => { if (moved && !e.onEntity) dispelsAfter++; });
@@ -224,6 +225,7 @@ describe('Watch-foot Sorceress #2158 — no-ward Arm (iii) single battle 245 (Le
       const sorc = spawnEnemies(sub, { ninja: byClass({ blade: createNinja, sorceress: createSorceress }) }, { shuriken: kit.shuriken }, (a) => sim.add(a))[0];
       const battles = new Battles(sub);
       battles.step(sim.context(scriptedInput(), FIXED_DT));
+      sorc.notice(sim.context(scriptedInput(), FIXED_DT), player.pos, 'hit');
       let hearts = 0;
       sim.events.on('hit', (e) => { if (e.targetId === player.id) hearts += e.damage; });
       for (let k = 0; k < Math.round(60 / FIXED_DT); k++) {
@@ -303,7 +305,7 @@ describe('Watch-foot Sorceress #2158 — no-ward Arm (iii) single battle 245 (Le
       hb.step(sim.context(scriptedInput(), FIXED_DT));
       for (const id of ALL14) if (id !== lastAlive) hp.set(id, 0);
       hb.step(sim.context(scriptedInput(), FIXED_DT));
-      const beforeLine = hb.line(he as unknown as Parameters<HeartBattles['line']>[0], null)?.says ?? '';
+      const beforeLine = JSON.stringify(hb.line(he as unknown as Parameters<HeartBattles['line']>[0], null) ?? '');
       const openedBefore = opened;
       hp.set(lastAlive, 0);
       hb.step(sim.context(scriptedInput(), FIXED_DT));
