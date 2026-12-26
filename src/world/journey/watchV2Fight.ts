@@ -177,7 +177,7 @@ function watchV2GroundRange(level: Pick<Level, 'terrain' | 'rivers' | 'zones'>, 
   const edge = (k: number): number => r3(zMin + ((zMax - zMin) * k) / rows);
   return Array.from({ length: rows }, (_, k): Box3 => {
     const [z0, z1] = [edge(k), edge(k + 1)];
-    const x1 = z0 < 525 && z1 > 517 ? 116 : (z1 > G.wide.z ? G.wide.x1 : G.x1);
+    const x1 = z0 < 525 && z1 > 517 ? 119 : (z1 > G.wide.z ? G.wide.x1 : G.x1);
     let x0: number = G.x0;
     const [from, to] = [z0 - G.off, z1 + G.off];
     for (let z = from; z <= to + 1e-9; z += G.scan)
@@ -255,7 +255,7 @@ export const watchV2FightAfterStretch: PostStretchJob = (level, _parts, stretch)
     shrine: true,
     pos: shPos,
     yaw: toward(shPos, { x: F.shrine.faces[0], z: F.shrine.faces[1] }),
-    quiet: [box3(116, 49, 517, 124, 55, 525)],
+    quiet: [box3(119, 49, 517, 125, 55, 525)],
   };
   // Insert shrine #95 in route order right after #15 ("Gorge shrine") so order (#15 -> #95 -> #93 -> #18) holds identically with boss exits on or off.
   const after15 = level.checkpoints.findIndex((c) => c.id === 15);

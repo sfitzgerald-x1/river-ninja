@@ -27,7 +27,7 @@ import { createCombatKit } from '../combat';
 import { createNinja } from '../enemies';
 import { Battles } from '../enemies/battle';
 import { createPlayer } from '../player';
-import { battleProblems } from '../shared/battle';
+import { battleProblems, onGround } from '../shared/battle';
 import type { HitResultEx } from '../shared/damage';
 import { byClass, spawnEnemies } from '../shared/enemy';
 import { createWanderer } from '../wanderer';
@@ -439,7 +439,12 @@ describe('Watch-foot Sorceress #2158 — no-ward Arm (iii) single battle 245 (Le
       bat2.step(sim2.context(scriptedInput(), FIXED_DT));
     }
 
-    console.log(`[watchNoWard] 7b. quiet box: losStand=${losStand}, losJump=${losJump}, nearestArcher=${minDist.toFixed(1)}m, quietF1Steps=${quietF1}/${f1Steps.length}, shrineAlertShots=${shotsAtShrine}, hits=${hitsAtShrine}, drawsAt(107,526)=${drawsAt107}`);
+    // (e) Every stair step, landing, bay & gallery solid lies on battle 245's ground (0 off!)
+    const b245g = lv.battles!.find((b) => b.groupId === 245)!.ground!;
+    const towerSolids = lv.solids.filter((s) => ['watch-stair', 'watch-landing', 'watch-gallery', 'watch-bay'].includes(s.tag ?? ''));
+    const offGroundSteps = towerSolids.filter((s) => !onGround(b245g, (s.box.min.x + s.box.max.x) / 2, (s.box.min.z + s.box.max.z) / 2)).map((s) => `${s.tag}@y=${s.box.max.y.toFixed(2)}`);
+    expect(offGroundSteps, 'every Watch stair/landing/bay/gallery solid lies on battle 245 ground').toEqual([]);
+    console.log(`[watchNoWard] 7b. quiet box (towerOnGround=${towerSolids.length - offGroundSteps.length}/${towerSolids.length}): losStand=${losStand}, losJump=${losJump}, nearestArcher=${minDist.toFixed(1)}m, quietF1Steps=${quietF1}/${f1Steps.length}, shrineAlertShots=${shotsAtShrine}, hits=${hitsAtShrine}, drawsAt(107,526)=${drawsAt107}`);
     expect(losStand).toBe(0);
     expect(losJump).toBe(0);
     expect(quietF1).toBe(0);
