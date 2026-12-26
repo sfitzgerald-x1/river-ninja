@@ -33,13 +33,15 @@ export const LANTERN_BODIES = {
     { from: [-25, 227], to: [-26, 226.2] },
     { from: [-15, 227], to: [-14, 226.2] },
     { from: [-25, 238], to: [-26.3, 238.5] },
-    { from: [-15, 238], to: [-13.7, 238.5] },
+    { from: [-15, 238], to: [-12.25, 238.5] }, // (this one further: at -13.7 it stood on the middle of the way through the court, `A2-floor`)
     // the waystation's square: it stood on the fight ground of the squad there. The nearest place off it, off the blade's patrol and off the road
     { from: [53.5, 388], to: [58.5, 386.2], ground: true },
     // the camp at the bamboo's junction J3: 6 m round its middle are kept free for a squad, and its body reached 8 cm into them
     { from: [-15.51, 599.55], to: [-15.41, 599.62], ground: true },
     // the Fort shrine's own: he ran into the corner between it and the toll gate's wall, and got no further (saveLanterns.test.ts)
     { from: [29.6, -150.5], to: [29.53, -150.57] },
+    // the Gorge shrine's own: he lands beside it after the two kicks through the slot gorge, along x 15.3, and it pushed him 13 cm aside; now 0.8 m are free on that side of him
+    { from: [14.621, 479.138], to: [14.02, 479.138] },
     // the save lantern at the head of the garden's great stair: off the stair's last tread
     { from: [-1.3, 912.6], to: [-1.3, 912.76] },
   ] as readonly { from: readonly [number, number]; to: readonly [number, number]; ground?: boolean }[],

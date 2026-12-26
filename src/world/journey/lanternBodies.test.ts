@@ -9,9 +9,14 @@ import { components } from '../../game/registry';
 import { huntMembership } from '../../mechanics/phantom/hunt';
 import { buildJourney, JOURNEY_PARTS } from '../ascent/journey';
 import { bodySurvey } from '../bodySurvey';
-import { LEG_BUDGET } from '../relief';
+import { LEG_BUDGET, LEG3_SLOT } from '../relief';
+import { ASCENT_ROUTE } from '../ascent/route';
 import { arenaProblems } from '../ascent/validate';
-import { isLanternBody, LANTERN_BODIES as W } from './lanternBodies';
+import { createPlayer } from '../../mechanics/player';
+import { phaseKit, slotChain } from '../../mechanics/player/jumpkit';
+import { driveRoute } from '../../poc/world/routeDriver';
+import { LEG3_GORGE } from './leg3';
+import { isLanternBody, LANTERN_BODIES as W, ownLanternBody } from './lanternBodies';
 import { journeyProblems } from './validate';
 
 const T = 600_000;
@@ -118,6 +123,13 @@ describe('the stone lanterns', () => {
     const shut: string[] = [];
     const ph = new PhysicsWorld(L);
     let [post, line, trail, where] = [9, 9, 9, ''];
+    // (every road there is: the drawn paths, the legs' own roads, which are drawn nowhere as paths, and the first leg's route; heights from the ground where a road has none)
+    const roads: { id: string; points: { x: number; y: number; z: number }[] }[] = [
+      ...(L.paths ?? []),
+      ...[...JOURNEY_PARTS.get(L)!.legs.map((g, i) => ({ id: `the road of leg ${i + 2}`, points: g.checks.road })), { id: 'the route of leg 1', points: ASCENT_ROUTE }]
+        .map(({ id, points }) => ({ id, points: points.map((q) => ({ x: q.x, y: (q as { y?: number }).y ?? ph.terrainHeight(q.x, q.z), z: q.z })) })),
+    ];
+    let [middle, whose] = [9, ''];
     for (const s of mine) {
       const p = mid(s), r = (s.box.max.x - s.box.min.x) / 2;
       for (const e of L.spawns.enemies) {
@@ -129,8 +141,14 @@ describe('the stone lanterns', () => {
         for (let i = 1; i < walk.length; i++) { const q = segment(p, walk[i - 1], walk[i]) - r; line = Math.min(line, q); if (q < 0.7) shut.push(`${s.id} ${at(p)}: ${q.toFixed(2)} m from the patrol of ${e.id}`); }
       }
       // (a trail that passes it: how wide is the widest free lane across the trail, beside this body and whatever else stands there?)
-      for (const t of L.paths ?? []) for (let i = 1; i < t.points.length; i++) {
+      for (const t of roads) for (let i = 1; i < t.points.length; i++) {
         const [a, b] = [t.points[i - 1], t.points[i]];
+        // (and never on the road's own line: a body, 0.35 m, and a hand's breadth on either side of it.)
+        const own = segment(p, a, b) - r;
+        if (Math.abs((a.y + b.y) / 2 - s.box.max.y) <= 4) {
+          if (own < middle) [middle, whose] = [own, `${at(p)} on ${t.id}`];
+          if (own < 0.45) shut.push(`${s.id} ${at(p)}: ${own.toFixed(2)} m from the very middle of ${t.id}`);
+        }
         if (Math.abs((a.y + b.y) / 2 - s.box.max.y) > 4 || segment(p, a, b) - r > 1.2) continue;
         const n = Math.hypot(b.x - a.x, b.z - a.z) || 1, [ex, ez] = [(b.x - a.x) / n, (b.z - a.z) / n];
         const m = Math.max(0, Math.min(n, (p.x - a.x) * ex + (p.z - a.z) * ez)), c = { x: a.x + ex * m, z: a.z + ez * m };
@@ -149,7 +167,32 @@ describe('the stone lanterns', () => {
     const P = JOURNEY_PARTS.get(L)!;
     const ruled = [...arenaProblems(L, ph).filter((t) => !t.startsWith('arena A3')), ...P.legs.flatMap((leg) => journeyProblems(L, leg, P.ctx)).filter((t) => t.includes(W.tag))];
     expect(ruled).toEqual([]);
-    console.log(`LANTERN WAYS: nearest post ${post.toFixed(2)} m, patrol ${line.toFixed(2)} m, narrowest lane on a trail ${trail.toFixed(1)} m at ${where}`);
+    console.log(`LANTERN WAYS: nearest post ${post.toFixed(2)} m, patrol ${line.toFixed(2)} m, narrowest lane on a road ${trail.toFixed(1)} m at ${where}, nearest to a road's middle ${middle.toFixed(2)} m at ${whose}, ${roads.length} roads`);
     expect([...new Set(shut)]).toEqual([]);
+  }, T);
+
+  it('through the slot gorge he lands beside the shrine as if its lantern were not there, and 0.8 m are free on that side of him', () => {
+    const c = L.checkpoints.find((q) => q.name === 'Gorge shrine')!, id = ownLanternBody(L, c), body = L.solids.find((s) => s.id === id)!;
+    const road = JOURNEY_PARTS.get(L)!.legs[1].checks.road, E = LEG3_GORGE.faces.find((q) => q.side === LEG3_GORGE.entryFace)!.box, lip = LEG3_SLOT.deck.lip;
+    const land = (solids: Solid[]) => {
+      const sim = new Sim({ ...L, solids, spawns: { ...L.spawns, enemies: [] } }), [x, z] = [road[0].x, road[0].z];
+      const p = createPlayer({ spawn: { x, y: sim.physics.groundHeight(x, z, 60).y, z }, yaw: 0, combat: phaseKit() });
+      sim.add(p);
+      for (let k = 0; k < 30; k++) sim.step(emptyInput(), FIXED_DT);
+      const r = driveRoute(sim, p, [{ x: p.pos.x, z: p.pos.z }, ...road.slice(1).filter((q) => q.z < LEG3_SLOT.deck.z0).map((q) => ({ x: q.x, z: q.z })), { x: E.min.x - 3.5, z: lip - 6.5 }], { legTimeout: 40 });
+      expect(r.failure, 'to the gorge').toBeNull();
+      const s = slotChain(sim, p, { wall: { from: { x: E.min.x, z: lip - 2 }, to: { x: E.min.x, z: E.max.z } }, exchanges: 2 });
+      expect(s.firstGround && s.firstGround.z >= LEG3_SLOT.far.lip, 'across').toBe(true);
+      for (let k = 0; k < 20; k++) sim.step(emptyInput(), FIXED_DT);
+      return { x: p.pos.x, z: p.pos.z };
+    };
+    const now = land(L.solids), bare = land(L.solids.filter((s) => s !== body)), off = (q: { x: number; z: number }) => Math.hypot(q.x - bare.x, q.z - bare.z);
+    // the control: where it stood
+    const [dx, dz] = [14.621 - mid(body).x, 479.138 - mid(body).z], old: Solid = { ...body, box: { min: { ...body.box.min, x: body.box.min.x + dx, z: body.box.min.z + dz }, max: { ...body.box.max, x: body.box.max.x + dx, z: body.box.max.z + dz } } };
+    const was = land([...L.solids.filter((s) => s !== body), old]);
+    console.log(`LANTERN LANDING ${at(bare)}: with it ${off(now).toFixed(3)} m off, where it stood ${off(was).toFixed(3)} m; its edge ${(bare.x - body.box.max.x).toFixed(2)} m beside him`);
+    expect(off(was), 'the control: where it stood it pushed him aside').toBeGreaterThan(0.1);
+    expect(off(now)).toBeLessThan(0.01);
+    expect(bare.x - body.box.max.x).toBeGreaterThanOrEqual(0.79);
   }, T);
 });
