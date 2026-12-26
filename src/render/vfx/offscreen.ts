@@ -375,7 +375,7 @@ export class OffscreenTells {
         if (t.blade) t.held = HOLD;
         else if (!flies(t.kind)) { t.held = 0; continue; }
         else {
-          const covered = t.shot >= 0 ? !this.sees(t.x, t.y + CHEST, t.z) : this.unseen(t.id);
+          const covered = t.shot >= 0 ? !this.sees(t.x, t.y + CHEST, t.z) : t.sign || this.unseen(t.id);
           t.held = covered ? (t.id === VOLLEY ? BALL_HOLD : HOLD) : t.caster ? 0 : t.held - dt;
           if (t.held <= 0) continue;
         }
