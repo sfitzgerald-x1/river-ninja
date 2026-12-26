@@ -6,8 +6,8 @@ import { BarredGates, barredGateProblems, LIFT_CLEAR_S } from '../../core/barred
 import { FIXED_DT, MAX_WALK_SLOPE_DEG } from '../../core/contract';
 import { scriptedInput } from '../../core/input';
 import { Sim } from '../../core/sim';
-import { carryOver } from '../../game/mapEdition';
-import { gatesPassed } from '../../game/resume';
+import { carryOver, MAP_EDITIONS, routeFacts, unseenEditions } from '../../game/mapEdition';
+import { gatesPassed, type RunSave } from '../../game/resume';
 import { buildJourney } from '../../world/ascent/journey';
 import { WATCH_V2_WARD, watchV2StairGate } from '../../world/journey/watchV2Fight';
 import { LEG_BUDGET } from '../../world/relief';
@@ -196,21 +196,28 @@ describe('Watch ward ring BarredGate #25 (peonyWard, openFrom=95) on 01c98d1d', 
 
   it('5. edition 13 -> 14 old saves (Captain b2bfd8a1): before Watch = ward shut; at #93 / tower won = ward open & tower kills kept; mid-climb = shrine #95 with stair open', () => {
     const lv = buildJourney(1);
-    const baseSave = { version: 1 as const, edition: 13, beaten: [], opened: [], found: [], seenEntrances: [] };
+    const sim = new Sim(lv);
+    const route = routeFacts(lv, sim.physics);
+    const mk = (shrine: number, shrines: number[], killed: number[]): RunSave => ({
+      v: 2, edition: 13, seed: 1, shrine, shrines, pose: null, killed, counted: [...killed], beaten: [], opened: [], found: [], seenEntrances: [], powers: [], maxHp: 6, ammo: 5, time: 0, deaths: 0,
+    } as unknown as RunSave);
     // (a) Saved before the tower on edition 13 (shrine #15): finds #2158 & ward #25 shut, resumes at #15
-    const before = carryOver(lv, { ...baseSave, shrine: 15, shrines: [15], killed: [2140, 2141], pose: null });
+    const sBefore = mk(15, [1, 31, 8, 10, 13, 15], [2140, 2141]);
+    const before = carryOver(sBefore, unseenEditions(sBefore, MAP_EDITIONS), lv, route);
     expect(before.edition).toBe(14);
     expect(before.shrine).toBe(15);
     expect(before.killed).not.toContain(2158);
     expect(gatesPassed(lv, before)).not.toContain(25);
     // (b) Saved with tower already won / at shrine #93: ward #25 open, tower kills preserved, nothing redone
     const towerKills = [2144, 2145, 2146, 2147, 2148, 2149, 2150, 2151, 2152, 2153, 2154, 2155, 2156];
-    const won = carryOver(lv, { ...baseSave, shrine: 93, shrines: [15, 93], killed: [...towerKills, 2157], pose: null });
+    const sWon = mk(93, [1, 31, 8, 10, 13, 15, 93], [...towerKills, 2157]);
+    const won = carryOver(sWon, unseenEditions(sWon, MAP_EDITIONS), lv, route);
     expect(won.shrine).toBe(93);
     expect(won.killed).toEqual(towerKills);
     expect(gatesPassed(lv, won)).toContain(25);
     // (c) Saved in the middle of the climb (at shrine #95): wakes at #95 with gate #25 open before him
-    const mid = carryOver(lv, { ...baseSave, shrine: 95, shrines: [15, 95], killed: [2144, 2150], pose: null });
+    const sMid = mk(95, [1, 31, 8, 10, 13, 15, 95], [2144, 2150]);
+    const mid = carryOver(sMid, unseenEditions(sMid, MAP_EDITIONS), lv, route);
     expect(mid.shrine).toBe(95);
     expect(mid.killed).toEqual([2144, 2150]);
     expect(gatesPassed(lv, mid)).toContain(25);
