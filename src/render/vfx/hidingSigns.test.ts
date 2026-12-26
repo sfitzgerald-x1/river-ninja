@@ -32,7 +32,7 @@ function frame(h: HidingSigns, t: number) {
   return { tiles, floor, peak: Math.max(0, ...opacity) };
 }
 
-it.each(['wood', 'bamboo', 'sand', 'ice', 'bridge'] as const)('%s builds and fades without permanent marks', (kind) => {
+it.each(['wood', 'bamboo', 'sand', 'ice', 'bridge', 'wall'] as const)('%s builds and fades without permanent marks', (kind) => {
   const h = new HidingSigns();
   h.push({ ...sign, sign: kind }, 3);
   expect(frame(h, 3).peak).toBe(0);
@@ -44,6 +44,24 @@ it.each(['wood', 'bamboo', 'sand', 'ice', 'bridge'] as const)('%s builds and fad
   expect(frame(h, 6.2).peak).toBeGreaterThan(0);
   expect(frame(h, 6.5).peak).toBe(0);
   expect(h.active).toBe(false);
+});
+
+it('drops stone at the coping, then kicks up dust only at the landing', () => {
+  const h = new HidingSigns();
+  h.push({ ...sign, sign: 'wall', count: 4, at: { x: 70, y: 95.4, z: 897.3 }, exit: { x: 70, y: 80, z: 891.5 } }, 0);
+  const points: T.Vector3[] = [];
+  const batch = {
+    add(m: T.Matrix4) {
+      points.push(new T.Vector3().setFromMatrixPosition(m));
+    },
+  } as unknown as Batch;
+  h.draw(2, camera, batch, batch);
+  expect(points.every((p) => p.y > 88 && p.z < 897.3)).toBe(true);
+  expect(points.some((p) => p.x < 69)).toBe(true);
+  expect(points.some((p) => p.x > 71)).toBe(true);
+  points.length = 0;
+  h.draw(3.1, camera, batch, batch);
+  expect(points.filter((p) => p.y < 81 && Math.abs(p.z - 891.5) < 1)).toHaveLength(9);
 });
 
 it('keeps unknown signs off the ground even during the final swish', () => {
@@ -76,15 +94,16 @@ it('raises a shadow and cap per buried fighter, independently for simultaneous s
   expect(caps(3.6)).toBe(2);
 });
 
-it('reveals one pair at a time, never through distant stone or beyond emergence', () => {
+it.each(['wood', 'wall'] as const)('%s reveals one pair at a time, never through stone or beyond emergence', (kind) => {
   const h = new HidingSigns();
-  h.push({ ...sign, count: 3 }, 0);
+  h.push({ ...sign, sign: kind, count: 4, exit: { x: 0, y: -15, z: -9 } }, 0);
   const noop = () => {};
   let eyes = 0;
+  const centres: number[] = [];
   const ctx = {
     save: noop,
     restore: noop,
-    translate: noop,
+    translate: (x: number) => centres.push(x),
     scale: noop,
     fillRect: noop,
     createRadialGradient: () => ({ addColorStop: noop }),
@@ -98,16 +117,21 @@ it('reveals one pair at a time, never through distant stone or beyond emergence'
   } as unknown as CanvasRenderingContext2D;
   const count = (time: number, clear = true) => {
     eyes = 0;
+    centres.length = 0;
     h.eyes(ctx, 1280, 720, camera, time, () => clear);
     return eyes;
   };
   expect(count(0.12)).toBe(2);
-  expect(count(1)).toBe(6);
+  expect(count(1)).toBe(8);
+  if (kind === 'wall') {
+    expect(centres).toHaveLength(4); // no flock
+    expect(centres[1] - centres[0]).toBeGreaterThanOrEqual(38);
+  }
   expect(count(1, false)).toBe(0);
   expect(count(3)).toBe(0);
 });
 
-it.each(['wood', 'bridge', 'future'] as const)('%s blinks off camera, yielding to attacks and touch buttons', (kind) => {
+it.each(['wood', 'bridge', 'wall', 'future'] as const)('%s blinks off camera, yielding to attacks and touch buttons', (kind) => {
   const h = new HidingSigns(),
     tells = new OffscreenTells();
   const player = { pos: { x: 0, y: 0, z: -6 } } as CharacterView;
