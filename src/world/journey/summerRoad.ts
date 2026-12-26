@@ -4,9 +4,9 @@
 // (checked on 12 seeds) and rounded as a whole with the forest valley's `smoothWay`; the bridge, the stone bridge over the brook, the
 // brook bridge by the mill and the second gate are held in place. It replaces leg 2's drawn road only while the village is on (`townRoad`):
 // the layout keeps LEG2_ROAD, so no grading or planting moves.
-import type { Level } from '../../core/contract';
+import type { BarredGate, Level } from '../../core/contract';
 import { box3, yawOf, type Box3 } from '../../core/math';
-import { keepersOn, SUMMER_KEEPERS, SUMMER_WOOD_ON, townRoster, townShrine } from './summerFights';
+import { keepersOn, SUMMER_KEEPERS, SUMMER_WOOD_ON, TOWN_FIGHTS, townRoster, townShrine } from './summerFights';
 import { campAlarm } from './summerAlarm';
 import { SUMMER_TOWN } from './summerTown';
 import type { LegStructures } from './types';
@@ -201,6 +201,30 @@ function gateBar(level: Level): void {
     id: gates.main, bar: [box3(M.x - K.gate.bar, bridge.top, M.z0, M.x + K.gate.bar, M.head, M.z1)], court: box3(x0, -20, z0, x1, 80, z1), groups, only, keepers: true,
     look: 'doors', // (cedar leaves with iron bands: plainly shut)
   });
+}
+
+/** THE EXIT's BAR (`TOWN_FIGHTS.exit`): shut from the load until everybody who belongs to the village has fallen, then up for good. The VERY LAST step of the build
+ *  (`buildJourney`): it only adds a record to `Level.barredGates`, so no solid, enemy, tree or zone can move by it. Its nine are KEEPERS, not a court's members: they
+ *  stand 100 m apart in three fights that never join, and a court's watchdog would call them all to a player who only looks round for 90 s; and a keeper who gets lost is
+ *  put back on his post, so nobody can stay out of reach and hold it. It replaces no bar of `SUMMER_TOWN.shut` (a test's). */
+export function villageExit(level: Level): void {
+  if (SUMMER_TOWN.shut.has('exit')) return;
+  const X = TOWN_FIGHTS.exit;
+  const { exit: E, gates } = SUMMER_TOWN;
+  if ((level.barredGates ?? []).some((g) => g.id === gates.exit)) throw new Error(`barred gate ${gates.exit}: the id is taken`);
+  const [x0, z0, x1, z1] = X.court;
+  const inside = level.spawns.enemies.filter((e) => e.pos.x > x0 && e.pos.x < x1 && e.pos.z > z0 && e.pos.z < z1);
+  const [is, want] = [inside.map((e) => e.id).sort((a, b) => a - b).join(', '), [...X.members].sort((a, b) => a - b).join(', ')];
+  if (is !== want) throw new Error(`barred gate ${gates.exit}: inside the village's ring stand ${is || 'nobody'}, but TOWN_FIGHTS.exit.members says ${want}`);
+  // (down into the ground at its lowest, so nothing shows under it)
+  let low = Infinity;
+  for (let x = E.x - X.bar; x <= E.x + X.bar + 1e-9; x += X.bar / 2) for (let z = E.z0; z <= E.z1 + 1e-9; z += 0.25) low = Math.min(low, heightAt(level, x, z));
+  const gate: BarredGate & { openFrom?: number } = {
+    id: gates.exit, bar: [box3(E.x - X.bar, Math.round((low - 0.2) * 1000) / 1000, E.z0, E.x + X.bar, E.head, E.z1)], court: box3(x0, -20, z0, x1, 80, z1),
+    groups: [...new Set(inside.map((e) => e.groupId))].sort((a, b) => a - b), only: [...X.members], keepers: true, courtName: X.name, openFrom: X.openFrom,
+    look: 'doors', // (as the main gate: plainly a gate, and plainly shut)
+  };
+  level.barredGates = [...(level.barredGates ?? []), gate];
 }
 
 /** Leg 2's record of itself, as the validators and the walk tests read it (`journeyProblems`), after the village: the walked road; no

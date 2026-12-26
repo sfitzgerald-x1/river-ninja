@@ -61,7 +61,7 @@ import { GateKeepers, sealsOf, sealSpeaks } from './gateKeepers';
 import { BossPowers } from './bossPowers';
 import { DoorScreens } from './doorScreens';
 import { CrossingHints, footing, pursued } from './crossingHints';
-import { BossFights, ShrineTracker, dropInFlightProjectiles, previousShrinePos, healAtShrine, reachedToday, replaceGroups, resolveResumePose, resumePlayer, resumePoint, resumePointsOf, searchReturnPose, resumeAt, routeFacts, type ResumePoint } from './resume';
+import { BossFights, ShrineTracker, dropInFlightProjectiles, gatesPassed, previousShrinePos, healAtShrine, reachedToday, replaceGroups, resolveResumePose, resumePlayer, resumePoint, resumePointsOf, searchReturnPose, resumeAt, routeFacts, type ResumePoint } from './resume';
 import { comeBack, pointOf, resetWorld, takeWorldPoint } from './worldReset';
 import { debugAllowed, gatedParams, gatedSearch } from './debugGate';
 import { statsOn } from '../perf/mobile/statsOn';
@@ -189,9 +189,11 @@ const savedRun = loaded && provenWins(loaded, level);
 // barred gates (Level.barredGates): bars solid from here, so neither the shrine of a run carried onto today's map nor a resume
 // pose is ever validated inside one; the saved run's lifted gates start open. Null on a level without any: nothing below runs.
 const NOBODY_HOLDS: readonly number[] = [];
-const barred = level.barredGates?.length ? new BarredGates(sim, { opened: savedRun ? (savedRun.opened ?? []) : undefined, putBack: (id, woken) => putKeeperBack(id, woken),
+// (a gate that was built after he had passed there stands open for him: BarredGate.openFrom)
+const passedGates = savedRun ? gatesPassed(level, savedRun) : [];
+const barred = level.barredGates?.length ? new BarredGates(sim, { opened: savedRun ? [...(savedRun.opened ?? []), ...passedGates] : undefined, putBack: (id, woken) => putKeeperBack(id, woken),
   // the temple's gate waits until the garden is won, not only for its four by name; a run that has it open already keeps it
-  held: (id) => (court && id === courtGate?.id && court.GARDEN_GROUPS_ON.on && !gardenWon() ? court.GARDEN_GATE_HELD : NOBODY_HOLDS), staysOpen: courtGate && court?.GARDEN_GROUPS_ON.on ? [courtGate.id] : [],
+  held: (id) => (court && id === courtGate?.id && court.GARDEN_GROUPS_ON.on && !gardenWon() ? court.GARDEN_GATE_HELD : NOBODY_HOLDS), staysOpen: [...passedGates, ...(courtGate && court?.GARDEN_GROUPS_ON.on ? [courtGate.id] : [])],
 }) : null;
 // the map has had a big update since this run was saved (mapEdition.ts): the level is built for "Continue" (the run carried
 // onto today's map) while a card asks; play waits for the answer, and nothing is saved before it (runLive). "Continue" is saved
