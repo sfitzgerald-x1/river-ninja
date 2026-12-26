@@ -209,5 +209,12 @@ describe('the drill yard (I-1 (i))', () => {
       const others = L.solids.filter((s) => !ours.has(s.id) || !mine.includes(s));
       const addedIds = (STRETCH_OF.get(L)?.replaced ?? []).filter((r) => r.by === PALACE_BY && r.added && r.kind === 'solid').map((r) => r.id as number);
       expect(Math.min(...addedIds)).toBeGreaterThan(Math.max(...others.filter((s) => !addedIds.includes(s.id)).map((s) => s.id)));
+      // (H) the brook door (POSTERN, gate 12) and its two ninjas (3048, 3049) are gone: the east wall is flush plain stone, no lintel or recess
+      const EW = DRILL_YARD.eastWall;
+      const eastSpan = L.solids.filter((s) => s.tag === 'court-wall' && s.box.min.x === EW.x0 && s.box.max.x === EW.x1 && s.box.min.z <= EW.postern.z0 && s.box.max.z >= EW.postern.z1);
+      expect(eastSpan.length, 'single flush stone wall across old postern').toBe(1);
+      expect(L.solids.filter((s) => s.tag === 'lintel' && s.box.min.x === EW.x0 && s.box.max.x === EW.x1 && s.box.min.z < EW.postern.z1 && s.box.max.z > EW.postern.z0)).toEqual([]);
+      expect((L.barredGates ?? []).some((g) => g.id === 12)).toBe(false);
+      expect(L.spawns.enemies.filter((e) => e.id === 3048 || e.id === 3049)).toEqual([]);
     });
 });

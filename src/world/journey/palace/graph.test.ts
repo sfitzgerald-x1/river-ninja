@@ -55,7 +55,7 @@ describe('fortGraph (I-1 (G))', () => {
       // HIS HALL: entered only by his doors' gate
       expect(g.links.filter((l) => l.a === 'BOSS' || l.b === 'BOSS').map((l) => `${l.a}–${l.b} ${l.kind} ${l.barred?.gate}`)).toEqual(['K8–BOSS gate G8']);
       // THE BARRED GATES (I-2's records): the seven, the eighth, and the walk doors and the postern that lift with them (W4's door is walled up where the hall comes first)
-      expect(g.links.filter((l) => l.barred).map((l) => l.barred!.gate).sort()).toEqual(['G-D', 'G-H', 'G-SANMON', 'G3', 'G5', 'G6', 'G8', 'POSTERN', 'W1-DOOR', 'W2-DOOR', ...(hallIsFirst(L) ? [] : ['W4-DOOR'])]);
+      expect(g.links.filter((l) => l.barred).map((l) => l.barred!.gate).sort()).toEqual(['G-D', 'G-H', 'G-SANMON', 'G3', 'G5', 'G6', 'G8', 'W1-DOOR', 'W2-DOOR', ...(hallIsFirst(L) ? [] : ['W4-DOOR'])]);
     });
   it("today's layout has no palace", T, () => {
     expect(fortGraph(buildAscent(1)).spaces).toEqual([]);

@@ -107,9 +107,7 @@ export const GARRISON: readonly GarrisonPost[] = [
   // 519 — optional: the yard off the alleys
   { id: 3046, space: 'NW', group: 519, class: 'heavy', at: [-51, 72.5, 925], yaw: S },
   { id: 3047, space: 'NW', group: 519, class: 'blade', at: [-47, 72.5, 928], yaw: S },
-  // 520 — optional: seated by the mill
-  { id: 3048, space: 'EW', group: 520, class: 'blade', at: [86, 69.7, 826], yaw: S, rest: 'sit' },
-  { id: 3049, space: 'EW', group: 520, class: 'blade', at: [90, 69.4, 829], yaw: S, rest: 'sit' },
+  // 520 (3048, 3049) — removed with the brook door (POSTERN) on the user's word; ids left unused.
 ];
 
 /** The posts of THIS level: with the hall before the lane its heavy stands where he reaches all of it, and its red looks across it. */
