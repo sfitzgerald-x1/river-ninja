@@ -14,6 +14,10 @@ import { TEMPLE_COURT_ON } from './templeCourt';
 const T = { timeout: 1_800_000 };
 const R = 0.35, H = 1.7, LIP = 0.05, MOVED = 0.05;
 
+// BY NAME, THE GARDEN's FLAT PIECES: slabs, steps and bridge ends that lie up to 5 cm proud of the lawn. The real player ran over their edges in eight headings (26 Dec): never
+// stopped, and his longest sideways step was the same as on plain ground 3 m beside them. Whoever is SET DOWN across one is still pushed off it, so no shrine may stand on one (asked below).
+const GARDEN_FLATS = new Set(['border-bridge', 'court-stair', 'forecourt-floor', 'garden-bridge', 'garden-step-stone']);
+
 describe('no proud lip on the palace’s pieces', () => {
   for (const seed of [1, 2, 3])
     it(`seed ${seed}`, T, () => {
@@ -48,11 +52,20 @@ describe('no proud lip on the palace’s pieces', () => {
       // (the drawbridge went with the old garden: with the Garden of the Four Seasons built there is none, and nothing is let through)
       expect(bad.filter(known).length, 'the drawbridge’s corner').toBe(TEMPLE_COURT_ON.on ? 0 : 10);
       const all = bad.length;
-      bad.splice(0, bad.length, ...bad.filter((q) => !known(q)));
+      const flat = (q: string) => TEMPLE_COURT_ON.on && GARDEN_FLATS.has(q.split(' ')[1]);
+      bad.splice(0, bad.length, ...bad.filter((q) => !known(q) && !flat(q)));
       const byPiece = new Map<string, number>();
       const piece = (q: string) => q.slice(0, q.indexOf(' (top'));
       for (const q of bad) byPiece.set(piece(q), (byPiece.get(piece(q)) ?? 0) + 1);
       console.log(`LIPS seed ${seed}: ${L.solids.filter((s) => mine.has(s.id) && !s.slideTop).length} pieces, ${L.solids.filter((s) => mine.has(s.id) && s.box.min.z > 833 && s.box.max.z < 897 && !s.slideTop).length} of them in the garden (of ${L.solids.filter((s) => s.box.min.z > 833 && s.box.max.z < 897 && s.box.min.x > -70 && s.box.max.x < 124 && !s.slideTop).length} there); ${tried} places beside a lip of up to ${LIP * 100} cm, ${all} pushed over ${MOVED * 100} cm, ${bad.length} of them not named: ${[...byPiece].map(([k, n]) => `${k} ×${n}`).join(' | ')}`);
       expect([...byPiece.keys()], bad.slice(0, 3).join('; ')).toEqual([]);
+      const shrines = L.checkpoints.filter((c) => c.shrine && c.pos.z > 780 && c.pos.z < 962);
+      expect(shrines.length, shrines.map((c) => c.name).join(', ')).toBeGreaterThanOrEqual(3); // (the sanmon's, the garden gate's and the forecourt's)
+      console.log(`LIPS shrines seed ${seed}: ${shrines.map((c) => c.name).join(', ')}`);
+      for (const c of shrines) {
+        const y = ph.groundHeight(c.pos.x, c.pos.z, c.pos.y + 0.5).y, body = { pos: { x: c.pos.x, y, z: c.pos.z }, vel: { x: 0, y: -1, z: 0 }, radius: R, height: H } as Parameters<PhysicsWorld['moveAndCollide']>[0];
+        for (let i = 0; i < 2; i++) { body.vel.x = body.vel.z = 0; body.vel.y = -1; ph.moveAndCollide(body, 1 / 60); }
+        expect(Math.hypot(body.pos.x - c.pos.x, body.pos.z - c.pos.z), `set down at the ${c.name}`).toBeLessThan(MOVED);
+      }
     });
 });
