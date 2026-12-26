@@ -17,18 +17,22 @@ const L = buildJourney(1), bare: Level = { ...L, zones: L.zones.filter((z) => !z
 const withZones = new PhysicsWorld(L), without = new PhysicsWorld(bare);
 const WEST = [-60, -30, 0, 30, 60].map((d) => ({ x: -Math.cos((d * Math.PI) / 180), y: 0, z: Math.sin((d * Math.PI) / 180) }));
 
-/** Places on the floors inside the west walls, 0.4 to 3 m from the inner face. */
-function* places(): Generator<{ x: number; y: number; z: number; hall: boolean }> {
-  for (const [outer, z0, z1] of HILLSIDE.strips) for (let z = z0 + 1; z < z1 - 1; z += 1.5) for (const d of [0.4, 0.8, 1.5, 3]) {
+/** Actual built west-hillside return zones on L (templeCourt.ts clips strip 3 at z 853 and extends strip 4 south to winter's west wall at x -58, z 853..897). */
+const STRIPS = L.zones.filter((z) => z.tag === HILLSIDE.tag && z.returnOnly).map((z) => [z.box.max.x, z.box.min.z, z.box.max.z] as const);
+
+/** Places on the floors inside the west walls, 0.4 to 3 m from the inner face (including the audience hall and winter's new west wall at x -57). */
+function* places(): Generator<{ x: number; y: number; z: number; hall: boolean; garden: boolean }> {
+  for (const [outer, z0, z1] of STRIPS) for (let z = z0 + 1; z < z1 - 1; z += 1.5) for (const d of [0.4, 0.8, 1.5, 3]) {
     const x = outer + 1 + d, g = without.groundHeight(x, z, 74 + LIFT);
-    if (Number.isFinite(g.y) && !hazardAt(without, { x, y: g.y, z })) yield { x, y: g.y, z, hall: outer === -42 };
+    if (Number.isFinite(g.y) && !hazardAt(without, { x, y: g.y, z })) yield { x, y: g.y, z, hall: outer === -42, garden: outer === -58 && z >= 853 && z <= 897 };
   }
 }
 
 describe('return zones behind a wall', () => {
-  it('the ways a red looks along at the west walls are as long as with no zone behind them (the hall among them)', () => {
-    expect(L.zones.length - bare.zones.length).toBe(HILLSIDE.strips.length);
-    let n = 0, hall = 0;
+  it('the ways a red looks along at the west walls are as long as with no zone behind them (the hall and winter wall among them)', () => {
+    expect(STRIPS.length).toBe(HILLSIDE.strips.length);
+    expect(L.zones.length - bare.zones.length).toBeGreaterThanOrEqual(HILLSIDE.strips.length);
+    let n = 0, hall = 0, garden = 0;
     const off: string[] = [];
     for (const p of places()) for (const dir of WEST) {
       const look = (ph: PhysicsWorld) => {
@@ -38,18 +42,20 @@ describe('return zones behind a wall', () => {
       };
       n++;
       if (p.hall) hall++;
+      if (p.garden) garden++;
       const a = look(withZones), b = look(without);
-      if (a !== b) off.push(`(${p.x.toFixed(1)}, ${p.y.toFixed(1)}, ${p.z.toFixed(1)})${p.hall ? ' HALL' : ''}: ${a} instead of ${b}`);
+      if (a !== b) off.push(`(${p.x.toFixed(1)}, ${p.y.toFixed(1)}, ${p.z.toFixed(1)})${p.hall ? ' HALL' : p.garden ? ' GARDEN' : ''}: ${a} instead of ${b}`);
     }
-    console.log(`RETURN ONLY: ${n} looks, ${hall} of them in the hall, ${off.length} differ${off.length ? `, first ${off.find((o) => o.includes('HALL')) ?? off[0]}` : ''}`);
+    console.log(`RETURN ONLY: ${n} looks, ${hall} of them in the hall, ${garden} at winter's west wall, ${off.length} differ${off.length ? `, first ${off.find((o) => o.includes('HALL')) ?? off[0]}` : ''}`);
     expect(hall).toBeGreaterThan(50);
+    expect(garden).toBeGreaterThan(50);
     expect(off.slice(0, 3)).toEqual([]);
   });
   it('a place inside one is refused, to stand on and to arrive at', () => {
     const ctx = (ph: PhysicsWorld, level: Level) => ({ physics: ph, level, actors: [], player: null, time: 0, dt: 1 / 60 }) as unknown as SimContext;
     let inside = 0, above = 0, wouldDo = 0;
     const letIn: string[] = [];
-    for (const [outer, z0, z1] of HILLSIDE.strips) for (let z = z0 + 1; z < z1 - 1; z += 1) for (let x = outer - 0.6; x > outer - 8; x -= 0.5) {
+    for (const [outer, z0, z1] of STRIPS) for (let z = z0 + 1; z < z1 - 1; z += 1) for (let x = outer - 0.6; x > outer - 8; x -= 0.5) {
       const y = without.groundHeight(x, z, TOP).y;
       if (!Number.isFinite(y) || y > TOP - 1) continue;
       inside++;
