@@ -179,6 +179,9 @@ export function bodyFree(ctx: SimContext, feet: Vec3, exclude: readonly Actor[],
   return true;
 }
 
+/** Scratch for one synchronous sweep only. Even with identical ends the next leap can have different bystanders. */
+const leapBodies: Actor[] = [];
+
 /** The whole leap (from → landing) swept free, the landing standable and safe. */
 export function leapClear(ctx: SimContext, from: Vec3, to: Vec3, exclude: readonly Actor[]): boolean {
   const len = Math.hypot(to.x - from.x, to.y - from.y, to.z - from.z);
@@ -188,13 +191,29 @@ export function leapClear(ctx: SimContext, from: Vec3, to: Vec3, exclude: readon
   // other bodies: the leap's OWN contact rule (leapBodyContact — the one the real leap stops on), plus the planner's
   // spacing margin (leapBodyFree's grown box) on top
   const self = exclude.filter((a) => a.kind !== 'player');
-  let prev = from;
-  for (const s of leapSweep(from, to)) {
-    if (!sweptSolidsFree(ctx, prev, s, prev === from) || !leapBodyFree(ctx, s, exclude) || leapBodyContact(ctx, s, self, prev, prev === from) || bodyInHazard(ctx, s)) return false;
-    prev = s;
+  // Only XZ is linear. Keep every box that can touch the grown body and every contact circle (centred
+  // on pos with the box's X half-width). Leave height to the exact tests: the arc can clear both ends.
+  const pad = R + Math.max(APPEAR.bodyMargin, 0.01) + 1e-6;
+  const x0 = Math.min(from.x, to.x) - pad, x1 = Math.max(from.x, to.x) + pad;
+  const z0 = Math.min(from.z, to.z) - pad, z1 = Math.max(from.z, to.z) + pad;
+  try {
+    for (const a of ctx.actors) {
+      if (!a.alive() || (a as BodyContact).noBodyContact || self.includes(a)) continue;
+      const b = a.bounds(), r = (b.max.x - b.min.x) / 2;
+      if ((b.max.x >= x0 && b.min.x <= x1 && b.max.z >= z0 && b.min.z <= z1) ||
+          (a.pos.x + r >= x0 && a.pos.x - r <= x1 && a.pos.z + r >= z0 && a.pos.z - r <= z1)) leapBodies.push(a);
+    }
+    const path = { ...ctx, actors: leapBodies };
+    let prev = from;
+    for (const s of leapSweep(from, to)) {
+      if (!sweptSolidsFree(ctx, prev, s, prev === from) || !leapBodyFree(path, s, exclude) || leapBodyContact(path, s, self, prev, prev === from) || bodyInHazard(ctx, s)) return false;
+      prev = s;
+    }
+  } finally {
+    leapBodies.length = 0;
   }
   // and the FULL body where physics will rest it at the landing — against solids and every other body, the target's too
-  return landingOk(ctx, to) && landingPoseFree(ctx, to, exclude.filter((a) => a.kind !== 'player'));
+  return landingOk(ctx, to) && landingPoseFree(ctx, to, self);
 }
 
 /** THE leap's contact rule with other living bodies, shared by the planner (leapClear) and the real leap (its stop),

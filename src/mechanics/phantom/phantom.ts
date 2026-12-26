@@ -4673,6 +4673,13 @@ export class PhantomActor implements EnemyActor, Hunter {
       }
       at = again.chosen.pos;
     }
+    // He may have run up to a led place while the hunter waited for a slot, then stopped. Judge the final
+    // portal against his feet now, before spending a wave start or publishing a mark. Retry as for no place.
+    if (this.hunter && p && !this.returnPlain && distXZ(at, p.pos) < HUNT.closeRing[0] - 1e-6) {
+      this.phaseOut = true;
+      this.backToHold(ctx);
+      return;
+    }
     // (the tell gate; the replacement portal is judged like the first) no line or no height at the mark: settled once —
     // its return back to holding; an ordinary attack restored, its warning never lit ('landing-blocked')
     if (!rf && !structure(at)) {
