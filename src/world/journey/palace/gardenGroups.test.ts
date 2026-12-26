@@ -242,8 +242,8 @@ describe('the four groups of the garden', () => {
     expect(off(t.x0 - 8, t.z0), 'the control: 8 m farther west').toBeGreaterThan(half);
   });
 
-  it('two ways down the walls in every season', () => {
-    expect(GROUPS.map((g) => S.descents[g].length)).toEqual([2, 2, 2, 2]);
+  it('two ways down the walls in every season, in winter three', () => {
+    expect(GROUPS.map((g) => S.descents[g].length)).toEqual([2, 2, 2, 3]);
     for (const g of GROUPS) for (const d of S.descents[g]) { expect(on(S.grounds[g], d.foot), d.name).toBe(true); expect(inside(d.foot, 0.35, 1.75), d.name).toEqual([]); }
   });
 
