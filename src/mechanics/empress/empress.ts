@@ -98,6 +98,8 @@ export const EMPRESS_AI = {
   hopArc: 1.6, // m above the straight line at mid-hop
   pillarStay: 6, // s at most on one pillar before she moves on
   flinch: 0.2,
+  /** Minimum breather (s) from the last live hurt step of any spell to the first sign of the next spell. */
+  spellBreather: { p1: 1.2, p2: 1.2 },
   flinchImmunity: 0.5, // s after a flinch ends during which light hits do not flinch again
   lineSpacing: 1.3, // m between the discs of a fire line
   ringCentrePatch: 1.8, // m: the burning patch a ring leaves where it closed
@@ -410,6 +412,8 @@ export class EmpressActor implements BossActor {
   private sinceHop = 0;
   /** Bolts in flight — the ACTUAL kit projectiles (defeat / reset cut them out of the air). */
   private readonly boltProj = new Map<number, { alive(): boolean; cut?: () => void }>();
+  /** Last sim time any live spell of hers (closing ring, unlit/igniting line, or flying fan bolt) could hurt the player. */
+  private spellLastHurtAt = -Infinity;
   /** Her own burning patches (ids from ignite): a reset / defeat quenches these, never the shared registry. */
   private readonly myPatches = new Set<number>();
   /** Her guards' posts (from the level's spawns of her group): a reset puts them back. */
@@ -735,6 +739,7 @@ export class EmpressActor implements BossActor {
     for (const k of [...this.lands.keys()]) this.unland(k);
     for (const p of this.boltProj.values()) if (p.alive()) p.cut?.();
     this.boltProj.clear();
+    this.spellLastHurtAt = -Infinity;
     this.bolts.clear();
     if (this.fire) for (const id of [...this.myPatches]) this.fire.quench(ctx, id);
     this.myPatches.clear();
@@ -1102,6 +1107,7 @@ export class EmpressActor implements BossActor {
     this.effects.length = 0;
     for (const p of this.boltProj.values()) if (p.alive()) p.cut?.();
     this.boltProj.clear();
+    this.spellLastHurtAt = -Infinity;
     this.bolts.clear();
   }
 
@@ -1214,6 +1220,7 @@ export class EmpressActor implements BossActor {
     this.fire.update(ctx);
     if (this.engaged && !this.dead) this.takeToken();
     this.updateSecondToken(ctx);
+    if (this.spellHurtLive(ctx.time)) this.spellLastHurtAt = ctx.time;
     this.health.tick(dt);
     this.actT += dt;
     this.dashCd = Math.max(0, this.dashCd - dt);
@@ -3059,8 +3066,30 @@ export class EmpressActor implements BossActor {
   private stuckFrom: Vec3 = { x: 0, y: 0, z: 0 };
   private stuckT = 0;
 
+  /**
+   * Is any live spell of hers (closing ring, unlit/igniting line, or flying fan bolt) currently able to hurt?
+   * Stationary ground-fire discs left in `fireField` (EMPRESS.burn = 4 s) are visible terrain hazard rather than an
+   * active spell attack, so they intentionally do not hold the post-spell breather.
+   */
+  private spellHurtLive(now: number): boolean {
+    if (this.boltProj.size > 0) return true;
+    for (const e of this.effects) {
+      if (e.kind === 'ring' && !e.done && !e.pending) return true;
+      if (e.kind === 'line' && (!e.lit || now <= e.lightAt + 1e-6)) return true;
+    }
+    return false;
+  }
+
+  /** Has the post-spell breather elapsed since the last live hurt step of any spell? */
+  private spellBreatherReady(now: number): boolean {
+    if (this.spellHurtLive(now)) return false;
+    const need = this.phase() === 2 ? EMPRESS_AI.spellBreather.p2 : EMPRESS_AI.spellBreather.p1;
+    return now - this.spellLastHurtAt >= need - 1e-9;
+  }
+
   /** Start a levitation that casts `patterns` (back to back) at `P`. False (and a short hold) if nothing may be cast. */
   private startCast(ctx: SimContext, patterns: Pattern[], P: Vec3): boolean {
+    if (!this.spellBreatherReady(ctx.time)) return false;
     this.sensedCast = false;
     const first = this.choose(ctx, patterns[0], P);
     if (!first) {
@@ -3193,6 +3222,14 @@ export class EmpressActor implements BossActor {
     } else if (this.act === 'cast') {
       if (this.actT >= EMPRESS.timing.castPose - 1e-9) {
         if (this.castQueue.length) {
+          if (!this.spellBreatherReady(ctx.time)) {
+            const P = this.perceived ?? this.castTarget;
+            if (P) this.wantYaw = yawOf({ x: P.x - this.pos.x, y: 0, z: P.z - this.pos.z });
+            const y0 = this.pos.y;
+            this.pos.y = this.baseY + this.levH;
+            this.vel = { x: 0, y: (this.pos.y - y0) / ctx.dt, z: 0 };
+            return;
+          }
           // phase 2: the second pattern back to back (choose again against the new fire)
           const aim = this.airAim(ctx);
           const P = aim?.P ?? this.perceived ?? this.castTarget ?? this.pos;
