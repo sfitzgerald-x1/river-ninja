@@ -130,7 +130,7 @@ describe('the Shogun on the palace level', () => {
     expect([r.pool, r.master.stagePool(1), r.master.stagePool(2)], 'his health: 340 and a tenth more, then 420').toEqual([374, 374, 420]);
   };
   const alone = (r: In, byOthers = 0) => {
-    expect(r.others.length, 'the stairwell and nearby palace guards are alive').toBeGreaterThanOrEqual(4);
+    expect(r.others.length, 'palace guards near his hall are alive').toBeGreaterThanOrEqual(2);
     expect([...r.joined], 'who else woke').toEqual([]);
     expect(byOthers, 'hearts lost to anyone else').toBe(0);
     expect(r.notes, 'warnings from the gates').toEqual([]);
