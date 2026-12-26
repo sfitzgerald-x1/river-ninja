@@ -540,6 +540,7 @@ const NEEDS: Record<string, (l: Seen[]) => void> = {
   spring: lives(0),
   summer: lives(1),
   village: lives(2),
+  autumn: lives(3),
   rain: pours('rain'),
   storm: pours('storm'),
 };
@@ -592,7 +593,7 @@ describe('the scenes of the sound page', () => {
     expect(under.new ?? []).toEqual([]);
     expect(under.kept ?? []).toEqual([]);
     expect(under.waits ?? []).toEqual([]);
-    expect(under.game ?? []).toEqual(['bar-lift', 'gate', 'shrine', 'berserk', 'cry-king', 'phase-step', 'phase-still', 'breath-held', 'stream', 'river', 'waterfall', 'campfire', 'wind-bamboo', 'wind-leaves', 'spring', 'summer', 'village', 'foe-long', 'foe-short', 'foe-white', 'foe-above', 'foe-heavy', 'lands-earth', 'lands-stone', 'lands-wood', 'voice-knight', 'voice-berserker', 'knight-earth', 'knight-stone', 'knight-wood', 'bow', 'fan', 'lights', 'wave', 'breath', 'sneak', 'sneak-wood', 'sneak-stone', 'sneak-snow', 'brush-sneak', 'fire-ring', 'fire-rain', 'brush', 'jump', 'fall', 'roll', 'star-wood', 'star-stone', 'strike', 'charged', 'swing', 'charged-air', 'earth', 'wood', 'stone', 'snow', 'dense', 'water', 'skim', 'steel']);
+    expect(under.game ?? []).toEqual(['bar-lift', 'gate', 'shrine', 'berserk', 'cry-king', 'phase-step', 'phase-still', 'breath-held', 'stream', 'river', 'waterfall', 'campfire', 'wind-bamboo', 'wind-leaves', 'spring', 'summer', 'village', 'autumn', 'foe-long', 'foe-short', 'foe-white', 'foe-above', 'foe-heavy', 'lands-earth', 'lands-stone', 'lands-wood', 'voice-knight', 'voice-berserker', 'knight-earth', 'knight-stone', 'knight-wood', 'bow', 'fan', 'lights', 'wave', 'breath', 'sneak', 'sneak-wood', 'sneak-stone', 'sneak-snow', 'brush-sneak', 'fire-ring', 'fire-rain', 'brush', 'jump', 'fall', 'roll', 'star-wood', 'star-stone', 'strike', 'charged', 'swing', 'charged-air', 'earth', 'wood', 'stone', 'snow', 'dense', 'water', 'skim', 'steel']);
     expect(under.next ?? []).toEqual(['rain', 'storm']);
     const there = new Set(SCENES.filter((s) => s.part !== 'next').flatMap((s) => s.sounds));
     for (const n of Object.keys(SOUNDS) as (keyof typeof SOUNDS)[]) if (!n.startsWith('call-') && n !== 'wind-snow') expect(there.has(n), n).toBe(SOUNDS[n].made); // (a season's calls come by chance, in its scene as in the game; the snow lies in winter, which is silent)
@@ -749,7 +750,8 @@ describe('the scenes of the sound page', () => {
         expect(struck.length, 'his blows').toBeGreaterThanOrEqual(rounds);
         expect(new Set(struck.map((e) => e.round)).size, 'one in every round').toBe(rounds);
       }
-      if (scene.part !== 'next' && !UNASKED.has(scene.id)) for (const n of scene.sounds) if (!OF_HIS_FEET.has(n)) expect(heard, 'the sound engine hears it').toContain(n);
+      // (a season's calls come by chance, and from no event: seasons.test.ts)
+      if (scene.part !== 'next' && !UNASKED.has(scene.id)) for (const n of scene.sounds) if (!OF_HIS_FEET.has(n) && !n.startsWith('call-')) expect(heard, 'the sound engine hears it').toContain(n);
       // A and B are compared on the same picture: after another scene in between, the same events on the same steps
       const other = SCENES[(n + 1) % SCENES.length];
       if (stage.placeOf(other)) play(other);

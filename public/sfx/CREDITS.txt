@@ -166,6 +166,54 @@ The seasons (cut and levelled, nothing else)
   Licence: CC0 1.0
   Used in: call-leaves/a
 
+"Bull-headed shrike • autumn trill — Lanius bucephalus / observation 412925893"
+  Author:  bko98212
+  Address: https://www.inaturalist.org/observations/412925893
+  Licence: CC0 1.0
+  Used in: call-autumn/a
+
+"Large-billed crow • two calls — Corvus macrorhynchos / observation 188787162"
+  Author:  kalvinchan
+  Address: https://www.inaturalist.org/observations/188787162
+  Licence: CC0 1.0
+  Used in: call-autumn/a
+
+"Large-billed crow • dusk response — Corvus macrorhynchos / observation 331178834"
+  Author:  islander_iskander
+  Address: https://www.inaturalist.org/observations/331178834
+  Licence: CC0 1.0
+  Used in: call-autumn/a
+
+"Great spotted woodpecker • distant drum — Dendrocopos major / observation 108168400"
+  Author:  jeremybarker
+  Address: https://www.inaturalist.org/observations/108168400
+  Licence: CC0 1.0
+  Used in: call-autumn/a
+
+"Eurasian jay • brief rasp — Garrulus glandarius / observation 409426024"
+  Author:  andy819
+  Address: https://www.inaturalist.org/observations/409426024
+  Licence: CC0 1.0
+  Used in: call-jay/a
+
+"Ural owl • distant double call — Strix uralensis / observation 349724208"
+  Author:  hunterefs
+  Address: https://www.inaturalist.org/observations/349724208
+  Licence: CC0 1.0
+  Used in: call-owl/a
+
+"Greater white-fronted geese • passing flock — Anser albifrons / observation 407091302"
+  Author:  christiansw
+  Address: https://www.inaturalist.org/observations/407091302
+  Licence: CC0 1.0
+  Used in: call-geese/a
+
+"Oecanthus longicauda / observation 238746438"
+  Author:  trolleway
+  Address: https://www.inaturalist.org/observations/238746438
+  Licence: CC0 1.0
+  Used in: call-cricket/a
+
 Synthesised by the script
   Wholly:  none
   In part: none

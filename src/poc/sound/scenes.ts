@@ -169,6 +169,7 @@ export const SCENES: readonly Scene[] = [
   { id: 'spring', part: 'game', name: 'Spring', sounds: ['season-spring'], place: 'spring', lasts: true, script: listens(10) },
   { id: 'summer', part: 'game', name: 'Summer, in the forest', sounds: ['season-summer'], place: 'summer', lasts: true, script: listens(32) },
   { id: 'village', part: 'game', name: 'Summer, in the village', sounds: ['season-summer'], place: 'village', lasts: true, script: listens(16) },
+  { id: 'autumn', part: 'game', name: 'Autumn', sounds: ['call-autumn'], place: 'autumn', script: listens(26) },
   // From 6 m he comes with the drawn blade: 0.5 s after the warning his line is fixed, 0.9 s after it he runs along it. The player leaves it in between.
   { id: 'foe-long', part: 'game', name: 'A ronin’s long blade', sounds: ['ronin-draw', 'foe-swing-long'], place: 'open', rounds: 5, aside: 0.6, cast: { id: 9906, class: 'wanderer', ahead: 6, wakes: 20 },
     script: () => ({ steps: 480, faces: true, then: { steps: 98, stick: [{ from: 33, to: 54, x: 1, y: 0 }] } }) },
