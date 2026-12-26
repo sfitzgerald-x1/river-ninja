@@ -4,7 +4,8 @@
 // REAL player driven from the start to A2's shut gate (my route to the pond crossing's end, the journey coder's leg 2
 // route with its long jump over the cliff road's gap).
 import { STABLES_ON } from '../journey/stables';
-import { PALACE_SHRINES } from '../journey/palace/shrines';
+import { courtStands } from '../journey/palace/courtData';
+import { PALACE_SHRINES, shrinesOf } from '../journey/palace/shrines';
 import { describe, expect, it } from 'vitest';
 import type { Level } from '../../core/contract';
 import { FIXED_DT } from '../../core/contract';
@@ -19,6 +20,7 @@ import { journeyProblems } from '../journey/validate';
 import { duplicateIds } from '../validate';
 import { CLOSURE_OPTS } from './closure';
 import { buildJourney, JOURNEY_CUT, JOURNEY_NAME, JOURNEY_PARTS } from './journey';
+import { besidesTheOldLeg } from '../journey/gardenLeg.testkit';
 import { ASCENT_ROUTE } from './route';
 import { throughSakura } from '../journey/sakuraRoute.testkit';
 import { ascentOrder, fortProblems, teachingHeavyProblems } from './validate';
@@ -68,7 +70,10 @@ describe('the thin journey (preview)', () => {
       expect(journeyProblems(l, P.legs[0], P.ctx)).toEqual([]);
       // legs 3 and 4 stand built and LIVE
       expect(journeyProblems(l, P.legs[1], P.ctx)).toEqual([]);
-      expect(journeyProblems(l, P.legs[2], P.ctx)).toEqual([]);
+      expect(besidesTheOldLeg(l, journeyProblems(l, P.legs[2], P.ctx))).toEqual([]);
+      // (it lets nothing else through: the same words about another archer, another tree, another shrine stay)
+      const others = ['archer 3012: on a perch no roof line or route of ours reaches', 'species: a pine of ours at (1.00, 700.00) (the leg is bamboo only)', 'shrine Sanmon shrine: no checkpoint'];
+      expect(besidesTheOldLeg(l, others)).toEqual(others);
       // the Shogun's hall LIVE (HEAD 3): his boss, his doors (`gate`, shut on engagement); no seal — he is the last
       expect(l.spawns.enemies.find((e) => e.id === f4.bossSpawnId)?.boss).toBe('shogun');
       expect(f4.gate).toBeTruthy();
@@ -77,18 +82,20 @@ describe('the thin journey (preview)', () => {
       // the checkpoints in route order: ids 1 … n without 13 (the Waystation shrine's, gone: `Level.retiredShrines`), mine first (south of the cut); the palace's four shrines stand in route order
       // with fresh ids past the last (saves store shrine ids); the three exits (`Checkpoint.bossExit`) stand among them with fixed
       // ids of their own: journey/bossExits.ts
+      // (with the Garden of the Four Seasons two are gone: the Terrace's, 24, leads back to the garden gate, the Temple walk's, 21, on to the forecourt)
+      const garden = courtStands(l);
       const fresh = new Set(PALACE_SHRINES.map((s) => s.name));
       const walked = l.checkpoints.filter((c) => c.bossExit === undefined);
       const old = walked.filter((c) => !fresh.has(c.name ?? ''));
       // (the Fort shrine behind the sakura maze's gate has a number of its own; its old one leads back before the maze)
       const { was: gone, fort, to: back } = SAKURA_MAZE.shrineIds;
       expect(old.map((c) => c.id)).toEqual(old.map((_, i) => (i + 1 === gone ? fort : i + 1 === 8 ? 94 : i + 1 < 13 ? i + 1 : i + 2)));
-      expect([...(l.retiredShrines ?? [])].sort((a, b) => a.id - b.id)).toEqual([{ id: gone, to: back }, { id: 8, to: 91 }, { id: 13, to: 92 }]);
-      expect(walked.filter((c) => fresh.has(c.name ?? '')).map((c) => c.id)).toEqual(PALACE_SHRINES.map((_, i) => old.length + 2 + i));
+      expect([...(l.retiredShrines ?? [])].sort((a, b) => a.id - b.id)).toEqual([{ id: gone, to: back }, { id: 8, to: 91 }, { id: 13, to: 92 }, ...(garden ? [{ id: 21, to: 25 }, { id: 24, to: 23 }] : [])]);
+      expect(walked.filter((c) => fresh.has(c.name ?? '')).map((c) => c.id)).toEqual(garden ? [22, 23, 25] : PALACE_SHRINES.map((_, i) => old.length + 2 + i));
       expect(l.checkpoints.filter((c) => c.bossExit !== undefined).map((c) => [c.id, c.bossExit])).toEqual([[91, 1], [92, 2], [93, 3]]);
       const k = l.checkpoints.findIndex((c) => c.pos.z >= JOURNEY_CUT);
       expect(l.checkpoints.slice(0, k).every((c) => c.pos.z < JOURNEY_CUT)).toBe(true);
-      expect(l.checkpoints.filter((c) => c.shrine).map((c) => c.name)).toEqual(['Sakura shrine', 'Fort shrine', 'Village gate shrine', 'Spur shrine', 'Gorge shrine', STABLES_ON.on ? 'Stables shrine' : 'Village shrine', ...PALACE_SHRINES.map((s) => s.name), 'Temple walk shrine']);
+      expect(l.checkpoints.filter((c) => c.shrine).map((c) => c.name)).toEqual(['Sakura shrine', 'Fort shrine', 'Village gate shrine', 'Spur shrine', 'Gorge shrine', STABLES_ON.on ? 'Stables shrine' : 'Village shrine', ...shrinesOf(l).map((s) => s.name), ...(garden ? [] : ['Temple walk shrine'])]);
       console.log(`journey seed ${seed}: ${l.solids.length} solids, ${l.decor.length} decor, ${l.spawns.enemies.length} enemies; checkpoints ${l.checkpoints.map((c) => `${c.id}${c.shrine ? `:${c.name}` : ''}`).join(' ')}`);
     });
 
