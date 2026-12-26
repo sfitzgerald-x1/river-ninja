@@ -132,6 +132,13 @@ export function chooseDescent(ctx: SimContext, points: readonly DescentPoint[], 
 export const descentDuration = (height: number): number => clamp(height / WALL_WAVE.descentRate, WALL_WAVE.descentMin, WALL_WAVE.descentMax);
 
 export class WallWave {
+  /** Even slideTop holds a live sign. The mixed tide uses the same pin as a red wave,
+   * rising from behind the coping instead of standing from a seated rest. */
+  static pin(man: Pick<NinjaActor, 'pos' | 'vel'>, top: Vec3, rise = 1): void {
+    Object.assign(man.pos, top);
+    man.pos.y -= 1.9 * (1 - Math.min(1, rise));
+    Object.assign(man.vel, { x: 0, y: 0, z: 0 });
+  }
   private readonly wave: Member[] = [];
   private asking = 0;
 
@@ -225,8 +232,7 @@ export class WallWave {
     }
     // (a wall top that sheds the player (slideTop) must still hold the wave during its sign, including standUp; a blow's action lets him fall off)
     if (m.phase === 'sign' && n.alive() && (n.debug().action === 'none' || n.debug().action === 'standUp')) {
-      Object.assign(n.pos, m.point.top);
-      Object.assign(n.vel, { x: 0, y: 0, z: 0 });
+      WallWave.pin(n, m.point.top);
     }
     // his feet touch the floor (or whatever he was knocked onto below the top: from there he goes on as any red)
     if (m.phase === 'coming' && n.alive() && n.pos.y <= m.point.top.y - WALL_WAVE.offTop && n.view().grounded) {

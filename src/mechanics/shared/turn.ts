@@ -13,6 +13,7 @@
 // different enemies land within `sep` s of each other. All of it is reckoned as an attack is asked for, from what is known then: a hit lands no sooner than
 // its warning is over (`due`) and no later than `latest`. Without `lanes` there is one lane, and every answer is what it was.
 // THE CASTER'S SHARE (`farShare`): of any two far turns running one is his, whenever he asks for it. AN ENTRANCE stops the clocks (`pause`, `resume`).
+// A TIDE'S BOWS AND THE POSTED TAKE TURNS (`farTide`): of the far lane's other turns, the side that did not have the last one goes first, if one of it asks.
 // A WAVE (`mayWave`, `beginWave`, `endWave`) is no turn of a lane: it begins only while neither has a warning open, and until it is over nobody else begins one. As it
 // breaks it counts as a hit in both lanes: nothing else lands within `sep` s of it.
 import { FIXED_DT } from '../../core/contract';
@@ -56,6 +57,10 @@ export const TURN = {
   laneSepSec: 1.0,
   /** (acts) so many press him, the act's keeper among them, where the battle itself names no `pressing`. */
   pressing: { max: 4, within: 6 },
+  /** (nearFirst) s one who was given a place over a far holder keeps it against the same rule, and the one who gave his up cannot take one by it. */
+  nearKeep: 1.5,
+  /** (nearFirst) m within which a far holder who is coming nearer keeps his place: he is there in half a second. */
+  nearOnWay: 8,
   /** (farShare) s the caster may be let begin and not do so (a rule of his class refuses him) before the others of the far lane have the next turn after all. */
   farShareFor: 0.5,
   /** (acts) m from him where a red without a place holds off. */
@@ -94,6 +99,7 @@ interface Lane {
   /** (setFodderView) since when ALL living fodder of THIS lane are outside the player's picture (null: one is in it, or none are out) */
   allOutSince: number | null;
 }
+const NO_TIDE: ReadonlySet<number> = new Set();
 const newLane = (): Lane => ({ holder: null, freeAt: -Infinity, next: null, overAt: -Infinity, overBy: NaN, allOutSince: null });
 /** What there is only with two lanes. */
 interface Far {
@@ -110,6 +116,12 @@ interface Far {
   lastBy: number | null;
   /** since when the caster could have begun and has not (null: he could not yet, or somebody has begun since) */
   letAt: number | null;
+  /** (farTide) the far lane's members who came with a tide; empty: nobody takes turns by side */
+  tide: ReadonlySet<number>;
+  /** (farTide) which side had the lane's last turn that was not the caster's: a tide's bow, or one of the others (null: none yet) */
+  lastSide: 'tide' | 'post' | null;
+  /** (farTide) since when each tide's bow could have begun by her side's turn and has not (absent: she could not yet, or somebody has begun since) */
+  tideLetAt: Map<number, number>;
 }
 interface Opening {
   quietTo: number;
@@ -126,6 +138,12 @@ interface Place {
   /** told to back away: when he last got farther off (NaN: he has not been told) */
   leaving: number;
   far: number;
+  /** m from the player when he last asked. */
+  dist: number;
+  /** he came nearer between his last two asks. */
+  closing: boolean;
+  /** (nearFirst) when he was given this place over a far holder; -Infinity: he was not. */
+  over: number;
 }
 
 export class SharedTurn {
@@ -133,6 +151,10 @@ export class SharedTurn {
   private readonly far: Far | null;
   private readonly waiters = new Map<number, Waiter>();
   private readonly places = new Map<number, Place>();
+  /** (nearFirst) a place held from beyond `within` and not yet served gives way to one who asks from within it. */
+  private near = false;
+  /** (nearFirst) who gave his place up to a nearer one, and when. */
+  private readonly ousted = new Map<number, number>();
   private stepAt = -Infinity;
   /** (acts: `stage`) the act's keeper, and the reds who begin nothing without a place near him; null: there are no acts */
   private keeper: number | null = null;
@@ -166,7 +188,7 @@ export class SharedTurn {
 
   constructor(readonly spec: TurnSpec) {
     const l = spec.lanes;
-    this.far = l ? { lane: newLane(), ids: new Set(l.far), sep: l.sep ?? TURN.laneSepSec, gap: l.gap ?? spec.gap, starved: null, caster: null, lastBy: null, letAt: null } : null;
+    this.far = l ? { lane: newLane(), ids: new Set(l.far), sep: l.sep ?? TURN.laneSepSec, gap: l.gap ?? spec.gap, starved: null, caster: null, lastBy: null, letAt: null, tide: NO_TIDE, lastSide: null, tideLetAt: new Map() } : null;
   }
   private laneOf(id: number): Lane {
     return this.far?.ids.has(id) ? this.far.lane : this.blades;
@@ -195,6 +217,44 @@ export class SharedTurn {
   farDue(id: number, now: number): boolean {
     const f = this.far;
     return !!f && f.caster === id && f.lastBy !== null && f.lastBy !== id && (f.letAt === null || now - f.letAt <= TURN.farShareFor + EPS);
+  }
+  /** NEAR BEFORE FAR (the battle's runner, as an act with tides opens; false again as it closes): a pressing place is for somebody within reach. One who
+   *  asks from beyond the limit's `within` still gets a free place, but keeps it unserved only until somebody within it asks and none is free: then the far
+   *  one who has held his longest gives it up, and the near one has it in the same step. Nobody who holds the turn, has had it, or has been told to back
+   *  away loses anything by this; the keeper's place and an opening's one place are not touched. NO TO AND FRO: a place given this way is safe from the
+   *  rule for `TURN.nearKeep`, and he who gave his up takes none by it in that time. ONE ON HIS WAY IN KEEPS HIS: a far holder within `TURN.nearOnWay`
+   *  who is coming nearer does not give way. Off (every battle without tides): nothing changes. */
+  nearFirst(on: boolean): void {
+    this.near = on;
+    if (!on) this.ousted.clear();
+  }
+  /** (two lanes) A TIDE'S BOWS AND THE POSTED TAKE TURNS (the battle's runner, as an act with tides opens, and with nobody as it closes or the battle starts over;
+   *  the captain, 26 Dec: of spring's 94 far warnings 90 were the walk's nine posted archers', and a tide's bow got one shot in twenty). `ids`: the far lane's members
+   *  who came with a tide. They are ONE side, however many of them are up, and everybody else of the lane but the caster is the other. Of two who ask, the one whose
+   *  side did not have the lane's last turn goes first; the caster's share comes before both and counts for neither. Only who begins NEXT is decided here: the
+   *  lane's pause, its second from the blades and a warning that is open are what they were, so he faces no more arrows than before. A bow who does not ask (no
+   *  line), or is passed over as outside his picture, holds nothing: the other side simply goes on. One who is let begin and does not within `farShareFor` s (a rule
+   *  of her class refuses her) goes to the back until somebody has begun: another bow of her tide first, then the others. Never called, or called with nobody: every answer is what it was. */
+  farTide(ids: Iterable<number>): void {
+    if (!this.far) return;
+    const tide = new Set<number>();
+    for (const id of ids) if (this.far.ids.has(id) && id !== this.far.caster) tide.add(id);
+    if (tide.size === this.far.tide.size && [...tide].every((id) => this.far!.tide.has(id))) return;
+    this.far.tide = tide.size ? tide : NO_TIDE;
+    this.far.lastSide = null;
+    this.far.tideLetAt.clear();
+  }
+  /** (farTide) Is the far lane's next turn this one's SIDE's, now? null: nobody takes turns by side (no tide's bow in the lane), or he is the caster. */
+  private sideFirst(id: number, now: number): boolean | null {
+    const f = this.far;
+    if (!f || !f.tide.size || id === f.caster || !f.ids.has(id)) return null;
+    if (f.tide.has(id)) return f.lastSide !== 'tide' && !this.tideLapsed(id, now);
+    return f.lastSide === 'tide';
+  }
+  /** (farTide) Was this tide's bow let begin by her side's turn more than `farShareFor` s ago, and has not begun? */
+  private tideLapsed(id: number, now: number): boolean {
+    const at = this.far?.tideLetAt.get(id);
+    return at !== undefined && now - at > TURN.farShareFor + EPS;
   }
 
   /** May this one's wave (the Sorceress's petals) begin now? Not while a warning is open in either lane or another wave runs. */
@@ -252,7 +312,9 @@ export class SharedTurn {
       p.since += s;
       p.last += s;
       p.leaving += s;
+      p.over += s;
     }
+    for (const [id, at] of this.ousted) this.ousted.set(id, at + s);
     if (this.opening) {
       this.opening.quietTo += s;
       this.opening.aloneTo += s;
@@ -262,6 +324,7 @@ export class SharedTurn {
       this.far.starved.at += s;
     }
     if (this.far && this.far.letAt !== null) this.far.letAt += s;
+    if (this.far) for (const [id, at] of this.far.tideLetAt) this.far.tideLetAt.set(id, at + s);
   }
 
   /** Where this one holds off, m from the player; null: he has a place, or nobody has told him of a ring. */
@@ -274,6 +337,7 @@ export class SharedTurn {
     this.opening = { quietTo: now + o.quiet, aloneTo: now + o.alone, first: o.first ?? null, longest: false };
     this.inView = new Set();
     this.places.clear();
+    this.ousted.clear();
     this.blades.next = null;
     if (this.far) this.far.lane.next = null;
   }
@@ -418,6 +482,7 @@ export class SharedTurn {
     if (!this.far) return true;
     const may = this.apart(this.far, lane, id, now, now + warning, now + last);
     if (may && id === this.far.caster) this.far.letAt ??= now;
+    if (may && this.far.tide.has(id) && this.far.lastSide !== 'tide' && !this.far.tideLetAt.has(id)) this.far.tideLetAt.set(id, now);
     return may;
   }
   /** (two lanes) Would a first hit at `due` and a last at `latest` keep `sep` s from every other enemy's? Whoever is kept waiting by the other lane alone has the
@@ -503,6 +568,8 @@ export class SharedTurn {
     if (this.far?.lane === lane) {
       this.far.lastBy = id;
       this.far.letAt = null;
+      this.far.tideLetAt.clear();
+      if (this.far.tide.size && id !== this.far.caster) this.far.lastSide = this.far.tide.has(id) ? 'tide' : 'post';
     }
     this.stats.turns++;
     if (this.opening) Object.assign(this.opening, { first: null, longest: false });
@@ -528,6 +595,7 @@ export class SharedTurn {
     if (this.waving(now)) this.endWave(id, now); // (one long past `until` is no news)
     this.waiters.delete(id);
     this.places.delete(id);
+    this.ousted.delete(id);
     this.begun.delete(id); // (should the id come back, it arrives anew)
     this.unnext(id);
   }
@@ -553,6 +621,8 @@ export class SharedTurn {
     const own = this.places.get(id);
     if (own) {
       own.last = now;
+      own.closing = dist < own.dist - EPS;
+      own.dist = dist;
       if (Number.isNaN(own.leaving)) return true;
       if (this.holds(id)) {
         own.leaving = now; // (he finishes what he has begun, then goes)
@@ -563,12 +633,30 @@ export class SharedTurn {
       return false;
     }
     if (this.places.size < max && (id === first || this.firstForPlace(id, now))) {
-      this.places.set(id, { since: now, last: now, served: false, leaving: NaN, far: 0 });
+      this.places.set(id, { since: now, last: now, served: false, leaving: NaN, far: 0, dist, closing: false, over: -Infinity });
+      return true;
+    }
+    if (this.near && P !== TURN.alone && this.places.size >= max && dist <= P.within && now - (this.ousted.get(id) ?? -Infinity) >= TURN.nearKeep - EPS && this.farGivesWay(P.within, now)) {
+      this.places.set(id, { since: now, last: now, served: false, leaving: NaN, far: 0, dist, closing: false, over: now });
       return true;
     }
     this.wait(id, now);
     if (this.places.size >= max) this.makeRoom(now);
     return false;
+  }
+  /** (nearFirst) The place of one who stands beyond `within`, has not had his turn, holds none and has not been told to back away: his who has held it longest. */
+  private farGivesWay(within: number, now: number): boolean {
+    let out: number | null = null;
+    let since = Infinity;
+    for (const [k, p] of this.places) {
+      if (p.served || !Number.isNaN(p.leaving) || p.dist <= within || this.holds(k)) continue;
+      if (now - p.over < TURN.nearKeep - EPS || (p.closing && p.dist <= TURN.nearOnWay + EPS)) continue;
+      if (p.since < since - EPS || (Math.abs(p.since - since) <= EPS && out !== null && k < out)) [out, since] = [k, p.since];
+    }
+    if (out === null) return false;
+    this.places.delete(out);
+    this.ousted.set(out, now);
+    return true;
   }
   /** No place is free: who has had his turn makes room, the longest there first; else who has stood there long enough. One at a time. */
   private makeRoom(now: number): void {
@@ -613,24 +701,27 @@ export class SharedTurn {
     this.stats.overran++;
     this.end(lane.holder.id, now);
   }
-  /** The next one of a lane: of those who asked in the step before, first the caster whose share is due (far lane), then the owed, then the longest waiter (the lower id on a tie). */
+  /** The next one of a lane: of those who asked in the step before, first the caster whose share is due (far lane), then (an opening that has lost its first) the longest warning, then whose side's turn it is (`farTide`), then the owed, then the longest waiter (the lower id on a tie). */
   private pick(lane: Lane, now: number, before: number): number | null {
     let next: number | null = null;
     let best: Waiter | null = null;
     const longest = this.early(now)?.longest ?? false;
     let bestExpired = false;
+    let bestSide = false;
     for (const [id, w] of this.waiters) {
       if (w.asked < before - EPS || now - w.asked > 2 * FIXED_DT + EPS) continue;
       if (this.far && this.laneOf(id) !== lane) continue;
       if (!this.opens(id, now) || this.unseen(id, now, w.warning)) continue;
       if (this.farDue(id, now)) return id;
-      const expired = !!this.far && id === this.far.caster && this.far.letAt !== null && now - this.far.letAt > TURN.farShareFor + EPS;
+      const expired = (!!this.far && id === this.far.caster && this.far.letAt !== null && now - this.far.letAt > TURN.farShareFor + EPS) || this.tideLapsed(id, now);
+      const side = this.far?.lane === lane && this.sideFirst(id, now) === true;
       const longer: number = longest && best ? w.warning - best.warning : 0;
-      const earlier: boolean = !best || (expired !== bestExpired ? !expired : Math.abs(longer) > EPS ? longer > 0
+      const earlier: boolean = !best || (expired !== bestExpired ? !expired : Math.abs(longer) > EPS ? longer > 0 : side !== bestSide ? side
         : w.owed !== best.owed ? w.owed : Math.abs(w.since - best.since) > EPS ? w.since < best.since : id < next!);
       if (earlier) {
         best = w;
         bestExpired = expired;
+        bestSide = side;
         next = id;
       }
     }

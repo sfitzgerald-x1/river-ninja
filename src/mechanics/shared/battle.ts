@@ -232,6 +232,23 @@ export function turnsStandingBy(ctx: SimContext, target: Actor, attackerId: numb
   return at === null || at === ctx.time;
 }
 
+/** A player who runs onto the bridge to meet a tide may fight those members there,
+ * not their neighbours. Never expand the open act's arena, even for one frame. */
+const BRIDGE_FIGHTS = new WeakMap<PhysicsWorld, Map<number, Box3>>();
+export function setBridgeFight(world: PhysicsWorld, id: number, box?: Box3): void {
+  const current = BRIDGE_FIGHTS.get(world);
+  if (!box) current?.delete(id);
+  else if (current) current.set(id, box);
+  else BRIDGE_FIGHTS.set(world, new Map([[id, box]]));
+}
+export function onBridgeTogether(world: PhysicsWorld, enemy: object, him: Vec3): boolean {
+  const e = enemy as { id?: number; pos?: Vec3 };
+  const box = e.id !== undefined && BRIDGE_FIGHTS.get(world)?.get(e.id);
+  if (!box || !e.pos) return false;
+  const inside = (p: Vec3) => p.x >= box.min.x && p.x <= box.max.x && p.z >= box.min.z && p.z <= box.max.z
+    && p.y >= box.min.y && p.y <= box.max.y;
+  return inside(e.pos) && inside(him);
+}
 const groupOf = (enemy: object): number | undefined => (enemy as { groupId?: number }).groupId;
 const idOf = (enemy: object): number | undefined => (enemy as { id?: number }).id;
 
@@ -350,7 +367,7 @@ export function atArmsLength(ctx: SimContext, enemy: object, him: { pos: Vec3 })
  *  Lead 859f8e5e, fba43511: she could not see him, and his throws struck her all the same). */
 export function edgeBetween(ctx: SimContext, enemy: object, him: { id: number; pos: Vec3 } | null): boolean {
   return !!ctx.level.battles && !!him && him.id === ctx.player?.id
-    && (!!ASLEEP.get(ctx.physics)?.has(groupOf(enemy)!) || (wrongSide(ctx.physics, enemy, him.pos.x, him.pos.z, true, him.pos.y) && keepsToEdge(ctx.physics, enemy as Actor) && !looksOn(ctx.physics, enemy, him.pos.x, him.pos.z) && !atArmsLength(ctx, enemy, him)));
+    && (!!ASLEEP.get(ctx.physics)?.has(groupOf(enemy)!) || (!onBridgeTogether(ctx.physics, enemy, him.pos) && wrongSide(ctx.physics, enemy, him.pos.x, him.pos.z, true, him.pos.y) && keepsToEdge(ctx.physics, enemy as Actor) && !looksOn(ctx.physics, enemy, him.pos.x, him.pos.z) && !atArmsLength(ctx, enemy, him)));
 }
 const classOf = (e: EnemySpawn): string => e.boss ?? (e.kind === 'ninja' ? e.class ?? 'blade' : e.kind);
 const KEEPS = new WeakMap<Actor, boolean>();
