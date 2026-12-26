@@ -3,6 +3,7 @@ import type { Decor, Level } from '../../core/contract';
 import { nibPass } from '../ink/nib';
 import type { WalkingPaths } from './paths';
 import { groundLimit } from './treeFit';
+import { onCrag } from './cragHill';
 import { Rng } from '../../core/math';
 import type { Heightfield } from '../../core/terrain';
 import { createInkMaterial } from '../ink/material';
@@ -250,7 +251,7 @@ export function mountainside(level:Level,terrain:Heightfield,paths:WalkingPaths)
       const run=.19*z+.085*x+.7*sin(.21*x),fold=sin(run)+.56*sin(.127*x-.086*z)+.38*sin(.38*z+.24*x);
       const fringe=Math.max(0,1-Math.min(x-left,right-x,z-lo,hi-z)/14);
       if(fold+r.range(-.55,.55)<(ridge?.22:-1.19)+fringe*2.45)continue;
-      const s=occupied(x,z)||!aboveShelf(x,y,z)?omitted:stand(x,z);
+      const s=occupied(x,z)||onCrag(x,z)||!aboveShelf(x,y,z)?omitted:stand(x,z);
       const h=(ridge?6.9:7.4)*r.range(.74,1.27)*(1+.16*fold)*(1-.48*fringe);
       const red=season==='autumn',sakura=season==='cherry';
       if(season==='snow') {

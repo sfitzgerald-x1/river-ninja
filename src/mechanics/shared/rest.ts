@@ -55,28 +55,93 @@ export const SLEEP_OVERLAP_MARGIN = 0.05;
  * wakes the sleeper before contact.
  */
 export function bodyNearby(ctx: SimContext, self: Actor): boolean {
-  const R2 = SLEEP_BODY_CLEARANCE * SLEEP_BODY_CLEARANCE;
-  const { x, z } = self.pos;
-  for (const a of ctx.actors) {
-    if (a === self) continue;
-    // (the distance first: every sleeper asks this of every actor in the sim each step, and nearly all are far away)
-    const dx = a.pos.x - x;
-    const dz = a.pos.z - z;
-    if (dx * dx + dz * dz > R2) continue;
-    const dy = a.pos.y - self.pos.y;
-    if (dy > 3 || dy < -3 || !a.alive()) continue;
-    const d2 = dx * dx + dz * dz;
-    if (d2 > SLEEP_OVERLAP * SLEEP_OVERLAP && memberAtRest(a)) {
-      // a neighbour at rest only counts while the two bodies still OVERLAP (separation's cylinders: half the body box
-      // width each): measured on the pair's real radii, since two heavies (0.5 + 0.5) overlap beyond SLEEP_OVERLAP
-      // (reviewed: spawned 0.9 m apart they slept at 0.994 m while the full-rate pair kept separating)
-      const sb = self.bounds();
-      const ob = a.bounds();
-      const reach = (sb.max.x - sb.min.x) / 2 + (ob.max.x - ob.min.x) / 2 + SLEEP_OVERLAP_MARGIN;
-      if (d2 > reach * reach) continue;
-    }
-    return true;
-  }
+  if (!ctx.stirs || ctx.stirs.n % 2) return amongAll(ctx, self);
+  const near = amongNear(ctx, ctx.stirs, self);
+  if (NEAR_CHECK.on && near !== amongAll(ctx, self)) throw new Error(`bodyNearby: ${self.kind} ${self.id} at ${ctx.time.toFixed(3)} s: ${near} by the note, ${!near} among all (somebody was moved outside every update: stir())`);
+  return near;
+}
+/** For whatever moves somebody outside every update, inside a canSleep: no note from before counts any more. */
+export function stir(ctx: SimContext): void {
+  if (ctx.stirs) ctx.stirs.n += 2;
+}
+/** Tests: every question is also asked of everybody, and a difference throws. */
+export const NEAR_CHECK = { on: false };
+
+function amongAll(ctx: SimContext, self: Actor): boolean {
+  for (const a of ctx.actors) if (a !== self && keepsAwake(a, self)) return true;
   return false;
 }
+/** Is the body of `a` one that keeps `self` awake (see bodyNearby)? */
+function keepsAwake(a: Actor, self: Actor): boolean {
+  // (the distance first: nearly all are far away)
+  const dx = a.pos.x - self.pos.x;
+  const dz = a.pos.z - self.pos.z;
+  const d2 = dx * dx + dz * dz;
+  if (d2 > SLEEP_BODY_CLEARANCE * SLEEP_BODY_CLEARANCE) return false;
+  const dy = a.pos.y - self.pos.y;
+  if (dy > 3 || dy < -3 || !a.alive()) return false;
+  if (d2 > SLEEP_OVERLAP * SLEEP_OVERLAP && memberAtRest(a)) {
+    // a neighbour at rest only counts while the two bodies still OVERLAP (separation's cylinders: half the body box
+    // width each): measured on the pair's real radii, since two heavies (0.5 + 0.5) overlap beyond SLEEP_OVERLAP
+    // (reviewed: spawned 0.9 m apart they slept at 0.994 m while the full-rate pair kept separating)
+    const sb = self.bounds();
+    const ob = a.bounds();
+    const reach = (sb.max.x - sb.min.x) / 2 + (ob.max.x - ob.min.x) / 2 + SLEEP_OVERLAP_MARGIN;
+    if (d2 > reach * reach) return false;
+  }
+  return true;
+}
 
+/**
+ * THE NOTE: where everybody stands, in order of z. It holds until the next update (SimContext.stirs): between two updates nobody moves, whoever an update moves. So the
+ * sleepers asked one after the other share one, and only those noted within reach are looked at. One note is enough: a Sim's step is never inside another's.
+ */
+const note = { of: null as object | null, n: -1, who: [] as Actor[], x: new Float64Array(256), z: new Float64Array(256) };
+/** m added to the reach when the note is read: for rounding alone. */
+const ROUNDING = 1e-6;
+/** Who was there when the order was made. */
+let roster: Actor[] = [];
+function take(ctx: SimContext): void {
+  const { actors } = ctx;
+  let same = roster.length === actors.length;
+  for (let i = 0; same && i < actors.length; i++) same = roster[i] === actors[i];
+  if (!same) {
+    roster = actors.slice();
+    note.who = actors.slice();
+    if (note.x.length < actors.length) [note.x, note.z] = [new Float64Array(actors.length * 2), new Float64Array(actors.length * 2)];
+  }
+  const { who, x, z } = note;
+  // (the last order is nearly right: most have not moved)
+  for (let i = 0; i < who.length; i++) {
+    const a = who[i];
+    const ax = a.pos.x;
+    const az = a.pos.z;
+    let j = i;
+    for (; j > 0 && z[j - 1] > az; j--) {
+      who[j] = who[j - 1];
+      x[j] = x[j - 1];
+      z[j] = z[j - 1];
+    }
+    who[j] = a;
+    x[j] = ax;
+    z[j] = az;
+  }
+  note.of = ctx.stirs!;
+  note.n = ctx.stirs!.n;
+}
+function amongNear(ctx: SimContext, stirs: { n: number }, self: Actor): boolean {
+  if (note.of !== stirs || note.n !== stirs.n) take(ctx);
+  const { who, x, z } = note;
+  const reach = SLEEP_BODY_CLEARANCE + ROUNDING;
+  const sx = self.pos.x;
+  const from = self.pos.z - reach;
+  const to = self.pos.z + reach;
+  let lo = 0;
+  for (let hi = who.length; lo < hi; ) {
+    const mid = (lo + hi) >> 1;
+    if (z[mid] < from) lo = mid + 1;
+    else hi = mid;
+  }
+  for (let i = lo; i < who.length && z[i] <= to; i++) if (Math.abs(x[i] - sx) <= reach && who[i] !== self && keepsAwake(who[i], self)) return true;
+  return false;
+}

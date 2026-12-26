@@ -141,5 +141,5 @@ export default defineConfig({
   // run here); CI keeps vitest's default (a higher cap than the runner's cores slows the timed tests past their limits)
   // Keep the local timeout at 30 s. On GitHub, give individual tests enough time to finish so the fast-suite
   // file budget, not a loaded runner's default per-test timeout, decides ordinary timing regressions.
-  test: { include: ['src/**/*.test.ts'], environment: 'node', maxWorkers: process.env.CI ? undefined : 6, testTimeout: process.env.GITHUB_ACTIONS === 'true' ? 120_000 : 30_000 },
+  test: { include: ['src/**/*.test.ts'], setupFiles: ['src/mechanics/shared/nearCheck.setup.ts'], environment: 'node', maxWorkers: process.env.CI ? undefined : 6, testTimeout: process.env.GITHUB_ACTIONS === 'true' ? 120_000 : 30_000 },
 } as never);

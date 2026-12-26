@@ -1,6 +1,7 @@
 import * as T from 'three';
 import type * as GardenBundle from './gardenBundle';
 import type { Level, LevelPath, River, Solid, TerrainData } from '../../core/contract';
+import { farShape, rimY } from './farRibs';
 import { GrowBuf } from './typedBuf';
 
 // A 4 m side skips every other post of the playable 2 m rim. Split only
@@ -22,7 +23,7 @@ function ridgeGeometry({cols,rows,cellSize,originX,originZ,heights}:TerrainData,
       if(Number.isInteger(row) && row>=0 && row<main.rows) {
         const col=west?0:main.cols-1;
         mid=positions.length/3;
-        positions.push(main.originX+col*main.cellSize,main.heights[row*main.cols+col],z);
+        positions.push(main.originX+col*main.cellSize,rimY(main.originX+col*main.cellSize,z,main.heights[row*main.cols+col]),z);
       }
     }
     for(let i=0;i<cols-1;i++) {
@@ -91,7 +92,7 @@ export function farGround(level: Pick<Level,'terrain'|'farTerrain'|'backdrop'>, 
         #include <colorspace_fragment>
       }`,
   });
-  return level.farTerrain.map(data=>{
+  return farShape(level).map(data=>{
     const ridge=new T.Mesh(ridgeGeometry(data,level.terrain),material);
     ridge.name='Far ridge';
     ridge.renderOrder=90; // After the opaque valley, before the sky belts.

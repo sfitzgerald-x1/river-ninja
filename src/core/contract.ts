@@ -439,6 +439,15 @@ export interface EnemySpawn {
   comesDownFor?: Box3[];
   /** Sorceress dress and spells. Absent = she keeps her red. */
   sorceressSeason?: 'autumn';
+  /** Sorceress-only local overrides (all optional, unset = SORCERESS defaults in spells.ts; zero effect in the garden):
+   *  - first: s minimum rest from noticing the player to her first spell (default SORCERESS.first = 1.0 s)
+   *  - waveDamage: hearts dealt by her Petal Tsunami wave (default SORCERESS.wave.damage = 2)
+   *  - stallClock: when true, warps her after 3.0 s of line / his picture / sight refusal while a cast is due
+   *  - rest: base s of rest between two casts before variance (default SORCERESS.rest = 2.0 s)
+   *  - waveEvery: s minimum from the start of one wave to the start of the next (default SORCERESS.wave.every = 12.0 s)
+   *  - keepsToGround: when true and spawn.ground is set, she casts only at a player on her ground, dispels mid-air lights when he leaves it, and turns any blow/shot originating off it (with ward spark)
+   *  - alarmsGroup: when true, on the step she first becomes alert she alerts every living non-standBy member of her battle group regardless of distance */
+  sorceressTune?: { first?: number; waveDamage?: number; stallClock?: boolean; rest?: number; waveEvery?: number; keepsToGround?: boolean; alarmsGroup?: boolean };
   /** Garden leader costume only: pink berserker, green heavy, or warm/cold white wanderer. Absent = ordinary colours. */
   gardenLeader?: 'spring' | 'summer' | 'winter' | 'winterAsh';
   /** For shoguns: the fort they guard. */
@@ -2816,6 +2825,9 @@ export interface SimContext {
   physics: PhysicsWorld;
   events: EventBus<GameEvents>;
   actors: Actor[];
+  /** How often anything has been set going in THIS step: odd while somebody's update runs. While `n` stays the same and is even, nobody has moved. A new object for
+   *  every step. Only in the context of a step of a Sim with activation; absent: anybody may have moved. */
+  stirs?: { n: number };
   player: Actor | null;
   spawnProjectile(p: ProjectileLike): void;
   /** Add an actor mid-step (boss reinforcements). It joins `actors` at the NEXT settlement, right after the actor loop:

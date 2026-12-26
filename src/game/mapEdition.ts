@@ -121,6 +121,17 @@ export const MAP_EDITIONS: readonly MapEdition[] = [
   },
   {
     edition: 15,
+    news: 'A sorceress guards the open meadow before the autumn watchtower now, and must fall to open the well on top.',
+    // the Watch's battle 245: she (2158) joins it; the camp's four reds (2140-2143) and the sorcerer on top (2157) are gone
+    changed: { ids: [[2140, 2143], [2157, 2158]] },
+  },
+  {
+    edition: 16,
+    news: 'Two blue knights now guard the top of the autumn watchtower alongside the ronin.',
+    changed: { ids: [[2159, 2160]] },
+  },
+  {
+    edition: 17,
     news: "The drill yard behind the palace's first gate is full: four leaders with eight men each, and all of them come at the first alarm.",
     // the yard's five of before (3004-3008) stand in new places among 31 new ones (3400-3430); the whites' group 502 is gone, all are 501
     changed: { groups: [501, 502] },

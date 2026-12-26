@@ -48,6 +48,7 @@ import { TURN } from '../shared/turn';
 import { AMBUSH, COMBAT, DROP, HEAVY, KNOCKDOWN, MOVE, NINJA, REWARD } from '../shared/tuning';
 import { bodyNearby, memberAtRest } from '../shared/rest';
 import { isAmbushHit } from './ambush';
+import { watchGallery, SECOND_ENTRY, type Gallery } from './gallery';
 import { BoundsMemo } from '../boss/shared/boundsmemo';
 import { gentlePlanner, GRID, isPartial, PENDING } from '../bandit/groundPath';
 import { newWayAsker, wayOnFoot, type WayAsker, type WayPlanner } from '../shared/wayOnFoot';
@@ -556,6 +557,10 @@ export class HeavyActor implements EnemyActor {
   private arenaFoot: Vec3 | null = null;
   /** He stands by (Battle.standBy): he keeps his post and begins nothing. */
   private keeps = false;
+  private gallery: Gallery | null = null;
+  private gallerySince: number | null = null;
+  private galleryEntered = false;
+  private frontFlank = false;
   // Tower watch follows stand-by. Fighting on the terrace pauses the clock without releasing him.
   private towerBelow = 0;
   private towerReleased = false;
@@ -778,7 +783,11 @@ export class HeavyActor implements EnemyActor {
   private takeHit(hit: HitInfo, ctx: SimContext): HitResultEx {
     if (this.retired) return NO_HIT; // (H-RETIRE) a stale reference's hit lands on nothing
     if (!this.claimId(ctx)) return NO_HIT;
-    if (this.dead || this.entrance) return NO_HIT;
+    if (this.dead) return NO_HIT;
+    // A projectile may arrive before our first AI update or during the walk-in.
+    const gallery = this.squad ? this.gallery : watchGallery(ctx, this.groupId);
+    if (gallery?.unanswered(ctx, hit, this.galleryEntered && this.mayClose ? this.pos : undefined)) return { ...NO_HIT, deflected: true };
+    if (this.entrance) return NO_HIT;
     // (job 3.6) a filter its boss installed is asked FIRST: true = refuse — not applied (the shared delivery emits one
     // `deflect`), no damage, no poise, no alert, no awareness change, no reaction
     if (this.hitFilter && this.hitFilter(hit, ctx)) return NO_HIT;
@@ -1319,6 +1328,7 @@ export class HeavyActor implements EnemyActor {
     this.vel.x = 0;
     this.vel.z = 0;
     this.dead = true;
+    this.gallery?.forget(this.id, this.now);
     this.assassinated = silent;
     this.shoutIn = null;
     this.clearRiposte();
@@ -1370,6 +1380,7 @@ export class HeavyActor implements EnemyActor {
     }
     if (this.squad && this.squad.members.get(this.id) === (this as unknown)) {
       this.squad.turn?.drop(this.id, ctx.time);
+      this.gallery?.forget(this.id, ctx.time);
       this.squad.members.delete(this.id);
     }
     this.unlisten?.();
@@ -1391,6 +1402,15 @@ export class HeavyActor implements EnemyActor {
     if (!arrivedInAct(ctx.physics, this)) this.arenaFoot = null;
     else if (this.grounded && this.inPlay(ctx, from)) this.arenaFoot = from;
     this.keeps = !this.dead && standsBy(ctx.physics, this);
+    if (this.gallery && !this.dead && !this.keeps && !this.galleryEntered && this.squad?.turn && this.aware === 'alert' && ctx.player?.alive()) {
+      this.gallerySince ??= ctx.time;
+      if (this.gallery.ready(ctx, this.id, ctx.time - this.gallerySince, SECOND_ENTRY)) {
+        if (this.enter(ctx, this.pos, this.gallery.flank(this.post)) > 0) {
+          this.galleryEntered = true;
+          return;
+        }
+      } else this.keeps = true;
+    }
     if (this.keeps) {
       this.fresh = true;
       this.keptAt = ctx.time;
@@ -1461,6 +1481,8 @@ export class HeavyActor implements EnemyActor {
   /** One warning at a time: may his begin now? The last check before one. `owed`: it answers the player's blows. */
   private myTurn(ctx: SimContext, warning: number, owed: boolean, p: Actor): boolean {
     const t = this.squad?.turn;
+    // Even a queued pommel answer waits for his place and a visible warning.
+    if (this.gallery && (!t || !this.galleryEntered || !this.mayClose || !this.gallery.target(p.pos, this.pos) || !this.shown(ctx, this.pos))) return false;
     if (!t) return true;
     // (the Mechanics Lead: one who stood by begins nothing for half a second, and his first warning shows his whole figure)
     if (this.fresh) {
@@ -1482,14 +1504,20 @@ export class HeavyActor implements EnemyActor {
   private settleTurn(ctx: SimContext): void {
     const t = this.squad?.turn;
     if (!t || t.current() !== this.id || (!this.dead && (this.action === 'windup' || this.action === 'active'))) return;
-    if (this.squad!.members.get(this.id) === (this as unknown)) t.end(this.id, ctx.time); // (a corpse never ends the turn of a fresh one)
+    if (this.squad!.members.get(this.id) === (this as unknown)) {
+      t.end(this.id, ctx.time); // a corpse never ends the turn of a fresh one
+      this.gallery?.spent(this.id, ctx.time);
+    }
   }
   /** At most so many press the player on foot: may he? Alert he always wants to, so he asks every step. */
   private askPlace(ctx: SimContext): void {
     const t = this.squad?.turn, p = ctx.player;
-    this.mayClose = true;
+    this.mayClose = !this.gallery;
     if (!t || this.dead || this.keeps || this.towerWatching || !p || !p.alive() || this.aware !== 'alert' || this.respect.state() !== 'none') return; // (backing away from a Berserk he wants no place)
-    this.mayClose = t.mayPress(this.id, ctx.time, distXZ(this.pos, p.pos));
+    if (this.gallery) {
+      this.mayClose = this.galleryEntered && this.gallery.target(p.pos, this.pos) && !t.heldBack(this.id, ctx.time)
+        && this.gallery.press(ctx, this.id, distXZ(this.pos, p.pos));
+    } else this.mayClose = t.mayPress(this.id, ctx.time, distXZ(this.pos, p.pos));
   }
   /** m from the player outside which he holds off without a place; 0: he has one, or there is no such limit. */
   private offAt(ctx: SimContext): number {
@@ -1516,7 +1544,7 @@ export class HeavyActor implements EnemyActor {
     if (pick) this.startAttack(ctx, pick, p, true);
   }
   private inPlay(ctx: SimContext, q: Vec3): boolean {
-    return inArena(ctx.physics, this, q.x, q.z, q.y);
+    return (!this.gallery || this.gallery.inside(q.x, q.z)) && inArena(ctx.physics, this, q.x, q.z, q.y);
   }
   /** After displacement retrace the last step, even during a tower watch. */
   private returnToArena(ctx: SimContext): boolean {
@@ -1795,6 +1823,9 @@ export class HeavyActor implements EnemyActor {
   restart(ctx: SimContext): void {
     if (this.dead || this.retired || !this.claimId(ctx)) return;
     this.dropAll(ctx);
+    this.gallery?.forget(this.id, ctx.time);
+    this.galleryEntered = this.frontFlank = false;
+    this.gallerySince = null;
     this.resetPost(ctx);
     this.health.reset();
     this.poiseIdle = Infinity;
@@ -1913,9 +1944,11 @@ export class HeavyActor implements EnemyActor {
     if (!this.squad) {
       this.squad = squadFor(ctx.physics, this.groupId);
       const world = ctx.physics, closed = this.bound(ctx) ? closedGround(world, this) : undefined;
+      const gallery = this.gallery = watchGallery(ctx, this.groupId);
       // The ordinary edge still binds outsiders. For an admitted fighter the
       // narrower edge also stops steering, separation, a retreat and a lunge.
-      this.steer.closed = closed && battleOf(ctx.level, this.groupId)?.acts?.length
+      this.steer.closed = gallery ? (from, x, z) => !!closed?.(from, x, z) || !gallery.inside(x, z)
+        : closed && battleOf(ctx.level, this.groupId)?.acts?.length
         ? (from, x, z) => closed(from, x, z) || (!inArena(world, this, x, z, from.y) && inArena(world, this, from.x, from.z, from.y))
         : closed;
       // (B-RESUME) a FRESH heavy finding a different member under its id (its predecessor, removed by the game's resume)
@@ -1927,6 +1960,7 @@ export class HeavyActor implements EnemyActor {
         this.squad.release(this.id);
         this.squad.cancelSlash(this.id);
         this.squad.releaseIntervalsOf(this.id);
+        gallery?.forget(this.id, ctx.time);
       }
     }
     if (!this.dead) this.squad.join(this); // (B-RESUME.4) a corpse never rejoins: a fresh same-id heavy takes the id over
@@ -2045,7 +2079,31 @@ export class HeavyActor implements EnemyActor {
     else if ((this.keeps || this.towerWatching) && ctx.player?.alive()) this.keepPost(ctx, ctx.player);
     else if (this.bound(ctx) && this.comeIn(ctx)) this.evadeTo = null;
     else if (this.respect.state() !== 'none' && this.flourish <= 0) this.answerBerserk(ctx);
-    else if (this.evadeTo && ctx.time <= this.evadeUntil) {
+    else if (this.gallery && !this.mayClose && ctx.player?.alive() && this.galleryEntered) {
+      // The spare holds his own side, not a moving spot on the player's ring.
+      // Leaving the floor brings the other one back too. Only switch ends
+      // if the player has actually approached the post and the other is clear.
+      this.cancelFootwork(false);
+      this.releaseMelee();
+      this.clearClimb();
+      if (!this.gallery.target(ctx.player.pos) && !this.edge(ctx, ctx.player)) {
+        this.sinceSeen = 0;
+        if (this.aware !== 'alert') this.becomeAlert(ctx, 'group', null);
+      }
+      let flank = this.gallery.flank(this.post, this.frontFlank);
+      if (distXZ(flank, ctx.player.pos) < 7) {
+        const other = this.gallery.flank(this.post, !this.frontFlank);
+        if (distXZ(other, ctx.player.pos) > 7.5) {
+          this.frontFlank = !this.frontFlank;
+          flank = other;
+        }
+      }
+      if (distXZ(this.pos, flank) > 0.35) {
+        this.fightPace = true;
+        this.moveTo(ctx, flank, 0.25);
+      } else this.plant();
+      this.wantYaw = yawToward(this.pos, ctx.player.pos);
+    } else if (this.evadeTo && ctx.time <= this.evadeUntil) {
       if (this.moveTo(ctx, this.evadeTo, 0.15) !== 'moving') this.endEvade(ctx);
     } else if (this.evadeTo) {
       this.endEvade(ctx); // expired: back to normal behaviour next step
@@ -2345,6 +2403,14 @@ export class HeavyActor implements EnemyActor {
     // ESCORT footwork (a boss fights beside it): hold the band without a token, rest after a strike, respect fire
     if (this.escortBoss && this.escort(ctx, p, this.escortBoss, want)) return;
     // the anti-spam shove fires as soon as it is free to act (and the squad admits it)
+    if (this.gallery && !this.gallery.target(p.pos)) {
+      // The stair head is in sword reach, not a destination for a lunge.
+      this.cancelFootwork(false);
+      this.plant();
+      this.wantYaw = want;
+      if (this.cooldown <= 0 && this.mayClose && this.grounded && off <= 30) this.startAttack(ctx, 'cleave', p);
+      return;
+    }
     if (this.shoveUntil >= ctx.time && dxz <= RIPOSTE_START && this.startAttack(ctx, 'shove', p)) return;
     // V2's 3.6 m/s is his fastest walk (ordinary travel is 3.2). Close
     // even while turning. Once in band, the usual ring and owed cut apply.
@@ -3519,7 +3585,9 @@ export class HeavyActor implements EnemyActor {
     // (the thrust's cut comes after its lunge, inside the ticks he stands planted)
     this.fresh = false;
     this.sightStep = null;
-    sq.turn?.begin(this.id, ctx.time, landAt + def.active + (id === 'thrust' ? HEAVY_V2.thrust.cut.ticks * FIXED_DT : 0) + 0.1);
+    const latest = landAt + def.active + (id === 'thrust' ? HEAVY_V2.thrust.cut.ticks * FIXED_DT : 0) + 0.1;
+    sq.turn?.begin(this.id, ctx.time, latest);
+    this.gallery?.committed(this.id, ctx.time, latest);
     this.admissionSince = -1;
     this.endAction();
     if (id === 'shove') {

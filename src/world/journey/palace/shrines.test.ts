@@ -12,6 +12,7 @@ import { farPatches, shutGates } from '../../../game/shrineBarriers';
 import { createPlayer } from '../../../mechanics/player';
 import { driveRoute } from '../../../poc/world/routeDriver';
 import { buildJourney } from '../../ascent/journey';
+import { ownLanternBody } from '../lanternBodies';
 import { STRETCH_OF } from '../../stretch';
 import { longForm } from '../mode';
 import { YARD_GROUP } from './drillYardBattle';
@@ -79,7 +80,7 @@ describe("the palace's shrines", () => {
       // (13 was the Waystation shrine's: it is gone, its number unused; 21 Temple walk & 24 Terrace retired by the four-seasons garden;
       // the Fort shrine behind the sakura maze's gate has a number of its own: the old one leads back before the maze, `Level.retiredShrines`)
       const fort = SAKURA_MAZE_ON.on ? SAKURA_MAZE.shrineIds.fort : 3;
-      expect(built.filter((c) => c.shrine).map((c) => [c.id, c.name])).toEqual([[1, 'Sakura shrine'], [fort, 'Fort shrine'], [94, 'Village gate shrine'], [10, 'Spur shrine'], [15, 'Gorge shrine'], [18, village(L)]]);
+      expect(built.filter((c) => c.shrine).map((c) => [c.id, c.name])).toEqual([[1, 'Sakura shrine'], [fort, 'Fort shrine'], [94, 'Village gate shrine'], [10, 'Spur shrine'], [15, 'Gorge shrine'], [95, 'Watch foot shrine'], [18, village(L)]]);
       expect(active.map((n) => at(L, n).id)).toEqual([22, 23, 25]);
       expect((L.retiredShrines ?? []).filter((r) => r.id === 21 || r.id === 24).map((r): [number, number | null] => [r.id, r.to]).sort((a, b) => a[0] - b[0])).toEqual([[21, 25], [24, 23]]);
       expect(shrinesOf(L).slice(-4).map((c) => c.name)).toEqual([village(L), ...active]);
@@ -101,9 +102,11 @@ describe("the palace's shrines", () => {
         expect(Math.hypot(pose!.x - c.pos.x, pose!.z - c.pos.z), s.key).toBeLessThan(1e-6);
         expect(Math.abs(pose!.y - c.pos.y), s.key).toBeLessThan(0.02);
         // 3 m of open ground: 1.5 m round him clear of every solid at body height, the floor level
-        const wall = Math.min(...L.solids.filter((q) => q.box.max.y > c.pos.y + 0.4 && q.box.min.y < c.pos.y + 1.7).map((q) => Math.hypot(Math.max(q.box.min.x - c.pos.x, c.pos.x - q.box.max.x, 0), Math.max(q.box.min.z - c.pos.z, c.pos.z - q.box.max.z, 0))));
+        // (but for its own lantern, by its number: that he gets away from it is played in saveLanterns.test.ts)
+        const own = ownLanternBody(L, c), floor = new PhysicsWorld({ ...L, solids: L.solids.filter((q) => q.id !== own) });
+        const wall = Math.min(...L.solids.filter((q) => q.id !== own && q.box.max.y > c.pos.y + 0.4 && q.box.min.y < c.pos.y + 1.7).map((q) => Math.hypot(Math.max(q.box.min.x - c.pos.x, c.pos.x - q.box.max.x, 0), Math.max(q.box.min.z - c.pos.z, c.pos.z - q.box.max.z, 0))));
         let level = 0;
-        const flat = (r: number) => Array.from({ length: 32 }, (_, i) => (i / 32) * 2 * Math.PI).every((a) => Math.abs(ph.groundHeight(c.pos.x + Math.cos(a) * r, c.pos.z + Math.sin(a) * r, c.pos.y + 1.5).y - c.pos.y) < 0.3);
+        const flat = (r: number) => Array.from({ length: 32 }, (_, i) => (i / 32) * 2 * Math.PI).every((a) => Math.abs(floor.groundHeight(c.pos.x + Math.cos(a) * r, c.pos.z + Math.sin(a) * r, c.pos.y + 1.5).y - c.pos.y) < 0.3);
         while (level < 6 && flat(level + 0.1)) level += 0.1;
         console.log(`PALACE SHRINES seed ${seed} ${s.key}: (${c.pos.x}, ${c.pos.y}, ${c.pos.z}), nearest solid ${wall.toFixed(2)} m, level floor to ${level.toFixed(1)} m`);
         expect(wall, s.key).toBeGreaterThanOrEqual(1.5);
@@ -123,7 +126,7 @@ describe("the palace's shrines", () => {
         expect(Math.hypot(dx, dz)).toBeGreaterThan(1);
         expect(Math.hypot(dx, dz)).toBeLessThan(1.5);
         expect(dx * Math.sin(yaw) + dz * Math.cos(yaw), `${s.key} lantern ahead`).toBeLessThan(0.5);
-        expect(Math.abs(l[0].pos.y - ph.groundHeight(l[0].pos.x, l[0].pos.z, c.pos.y + 1).y)).toBeLessThan(0.01);
+        expect(Math.abs(l[0].pos.y - floor.groundHeight(l[0].pos.x, l[0].pos.z, c.pos.y + 1).y)).toBeLessThan(0.01);
         const way = [...mainWay(L).filter(([x, z]) => !(x === 32 && z === 839)), ...COURT_WAY];
         let off = Infinity;
         for (let i = 1; i < way.length; i++) for (let t = 0; t <= 1; t += 0.01) off = Math.min(off, Math.hypot(way[i - 1][0] + (way[i][0] - way[i - 1][0]) * t - l[0].pos.x, way[i - 1][1] + (way[i][1] - way[i - 1][1]) * t - l[0].pos.z));
@@ -246,7 +249,8 @@ describe("the palace's shrines", () => {
       // With the four-seasons garden on, Forecourt shrine 25 moved to open ground in the reshaped forecourt (> 3 m from every wall, >= 16 m from all 5 forecourt foes).
       const L = journey(seed), c = at(L, 'Forecourt shrine').pos;
       const gap = (q: Level['solids'][number]) => Math.hypot(Math.max(q.box.min.x - c.x, c.x - q.box.max.x, 0), Math.max(q.box.min.z - c.z, c.z - q.box.max.z, 0));
-      const near = L.solids.filter((q) => q.box.max.y > c.y + 0.3 && q.box.min.y < c.y + 2.5).sort((a, b) => gap(a) - gap(b))[0];
+      const own = ownLanternBody(L, at(L, 'Forecourt shrine')); // (its own lantern stands beside it)
+      const near = L.solids.filter((q) => q.id !== own && q.box.max.y > c.y + 0.3 && q.box.min.y < c.y + 2.5).sort((a, b) => gap(a) - gap(b))[0];
       expect(gap(near)).toBeGreaterThanOrEqual(3);
       const five = L.spawns.enemies.filter((e) => e.groupId === 513 || e.groupId === 514).map((e) => ({ id: e.id, d: Math.hypot(e.pos.x - c.x, e.pos.z - c.z) }));
       expect(five.length).toBe(5);

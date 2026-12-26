@@ -239,4 +239,76 @@ describe('Watch ronin unstandable-spot pursuit & perch throw (436c2b4b / eed0644
     expect((r as unknown as { leaper: WandererLeaper | null }).leaper?.holdingUnstandable(), 'unstandable hold cleared on floor').toBeNull();
     expect(nextAction, 'uses blade cut/draw on standable floor, not throwTell').toMatch(/cutTell|drawTell/);
   }, LONG);
+
+  it('4. Watch foot shrine #95 small quiet box silences thrown stars at the shrine itself, while flight 1 (dy=4.5 m) and above are live', () => {
+    const sh = L.checkpoints!.find((c) => c.id === 95)!;
+    expect(sh, 'Watch foot shrine #95 exists').toBeDefined();
+    const { w, r } = makeWatchStage();
+    const sheltered = (pt: Vec3): boolean => (r as unknown as { sheltered(ctx: ReturnType<typeof w.ctx>, at: Vec3): boolean }).sheltered(w.ctx(), pt);
+    // Inside shrine #95's small quiet box (119..125, 49..55, 517..525) -> sheltered (no throw)
+    expect(sheltered({ ...sh.pos }), 'at shrine #95 (dy=0): no throw').toBe(true);
+    // On flight 1 (dy=4.5 m, outside the small quiet box) & 7 m above -> live (throw allowed)
+    expect(sheltered({ x: sh.pos.x - 4, y: sh.pos.y + 4.5, z: sh.pos.z - 2 }), 'flight 1 step (dy=4.5 m): live, throw allowed').toBe(false);
+    expect(sheltered({ x: sh.pos.x - 4, y: sh.pos.y + 7.0, z: sh.pos.z - 2 }), 'at dy=7.0 m: throw allowed').toBe(false);
+  });
+
+  it('5. Watch gallery containment: stays on gallery facing player while either knight lives, then pursues down the stair once the last knight falls', () => {
+    const sp = L.spawns.enemies.find((e) => e.id === 2156)!;
+    const knightSpawns = L.spawns.enemies.filter((e) => e.groupId === 245 && e.class === 'heavy');
+    expect(knightSpawns.length, 'group 245 has two gallery knights').toBeGreaterThanOrEqual(2);
+    const posts = watchV2BayPosts();
+    const bay5 = posts[4].red;
+    const w = arena([sp, ...knightSpawns], galAt, { level: L, player: 'stub' });
+    const r = w.enemies.find((e): e is WandererActor => e instanceof WandererActor)!;
+    const knights = w.enemies.filter((e) => knightSpawns.some((k) => k.id === e.id));
+    const b = new Battles(L);
+    const step = (at: Vec3) => {
+      w.player.heal?.(99);
+      Object.assign(w.player.pos, at);
+      Object.assign(w.player.vel, { x: 0, y: 0, z: 0 });
+      const yaw = yawToward(at, r.pos);
+      const inp = w.input([], []);
+      inp.cameraYaw = yaw;
+      inp.cameraPos = { x: at.x - Math.sin(yaw) * 4, y: at.y + 2.4, z: at.z - Math.cos(yaw) * 4 };
+      inp.aimDir = { x: Math.sin(yaw), y: 0, z: Math.cos(yaw) };
+      inp.fovY = Math.PI / 3;
+      inp.aspect = 16 / 9;
+      w.sim.step(inp, FIXED_DT);
+      b.step(w.ctx());
+    };
+    const fellKnight = (k: (typeof knights)[number]) => {
+      // Put player on the gallery beside the knight so gallery unanswered-stair guard does not deflect the lethal blow
+      Object.assign(w.player.pos, galAt);
+      const ctx = w.ctx();
+      for (let i = 0; i < 10 && k.alive(); i++) {
+        k.receiveHit({ attackerId: w.player.id, damage: 9999, kind: 'heavy', pos: { ...k.pos }, knockback: { x: 0, y: 0, z: 0 }, heavy: true }, ctx);
+      }
+      expect(k.alive(), `knight #${k.id} felled`).toBe(false);
+    };
+
+    step(galAt);
+    r.notice(w.ctx(), { ...galAt }, 'group');
+    for (let i = 0; i < 20; i++) step(galAt);
+
+    // Phase A: both knights alive, player retreats down to bay 5 for 30 s -> ronin stays on gallery, alert, facing player, no warnings
+    const warnsBefore = w.events('enemyTelegraph', (e) => e.enemyId === 2156).length;
+    for (let i = 0; i < Math.round(30 / FIXED_DT); i++) step(bay5);
+    expect(r.pos.y, 'stays on gallery with 2 knights alive').toBeGreaterThanOrEqual(76.5);
+    expect(r.awareness(), 'remains alert after 30 s').toBe('alert');
+    expect(w.events('enemyTelegraph', (e) => e.enemyId === 2156).length, 'no warnings while player is off gallery').toBe(warnsBefore);
+
+    // Phase B: one knight falls, one survives -> ronin still stays on gallery
+    fellKnight(knights[0]);
+    for (let i = 0; i < Math.round(4 / FIXED_DT); i++) step(bay5);
+    expect(r.pos.y, 'stays on gallery while 1 knight still lives').toBeGreaterThanOrEqual(76.5);
+
+    // Phase C: last knight falls -> previous pursuit rule resumes and ronin descends toward bay 5
+    for (const k of knights.slice(1)) fellKnight(k);
+    let descended = false;
+    for (let i = 0; i < Math.round(14 / FIXED_DT); i++) {
+      step(bay5);
+      if (r.pos.y < 76.5) { descended = true; break; }
+    }
+    expect(descended, 'ronin pursues down the stair after last knight falls').toBe(true);
+  }, LONG);
 });
