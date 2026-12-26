@@ -22,7 +22,8 @@
 //     nobody can reach would shoot at him for ever);
 //   - OUT OF REACH, for OUT_S: in the floor band but off the court's reachable floor (`courtFloor`, a flood fill of slopes,
 //     steps and easy hops, made once at load), or stuck with its mid-body inside a solid; never within FIGHT_S of an attack
-//     it began or a hit it took or dealt.
+//     it began or a hit it took or dealt. IN A CLOSED ROOM (`Battle.room`) height lets nobody go: its archers stand on towers and beams
+//     nobody can walk up to, and its door waits for them all the same (one stuck inside a solid is still let go).
 // For one that counts and that the player still can't get to (Mechanics Lead's rulings):
 //   - STALLED: after STALL_ALERT_S of the player being alive in the court without progress (the members' total remaining hp
 //     reaching a new low), THE COURT TURNS ON HIM: every counted member is alerted to his position through its own
@@ -149,6 +150,8 @@ export interface BarredGatesOptions {
 interface Gate {
   def: BarredGate;
   ids: ReadonlySet<number>;
+  /** Its members fight in a closed room (contract: `Battle.room`): whoever is in the court counts, up on a beam or a tower too. */
+  room: boolean;
   solids: Solid[];
   pos: Vec3;
   /** Lifted, for good. */
@@ -496,6 +499,7 @@ export class BarredGates {
       def,
       floor: def.keepers ? () => new Set<number>() : courtFloorOf(sim.physics, def.court), // (keepers: no floor rule, no flood)
       ids: memberIds(sim.level, def),
+      room: !!sim.level.battles?.some((b) => b.room && def.groups.includes(b.groupId)),
       solids: def.bar.map((box): Solid => ({ id: solidId++, box, material: 'wood', tag: 'gate', slideTop: true })),
       pos: unionCentre(def.bar.length ? def.bar : [def.court]),
       open: saved.has(def.id) && (!def.keepers || !!opts.staysOpen?.includes(def.id)), // (any other keepers' gate opens in restore(), if none of them lives)
@@ -817,7 +821,7 @@ export class BarredGates {
     } else if (!fighting) {
       const at = this.place(g, a);
       if (!this.free(a, at)) why = 'stuck inside a wall';
-      else if (inBox(a.pos, g.def.court) && !this.footing(g, a, at)) why = 'off the reachable floor';
+      else if (!g.room && inBox(a.pos, g.def.court) && !this.footing(g, a, at)) why = 'off the reachable floor';
     }
     if (!why) {
       g.lost.delete(a.id);
