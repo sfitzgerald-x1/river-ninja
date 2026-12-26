@@ -36,7 +36,7 @@ export const WATCH_V2_FIGHT = {
   /** separate battle for the sorceress and the four camp reds on the meadow before the tower */
   meadowGroup: 246,
   /** Watch foot shrine inside the ring, NE wall beside flight 1's mouth (unused id 95) */
-  shrine: { id: 95, name: 'Watch foot shrine', at: [116.0, 520.0] as P2, faces: [104.4, 523.8] as P2 },
+  shrine: { id: 95, name: 'Watch foot shrine', at: [120.0, 521.0] as P2, faces: [104.4, 523.8] as P2 },
   /** solids and decor share these numbers, no number twice */
   firstId: -4900,
   lastId: -4999,
@@ -256,10 +256,10 @@ export const watchV2FightAfterStretch: PostStretchJob = (level, _parts, stretch)
     pos: shPos,
     yaw: toward(shPos, { x: F.shrine.faces[0], z: F.shrine.faces[1] }),
   };
-  // Insert shrine #95 in route order right before #93 ("The Hollow Ronin's fall") so BarredGate.openFrom=95 opens gate #25 for all saves at #95 or beyond!
-  const before93 = level.checkpoints.findIndex((c) => c.id === 93);
-  level.checkpoints = before93 >= 0
-    ? [...level.checkpoints.slice(0, before93), shrine95, ...level.checkpoints.slice(before93)]
+  // Insert shrine #95 in route order right after #15 ("Gorge shrine") so order (#15 -> #95 -> #93 -> #18) holds identically with boss exits on or off.
+  const after15 = level.checkpoints.findIndex((c) => c.id === 15);
+  level.checkpoints = after15 >= 0
+    ? [...level.checkpoints.slice(0, after15 + 1), shrine95, ...level.checkpoints.slice(after15 + 1)]
     : [...level.checkpoints, shrine95];
   level.battles = [...(level.battles ?? []), battle];
   const record = (kind: 'solid' | 'decor' | 'enemy', list: readonly { id: number }[]): void => void replaced.push(...list.map(({ id }) => ({ kind, id, by: F.by, added: true })));

@@ -57,8 +57,8 @@ describe('Watch-foot Sorceress #2158 — no-ward Arm (iii) single battle 245 (Le
     expect(s.sorceressTune).toEqual({ first: 3.0, stallClock: true, keepsToGround: true, alarmsGroup: true });
     expect(battleProblems(lv).filter((p) => p.includes('245'))).toEqual([]);
     const sh = lv.checkpoints.find((c) => c.id === 95)!;
-    expect(sh.pos.x).toBeCloseTo(116.0, 1);
-    expect(sh.pos.z).toBeCloseTo(520.0, 1);
+    expect(sh.pos.x).toBeCloseTo(120.0, 1);
+    expect(sh.pos.z).toBeCloseTo(521.0, 1);
     console.log(`[watchNoWard] 1. Arm (iii) battle 245 OK: 14 members, lanes.far=[6 bows], #2158 on lane 1, meadow z=424..${Math.max(...watchV2MeadowGround(lv).map((b) => b.max.z))}, tower z=${Math.min(...watchV2Ground(lv).map((b) => b.min.z))}..530`);
   });
 
