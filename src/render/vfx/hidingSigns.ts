@@ -13,6 +13,7 @@ interface Gathering {
 const ink = new T.Color('#1c232b'),
   reed = new T.Color('#617437'),
   leaf = new T.Color('#d6c967');
+const plank = new T.Color('#9b5024');
 const dust = new T.Color('#c9bfaf'),
   earth = new T.Color('#826952'),
   snow = new T.Color('#efffff'),
@@ -243,18 +244,22 @@ export class HidingSigns {
   // The red bridge runs along Z, with rails 1.9 m either side and 70 cm above the planks.
   private bridge(s: Sign, t: number, k: number) {
     const { x, y, z } = s.at;
+    // Alternate feet every quarter second. Each impact kicks the boards and both rails together.
     for (let i = 0; i < 36; i++) {
       const rail = i % 3 !== 0,
         side = i % 2 ? 1 : -1;
       const phase = i * 2.4,
-        u = (t * 1.46 + i * 0.187) % 1,
+        lag = (i % 12 < 6 ? 0 : 0.25) + 0.04 * (1 + cos(phase));
+      if (t < lag) continue;
+      const u = ((t - lag) * 2) % 1,
         arc = sin(Math.PI * u);
       const px = x + side * (rail ? 1.9 + u * (0.58 + 0.36 * cos(phase)) : 0.9 * sin(phase));
-      const py = y + (rail ? 0.72 - 1.1 * u * u : 0.1) + k * arc * (1.35 + 0.67 * sin(phase));
+      const py = y + (rail ? 0.72 - 0.6 * u * u : 0.1) + k * arc * (2.2 + 0.82 * sin(phase));
       const pz = z + 1.85 * cos(phase) - 0.65 * u;
-      this.stroke(px, py, pz, 0.43, 0.24, phase + u * 4, rail ? snow : earth, k * arc);
+      const tone = rail ? blue : plank;
+      this.stroke(px, py, pz, 0.65, 0.39, phase + u * 4, rail && i % 4 >= 2 ? snow : tone, k * arc);
       if (i % 4 < 2) {
-        this.stroke(px, py + 0.25 * u, pz, 1.25 + u, 0.9 + u, phase + u, rail ? snow : dust, 0.86 * k * arc, Stamp.Mist);
+        this.stroke(px, py + 0.25 * u, pz, 1.65 + u, 1.25 + u, phase + u, tone, k * arc, Stamp.Mist);
       }
     }
   }
