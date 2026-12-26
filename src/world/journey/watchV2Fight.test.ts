@@ -9,7 +9,6 @@ import { box3, forwardFromYaw, type Box3, type Vec3 } from '../../core/math';
 import { PhysicsWorld } from '../../core/physics';
 import { Sim } from '../../core/sim';
 import { DRINK_S, HeartBattles, LID_S } from '../../game/battles';
-import { arena } from '../../mechanics/sorcerer/testkit';
 import { HeartTracker } from '../../game/hearts';
 import { applySaveToLevel, parseSave, serializeSave, type RunSave } from '../../game/runSave';
 import { battleProblems, battleWarnings, onGround, standsBy } from '../../mechanics/shared/battle';
