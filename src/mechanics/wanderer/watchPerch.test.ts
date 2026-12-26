@@ -1,0 +1,242 @@
+// WATCH RONIN UNSTANDABLE-SPOT PURSUIT & PERCH THROW (Mechanics Lead 436c2b4b):
+// Verifies on the real Watch v2 (buildJourney(1)) that when the player stands on any of the 14 narrow collapse walk
+// steps or either low pocket under flights 2 & 4, #2156 walks/leaps to the nearest standable LOS node (under way <= 4 s,
+// closing in every 4 s) and opens a warning within 3 s of arrival using his existing perch shuriken throw; crossing the
+// collapse at a walk loses <= 2 hearts; stepping off the narrow walk onto a floor switches back to his blade (no throw).
+import { beforeAll, describe, expect, it } from 'vitest';
+import { FIXED_DT, type Level } from '../../core/contract';
+import { dist3, distXZ, norm3, sub3, type Vec3 } from '../../core/math';
+import { PhysicsWorld } from '../../core/physics';
+import { arena } from '../archer/testkit';
+import { Battles } from '../enemies/battle';
+import { yawToward } from '../shared/targeting';
+import { MOVE } from '../shared/tuning';
+import { buildJourney } from '../../world/ascent';
+import { WATCH_V2 as W, watchV2Walk } from '../../world/journey/watchV2';
+import { watchV2BayPosts, watchV2GalleryBox } from '../../world/journey/watchV2Fight';
+import type { WandererLeaper } from './leap';
+import { WandererActor } from './wanderer';
+
+const LONG = 180_000;
+const MARK = { low: { x: 106.2, y: 68.5, z: 523.4 }, high: { x: 97.8, y: 73.0, z: 515.5 } };
+const RAD = Math.PI / 180;
+const around = (a: number, r: number, y: number): Vec3 => ({ x: W.x - Math.sin(a * RAD) * r, y, z: W.z + Math.cos(a * RAD) * r });
+
+const POCKETS: readonly { name: string; pt: Vec3 }[] = [
+  { name: 'pocket-flight2', pt: { x: 107.38, y: 54.98, z: 505.15 } },
+  { name: 'pocket-flight4', pt: { x: 108.58, y: 63.98, z: 522.35 } },
+];
+
+let L: Level;
+let ph: PhysicsWorld;
+let walkSteps: Vec3[];
+let galAt: Vec3;
+
+beforeAll(() => {
+  L = buildJourney(1);
+  ph = new PhysicsWorld(L);
+  L.battles!.find((b) => b.groupId === 245)!.wandererLeaps = { id: 2156, marks: [MARK] };
+  const gBox = watchV2GalleryBox();
+  galAt = { x: (gBox.min.x + gBox.max.x) / 2 - 2, y: 77.6, z: (gBox.min.z + gBox.max.z) / 2 };
+  const Q = W.broken.walk;
+  walkSteps = watchV2Walk().steps.map((p, j) => {
+    const q = around(Q.a0 + ((Q.a1 - Q.a0) * j) / (Q.n - 1), Q.line, p.y);
+    return { ...q, y: ph.groundHeight(q.x, q.z, p.y + MOVE.stepHeight).y };
+  });
+}, LONG);
+
+function makeWatchStage() {
+  const sp = L.spawns.enemies.find((e) => e.id === 2156)!;
+  const w = arena([sp], galAt, { level: L, player: 'stub' });
+  const r = w.enemies.find((e): e is WandererActor => e instanceof WandererActor)!;
+  const b = new Battles(L);
+  const step = (at: Vec3, heal = true) => {
+    if (heal) w.player.heal?.(99);
+    Object.assign(w.player.pos, at);
+    Object.assign(w.player.vel, { x: 0, y: 0, z: 0 });
+    const yaw = yawToward(at, r.pos);
+    const pivot = { x: at.x, y: at.y + 1.5, z: at.z };
+    const wantCam = { x: at.x - Math.sin(yaw) * 4, y: at.y + 2.4, z: at.z - Math.cos(yaw) * 4 };
+    const hit = w.ctx().physics.raycast(pivot, wantCam);
+    const camPos = hit
+      ? {
+          x: pivot.x + (wantCam.x - pivot.x) * Math.max(0.1, hit.t - 0.1),
+          y: pivot.y + (wantCam.y - pivot.y) * Math.max(0.1, hit.t - 0.1),
+          z: pivot.z + (wantCam.z - pivot.z) * Math.max(0.1, hit.t - 0.1),
+        }
+      : wantCam;
+    const look = norm3(sub3({ x: r.pos.x, y: r.pos.y + 0.9, z: r.pos.z }, camPos));
+    const inp = w.input([], []);
+    inp.cameraYaw = Math.atan2(look.x, look.z);
+    inp.cameraPos = camPos;
+    inp.aimDir = look;
+    inp.fovY = Math.PI / 3;
+    inp.aspect = 16 / 9;
+    w.sim.step(inp, FIXED_DT);
+    b.step(w.ctx());
+  };
+  step(galAt);
+  r.notice(w.ctx(), { ...galAt }, 'group');
+  for (let i = 0; i < 20; i++) step(galAt);
+  return { w, r, b, step };
+}
+
+describe('Watch ronin unstandable-spot pursuit & perch throw (436c2b4b / eed06448)', () => {
+  it('1. all 14 narrow collapse walk steps & both low pockets: under way <= 4 s, closes >= 8 m every 4 s, warns within 3 s of arrival, throw lands (hits >= 1), and search cost <= 600 q/step & <= 150 steps', () => {
+    const spots: { name: string; pt: Vec3 }[] = [
+      ...walkSteps.map((pt, i) => ({ name: `walk[${i}]`, pt })),
+      ...POCKETS,
+    ];
+    type PlanStep = { kind: 'walk'; pt: Vec3 } | { kind: 'leap'; from: Vec3; to: Vec3 };
+    const remainingMeters = (pos: Vec3, lp: WandererLeaper | null, fallbackGoal: Vec3): number => {
+      const priv = lp as unknown as { plan: PlanStep[] | null; planIdx: number } | null;
+      if (!priv?.plan || priv.planIdx >= priv.plan.length) return dist3(pos, fallbackGoal);
+      let rem = 0;
+      let cur = pos;
+      for (let k = priv.planIdx; k < priv.plan.length; k++) {
+        const s = priv.plan[k];
+        if (s.kind === 'walk') {
+          rem += dist3(cur, s.pt);
+          cur = s.pt;
+        } else if (k === priv.planIdx && lp?.airborne()) {
+          rem += dist3(cur, s.to);
+          cur = s.to;
+        } else {
+          rem += dist3(cur, s.from) + dist3(s.from, s.to);
+          cur = s.to;
+        }
+      }
+      return rem;
+    };
+
+    const rows: string[] = [];
+    const results: { name: string; movedAt: number; arriveAt: number; warnAt: number; afterArrive: number; hits: number; windowDrops: number[]; maxQ: number; maxSteps: number }[] = [];
+    let worstQ = 0, worstSteps = 0;
+    for (const { name, pt } of spots) {
+      const { w, r, step } = makeWatchStage();
+      const startPos = { ...r.pos };
+      const t0 = w.sim.time;
+      const tells0 = w.events('enemyTelegraph', (e) => e.enemyId === 2156).length;
+      const throws0 = w.events('throw', (e) => e.ownerId === 2156).length;
+      const hits0 = w.events('hit', (e) => e.targetId === w.player.id).length;
+      let movedAt = -1, arriveAt = -1, warnAt = -1, warnKind = '';
+      let firstHitAt = -1;
+      let lastWinT = -1, lastWinRem = Infinity;
+      let minDrop = Infinity;
+      const windowDrops: number[] = [];
+
+      // Run 30 s (or up to arriveAt + 5 s for lower pockets that take ~23 s to reach) so at least 1-2 throws fly and land
+      const maxTicks = Math.round(32 / FIXED_DT);
+      for (let i = 0; i < maxTicks; i++) {
+        step(pt);
+        const dt = w.sim.time - t0;
+        const lp = (r as unknown as { leaper: WandererLeaper | null }).leaper;
+        if (movedAt < 0 && distXZ(r.pos, startPos) > 1) movedAt = dt;
+        const held = lp?.holdingUnstandable();
+        if (arriveAt < 0 && held) arriveAt = dt;
+
+        // Per-4s-window remaining path length check while traveling (starts once plan is active)
+        const priv = lp as unknown as { plan: PlanStep[] | null } | null;
+        if (arriveAt < 0 && priv?.plan) {
+          if (lastWinT < 0) {
+            lastWinT = dt;
+            lastWinRem = remainingMeters(r.pos, lp, pt);
+          } else if (dt - lastWinT >= 4.0 - 1e-6) {
+            const curRem = remainingMeters(r.pos, lp, pt);
+            const drop = lastWinRem - curRem;
+            windowDrops.push(drop);
+            if (drop < minDrop) minDrop = drop;
+            lastWinT = dt;
+            lastWinRem = curRem;
+          }
+        }
+
+        const tells = w.events('enemyTelegraph', (e) => e.enemyId === 2156);
+        if (warnAt < 0 && tells.length > tells0) {
+          warnAt = dt;
+          warnKind = String((tells[tells.length - 1] as { kind?: string }).kind ?? r.debug().action);
+        }
+        const hitsNow = w.events('hit', (e) => e.targetId === w.player.id).length - hits0;
+        if (firstHitAt < 0 && hitsNow >= 1) firstHitAt = dt;
+        if (arriveAt >= 0 && warnAt >= 0 && dt >= Math.max(30, arriveAt + 5)) break;
+      }
+
+      const throws = w.events('throw', (e) => e.ownerId === 2156).length - throws0;
+      const hits = w.events('hit', (e) => e.targetId === w.player.id).length - hits0;
+      const lp = (r as unknown as { leaper: WandererLeaper | null }).leaper;
+      const st = lp!.searchStats();
+      if (st.maxQueriesStep > worstQ) worstQ = st.maxQueriesStep;
+      if (st.maxStepsSearch > worstSteps) worstSteps = st.maxStepsSearch;
+
+      const afterArrive = arriveAt >= 0 ? warnAt - arriveAt : 0;
+      const dropsStr = windowDrops.length ? windowDrops.map((d) => d.toFixed(1)).join(',') : 'arrived<4s';
+      rows.push(`${name}: moved=${movedAt.toFixed(2)}s travel=${arriveAt.toFixed(2)}s warn=${warnAt.toFixed(2)}s (+${afterArrive.toFixed(2)}s ${warnKind}) throws=${throws} hits=${hits} firstHit=${firstHitAt.toFixed(2)}s drops=[${dropsStr}] q=${st.maxQueriesStep} steps=${st.maxStepsSearch} endD=${dist3(r.pos, pt).toFixed(2)}m`);
+      results.push({ name, movedAt, arriveAt, warnAt, afterArrive, hits, windowDrops, maxQ: st.maxQueriesStep, maxSteps: st.maxStepsSearch });
+    }
+    console.log(`[watch-perch] 16/16 spots (worst maxQueriesStep=${worstQ}, worst maxStepsSearch=${worstSteps}):\n  ${rows.join('\n  ')}`);
+    for (const res of results) {
+      expect(res.movedAt, `${res.name}: under way within 4 s`).toBeGreaterThanOrEqual(0);
+      expect(res.movedAt, `${res.name}: under way within 4 s`).toBeLessThanOrEqual(4.05);
+      expect(res.arriveAt, `${res.name}: reached nearest standable spot`).toBeGreaterThan(0);
+      expect(res.warnAt, `${res.name}: opened warning`).toBeGreaterThan(0);
+      expect(res.afterArrive, `${res.name}: warning within 3 s of arrival`).toBeLessThanOrEqual(3.0);
+      expect(res.hits, `${res.name}: at least the first throw landed on stationary player`).toBeGreaterThanOrEqual(1);
+      for (const drop of res.windowDrops) {
+        expect(drop, `${res.name}: every 4 s travel window shortened remaining way by >= 8 m`).toBeGreaterThanOrEqual(8.0);
+      }
+      expect(res.maxQ, `${res.name}: maxQueriesStep <= 600`).toBeLessThanOrEqual(600);
+      expect(res.maxSteps, `${res.name}: maxStepsSearch <= 150`).toBeLessThanOrEqual(150);
+    }
+  }, LONG);
+
+  it('2. crossing the 14 narrow collapse steps at a walk loses at most 2 hearts', () => {
+    const posts = watchV2BayPosts();
+    const cases: readonly [string, number][] = [
+      ['from-gallery-3.8s', 3.8],
+      ['from-bay4-3.8s', 3.8],
+      ['from-bay5-3.8s', 3.8],
+      ['from-bay4-slow6s', 6.0],
+      ['from-bay5-slow6s', 6.0],
+    ];
+    const summary: string[] = [];
+    for (const [name, dur] of cases) {
+      const { w, step } = makeWatchStage();
+      if (name.includes('bay4')) for (let i = 0; i < Math.round(12 / FIXED_DT); i++) step(posts[3].red, true);
+      if (name.includes('bay5')) for (let i = 0; i < Math.round(9 / FIXED_DT); i++) step(posts[4].red, true);
+      const hp0 = w.player.hp();
+      const ticks = Math.round(dur / FIXED_DT);
+      for (let i = 0; i < ticks; i++) {
+        const idx = Math.min(walkSteps.length - 1, Math.floor((i / ticks) * walkSteps.length));
+        step(walkSteps[idx], false);
+      }
+      const lost = hp0 - w.player.hp();
+      summary.push(`${name}: ${lost} hearts (${hp0}->${w.player.hp()})`);
+      expect(lost, `${name}: crossing lost <= 2 hearts`).toBeLessThanOrEqual(2);
+    }
+    console.log(`[watch-crossing] ${summary.join(' | ')}`);
+  }, LONG);
+
+  it('3. stepping off the narrow walk onto Lookout 4 floor switches back to the blade (no point-blank throw)', () => {
+    const posts = watchV2BayPosts();
+    const { w, r, step } = makeWatchStage();
+    // Wait until ronin reaches Lookout 4 holding for walk[0]
+    for (let i = 0; i < Math.round(12 / FIXED_DT); i++) {
+      step(walkSteps[0], true);
+      if ((r as unknown as { leaper: WandererLeaper | null }).leaper?.holdingUnstandable()) break;
+    }
+    expect((r as unknown as { leaper: WandererLeaper | null }).leaper?.holdingUnstandable()).not.toBeNull();
+    // Player steps off the narrow walk onto Lookout 4's standable floor
+    const tellsBefore = w.events('enemyTelegraph', (e) => e.enemyId === 2156).length;
+    let nextAction = 'none';
+    for (let i = 0; i < Math.round(8 / FIXED_DT); i++) {
+      step(posts[3].red, true);
+      const tells = w.events('enemyTelegraph', (e) => e.enemyId === 2156);
+      if (tells.length > tellsBefore) {
+        nextAction = r.debug().action;
+        break;
+      }
+    }
+    expect((r as unknown as { leaper: WandererLeaper | null }).leaper?.holdingUnstandable(), 'unstandable hold cleared on floor').toBeNull();
+    expect(nextAction, 'uses blade cut/draw on standable floor, not throwTell').toMatch(/cutTell|drawTell/);
+  }, LONG);
+});
