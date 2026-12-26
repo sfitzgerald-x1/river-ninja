@@ -90,7 +90,7 @@ it('the yard’s word: the last come by themselves, one fallen behind comes roun
   expect(Math.min(...covered(undefined))).toBeGreaterThan(30);
 });
 
-it('up to a player on a walk, round a hole in the yard’s ground: they stand beside him and nobody sets foot in it; in a battle without `yard` none gets there (the control)', () => {
+it('up to a player on a walk, round a hole in the battle’s ground, in the yard and in a closed room (`room`): they stand beside him and nobody sets foot in it; in any other battle none gets there (the control)', () => {
   say(undefined);
   // the walk along the north (z 20 to 24), 2.5 m up, its only stair in the east; the hole x 0 to 9, from the wall 10 m out; the men come from the west
   let id = 9100;
@@ -98,8 +98,8 @@ it('up to a player on a walk, round a hole in the yard’s ground: they stand be
   const stones = [stone(box3(-30, 0, 20, 30, 2.5, 24)), ...Array.from({ length: 10 }, (_, k) => stone(box3(18.75, 0, 16.4 + k * 0.36, 21.25, (k + 1) / 4, 20)))];
   const ground = [box3(-30, -2, -30, 0, 12, 24), box3(0, -2, -30, 9, 12, 10), box3(9, -2, -30, 30, 12, 24), box3(0, -2, 20, 9, 12, 24)];
   const he: Vec3 = { x: 11, y: 2.5, z: 22 };
-  const play = (men: readonly NinjaClass[], yard: boolean) => {
-    const level: Level = { ...stub.flatLevel(stones), battles: [{ groupId: 84, gap: 0.4, ground, pressing: { max: 4, within: 6 }, ...(yard ? { yard: { blocks: [{ leader: 8501, ranks: [8502, 8503] }], raiseSec: 0, waysPerStep: 0 } } : {}) }] };
+  const play = (men: readonly NinjaClass[], kind: 'yard' | 'room' | null) => {
+    const level: Level = { ...stub.flatLevel(stones), battles: [{ groupId: 84, gap: 0.4, ground, pressing: { max: 4, within: 6 }, ...(kind === 'yard' ? { yard: { blocks: [{ leader: 8501, ranks: [8502, 8503] }], raiseSec: 0, waysPerStep: 0 } } : kind === 'room' ? { room: true } : {}) }] };
     const w = stub.arena(men.map((cls, k): EnemySpawn => {
       const pos = { x: -20 + k * 2.5, y: 0, z: 13 };
       return { id: 8501 + k, kind: 'ninja', class: cls, pos, yaw: yawToward(pos, he), groupId: 84 };
@@ -119,10 +119,12 @@ it('up to a player on a walk, round a hole in the yard’s ground: they stand be
     return { beside: beside.size, hole };
   };
   for (const men of [['bandit', 'bandit', 'bandit'], ['lieutenant', 'bandit', 'bandit']] as const) {
-    const { beside, hole } = play(men, true);
-    expect(beside).toBeGreaterThanOrEqual(2);
-    expect(hole).toBe(0);
-    expect(play(men, false).beside).toBe(0);
+    for (const kind of ['yard', 'room'] as const) {
+      const { beside, hole } = play(men, kind);
+      expect(beside).toBeGreaterThanOrEqual(2);
+      expect(hole).toBe(0);
+    }
+    expect(play(men, null).beside).toBe(0);
   }
 });
 

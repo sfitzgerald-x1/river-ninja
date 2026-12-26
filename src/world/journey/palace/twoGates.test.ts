@@ -43,7 +43,8 @@ describe('two gates of one court (palace, seed 1)', () => {
     expect(COURTS.length).toBeGreaterThan(0);
   });
 
-  it.each(COURTS.flatMap((c) => c.map((g) => ({ at: g.id, g, court: c, ids: c.map((x) => x.id).join('+') }))))('court of gates $ids, its last member behind gate $at', { timeout: 1_800_000 }, ({ g, court }) => {
+  // (not behind a door that shuts behind him: it stands open while a member is outside, and he walks back in)
+  it.each(COURTS.flatMap((c) => c.filter((g) => !g.shutsBehind).map((g) => ({ at: g.id, g, court: c, ids: c.map((x) => x.id).join('+') }))))('court of gates $ids, its last member behind gate $at', { timeout: 1_800_000 }, ({ g, court }) => {
     const L = structuredClone(BUILT) as Level;
     const members = [...memberIds(L, court[0])], m = members[0];
     const his = L.spawns.enemies.find((e) => e.id === (members[1] ?? m))!; // (the player stands where another of them was posted)

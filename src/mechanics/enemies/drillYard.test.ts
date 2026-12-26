@@ -1,4 +1,4 @@
-// A real yard (including the dais, gate, formation, player, enemy classes and battle shell). Step only the shell for
+// A real yard (including gate, formation, player, enemy classes and battle shell). Step only the shell for
 // exact reset boundaries; the projectile and pursuit rows advance every actor too. The garden and unrelated guards stay offstage.
 import { beforeAll, expect, it } from 'vitest';
 import { cameraPasses, ThirdPersonCamera } from '../../core/camera';
@@ -22,7 +22,7 @@ import { squadFor } from './squad';
 import { chestOf } from '../shared/targeting';
 import { LockOn } from '../combat/lockOn';
 
-const G = 501, RED = 3004, BOW = 3405, T = 600_000;
+const G = 501, RED = 3004, T = 600_000;
 let built: Level;
 beforeAll(() => { built = buildJourney(1); }, T);
 
@@ -55,11 +55,12 @@ function fixture(waysPerStep = 3, raiseSec = 0) {
     if (back) put(back.x, back.z, back.y);
     return result;
   };
-  expect(all()).toHaveLength(36);
+  const count = spec.yard.blocks.reduce((n, b) => n + 1 + b.ranks.length, 0);
+  expect(all()).toHaveLength(count);
   put(27, 803);
   shell();
   expect(state()).toBe('waiting');
-  return { sim, p, battles, ctx, live, get, put, shell, state, waiting, turn, hit };
+  return { sim, p, battles, ctx, live, get, put, shell, state, waiting, turn, hit, count, bows: spec.lanes!.far };
 }
 
 it('the yard gives a blade already beside the player priority over an owed distant throw', () => {
@@ -128,7 +129,7 @@ it('the shrine doorstep is out: the formation stands again only after ten full s
   expect(f.state()).toBe('fighting');
   f.shell();
   expect(f.state()).toBe('waiting');
-  expect(f.live()).toHaveLength(36);
+  expect(f.live()).toHaveLength(f.count);
   expect(f.waiting()).toHaveLength(0);
   expect(f.live().some(a => drillOrder(a))).toBe(false);
   expect(f.live().every(a => a.hp() === a.maxHp())).toBe(true);
@@ -187,12 +188,12 @@ it.each(['floor', 'lid'])('last three reds cut across the well with the player o
 
 // Same chest origin, flat period, gravity, radius and flight limit as the player's star. No auto-retarget of the second shot.
 type Yard = ReturnType<typeof fixture>;
-function castStar(f: Yard, id: number, pressLock = true) {
+function castStar(f: Yard, id: number) {
   const a = f.get(id), target = chestOf(a), from = chestOf(f.p), d = distXZ(from, target);
   const fall = Math.max(0, d / COMBAT.shurikenSpeed - COMBAT.shurikenFlatTime);
   const dir = norm3({x: target.x-from.x, y: target.y-from.y + COMBAT.shurikenGravity * fall * (fall + FIXED_DT) / 2, z: target.z-from.z});
   const vel = {x: dir.x*COMBAT.shurikenSpeed,y:dir.y*COMBAT.shurikenSpeed,z:dir.z*COMBAT.shurikenSpeed};
-  const input = scriptedInput([],pressLock ? ['lock'] : [],[],Math.atan2(dir.x,dir.z));
+  const input = scriptedInput([],['lock'],[],Math.atan2(dir.x,dir.z));
   input.cameraPos=from; input.aimDir=norm3({x:target.x-from.x,y:target.y-from.y,z:target.z-from.z});
   const lock=new LockOn(); lock.update(f.sim.context(input,FIXED_DT),f.p);
   const hp=a.hp(), state=f.state(), turned=hitCrossesEdge(f.ctx(),a,f.p.id,from);
@@ -209,49 +210,50 @@ function enter(f:Yard,x:number,z=798,y=80) {
   f.put(x,z,y);
   for(let i=0;i<8;i++) { f.battles.prepare(f.ctx()); f.sim.step(emptyInput(),FIXED_DT); f.battles.step(f.ctx()); }
 }
-// The seventh bow on the south walk is 24 m from a point still on the doorstep (x 25.79).
-it.each([[3411,20],[3407,24]])('doorstep first star at %i from %i m, second sparks', (id,d) => {
-  const f=fixture(), a=f.get(id);
-  enter(f,a.pos.x+(id===3407?-1:1)*Math.sqrt(d*d-(a.pos.z-798)**2));
-  // Aim by eye at the unaware white: she can be hit but not locked. The bow still takes a lock.
-  const pressLock = id !== 3411;
-  const first=castStar(f,id,pressLock);
-  // Check the original target's guard, then throw at the nearest white. The bow moves clear
-  // of a second straight throw during its flight: a miss would prove nothing about sparks.
+it('doorstep far corner: the first star hits the red and wakes everyone; the second sparks', () => {
+  const f=fixture(), a=f.get(RED);
+  // Inside x=33, at the wall's collision stop (z=792 + the player's radius).
+  enter(f,32.99,792.351);
+  const first=castStar(f,RED);
+  expect(first).toMatchObject({state:'waiting',turned:false,lock:RED,struck:RED,damage:16,after:'fighting',awake:f.count});
   expect(hitCrossesEdge(f.ctx(),a,f.p.id,chestOf(f.p))).toBe(true);
-  const second=castStar(f,3411);
-  expect(first).toMatchObject({state:'waiting',turned:false,lock:pressLock ? id : undefined,struck:id,damage:16,after:'fighting',awake:36});
+  // The red moves clear during a second flight. Throw at a bow still at her post.
+  const second=castStar(f,f.bows[0]);
   expect(second).toMatchObject({state:'fighting',turned:true,struck:0,damage:0});
   // A neighbour can intercept during flight. Only live defenders of 501 are in this fixture.
   expect(f.live().map(n => n.id)).toContain(second.spark);
 },T);
 it('doorstep the alarm notice alone crosses, a later word reaches no archer who lost him',()=>{
   const f=fixture(); enter(f,27);
-  const shot=castStar(f,3411);
-  const bow=f.get(BOW);
+  const shot=castStar(f,RED), bows=f.bows.map(f.get);
+  expect(shot.awake).toBe(f.count);
+  expect(bows).toHaveLength(4);
   expect(f.live().filter(a=>!edgeBetween(f.ctx(),a,f.p)).map(a=>a.id)).toEqual([]);
-  let i=0;
-  while(i++<580 && bow.awareness()==='alert'){ f.battles.prepare(f.ctx()); f.sim.step(emptyInput(),FIXED_DT); f.battles.step(f.ctx()); }
-  const before=bow.awareness();
-  bow.notice(f.ctx(),{...f.p.pos},'group');
-  console.log('doorstep notice',{i,before,after:bow.awareness(),blocked:edgeBetween(f.ctx(),bow,f.p)});
-  expect(shot.awake).toBe(36);
-  expect(edgeBetween(f.ctx(),bow,f.p)).toBe(true);
-  expect(bow.awareness()).toBe(before);
+  for(let i=0;i<580 && bows.some(b=>b.awareness()==='alert');i++) {
+    f.battles.prepare(f.ctx()); f.sim.step(emptyInput(),FIXED_DT); f.battles.step(f.ctx());
+  }
+  for(const bow of bows){
+    const before=bow.awareness();
+    expect(before).not.toBe('alert');
+    expect(edgeBetween(f.ctx(),bow,f.p)).toBe(true);
+    bow.notice(f.ctx(),{...f.p.pos},'group');
+    expect(bow.awareness()).toBe(before);
+  }
 },T);
 it('doorstep three separate throws, ten seconds outside restores the formation each time',()=>{
   const f=fixture(); enter(f,27);
   for(const name of ['berserk','phase','fire'] as const) f.p.grantAbility(name);
   for(let i=0;i<3;i++) {
-    const shot=castStar(f,BOW);
+    const shot=castStar(f,RED);
     // The impact is itself the first outside step.
     let k=1; while(f.state()==='fighting' && k++<601) f.shell();
     console.log('doorstep restart',JSON.stringify({i,k,hearts:f.p.hp(),powers:f.p.hud().abilities,health:f.live().map(a=>a.hp())}));
-    expect([shot.damage,shot.awake,k,f.live().filter(a=>a.hp()===a.maxHp()).length]).toEqual([16,36,600,36]);
+    expect([shot.damage,shot.awake,k,f.live().filter(a=>a.hp()===a.maxHp()).length]).toEqual([16,f.count,600,f.count]);
   }
 },T);
-it('doorstep charged fire, three resets: actual kill, hearts and ink granted',()=>{
+it('doorstep charged fire: the bow pays ink once, not the leader’s heart',()=>{
   const f=fixture(); enter(f,30);
+  f.p.health.hp = 1;
   for(const name of ['berserk','phase','fire'] as const) f.p.grantAbility(name);
   let kills:number[]=[],spill:{fire:number;phase:number;berserk:number}[]=[],level=0;
   f.sim.events.on('hit',e=>{if(e.killed&&e.kind==='fire') kills.push(e.targetId);});
@@ -266,7 +268,7 @@ it('doorstep charged fire, three resets: actual kill, hearts and ink granted',()
     }
     const before=state();
     kills=[];spill=[];level=0;
-    const t=chestOf(f.get(BOW)), o=chestOf(f.p), dir=norm3({x:t.x-o.x,y:t.y-o.y,z:t.z-o.z});
+    const t=chestOf(f.get(f.bows[0])), o=chestOf(f.p), dir=norm3({x:t.x-o.x,y:t.y-o.y,z:t.z-o.z});
     let started=-1,done=-1;
     for(let k=0;k<850;k++) {
       const input=scriptedInput(k<67?['ability2']:[],k===0?['ability2']:[],k===67?['ability2']:[],Math.atan2(dir.x,dir.z));
@@ -277,7 +279,10 @@ it('doorstep charged fire, three resets: actual kill, hearts and ink granted',()
     }
     console.log('doorstep fire',JSON.stringify({r,level,kills,spill,started,done,at:f.p.pos,extra,before,after:state(),health:f.live().map(a=>a.hp())}));
     expect(level).toBe(2); expect(started).toBeGreaterThan(0); expect(done-started+1).toBe(600);
-    expect(f.live().filter(a=>a.hp()===a.maxHp()).length).toBe(36);
+    expect(kills).toContain(f.bows[0]);
+    expect(f.p.hp()).toBe(1);
+    expect(spill.map(s=>s.fire)).toEqual(r ? [] : [2]);
+    expect(f.live().filter(a=>a.hp()===a.maxHp()).length).toBe(f.count);
   }
 },T);
 it('doorstep outer court: open sanmon, longest clear throw on the half-metre grid',()=>{
@@ -295,13 +300,13 @@ it('doorstep outer court: open sanmon, longest clear throw on the half-metre gri
   }
   options.sort((a,b)=>b.d-a.d);
   console.log('outer court',JSON.stringify({lines:options.length,best:options[0],maxFlight:COMBAT.shurikenSpeed*COMBAT.throwLife}));
-  if(!options.length)return;
-  for(const {id,x,y,z} of options.slice(0,6)){
-    enter(f,x,z,y);
-    const shot=castStar(f,id);
-    if(shot.struck){expect(shot.awake).toBe(36);return;}
-  }
-  expect.fail('sight but no direct hit in the six longest lines');
+  expect(options.length).toBeGreaterThan(0);
+  const {id,x,y,z}=options[0];
+  enter(f,x,z,y);
+  const shot=castStar(f,id);
+  // A rank can intercept the throw after the target was chosen.
+  expect(shot.struck).toBeGreaterThan(0);
+  expect(shot.awake).toBe(f.count);
 },T);
 it('doorstep exception is not the Watch’s: their ground still turns a star',()=>{
   const sim=new Sim(built), player=components.createPlayer(sim,built);

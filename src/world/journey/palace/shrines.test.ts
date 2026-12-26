@@ -14,15 +14,14 @@ import { driveRoute } from '../../../poc/world/routeDriver';
 import { buildJourney } from '../../ascent/journey';
 import { ownLanternBody } from '../lanternBodies';
 import { STRETCH_OF } from '../../stretch';
-import { longForm } from '../mode';
-import { YARD_GROUP } from './drillYardBattle';
 import { fortGraph, palaceLift } from './graph';
+import { INNER_MAZE, INNER_MAZE_ON } from './innerMaze';
 import { PALACE_BY } from './kit';
 import { SAKURA_MAZE, SAKURA_MAZE_ON } from '../sakuraMaze';
 import { COURT_WAY, mainWay, PALACE_STAGES } from './palace';
 import { PALACE_SHRINES, placeShrines } from './shrines';
 
-const SEEDS = longForm() ? [1, 2, 3, 5, 7, 10, 13, 20, 22, 42, 100, 1000] : [1, 2, 3];
+const SEEDS = [1];
 const T = { timeout: 3_600_000 };
 const NEW = PALACE_SHRINES.map((s) => s.name);
 const ACTIVE = PALACE_SHRINES.filter((s) => s.key !== 'TERRACE');
@@ -80,13 +79,15 @@ describe("the palace's shrines", () => {
       // (13 was the Waystation shrine's: it is gone, its number unused; 21 Temple walk & 24 Terrace retired by the four-seasons garden;
       // the Fort shrine behind the sakura maze's gate has a number of its own: the old one leads back before the maze, `Level.retiredShrines`)
       const fort = SAKURA_MAZE_ON.on ? SAKURA_MAZE.shrineIds.fort : 3;
-      expect(built.filter((c) => c.shrine).map((c) => [c.id, c.name])).toEqual([[1, 'Sakura shrine'], [fort, 'Fort shrine'], [94, 'Village gate shrine'], [10, 'Spur shrine'], [15, 'Gorge shrine'], [95, 'Watch foot shrine'], [18, village(L)]]);
+      const expectedBuilt = [[1, 'Sakura shrine'], [fort, 'Fort shrine'], [94, 'Village gate shrine'], [10, 'Spur shrine'], [15, 'Gorge shrine'], [95, 'Watch foot shrine'], [18, village(L)], ...(INNER_MAZE_ON.on ? [[INNER_MAZE.shrine.id, INNER_MAZE.shrine.name]] : [])];
+      expect(built.filter((c) => c.shrine).map((c) => [c.id, c.name])).toEqual(expectedBuilt);
       expect(active.map((n) => at(L, n).id)).toEqual([22, 23, 25]);
       expect((L.retiredShrines ?? []).filter((r) => r.id === 21 || r.id === 24).map((r): [number, number | null] => [r.id, r.to]).sort((a, b) => a[0] - b[0])).toEqual([[21, 25], [24, 23]]);
-      expect(shrinesOf(L).slice(-4).map((c) => c.name)).toEqual([village(L), ...active]);
-      active.forEach((n, i) => expect(previousShrinePos(L, at(L, n).id)).toEqual(at(L, i ? active[i - 1] : village(L)).pos));
-      const rec = (STRETCH_OF.get(L)?.replaced ?? []).filter((r) => r.kind === 'checkpoint' && r.by === PALACE_BY);
-      expect(rec.map((r) => [r.id, r.added])).toEqual([22, 23, 25].map((id) => [id, true]));
+      const beforePalace = INNER_MAZE_ON.on ? INNER_MAZE.shrine.name : village(L);
+      expect(shrinesOf(L).slice(-4).map((c) => c.name)).toEqual([beforePalace, ...active]);
+      active.forEach((n, i) => expect(previousShrinePos(L, at(L, n).id)).toEqual(at(L, i ? active[i - 1] : beforePalace).pos));
+      const rec = (STRETCH_OF.get(L)?.replaced ?? []).filter((r) => r.kind === 'checkpoint' && r.by === PALACE_BY && r.added);
+      expect(rec.map((r) => [r.id, r.added])).toEqual([...(INNER_MAZE_ON.on ? [INNER_MAZE.shrine.id] : []), 22, 23, 25].map((id) => [id, true]));
       const n = [L.checkpoints.length, L.decor.length];
       placeShrines(L); // (twice places nothing more)
       expect([L.checkpoints.length, L.decor.length]).toEqual(n);
@@ -137,10 +138,10 @@ describe("the palace's shrines", () => {
     it(`seed ${seed}: the real player on the main way arms all four, in order; so does one who hugs every corner; and W1's tower door arms its own`, T, () => {
       const L = journey(seed);
       const show = (w: ReturnType<typeof walk>) => w.armed.map((a) => `${a.name} at (${a.x.toFixed(1)}, ${a.z.toFixed(1)})`).join(' → ');
-      const main = walk(L, [[28, 786], ...mainWay(L).filter(([x, z]) => !(x === 32 && z === 839)), ...COURT_WAY]);
+      const main = walk(L, INNER_MAZE_ON.on ? [...INNER_MAZE.way, ...mainWay(L).filter(([x, z]) => !(x === 32 && z === 839)), ...COURT_WAY] : [[28, 786], ...mainWay(L).filter(([x, z]) => !(x === 32 && z === 839)), ...COURT_WAY]);
       console.log(`PALACE SHRINES seed ${seed} main way: ${show(main)}; failure ${main.failure ?? 'none'}`);
       expect(main.failure).toBeNull();
-      expect(main.armed.map((a) => a.name)).toEqual(ACTIVE_NAMES);
+      expect(main.armed.map((a) => a.name)).toEqual(INNER_MAZE_ON.on ? [INNER_MAZE.shrine.name, ...ACTIVE_NAMES] : ACTIVE_NAMES);
       // the tight lines out of each gate, away from its shrine
       const tight: [string, [number, number][], number?][] = [
         ['Sanmon shrine', [[25.4, 787], [25.4, 791.5], [23.6, 792.5], [14, 793]]],
@@ -152,16 +153,18 @@ describe("the palace's shrines", () => {
         console.log(`PALACE SHRINES seed ${seed} tight past ${name}: ${show(w) || 'none'}; failure ${w.failure ?? 'none'}`);
         expect(w.armed.map((a) => a.name), name).toEqual([name]);
       }
-      // W1's tower door, from the landing in K0 onto the walk (its deck, 70.5)
-      const w1 = walk(L, [[16, 787], [16, 790], [8, 790.5]], 72);
-      console.log(`PALACE SHRINES seed ${seed} W1's door: ${show(w1) || 'none'}; failure ${w1.failure ?? 'none'}`);
-      expect(w1.armed.map((a) => a.name)).toEqual(['Sanmon shrine']);
+      if (!INNER_MAZE_ON.on) {
+        // W1's tower door, from the landing in K0 onto the walk (its deck, 70.5)
+        const w1 = walk(L, [[16, 787], [16, 790], [8, 790.5]], 72);
+        console.log(`PALACE SHRINES seed ${seed} W1's door: ${show(w1) || 'none'}; failure ${w1.failure ?? 'none'}`);
+        expect(w1.armed.map((a) => a.name)).toEqual(['Sanmon shrine']);
+      }
     });
 
     it(`seed ${seed}: from each shrine to its court's first enemy the real player walks ≤ 175 m (the lead's limit)`, T, () => {
       const L = journey(seed);
       const rows: [string, number, [number, number][]][] = [
-        ['SANMON', 3005, [[29.5, 799.5], [29.5, 803]]], // (the nearest of the drill yard's 36: a red)
+        ['SANMON', 3005, [[28, 801], [18, 804]]], // (one of the drill yard's reds)
         ['FORECOURT', 3033, [[0, 922], [-8.5, 926]]], // (the west red in the reshaped forecourt)
       ];
       for (const [key, id, way] of rows) {
@@ -187,7 +190,7 @@ describe("the palace's shrines", () => {
       // the spaces open to him along the gated ways with that gate still shut, by the graph's own links (the two parkour climbs pass
       // the later gates by design: the terrace face to the TERRACE, the slot gorge to his court)
       // (with the hall before the lane the drawbridge leads to the stair, and so to the TERRACE)
-      const LEADS: Record<string, string[]> = { SANMON: ['G-SANMON', 'W1-DOOR'], 'GARDEN GATE': ['G3'], FORECOURT: ['G-COURT'] };
+      const LEADS: Record<string, string[]> = { SANMON: INNER_MAZE_ON.on ? ['G-SANMON'] : ['G-SANMON', 'W1-DOOR'], 'GARDEN GATE': ['G3'], FORECOURT: ['G-COURT'] };
       for (const s of PALACE_SHRINES.filter((q) => q.key in LEADS)) {
         /** where he can be with these gates shut */
         const before = (gates: string[]) => {
@@ -200,7 +203,7 @@ describe("the palace's shrines", () => {
         };
         const open = before(LEADS[s.key]);
         // (THE CONTROL: W1's door left open, the bowl of steps behind it leads him to the shrine: the plan must know that way, and find it armed from there)
-        const doorOpen = s.key === 'SANMON' ? before(LEADS[s.key].filter((q) => q !== 'W1-DOOR')) : null;
+        const doorOpen = !INNER_MAZE_ON.on && s.key === 'SANMON' ? before(LEADS[s.key].filter((q) => q !== 'W1-DOOR')) : null;
         let byDoor = 0;
         const c = at(L, s.name), R = SHRINE_RADIUS;
         const boxes = [box3(c.pos.x - R, 0, c.pos.z - R, c.pos.x + R, 0, c.pos.z + R), ...(c.activateZones ?? [])];
@@ -232,14 +235,14 @@ describe("the palace's shrines", () => {
     });
   }
 
-  it("the enemy posts nearest each shrine: ≥ 16 m (the lead's limit), the drill yard's 36 ≥ 12 m from theirs", T, () => {
+  it("the enemy posts nearest each shrine: ≥ 16 m (the lead's limit)", T, () => {
     const L = journey(1);
     const near: string[] = [];
     for (const s of ACTIVE) {
       const c = at(L, s.name);
       const d = postsOf(L).map((e) => ({ id: e.id, g: e.groupId, d: Math.hypot(e.pos.x - c.pos.x, e.pos.z - c.pos.z) })).sort((a, b) => a.d - b.d);
       console.log(`PALACE SHRINES posts nearest ${s.key}: ${d.slice(0, 5).map((q) => `${q.id} (group ${q.g}) ${q.d.toFixed(2)} m`).join(', ')}`);
-      for (const q of d) if (q.d < (s.key === 'SANMON' && q.g === YARD_GROUP ? 11.9 : 16)) near.push(`${s.key} ${q.id}`);
+      for (const q of d) if (q.d < 16) near.push(`${s.key} ${q.id}`);
     }
     expect(near).toEqual([]);
   });

@@ -3,10 +3,11 @@
 // slots over W0's sides closed and W1's door cut; the sanmon's four posts boxed into a closed gatehouse to 80 under a new
 // lintel. New: the west wall (x −40), the x 62 wall with the postern, the lane's south wall (83; 86.2 east of x 29, within
 // reach of the gorge's spine), G-D's gatehouse (its passage open), W1 (both sides of the sanmon) and W2 with their ramps,
-// stairs and broken parapets, the stair in K0 up to W1's door, the stable front (its covered passage), the dais, the well, the
+// stairs and broken parapets, the stair in K0 up to W1's door, the stable front (its covered passage), the well, the
 // drill posts, the racks and five low walls. Nothing here stands over 71.8 inside the yard: every barrier is 8.2 m over it.
 import type { Level, Solid } from '../../../core/contract';
 import { box3 } from '../../../core/math';
+import { INNER_MAZE_ON } from './innerMaze';
 import { LADDER, PalaceBuilder } from './kit';
 
 export const DRILL_YARD = {
@@ -28,9 +29,9 @@ export const DRILL_YARD = {
   w1: { z0: 788.6, z1: 792, west: [-37, 24.13] as [number, number], east: [31.88, 61.5] as [number, number], ramp: [-37, -34.5] as [number, number], stairs: [6, 50] },
   w2: { z0: 818.5, z1: 822, x0: -31, x1: 56, ramp: -28, stair: 52 },
   stable: { x0: -39.5, x1: -34, z0: 797, z1: 815, roof: 71.8, posts: [797, 801.4, 805.8, 810.2, 814.6] },
-  dais: { x0: 3, x1: 14, z0: 802, z1: 808, top: 69 },
   well: { x: -23, z: 804, half: 0.9, h: 0.9 },
-  posts: { xs: [34, 37, 40, 43, 46, 49, 52], z: 812, half: 0.15, h: 1.8 },
+  /** the archers' range, in the east: 18 m and more from the entrance's shrine */
+  posts: { xs: [47.6, 49.73, 51.87, 54, 56.13, 58.27, 60.4], z: 812, half: 0.15, h: 1.8 },
   racks: { xs: [36, 41, 46], z: 815, len: 2, depth: 0.5, h: 1.5 },
   lowWalls: [[-14, 811], [-4, 797], [18, 813], [24, 806], [42, 803]] as [number, number][],
 };
@@ -42,6 +43,7 @@ const ends = (b: PalaceBuilder, x: number, z0: number, z1: number, top: number) 
  *  is one piece, `buildDrillYard`: the mortar is drawn piece by piece, and cut at the bowl its courses did not meet on the face the yard sees.) Laid after
  *  the palace's gates and garrison, which stand on none of it. */
 export function closeW1Bowl(level: Level): void {
+  if (INNER_MAZE_ON.on) return;
   const D = DRILL_YARD, w1 = D.w1, { x0, x1, treads, tread } = D.w1Door, b = new PalaceBuilder(level), deck = LADDER.deck, out = treads * tread;
   b.block(w1.west[0], w1.z0, x0 - out, bowlEnd(), deck, 'stone', 'walk-deck');
   b.block(x1 + out, w1.z0, w1.west[1], bowlEnd(), deck, 'stone', 'walk-deck');
@@ -68,9 +70,9 @@ export function buildDrillYard(level: Level, lowLanding = true): Solid[] {
     const x0 = Math.abs(s.box.min.x - 14.5) < 0.05 ? 13.5 : Math.abs(s.box.min.x - 38.5) < 0.05 ? 37.5 : s.box.min.x;
     b.reshape(s, box3(x0, s.box.min.y, s.box.min.z, s.box.max.x, W, s.box.max.z));
   }
-  // W1's DOOR (from K0, x 15 … 17): the run over it is cut back to its east jamb; a new pier west of it and a lintel over it
+  // W1's DOOR (from K0, x 15 … 17): skipped when the indoor maze replaces K0 (north wall stays flush plain stone)
   const over = north.find((s) => s.box.min.x <= D.w1Door.x0 + 1e-6 && s.box.max.x >= D.w1Door.x1 - 1e-6);
-  if (over) {
+  if (over && !INNER_MAZE_ON.on) {
     const ob = over.box;
     b.reshape(over, box3(D.w1Door.x1, ob.min.y, ob.min.z, ob.max.x, W, ob.max.z));
     b.block(ob.min.x, ob.min.z, D.w1Door.x0, ob.max.z, W, 'stone', 'court-wall');
@@ -139,7 +141,7 @@ export function buildDrillYard(level: Level, lowLanding = true): Solid[] {
   // W1, THE GATE GALLERY (70.5): west of the sanmon (its rubble ramp at x −37, its stair at x 6) and east of it (stair x 50)
   const w1 = D.w1;
   // (with the bowl behind its door the west run is only as deep as the way past it: `closeW1Bowl` lays the half along the wall)
-  for (const [x0, x1] of [w1.west, w1.east]) b.block(x0, lowLanding && x0 === w1.west[0] ? bowlEnd() : w1.z0, x1, w1.z1, deck, 'stone', 'walk-deck');
+  for (const [x0, x1] of [w1.west, w1.east]) b.block(x0, lowLanding && !INNER_MAZE_ON.on && x0 === w1.west[0] ? bowlEnd() : w1.z0, x1, w1.z1, deck, 'stone', 'walk-deck');
   b.stair('-z', w1.z1, w1.z1 + 4.8, w1.ramp[0], w1.ramp[1], deck, 'rubble');
   // (the lead's ruling on the enemies coder's arrival check: the floor pocket between the yard's west wall, W1, the ramp's west
   // side and the stable front — x −40 … −37, z 792 … 797, walled on four sides — is filled to the deck: W1's deck carried south;
@@ -171,8 +173,7 @@ export function buildDrillYard(level: Level, lowLanding = true): Solid[] {
     const top = Math.round((St.roof + (courses - 1 - i) * stepH) * 100) / 100;
     b.slab(x0, St.roof - 0.3, St.z0, x1, top, St.z1, 'roof', 'stable-roof').slideTop = true;
   }
-  // THE DRESSING: the parade dais (1 m), the well (0.9), the drill posts, the racks, five low walls (≤ 1.2) as cover
-  b.block(D.dais.x0, D.dais.z0, D.dais.x1, D.dais.z1, D.dais.top, 'stone', 'dais');
+  // THE DRESSING: the well (0.9), the drill posts, the racks, five low walls (≤ 1.2) as cover
   const Wl = D.well;
   b.block(Wl.x - Wl.half, Wl.z - Wl.half, Wl.x + Wl.half, Wl.z + Wl.half, b.low(Wl.x - Wl.half, Wl.z - Wl.half, Wl.x + Wl.half, Wl.z + Wl.half) + Wl.h, 'stone', 'well');
   for (const x of D.posts.xs) { const h = D.posts.half; b.block(x - h, D.posts.z - h, x + h, D.posts.z + h, b.low(x - h, D.posts.z - h, x + h, D.posts.z + h) + D.posts.h, 'wood', 'drill-post'); }

@@ -96,7 +96,8 @@ interface Waiter {
 /** One queue, one open warning. */
 interface Lane {
   /** `due`: its first hit lands no sooner; `latest`: its last no later */
-  holder: { id: number; due: number; latest: number } | null;
+  /** `out`: he began it from outside the player's picture (`beganUnseen`) */
+  holder: { id: number; due: number; latest: number; out: boolean } | null;
   freeAt: number;
   /** Who may begin in this step: settled from the step before, so the order of updates decides nothing. */
   next: number | null;
@@ -540,6 +541,13 @@ export class SharedTurn {
   mine(id: number): boolean {
     return this.more.length ? this.holds(id) : this.current() === id;
   }
+  /** Did the one who holds a turn now begin it from OUTSIDE the player's picture (the runner's own test on that step, `setFodderView`)? What a class asks for its view
+   *  while its warning shows (`CharacterView.signHidden`): the mark then hangs at his place even where he stands inside the frame, behind a rack, a wall or a body,
+   *  where no edge mark is drawn. False for whoever holds no turn, and in a battle whose runner never tells the turn who is in the picture. */
+  beganUnseen(id: number): boolean {
+    for (const lane of this.all) if (lane.holder?.id === id) return lane.holder.out;
+    return false;
+  }
   private bladeOpen(): boolean {
     for (const l of this.bladeLanes) if (l.holder) return true;
     return false;
@@ -700,7 +708,8 @@ export class SharedTurn {
     const lane = this.laneOf(id), w = this.waiters.get(id);
     if (this.there && lane !== this.far?.lane) this.thereRun = this.isThere(id, now) ? this.thereRun + 1 : 0;
     if (lane.holder && lane.holder.id !== id) this.stats.clashes++;
-    lane.holder = { id, due: w && w.asked === now ? now + w.warning : now, latest };
+    // (`out` is settled when the turn is first his: an archer who `begin`s again to stretch the same draw neither loses nor gains it)
+    lane.holder = { id, due: w && w.asked === now ? now + w.warning : now, latest, out: lane.holder?.id === id ? lane.holder.out : this.fodderOut.has(id) };
     lane.next = null;
     // (begun from outside his picture before the wait was over: that was an arrival's; the next one keeps its distance in time)
     if (w?.arriving && this.fodderOut.has(id) && this.behindWarning(id, now) === null) this.arrivedAt = now;

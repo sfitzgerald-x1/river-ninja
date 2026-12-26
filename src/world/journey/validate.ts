@@ -382,7 +382,8 @@ export function journeyProblems(level: Level, s: LegStructures, ctx: JourneyCtx,
   // Plus 2509: sakura camp watchtower archer, reached via camp-watch-stair and #821's camp-watch-beam (sakuraWatchtower.test.ts),
   // and Watch v2's 6 lookout archers 2144-2149 (proven reachable via tower stair, fallen flight & outside climbs in watchV2.test.ts)
   // and the drill yard's eight on the south wall-walk, 3401-3408: the real player is with them in 3 to 9 s by the ramp or the stair, and by a wall-run (the Garrison's count, 26 Dec)
-  const PALACE_ARCHERS = new Set([2509, 3012, 3013, 3014, 2144, 2145, 2146, 2147, 2148, 2149, 3401, 3402, 3403, 3404, 3405, 3406, 3407, 3408]);
+  // and the fortress's tall beam hall's six, 3512-3517: up the side stair or either runnable wall (innerMaze.test.ts)
+  const PALACE_ARCHERS = new Set([2509, 3012, 3013, 3014, 2144, 2145, 2146, 2147, 2148, 2149, 3401, 3402, 3403, 3404, 3405, 3406, 3407, 3408, 3512, 3513, 3514, 3515, 3516, 3517]);
   for (const e of legEnemies.filter((q) => q.class === 'archer')) {
     const onLine = C.roofLines.some((rl) => rl.archerOn && C.buildings.some((b) => b.name === rl.archerOn && e.pos.x >= b.body.min.x - 1 && e.pos.x <= b.body.max.x + 1 && e.pos.z >= b.body.min.z - 1 && e.pos.z <= b.body.max.z + 1));
     const byRoute = s.routes.some((r) => Math.hypot(r.end.x - e.pos.x, r.end.z - e.pos.z) <= 15 && Math.abs(r.end.y - e.pos.y) <= 0.8);

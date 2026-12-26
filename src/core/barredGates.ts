@@ -22,7 +22,8 @@
 //     nobody can reach would shoot at him for ever);
 //   - OUT OF REACH, for OUT_S: in the floor band but off the court's reachable floor (`courtFloor`, a flood fill of slopes,
 //     steps and easy hops, made once at load), or stuck with its mid-body inside a solid; never within FIGHT_S of an attack
-//     it began or a hit it took or dealt.
+//     it began or a hit it took or dealt. IN A CLOSED ROOM (`Battle.room`) height lets nobody go: its archers stand on towers and beams
+//     nobody can walk up to, and its door waits for them all the same (one stuck inside a solid is still let go).
 // For one that counts and that the player still can't get to (Mechanics Lead's rulings):
 //   - STALLED: after STALL_ALERT_S of the player being alive in the court without progress (the members' total remaining hp
 //     reaching a new low), THE COURT TURNS ON HIM: every counted member is alerted to his position through its own
@@ -138,6 +139,8 @@ export interface BarredGatesOptions {
   /** (keepers) WHO HOLDS THIS GATE ALTHOUGH NONE OF ITS KEEPERS LIVES: ids, the one to be marked first; empty = nobody, its keepers alone decide. Asked in every
    *  step and in `restore`. The temple's garden: until its last season is won. */
   held?: (gateId: number) => readonly number[];
+  /** (shutsAtAlarm) Has the alarm gone off in this battle, and is it not won yet? Absent = never: such a gate then stays open. */
+  alarm?: (groupId: number) => boolean;
   /** (keepers) Gates whose "open" in a save, or at the save point, is believed although a keeper stands there again. */
   staysOpen?: readonly number[];
   /** Where level faults (`barredGateProblems`) are reported at load. Default: console.error. */
@@ -147,6 +150,8 @@ export interface BarredGatesOptions {
 interface Gate {
   def: BarredGate;
   ids: ReadonlySet<number>;
+  /** Its members fight in a closed room (contract: `Battle.room`): whoever is in the court counts, up on a beam or a tower too. */
+  room: boolean;
   solids: Solid[];
   pos: Vec3;
   /** Lifted, for good. */
@@ -462,6 +467,7 @@ export class BarredGates {
   private readonly warn: (message: string) => void;
   private readonly putBack: (enemyId: number, woken: boolean) => boolean;
   private readonly held: (gateId: number) => readonly number[];
+  private readonly alarm: (groupId: number) => boolean;
   /** The ground around the courts and the keepers' posts, every bar down (absent: no gates), and its areas joined through the
    *  open gates. `grounds`: the courts' share of it. */
   private walks?: WalkAreas;
@@ -487,11 +493,13 @@ export class BarredGates {
     };
     this.putBack = opts.putBack ?? (() => false);
     this.held = opts.held ?? (() => NONE);
+    this.alarm = opts.alarm ?? (() => false);
     this.last = sim.time;
     this.gates = (sim.level.barredGates ?? []).map((def) => ({
       def,
       floor: def.keepers ? () => new Set<number>() : courtFloorOf(sim.physics, def.court), // (keepers: no floor rule, no flood)
       ids: memberIds(sim.level, def),
+      room: !!sim.level.battles?.some((b) => b.room && def.groups.includes(b.groupId)),
       solids: def.bar.map((box): Solid => ({ id: solidId++, box, material: 'wood', tag: 'gate', slideTop: true })),
       pos: unionCentre(def.bar.length ? def.bar : [def.court]),
       open: saved.has(def.id) && (!def.keepers || !!opts.staysOpen?.includes(def.id)), // (any other keepers' gate opens in restore(), if none of them lives)
@@ -710,6 +718,7 @@ export class BarredGates {
   private shutting(g: Gate, now: number): void {
     const p = this.sim.player;
     if (g.swing === null) {
+      if (g.def.shutsAtAlarm && !g.def.groups.some((id) => this.alarm(id))) return;
       if (!p?.alive() || !inBox(p.pos, g.def.shutsBehind!) || !this.grounded(p) || !this.mayShut(g, this.counted(g))) return;
       const shutIn = g.def.shutTime ?? SHUT_TIME_S;
       g.swing = now + shutIn;
@@ -812,7 +821,7 @@ export class BarredGates {
     } else if (!fighting) {
       const at = this.place(g, a);
       if (!this.free(a, at)) why = 'stuck inside a wall';
-      else if (inBox(a.pos, g.def.court) && !this.footing(g, a, at)) why = 'off the reachable floor';
+      else if (!g.room && inBox(a.pos, g.def.court) && !this.footing(g, a, at)) why = 'off the reachable floor';
     }
     if (!why) {
       g.lost.delete(a.id);

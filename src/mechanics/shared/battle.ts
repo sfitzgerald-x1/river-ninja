@@ -320,7 +320,8 @@ export function wrongSide(world: PhysicsWorld, enemy: object, x: number, z: numb
     const cs = companiesOf(b);
     if (!cs) {
       const mine = b.groupId === g;
-      if (mine && his && b.yard && (strike ? !ALARM.get(world)?.has(b.groupId) : SHOUT.has(enemy))) continue;
+      // (a closed room, `room`, as the drill yard: until its alarm his blow from outside its floor counts; after it, it is turned)
+      if (mine && his && (b.yard || b.room) && (strike ? !ALARM.get(world)?.has(b.groupId) : SHOUT.has(enemy))) continue;
       if (!mine && !his && unbegun(world, b)) continue; // (an outsider walks over the mark as over any floor)
       if (b.ground && (mine && !his ? onGround(memberGround(b)!, x, z) : onActiveGround(world, b, x, z, y)) !== mine) return true;
     } else if (b.groupId !== g) {

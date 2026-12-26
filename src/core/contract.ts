@@ -946,6 +946,9 @@ export interface BarredGate {
    *  near it. Never together with `keepers`.
    *  VALIDATION: with both gates shut this court has no way out, by design; it rests on the lift rule and the watchdog. */
   shutsBehind?: Box3;
+  /** (shutsBehind) THE DOOR BEHIND HIM IN A CLOSED ROOM: it begins to shut only once the alarm has gone off in the battle of one of `groups`
+   *  (`Battle.room`; `BarredGatesOptions.alarm`), so he may come and go unnoticed until then. Everything else is as above. */
+  shutsAtAlarm?: true;
   /** Seconds a `shutsBehind` gate takes to shut. Absent = 0.9 s. */
   shutTime?: number;
   /** A COURT THAT MAY BE CLEARED QUIETLY (the Mechanics Lead). Absent = the palace's watchdog. True: the 90 s without progress
@@ -1394,8 +1397,8 @@ export interface Battle {
   waves?: { ids: number[] }[];
   /** TWO TURNS side by side instead of one: `far` are the members (ids) who shoot, all others are the blades. One warning open in each, and no two hits of
    *  different members within `sep` s (absent: 1). `gap`: the far turn's own pause after an attack that was let go, in s (absent: the battle's `gap`).
-   *  Absent = one turn for all. */
-  lanes?: { far: number[]; sep?: number; gap?: number };
+   *  `blades`: how many of the blades' warnings may be open at once (absent: 1). Absent = one turn for all. */
+  lanes?: { far: number[]; sep?: number; gap?: number; blades?: 1 | 2 | 3 };
   /** Wisps of a battle: one rises as it begins, one from `from` (a point on the ground) after each member's fall, two at a time at
    *  most. Never a kill. The battle is won when the last member AND the last wisp are gone. Needs `ground`. Absent = none. */
   wisps?: { from: Vec3 };
