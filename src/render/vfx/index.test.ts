@@ -1155,6 +1155,7 @@ describe('arena signals', () => {
     vfx.update(0.3, [boss], 0.3); vfx.drawScreen(ctx, 960, 540, 0.3, vi.fn());
     expect(translate.mock.calls[0][0]).toBe(480);
     expect(translate.mock.calls[0][1] + 16).toBeLessThanOrEqual(540 - 160);
+    bus.emit('bossEngaged', { enemyId: 2, boss: 'shogun', name: 'Shogun', fortId: 4 });
     boss.exposed = true; vfx.update(0.4, [boss], 0.7);
     vfx.drawScreen(ctx, 960, 540, 0.7, () => ({ visible: true, x: 493, y: 516 }));
     expect(fill.mock.calls[0].slice(0, 2)).toEqual(['Strike now', 493]);
@@ -1340,7 +1341,8 @@ describe('four-boss signals', () => {
         fill.mockClear(); boss.exposed = exposed; vfx.update(0.02, [boss], 1);
         vfx.drawScreen(ctx, 960, 560, 1, () => ({ visible: true, x: 480, y: 190 }));
         // The Ronin's opening adds a floor ring (a dark brush ring, ice and frost countdown, and the opening's frost flash).
-        expect(ribbons.count).toBe(exposed ? 5 : 0); expect(fill).toHaveBeenCalledTimes(Number(exposed));
+        expect(ribbons.count).toBe(exposed ? 5 : 0); // Only the Shogun's has a caption.
+        expect(fill).toHaveBeenCalledTimes(Number(exposed && id === 'shogun'));
       }
     }
   });
@@ -1350,7 +1352,7 @@ describe('four-boss signals', () => {
     const fill = vi.fn(), rotate = vi.fn(), scale = vi.fn();
     ctx.fillText = fill; ctx.rotate = rotate; ctx.scale = scale;
     camera.position.y = boss.height / 2; camera.updateMatrixWorld();
-    bus.emit('bossEngaged', { enemyId: boss.id, boss: 'hollowRonin', name: 'Ronin', fortId: 3 });
+    bus.emit('bossEngaged', { enemyId: boss.id, boss: 'shogun', name: 'Shogun', fortId: 4 });
     const draw = () => {
       fill.mockClear(); rotate.mockClear(); scale.mockClear();
       vfx.drawScreen(ctx, 320, 568, 3, () => ({ visible: false, x: NaN, y: NaN }));
@@ -1372,7 +1374,7 @@ describe('four-boss signals', () => {
     boss.exposed = true; vfx.update(0, [boss], 1); draw(); expect(fill).toHaveBeenCalledOnce();
     // A disengage ends his fight once it has held (a flap at a doorway does not): while held the marker stays; after
     // the hold the ENCOUNTER's cleanup removes it, though he is still exposed.
-    bus.emit('bossDisengaged', { enemyId: boss.id, fortId: 3 });
+    bus.emit('bossDisengaged', { enemyId: boss.id, fortId: 4 });
     vfx.update(0, [boss], 1 + DISENGAGE_HOLD / 2); draw(); expect(fill).toHaveBeenCalledOnce();
     vfx.update(0, [boss], 1 + DISENGAGE_HOLD + 0.01); draw();
     expect(boss.exposed).toBe(true);
