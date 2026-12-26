@@ -18,12 +18,14 @@ type Thing = [Kind, number, number, number, number, number];
 type Moves = Record<string, { to: [number, number, number]; why: string }>;
 const MOVES: Moves = {
   'gate 5': { to: [-30, 84, 832.8], why: "the hall comes before the lane: gate 5 now closes its south landing (way out to the Arrow Walk)" },
+  'gate 4': { to: [0, 84.3, 895.5], why: "the temple court is now the four-seasons garden: gate 4 closes its north exit into the forecourt" },
 };
 /** Gatekeepers who may stay dead for a run that continues though their gate is new to it, and why. */
 const MAY_STAY_DEAD: Record<number, string> = {};
 /** Editions that may change a court whose gate an older save can have open, and why. */
 const GATE_MAY_BE_OPEN: Record<number, string> = {
   7: "heavy 3020 moved 10.8 m to face the hall's new door and stands again; if an older save already has gate 5 open, it stays open and he is never locked in (verified with mapThings without this line: gate 5 was the only gate flagged)",
+  13: "forecourt reds 3033 and 3034 moved 10.0 m with the reshaped forecourt north of the garden and stand again; if an older save already has gate 8 open, it stays open",
 };
 
 const RECORD = 'MAP_ROSTER=1 npx vitest run src/game/mapThings.test.ts';

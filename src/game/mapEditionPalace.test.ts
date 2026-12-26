@@ -48,10 +48,11 @@ describe('a run of edition 1 continues in the palace', () => {
       standable: (q) => searchReturnPose(sim.physics, resumePoint(L, q, start).pos) !== null,
       pastBoss: (q, b) => pastUnbeatenBoss(L, resumePoint(L, q, start).pos, b),
     });
-    expect(s.shrine, 'his shrine').toBe(id);
+    const expectShrine = id === 21 ? 25 : id;
+    expect(s.shrine, 'his shrine').toBe(expectShrine);
     applySaveToLevel(L, s);
     const pt = resumePoint(L, s.shrine, start), pose = resolveResumePose(sim.physics, pt, null, start.pos, previousShrinePos(L, pt.shrineId));
-    const at = shrinesOf(L).find((c) => c.id === id)!.pos;
+    const at = shrinesOf(L).find((c) => c.id === expectShrine)!.pos;
     expect(Math.hypot(pose.pos.x - at.x, pose.pos.z - at.z), 'beside his shrine').toBeLessThan(4);
     expect(sim.physics.isFree({ min: { x: pose.pos.x - 0.35, y: pose.pos.y + 0.1, z: pose.pos.z - 0.35 }, max: { x: pose.pos.x + 0.35, y: pose.pos.y + 1.7, z: pose.pos.z + 0.35 } }), 'room to stand').toBe(true);
     L.spawns.player = { ...pose.pos };
@@ -68,7 +69,7 @@ describe('a run of edition 1 continues in the palace', () => {
     expect(open(), 'gates open after 5 s').toEqual([]);
     const alive = new Set(sim.actors.filter((a) => a.hp() > 0).map((a) => a.id));
     const garrison = BUILT.spawns.enemies.filter((e) => inGarrison(e.groupId));
-    expect(garrison.length).toBe(48);
+    expect(garrison.length).toBe(25);
     expect(garrison.filter((e) => !alive.has(e.id)).map((e) => e.id), 'dead who should be alive').toEqual([]);
     // (of those he killed, whoever an unseen edition names stands again, but for a beaten boss's people; nobody else does)
     const killed = BUILT.spawns.enemies.filter((e) => s0.killed.includes(e.id));
@@ -134,8 +135,9 @@ describe('a run of edition 2, some of the palace behind it, continues with the a
         standable: (q) => searchReturnPose(sim.physics, resumePoint(L, q, start).pos) !== null,
         pastBoss: (q, b) => pastUnbeatenBoss(L, resumePoint(L, q, start).pos, b),
       });
+      const expectShrine = atShrine === 21 ? 25 : atShrine;
       expect(s.edition, "on edition 7's map").toBe(7);
-      expect(s.shrine, `named shrine ${atShrine} stays his resume point`).toBe(atShrine);
+      expect(s.shrine, `named shrine ${atShrine} stays his resume point (21 retired to 25)`).toBe(expectShrine);
       expect(s.abilities).toEqual(['berserk', 'fire', 'phase']);
       expect(s.opened).toEqual([gate]);
       expect(s.wells).toEqual([271]);
@@ -146,7 +148,7 @@ describe('a run of edition 2, some of the palace behind it, continues with the a
       applySaveToLevel(L, s);
       const pt = resumePoint(L, s.shrine, start);
       const pose = resolveResumePose(sim.physics, pt, null, start.pos, previousShrinePos(L, pt.shrineId));
-      const shrinePos = shrinesOf(L).find((c) => c.id === atShrine)!.pos;
+      const shrinePos = shrinesOf(L).find((c) => c.id === expectShrine)!.pos;
       expect(Math.hypot(pose.pos.x - shrinePos.x, pose.pos.z - shrinePos.z), `beside shrine ${atShrine}`).toBeLessThan(4);
       expect(sim.physics.isFree({ min: { x: pose.pos.x - 0.35, y: pose.pos.y + 0.1, z: pose.pos.z - 0.35 }, max: { x: pose.pos.x + 0.35, y: pose.pos.y + 1.7, z: pose.pos.z + 0.35 } }), `shrine ${atShrine}: nobody inside a wall`).toBe(true);
       L.spawns.player = { ...pose.pos };
