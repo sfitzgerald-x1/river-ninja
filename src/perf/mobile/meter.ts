@@ -24,6 +24,8 @@ export interface Metered {
   pacing: { readonly on: boolean; set(on: boolean): void };
   /** his speed over the ground, m/s */
   speed: () => number;
+  /** where he stands */
+  at: () => { readonly x: number; readonly z: number };
   /** false while it loads, in the pause menu and on the end screen: those pictures are not counted */
   playing: () => boolean;
 }
@@ -90,6 +92,7 @@ export function mountMeter(game: Metered): { watch(h: LoopHooks): LoopHooks } {
   stage.onResize(() => { if (choice) resize(); }); // (added after the game's own: a turned phone keeps the chosen size)
 
   listen(log);
+  const warmth = heat();
 
   // --- the panel
   const box = document.createElement('div');
@@ -120,7 +123,7 @@ export function mountMeter(game: Metered): { watch(h: LoopHooks): LoopHooks } {
     b.textContent = paceLabel();
   });
   button('Copy', (b) => {
-    const text = log.text(about(stage, size()));
+    const text = log.text([...about(stage, size()), warmth()]);
     void copy(text).then((ok) => {
       b.textContent = ok ? 'Copied' : 'Copy';
       if (!ok) show(text);
@@ -135,7 +138,7 @@ export function mountMeter(game: Metered): { watch(h: LoopHooks): LoopHooks } {
   const open = () => {
     if (!fresh) return;
     fresh = false;
-    if (last > 0 && played) log.add({ at: frame, ms: frame - last, work, steps, parts: parts.slice(), running, finger: performance.now() - touched < 100, size: size(), paced });
+    if (last > 0 && played) log.add({ at: frame, ms: frame - last, work, steps, parts: parts.slice(), running, finger: performance.now() - touched < 100, size: size(), paced, x: game.at().x, z: game.at().z });
     last = frame;
     work = steps = 0;
     parts.fill(0);
@@ -205,10 +208,32 @@ function listen(log: MeterLog): void {
       }).observe({ type: 'long-animation-frame' });
       log.hears = true;
     }
-    const drop = () => cleaner!.register({}, 0);
+    // (held for ten seconds first: a thing let go at once is already taken by the small clean-ups, several a second)
+    const drop = () => {
+      const held: object[] = [{}];
+      cleaner!.register(held[0], 0);
+      setTimeout(() => { held.length = 0; }, 10000);
+    };
     cleaner = new FinalizationRegistry(() => { log.addCleanUp(performance.now()); drop(); });
     drop();
   } catch { /* (an older browser: the summary says "unknown") */ }
+}
+
+/** What the browser tells of the phone's own state: the battery (Chrome does), and how hard pressed the processor is (few do). No browser
+ *  gives a temperature. */
+function heat(): () => string {
+  interface Battery { level: number; charging: boolean }
+  const nav = navigator as Navigator & { getBattery?: () => Promise<Battery> }, seen: Record<string, number> = {};
+  let battery: Battery | null = null, first = 0;
+  void nav.getBattery?.().then((b) => { battery = b; first = b.level; }).catch(() => {});
+  try {
+    const Observer = (window as unknown as { PressureObserver?: new (f: (r: { state: string }[]) => void) => { observe(s: string, o: object): Promise<void> } }).PressureObserver;
+    if (Observer) void new Observer((r) => { for (const { state } of r) seen[state] = (seen[state] ?? 0) + 1; }).observe('cpu', { sampleInterval: 2000 }).catch(() => {});
+  } catch { /* (not told: the line says so) */ }
+  return () => {
+    const told = Object.entries(seen).map(([state, n]) => `${state} ${n}x`).join(', ');
+    return `battery ${battery ? `${(first * 100).toFixed(0)}% -> ${(battery.level * 100).toFixed(0)}%${battery.charging ? ', charging' : ''}` : 'unknown'}, processor under pressure: ${told || 'unknown'}`;
+  };
 }
 
 function about(stage: Metered['stage'], size: number): string[] {
