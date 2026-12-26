@@ -2,7 +2,7 @@ import * as T from 'three';
 
 // One program for the whole keep. Pigments are authored in display space,
 // as in the character wash; the post receives linear colour and real depth.
-export const enum Finish { Timber, Paper, Sky, Lamp, Straw, Metal, Boards, Stone, Snow, Cloth }
+export const enum Finish { Timber, Paper, Sky, Lamp, Straw, Metal, Boards, Stone, Snow, Cloth, Ledge }
 export const enum Room { Shell, Guard, Stores, Beams, Armoury, Knights, Passage }
 
 export function keepWash(floor: number, guard: T.Vector3, second: T.Vector3, stores: T.Vector3) {
@@ -102,6 +102,7 @@ export function keepWash(floor: number, guard: T.Vector3, second: T.Vector3, sto
         vec3 pigment=a*(light+fire*glow+cold*snow)*ink+shine+vec3(.027,.05,.084)*rim;
         if(m==${Finish.Paper})pigment=col*(.66+.53*pool(0.,1.55,abs(y-1.55)))*(.84+.18*cloud+.06*brush);
         if(room==${Room.Guard} && m==${Finish.Paper})pigment*=.71;
+        if(m==${Finish.Ledge})pigment+=col*vec3(.43,.41,.37)*ink;
         if(m==${Finish.Sky})pigment=col*(.82+.18*cloud+.08*brush)*mix(vec3(.58,.72,.9),vec3(1.),smoothstep(4.,9.,y));
         if(m==${Finish.Lamp})pigment=col*(1.31-.41*rim-.28*seam(y*13.,.045));
         if(m==${Finish.Metal})pigment+=col*rim*.28+glow*fire*.09;
