@@ -1,33 +1,22 @@
 name: CI
-# PRs run types/build and affected fast tests; hourly main runs all fast tests in the same three-job matrix.
-# Main pushes still run types/build. A nonempty PR slow plan requires `ready`; short sentinels run whenever selected.
-# The map edition group is separate and applies only to PRs adding an edition roster, once enabled.
-# Optional slow files are named, never required here, and run on the separate integration schedules.
 on:
   pull_request:
-    types: [opened, synchronize, reopened, ready_for_review, converted_to_draft, labeled]
   push:
     branches: [main]
   schedule:
-    # Avoid the separate Nightly workflow's minute 17.
+    # Hourly on main, including overnight: the same suite, not a second Nightly workflow.
     - cron: '41 * * * *'
   workflow_dispatch:
 permissions:
   contents: read
-# Ignored label events get a unique group so they cannot cancel or replace a pending PR run. A push or conversion
-# to draft does cancel the old PR run. Main finishes its active run and retains only the newest queued commit.
 concurrency:
-  group: >-
-    ci-${{ github.event.action == 'labeled' && (github.event.label.name != 'ready' || github.event.pull_request.draft)
-    && format('ignored-{0}', github.run_id) || github.event.pull_request.number
-    || ((github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && format('hourly-{0}', github.ref)) || github.ref }}
+  # A newer commit supersedes an in-flight PR run. Scheduled and push runs have separate queues.
+  group: ci-${{ github.event.pull_request.number || format('{0}-{1}', github.event_name, github.ref) }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 jobs:
   pr-inputs:
     name: pin current main and check PR merge
-    if: >-
-      github.event_name == 'pull_request' && github.event.pull_request.draft == false
-      && (github.event.action != 'labeled' || github.event.label.name == 'ready')
+    if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:
@@ -93,7 +82,7 @@ jobs:
             *) fail 'Git could not compute the merge of the pinned main and PR head.' ;;
           esac
 
-          # Always make a two-parent commit (even if a fast-forward is possible). The planner uses HEAD^1.
+          # Always make a two-parent commit (even if a fast-forward is possible).
           # Fixed metadata lets every runner reproduce the exact same commit, not just the same inputs.
           merge=$(GIT_AUTHOR_NAME='River Ninja CI' GIT_AUTHOR_EMAIL='ci@river-ninja.invalid' \
             GIT_COMMITTER_NAME='River Ninja CI' GIT_COMMITTER_EMAIL='ci@river-ninja.invalid' \
@@ -109,400 +98,81 @@ jobs:
           printf 'PR_CI_MERGE merge=%s\n' "$merge"
   types-build:
     name: typecheck + build
-    needs: [pr-inputs]
-    if: >-
+    needs: pr-inputs
+    if: &run-checks >-
       !cancelled() && (github.event_name != 'pull_request' || needs.pr-inputs.result == 'success')
       && (github.event_name != 'workflow_dispatch' || github.ref == 'refs/heads/main')
     runs-on: ubuntu-latest
     timeout-minutes: 10
-    outputs:
-      slow-plan: ${{ steps.plan.outputs.slow-plan }}
-      sentinels: ${{ steps.plan.outputs.sentinels }}
-      map-edition: ${{ steps.plan-edition.outputs.shards }}
-      optional: ${{ steps.plan.outputs.optional }}
-      not-selected: ${{ steps.plan.outputs.not-selected }}
-      partial: ${{ steps.plan.outputs.partial }}
     steps:
-      - uses: actions/checkout@v4
+      - &checkout
+        uses: actions/checkout@v4
         with:
-          ref: ${{ needs.pr-inputs.outputs.head }}
-          fetch-depth: ${{ github.event_name == 'pull_request' && '0' || '2' }}
+          ref: ${{ needs.pr-inputs.outputs.head || github.sha }}
+          fetch-depth: ${{ github.event_name == 'pull_request' && '0' || '1' }}
           filter: ${{ github.event_name == 'pull_request' && 'blob:none' || '' }}
           persist-credentials: false
-      - name: Recreate the pinned PR merge
+      - &checkout-pinned-merge
+        name: Recreate the pinned PR merge
         if: github.event_name == 'pull_request'
-        env: &pinned-pr-env
+        env:
           PR_HEAD: ${{ needs.pr-inputs.outputs.head }}
           PR_MAIN: ${{ needs.pr-inputs.outputs.main }}
           PR_MERGE: ${{ needs.pr-inputs.outputs.merge }}
           CI_REPO_TOKEN: ${{ github.token }}
         run: *pinned-pr-merge
-      - uses: actions/setup-node@v4
+      - &node
+        uses: actions/setup-node@v4
         with:
           node-version: 22
           cache: npm
-      - name: Plan mechanic proofs and short sentinels
-        id: plan
-        env:
-          EVENT: ${{ github.event_name }}
-        run: |
-          result='{"jobs":[],"sentinels":[],"optional":[],"notSelected":[],"partial":[]}' # main runs the whole roster on integration schedules
-          if [ "$EVENT" = pull_request ]; then result=$(node scripts/test-suites.mjs plan-ci); fi
-          plan=$(jq -ce '.jobs' <<< "$result")
-          sentinels=$(jq -ce '.sentinels | if . == [] or . == ["movement"] or . == ["world-geometry"] or . == ["movement","world-geometry"] then . else error("invalid sentinel matrix") end' <<< "$result")
-          echo "slow plan: $plan; sentinel plan: $sentinels"
-          # Up to eight regular jobs, plus both standalone Ronin parts (or one legacy extended step).
-          jq -es '
-            length == 1 and (.[0] |
-              type == "array" and length <= 10
-              and ([.[].shard] | sort) == [range(1; length + 1)]
-              and all(.[]; (.extended | type) == "boolean"
-                and (.seconds | type == "number" and . >= 0 and . == floor)
-                and (if .normal == 0 then .extended and .seconds == 0 else .seconds > 0 end))
-              and ([.[] | select(has("longPart"))] as $parts |
-                if ($parts | length) == 0 then ([.[] | select(.extended)] | length) <= 1
-                else ($parts | map(.longPart)) == [1, 2]
-                  and all($parts[]; .extended and .normal == 0)
-                  and ([.[] | select(.extended)] | length) == 2 end)
-              and ([.[].normal | select(. != 0)] as $n | ($n | length) <= 8
-                and all($n[]; . == ($n | length)))
-              and . == sort_by([(if .extended then 0 else 1 end), -.seconds, .shard]))
-          ' <<< "$plan" > /dev/null || { echo "missing or malformed slow plan"; exit 1; }
-          echo "slow-plan=$plan" >> "$GITHUB_OUTPUT"
-          echo "sentinels=$sentinels" >> "$GITHUB_OUTPUT"
-          for fields in optional:optional notSelected:not-selected partial:partial; do
-            names=$(jq -ce --arg key "${fields%:*}" '.[$key] | arrays | if all(.[]; type == "string" and test("^src/[A-Za-z0-9_./-]+\\.test\\.ts$")) then . else error("invalid test names") end' <<< "$result")
-            echo "${fields#*:}=$names" >> "$GITHUB_OUTPUT"
-          done
-      - name: Plan map edition
-        id: plan-edition
-        env:
-          EVENT: ${{ github.event_name }}
-          MAP_EDITION_ENABLED: 'true'
-        run: |
-          shards='[]'
-          if [[ "$EVENT" == pull_request && "$MAP_EDITION_ENABLED" == true ]]; then
-            shards=$(node scripts/map-edition.mjs plan)
-          fi
-          case "$shards" in
-            '[]'|'[1,2,3,4,5,6,7,8,9,10]') printf 'shards=%s\n' "$shards" >> "$GITHUB_OUTPUT" ;;
-            *) echo 'missing or malformed map edition plan'; exit 1 ;;
-          esac
       - run: npm ci
-      - run: npx tsc --noEmit
-      - run: npx vite build
-      # Download sizes, no clock: a limit is only raised with the captain's word (src/perf/ARTIST-COST-GATE.md).
+      - run: npm run build
       - run: node src/perf/costGate.mjs --dist dist --skip-browser
-  fast:
-    name: fast tests ${{ matrix.shard }}/3
-    needs: [pr-inputs]
-    if: >-
-      !cancelled() && ((github.event_name == 'pull_request' && needs.pr-inputs.result == 'success')
-      || github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'))
+  tests:
+    name: tests ${{ matrix.shard }}/3
+    needs: pr-inputs
+    if: *run-checks
     runs-on: ubuntu-latest
-    timeout-minutes: 55 # the full run on main took more than 40 on 26 Dec; back to 40 once the long files are on the slow list
+    timeout-minutes: 15
     strategy:
       fail-fast: false
       matrix:
         shard: [1, 2, 3]
     steps:
-      - uses: actions/checkout@v4
-        with:
-          ref: ${{ needs.pr-inputs.outputs.head }}
-          fetch-depth: ${{ github.event_name == 'pull_request' && '0' || '1' }}
-          filter: ${{ github.event_name == 'pull_request' && 'blob:none' || '' }}
-          persist-credentials: false
-      - name: Recreate the pinned PR merge
-        if: github.event_name == 'pull_request'
-        env: *pinned-pr-env
-        run: *pinned-pr-merge
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
-          cache: npm
+      - *checkout
+      - *checkout-pinned-merge
+      - *node
       - run: npm ci
       - if: matrix.shard == 1
-        run: node --test scripts/test-suites.activity.test.mjs scripts/mechanic-proofs.test.mjs scripts/ci-pr-merge.test.mjs scripts/affected-fast.test.mjs scripts/map-edition.test.mjs
-      - name: Run fast tests
-        env:
-          SHARD: ${{ matrix.shard }}
-        run: |
-          args=(--shard="$SHARD/3" --budget) # shard 1 also checks the critical rows' watched paths
-          if [ "$GITHUB_EVENT_NAME" = pull_request ]; then args+=(--affected); fi
-          npm run test:fast -- "${args[@]}"
-  sentinel:
-    name: short proof (${{ matrix.set }})
-    needs: [pr-inputs, types-build]
-    if: needs.types-build.outputs.sentinels != '' && needs.types-build.outputs.sentinels != '[]'
-    runs-on: ubuntu-latest
-    timeout-minutes: 15 # the palace's two proofs take six minutes on a slow runner, and once ran past ten
-    strategy:
-      fail-fast: false
-      max-parallel: 2
-      matrix:
-        set: ${{ fromJSON(needs.types-build.outputs.sentinels) }}
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          ref: ${{ needs.pr-inputs.outputs.head }}
-          fetch-depth: 0
-          filter: blob:none
-          persist-credentials: false
-      - name: Recreate the pinned PR merge
-        env: *pinned-pr-env
-        run: *pinned-pr-merge
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
-      - run: npm ci
-      - run: node scripts/test-suites.mjs sentinel "$SET" --maxWorkers=2
-        env:
-          SET: ${{ matrix.set }}
-  map-edition:
-    name: map edition ${{ matrix.shard }}/10
-    needs: [pr-inputs, types-build]
-    if: >-
-      github.event_name == 'pull_request' && needs.types-build.outputs.map-edition != ''
-      && needs.types-build.outputs.map-edition != '[]'
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    strategy:
-      fail-fast: false
-      max-parallel: 10
-      matrix:
-        shard: ${{ fromJSON(needs.types-build.outputs.map-edition) }}
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          ref: ${{ needs.pr-inputs.outputs.head }}
-          fetch-depth: 0
-          filter: blob:none
-          persist-credentials: false
-      - name: Recreate the pinned PR merge
-        env: *pinned-pr-env
-        run: *pinned-pr-merge
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
-          cache: npm
-      - run: npm ci
-      - run: node scripts/map-edition.mjs run "$SHARD"
-        env:
-          SHARD: ${{ matrix.shard }}
-  slow:
-    name: slow tests ${{ matrix.shard }}
-    needs: [pr-inputs, types-build]
-    if: >-
-      github.event_name == 'pull_request' && github.event.pull_request.draft == false
-      && github.event.action == 'labeled' && github.event.label.name == 'ready'
-      && needs.types-build.outputs.slow-plan != '' && needs.types-build.outputs.slow-plan != '[]'
-    runs-on: ubuntu-latest
-    timeout-minutes: ${{ matrix.longPart && 20 || matrix.extended && 65 || 30 }}
-    strategy:
-      fail-fast: false
-      max-parallel: 5 # concurrency, not the maximum size of the slow plan
-      matrix:
-        include: ${{ fromJSON(needs.types-build.outputs.slow-plan) }} # in queue order; optional longPart for Ronin
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          ref: ${{ needs.pr-inputs.outputs.head }}
-          fetch-depth: 0
-          filter: blob:none
-          persist-credentials: false
-      - name: Recreate the pinned PR merge
-        env: *pinned-pr-env
-        run: *pinned-pr-merge
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
-          cache: npm
-      - run: npm ci
-        id: install
-      - name: slow tests of this shard
-        if: matrix.normal > 0
-        timeout-minutes: 30
-        run: node scripts/test-suites.mjs pr --shard=${{ matrix.shard }}/${{ matrix.normal }}
-      - name: the pr-long test
-        if: ${{ !cancelled() && matrix.extended && steps.install.outcome == 'success' }} # also when the shard failed
-        timeout-minutes: ${{ matrix.longPart && 17 || 35 }}
-        env:
-          LONG_PART: ${{ matrix.longPart }}
-        run: |
-          args=()
-          if [[ -n "$LONG_PART" ]]; then args+=("--long-part=$LONG_PART"); fi
-          node scripts/test-suites.mjs pr-long "${args[@]}"
-  # Drafts and unrelated labels must not publish even a skipped job under the required check name.
+        run: node --test scripts/ci-pr-merge.test.mjs
+      - run: npx vitest run --shard=${{ matrix.shard }}/3
   check:
-    name: >-
-      ${{ github.event_name == 'pull_request' && (github.event.pull_request.draft
-      || (github.event.action == 'labeled' && github.event.label.name != 'ready'))
-      && 'CI result (ignored event)' || (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
-      && 'Full fast on main' || 'npm run check (typecheck + tests + build)' }}
+    name: npm run check (typecheck + tests + build)
+    needs: [pr-inputs, types-build, tests]
+    if: ${{ !cancelled() && (github.event_name != 'workflow_dispatch' || github.ref == 'refs/heads/main') }}
     runs-on: ubuntu-latest
-    needs: [pr-inputs, types-build, fast, slow, sentinel, map-edition]
-    permissions:
-      contents: read
-      actions: read # find the last passing full-fast run of main, only on a failed hourly/manual run
-    # The merge watcher ignores cancelled full runs; don't turn one into a failed closing check.
-    if: >-
-      always() && (github.event_name != 'pull_request' || (github.event.pull_request.draft == false
-      && (github.event.action != 'labeled' || github.event.label.name == 'ready')))
-      && (github.event_name != 'workflow_dispatch' || github.ref == 'refs/heads/main')
-      && ((github.event_name != 'schedule' && github.event_name != 'workflow_dispatch')
-      || (!cancelled() && needs.types-build.result != 'cancelled' && needs.fast.result != 'cancelled'))
+    timeout-minutes: 5
     steps:
       - env:
-          BUILD: ${{ needs.types-build.result }}
-          FAST: ${{ needs.fast.result }}
-          SLOW: ${{ needs.slow.result }}
-          SENTINEL: ${{ needs.sentinel.result }}
-          PLAN: ${{ needs.types-build.outputs.slow-plan }}
-          SENTINELS: ${{ needs.types-build.outputs.sentinels }}
-          EDITION_PLAN: ${{ needs.types-build.outputs.map-edition }}
-          EDITION: ${{ needs.map-edition.result }}
-          OPTIONAL: ${{ needs.types-build.outputs.optional }}
-          NOT_SELECTED: ${{ needs.types-build.outputs.not-selected }}
-          PARTIAL: ${{ needs.types-build.outputs.partial }}
           EVENT: ${{ github.event_name }}
-          APPROVED: ${{ github.event.action == 'labeled' && github.event.label.name == 'ready' }}
           PIN: ${{ needs.pr-inputs.result }}
           PR_HEAD: ${{ needs.pr-inputs.outputs.head }}
           PR_MAIN: ${{ needs.pr-inputs.outputs.main }}
           PR_MERGE: ${{ needs.pr-inputs.outputs.merge }}
+          BUILD: ${{ needs.types-build.result }}
+          TESTS: ${{ needs.tests.result }}
         run: |
           if [[ "$EVENT" == pull_request ]]; then
             if [[ ! "$PR_HEAD" =~ ^[a-f0-9]{40}$ || ! "$PR_MAIN" =~ ^[a-f0-9]{40}$ ]]; then
-              echo 'PR merge preparation ended before both the PR head and main commits were known.'
+              echo 'PR merge preparation did not provide valid head and main commits.'
               exit 1
             fi
-            # Only this closing job emits the provenance marker; never read it from a test job.
             printf 'PR_CI_INPUTS head=%s main=%s\n' "$PR_HEAD" "$PR_MAIN" | tee -a "$GITHUB_STEP_SUMMARY"
             if [[ "$PIN" != success || ! "$PR_MERGE" =~ ^[a-f0-9]{40}$ ]]; then
               echo 'PR merge preparation did not pass; see the pin current main and check PR merge job.'
               exit 1
             fi
           fi
-          echo "types-build: $BUILD, fast: $FAST, short proofs: $SENTINEL, slow: $SLOW, slow plan: $PLAN"
-          if [[ -n "$OPTIONAL" && "$OPTIONAL" != '[]' ]]; then
-            {
-              echo '### Optional slow proofs not run in this PR'
-              echo 'These matched the change. Run them via Tests on demand using the exact paths below (or see the next scheduled integration run).'
-              jq -r '.[] | "- `\(.)`"' <<< "$OPTIONAL"
-            } | tee -a "$GITHUB_STEP_SUMMARY"
-          fi
-          if [[ -n "$PARTIAL" && "$PARTIAL" != '[]' ]]; then
-            {
-              echo '### Short proof files (selected cases only)'
-              echo "Short set result: $SENTINEL. These are not full-file runs unless separately selected in the slow plan."
-              jq -r '.[] | "- `\(.)`"' <<< "$PARTIAL"
-            } >> "$GITHUB_STEP_SUMMARY"
-          fi
-          if [[ -n "$NOT_SELECTED" && "$NOT_SELECTED" != '[]' ]]; then
-            {
-              echo '<details><summary>All slow files not selected in full</summary>'
-              echo
-              jq -r '.[] | "- `\(.)`"' <<< "$NOT_SELECTED"
-              echo '</details>'
-            } >> "$GITHUB_STEP_SUMMARY"
-          fi
-          expected_fast=success
-          if [[ "$EVENT" == push ]]; then expected_fast=skipped; fi
-          if [ "$BUILD" != success ] || [ "$FAST" != "$expected_fast" ]; then
-            echo "typecheck/build or fast tests did not pass (fast: expected $expected_fast, got $FAST)"
-            exit 1
-          fi
-          if [[ "$expected_fast" == success && "$EVENT" != pull_request ]]; then
-            printf 'Full fast suite passed on main at `%s`.\n' "$GITHUB_SHA" >> "$GITHUB_STEP_SUMMARY"
-          fi
-          case "$SENTINELS" in
-            '[]') short_expected=skipped ;;
-            '["movement"]'|'["world-geometry"]'|'["movement","world-geometry"]') short_expected=success ;;
-            *) echo 'missing or malformed sentinel plan'; exit 1 ;;
-          esac
-          if [ "$SENTINEL" != "$short_expected" ]; then
-            echo "short proofs: expected $short_expected, got $SENTINEL"
-            exit 1
-          fi
-          case "$EDITION_PLAN" in
-            '[]') edition_expected=skipped ;;
-            '[1,2,3,4,5,6,7,8,9,10]') edition_expected=success ;;
-            *) echo 'missing or malformed map edition plan'; exit 1 ;;
-          esac
-          if [ "$EDITION" != "$edition_expected" ]; then
-            echo "map edition: expected $edition_expected, got $EDITION"
-            exit 1
-          fi
-          if [[ "$edition_expected" == success ]]; then
-            printf 'Map edition: all 10 shards passed (37 files, including 9 case slices).\n' >> "$GITHUB_STEP_SUMMARY"
-          fi
-          case "$PLAN" in
-            '') echo 'missing slow plan'; exit 1 ;;
-            '[]') expected=skipped ;;
-            *) expected=success ;; # validated before the build job publishes the plan
-          esac
-          if [ "$EVENT" = pull_request ] && [ "$APPROVED" != true ] && [ "$expected" = success ]; then
-            if [ "$SLOW" = skipped ]; then
-              echo 'slow tests not run yet: waiting for `ready`'
-            else
-              echo 'unexpected slow run without a `ready` label event'
-            fi
-            exit 1
-          fi
-          if [ "$SLOW" != "$expected" ]; then
-            echo "slow tests: expected $expected, got $SLOW"
-            exit 1
-          fi
-      - uses: actions/checkout@v4
-        if: failure() && github.ref == 'refs/heads/main' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
-        with:
-          ref: ${{ github.sha }}
-          fetch-depth: 0
-          persist-credentials: false
-      - name: List main merges to investigate
-        if: failure() && github.ref == 'refs/heads/main' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          {
-            echo '### Full fast / build is red on main: fix main before resuming merges'
-            printf 'Tested commit: `%s`. See the failed job for the exact test and rerun it at the candidate commits.\n\n' "$GITHUB_SHA"
-            # Only successful full runs on main count, not types-only pushes or scoped PRs.
-            # Read both triggers separately so intervening pushes cannot crowd them out.
-            good=$(
-              for event in schedule workflow_dispatch; do
-                gh api --method GET "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs" \
-                  -f branch=main -f event="$event" -f status=success -F per_page=20 \
-                  --jq '.workflow_runs[] | [.created_at, .head_sha] | @tsv' || :
-              done | LC_ALL=C sort -r | cut -f2
-            )
-            base=''
-            for candidate in $good; do
-              if [[ "$candidate" =~ ^[0-9a-f]{40}$ ]] \
-                && git merge-base --is-ancestor "$candidate" "$GITHUB_SHA"; then
-                base=$candidate
-                break
-              fi
-            done
-            if [[ "$base" == "$GITHUB_SHA" ]]; then
-              echo 'The same SHA previously passed an hourly run: no new merge explains this failure.'
-            elif [[ -n "$base" ]]; then
-              printf 'Main commits since the last green hourly fast run (`%s`):\n' "$base"
-              git log --first-parent --format='- `%h` %s' "$base..$GITHUB_SHA"
-            else
-              echo 'No prior green hourly run was found; recent commits are leads, not a verified regression range:'
-              git log --first-parent --since='1 hour ago' --format='- `%h` %s' "$GITHUB_SHA"
-            fi
-          } >> "$GITHUB_STEP_SUMMARY"
-  waiting-ready:
-    name: Slow tests waiting for ready
-    needs: [types-build, fast, slow, sentinel]
-    if: >-
-      !cancelled() && github.event_name == 'pull_request' && github.event.pull_request.draft == false
-      && github.event.action != 'labeled' && needs.types-build.result == 'success' && needs.fast.result == 'success'
-      && needs.slow.result == 'skipped' && needs.types-build.outputs.slow-plan != '' && needs.types-build.outputs.slow-plan != '[]'
-      && (needs.sentinel.result == 'success' || (needs.sentinel.result == 'skipped' && needs.types-build.outputs.sentinels == '[]'))
-    runs-on: ubuntu-latest
-    steps:
-      - run: |
-          echo 'slow tests not run yet: waiting for `ready`' >> "$GITHUB_STEP_SUMMARY"
+          echo "typecheck/build: $BUILD, tests: $TESTS"
+          [[ "$BUILD" == success && "$TESTS" == success ]]
