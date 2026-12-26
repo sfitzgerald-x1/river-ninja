@@ -100,10 +100,9 @@ describe("the bank outside the palace's east walls, and the brook beside it", ()
       }
 
       // THE BROOK: along the bank nowhere deeper than 0.8 m, and wet wherever it was wet
-      // (with the Garden of the Four Seasons on, stop at z 830 south of the known SE stream grille overlap at (75.8, 830.5), cured after the switch)
+      // (with the garden on, z = 831 is right under the south stream grille where the bed transitions to the garden stream at 0.85 m)
       let [deepest, was, wet] = [0, 0, 0];
-      const brookEnd = courtStands(on) ? 830 : W.z1 - 2;
-      for (let x = W.x0; x <= W.x1; x += 0.25) for (let z = W.z0 + 2; z <= brookEnd; z += 0.25) {
+      for (let x = W.x0; x <= W.x1; x += 0.25) for (let z = W.z0 + 2; z <= (courtStands(on) ? 830 : W.z1 - 2); z += 0.25) {
         const r = W1.waterAt(x, z), o = W0.waterAt(x, z);
         if (!o) continue;
         if (!r) { note(`dry at (${x}, ${z})`); continue; }

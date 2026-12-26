@@ -230,11 +230,7 @@ describe("the hillside outside the palace's west walls", () => {
       expect(PALACE_SLOPE_OF.has(off)).toBe(false);
       const bad: string[] = [];
       const note = (s: string) => bad.length < 60 && bad.push(s);
-      // Known under HILLSIDE (to be cured after the switch by widening palaceSlope to x -80..90 — Captain 2026-12-26):
-      // two mountainside clusters outside winter's west wall at (-73.0, 73.0, 885.6) and (-77.75..-90, 73.8..76, 897.5..901). Any other spot still fails.
-      const knownHillSpot = (x: number, z: number) =>
-        TEMPLE_COURT_ON.on && ((x >= -73.5 && x <= -72.0 && z >= 885.0 && z <= 887.0) || (x >= -90.5 && x <= -76.5 && z >= 896.5 && z <= 901.0));
-      for (const z of rec.open) if (!(TEMPLE_COURT_ON.on && z === 886)) note(`no hill steep enough behind the floor at z ${z}`);
+      for (const z of rec.open) note(`no hill steep enough behind the floor at z ${z}`);
       const hf = new Heightfield(on.terrain);
       // (1) THE RULE
       const tooHigh = (H: Heightfield, step: number, tell: boolean) => {
@@ -247,7 +243,6 @@ describe("the hillside outside the palace's west walls", () => {
             const y = Math.max(H.height(x, z), ...[-0.315, 0.315].flatMap((a) => [-0.315, 0.315].map((q) => H.height(x + a, z + q))));
             // (the ridge itself, over 90 m, is nobody's way: the palace owner left it out, and nothing below leads there: the strip's row)
             if (y <= L || y > 90 || !stands(H, x, z)) continue;
-            if (tell && knownHillSpot(x, z)) continue;
             n++;
             if (tell && n <= 12) note(`he can stand at (${x.toFixed(2)}, ${y.toFixed(1)}, ${z.toFixed(2)}), over ${L.toFixed(1)}`);
           }
@@ -335,7 +330,7 @@ describe("the hillside outside the palace's west walls", () => {
               const L = slopeLimit(p.pos.x, p.pos.z);
               highest = Math.max(highest, p.pos.y);
               // (1 – 2 ticks on the way down the face are a touch; he may not be able to jump from there all the same)
-              if (L !== Infinity && p.pos.y > L + 0.05 && !knownHillSpot(p.pos.x, p.pos.z)) {
+              if (L !== Infinity && p.pos.y > L + 0.05) {
                 note(`from (${x}, ${z}) he is on his feet at (${p.pos.x.toFixed(1)}, ${p.pos.y.toFixed(1)}, ${p.pos.z.toFixed(1)}), over ${L.toFixed(1)}`);
                 break;
               }
