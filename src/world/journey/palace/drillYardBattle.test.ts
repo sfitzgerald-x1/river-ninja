@@ -11,6 +11,7 @@ import { components } from '../../../game/registry';
 import { resolveResumePose, resumePoint, routeFacts } from '../../../game/resume';
 import { applySaveToLevel, type RunSave } from '../../../game/runSave';
 import { battleProblems } from '../../../mechanics/shared/battle';
+import { inShrineQuiet } from '../../../mechanics/shared/shrineQuiet';
 import { TEMPLE_COURT_GROUND_ON } from '../../palaceGround';
 import { DRILL_YARD } from './drillYard';
 import { YARD_BLOCKS, YARD_DOORSTEP, YARD_GROUP, yardGround } from './drillYardBattle';
@@ -40,6 +41,7 @@ describe('the drill yard, one battle of 36', () => {
       expect(ranks.map((e) => [e.class, e.fodder, e.hpMul]), name).toEqual(ranks.map(() => [b.men.class, true, undefined]));
       // (they look south: he stands south of both rows, the berserker beside his archers' line to the drill posts)
       for (const e of ranks) expect(lead.pos.z - e.pos.z, `${name}: ${e.id} stands before his leader`).toBeGreaterThan(2);
+      expect(ranks.map((e) => e.snowAssassin), `${name}: white only the white assassins`).toEqual(ranks.map(() => (b.men.class === 'phantom' ? true : undefined)));
       for (const e of [lead, ...ranks]) expect([e.ambush, e.patrol, e.rest], `${e.id}: at ease in this first build`).toEqual([undefined, undefined, undefined]);
     }
     const ids = YARD.map((e) => e.id);
@@ -95,6 +97,15 @@ describe('the drill yard, one battle of 36', () => {
     expect([inside({ x: -10, z: 790 }, g), inside({ x: 45, z: 790 }, g), inside({ x: 10, z: 820 }, g)]).toEqual([true, true, true]);
     expect([inside(shrine, g), inside({ x: 28, z: 793 }, g), inside({ x: 28, z: 785 }, g)]).toEqual([false, false, false]);
     expect(battleProblems(L)).toEqual([]);
+  });
+
+  it('the shrine’s peace is the way in through the sanmon and the doorstep, his jumps with it, and nowhere on the battle’s ground', T, () => {
+    const c = L.checkpoints.find((q) => q.id === 22)!, up = post(3416).pos.y, quiet = (x: number, z: number, y = up) => inShrineQuiet(L, { x, y, z }, 0.001);
+    expect(c.quiet?.length).toBe(2);
+    for (const [x, z] of [[30, 797], [27.5, 794.5], [32.5, 798.5], [24.5, 792], [28, 789], [28, 783]]) for (const y of [0, 4.5]) expect(quiet(x, z, up + y), `(${x}, ${z}), ${y} m up`).toBe(true);
+    const bad: string[] = [];
+    for (const b of yardGround()) for (let x = b.min.x + 0.25; x < b.max.x; x += 1) for (let z = b.min.z + 0.25; z < b.max.z; z += 1) for (const y of [0, 2.5]) if (quiet(x, z, up + y)) bad.push(`(${x}, ${z}), ${y} m up`);
+    expect(bad.slice(0, 6), 'quiet on the battle’s ground').toEqual([]);
   });
 
   it('the yard’s gate counts all 36 and nobody else, and names the drill yard; its door on the walk goes with it', T, () => {

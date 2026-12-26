@@ -69,7 +69,7 @@ describe('a run of edition 1 continues in the palace', () => {
     expect(open(), 'gates open after 5 s').toEqual([]);
     const alive = new Set(sim.actors.filter((a) => a.hp() > 0).map((a) => a.id));
     const garrison = BUILT.spawns.enemies.filter((e) => inGarrison(e.groupId));
-    expect(garrison.length).toBe(23);
+    expect(garrison.length).toBe(54);
     expect(garrison.filter((e) => !alive.has(e.id)).map((e) => e.id), 'dead who should be alive').toEqual([]);
     // (of those he killed, whoever an unseen edition names stands again, but for a beaten boss's people; nobody else does)
     const killed = BUILT.spawns.enemies.filter((e) => s0.killed.includes(e.id));

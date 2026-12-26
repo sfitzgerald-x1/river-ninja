@@ -157,7 +157,7 @@ describe("the palace's shrines", () => {
     it(`seed ${seed}: from each shrine to its court's first enemy the real player walks ≤ 175 m (the lead's limit)`, T, () => {
       const L = journey(seed);
       const rows: [string, number, [number, number][]][] = [
-        ['SANMON', 3005, [[26, 799.5], [14, 801.5]]], // (the drill squad on the dais)
+        ['SANMON', 3411, [[26, 799.5], [16, 801.5]]], // (the nearest of the drill yard's 36: a white on the dais)
         ['FORECOURT', 3033, [[0, 922], [-8.5, 926]]], // (the west red in the reshaped forecourt)
       ];
       for (const [key, id, way] of rows) {

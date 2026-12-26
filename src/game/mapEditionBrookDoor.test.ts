@@ -53,7 +53,7 @@ describe('a save of edition 13 on the map without the brook door', () => {
   for (const [reds, dead] of [['both alive', []], ['one fallen', [3048]], ['both fallen', [3048, 3049]]] as [string, number[]][])
     for (const [door, opened] of [['shut', []], ['open', [1, 11, 12]]] as [string, number[]][])
       it(`the two ${reds}, the door ${door}: he wakes where he stopped by his shrine, every other gate is as it was, and no kill is lost`, T, () => {
-        const killed = [...(opened.length ? BUILT.spawns.enemies.filter((e) => e.groupId === 500 || e.groupId === 501).map((e) => e.id) : [YARD_FOE]), ...dead];
+        const killed = [...(opened.length ? BUILT.spawns.enemies.filter((e) => e.groupId === 500).map((e) => e.id) : [YARD_FOE]), ...dead];
         const at = { x: SHRINE.x + 1, z: SHRINE.z };
         const r = load(saved(killed, opened, at));
         expect(r.s.edition).toBe(currentEdition(MAP_EDITIONS));

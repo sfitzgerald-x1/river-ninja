@@ -39,9 +39,14 @@ const withSides = (ids: number[], gates: BarredGate[]) => gates.filter((g) => id
 
 // THE POSTS: the garrison as placed in the level (groups 500 … 522; `garrison.ts`)
 type Post = { id: number; group: number; kind: string; x: number; y: number; z: number };
-const SIZE: Record<string, { radius: number; height: number }> = { blade: BODY.ninja, archer: BODY.ninja, phantom: BODY.ninja, heavy: { radius: HEAVY.radius, height: HEAVY.height } };
+const SIZE: Record<string, { radius: number; height: number }> = { blade: BODY.ninja, archer: BODY.ninja, phantom: BODY.ninja, heavy: { radius: HEAVY.radius, height: HEAVY.height }, bandit: BODY.ninja, lieutenant: BODY.ninja, wanderer: BODY.ninja, berserker: { radius: HEAVY.radius, height: HEAVY.height } };
 let POSTS: Post[] = [];
 
+/** m from `q` to `p`, or to the edge of the yard's dais when `p` stands on it */
+const offDais = (q: { x: number; z: number }, p: Post): number => {
+  const { x0, x1, z0, z1 } = DRILL_YARD.dais, on = p.x > x0 && p.x < x1 && p.z > z0 && p.z < z1;
+  return on ? Math.hypot(Math.max(x0 - q.x, 0, q.x - x1), Math.max(z0 - q.z, 0, q.z - z1)) : Math.hypot(q.x - p.x, q.z - p.z);
+};
 const touches = (a: Box3, b: Box3) => a.min.x <= b.max.x && b.min.x <= a.max.x && a.min.y <= b.max.y && b.min.y <= a.max.y && a.min.z <= b.max.z && b.min.z <= a.max.z;
 /** the real player at `a`, jumping and holding forward (a climb attaches from the air): does he come to stand on one of `ok`?
  *  One jump, or with `again` a second one that many steps after the first; `level`: another level than the built one, for a control. */
@@ -267,8 +272,8 @@ describe('the barred gates (I-2)', () => {
       const stuck = walkless.filter((n) => !getsOut(F.at[n], back, all));
       console.log(`ALL SHUT ${nameOf(g.id)}: from ${show(F.at[a])} ${floor.size} places of its court's floor, ${walkless.length} of them without a walk back${walkless.length ? ` (${walkless.slice(0, 4).map((n) => show(F.at[n])).join(' ')}: a jump)` : ''}, ${stuck.length} without any way back`);
       // (each enemy it waits for stands on that floor: a place the player walks to)
-      // (or one hop, ≤ 1.2 m, up from it: two blades drill on the yard's dais, 1 m high)
-      for (const p of POSTS.filter((q) => g.groups.includes(q.group))) if (![...floor].some((n) => Math.hypot(F.at[n].x - p.x, F.at[n].z - p.z) < 2 && p.y - F.at[n].y < 1.2)) out.push(`${nameOf(g.id)}: post ${p.id} ${show(p)} is not on the floor reached from its approach`);
+      // (or one hop, ≤ 1.2 m, up from it: nine drill on the yard's dais, 1 m high, 11 m by 6: from its edge on it is one floor)
+      for (const p of POSTS.filter((q) => g.groups.includes(q.group))) if (![...floor].some((n) => offDais(F.at[n], p) < 2 && p.y - F.at[n].y < 1.2)) out.push(`${nameOf(g.id)}: post ${p.id} ${show(p)} is not on the floor reached from its approach`);
       if (floor.size < 100) out.push(`${nameOf(g.id)}: only ${floor.size} places of its court reached from ${show(F.at[a])}`);
       for (const n of stuck.slice(0, 6)) out.push(`${nameOf(g.id)}: no way back to it from ${show(F.at[n])} (${stuck.length} such)`);
     }
@@ -305,7 +310,7 @@ describe('the barred gates (I-2)', () => {
   it('(3) no bar overlaps a spawn post, and every group a gate names has its posts on the counted floor', T, () => {
     const out: string[] = [];
     for (const p of POSTS) for (const g of gates) for (const b of g.bar) if (touches(b, bodyAt(p, SIZE[p.kind].radius, SIZE[p.kind].height))) out.push(`${nameOf(g.id)}'s bar overlaps post ${p.id} ${show(p)}`);
-    expect(POSTS.length).toBe(23);
+    expect(POSTS.length).toBe(54);
     for (const g of gates) {
       // Gate 4's garden keepers are wave-spawned by gardenGroups.ts (checked in gardenGroups.test.ts), not static posts
       if (g.id === 4) continue;
@@ -448,15 +453,14 @@ describe('the barred gates (I-2)', () => {
     // within 3 m of its height. The shortest walk (cells of 0.5 m) that does the one and then the other, from every shrine and way in
     const all = bars(gates), out: string[] = [];
     const shrine = (name: string) => { const c = L.checkpoints.find((q) => q.shrine && q.name === name)!; return F.start(c.pos.x, c.pos.z, c.pos.y); };
-    const inside = (id: number) => beside(gate(id), 1), before = (id: number) => beside(gate(id), -1);
+    const inside = (id: number) => beside(gate(id), 1);
     // Active static ambush white groups: 502 (drill yard) and 514 (forecourt). Old garden/upper-ward 507 & 517 were replaced by gardenGroups.ts.
     const upper: [string, number][] = [['the Forecourt shrine', shrine('Forecourt shrine')], ['gate 4', inside(4)]];
     const starts: Record<number, [string, number][]> = {
-      502: [['the Sanmon shrine', shrine('Sanmon shrine')], ['the sanmon', inside(1)], ["W1's door", inside(11)], ["W2's door", before(13)]],
       514: upper,
     };
     const groups = [...new Set(L.spawns.enemies.filter((e) => e.groupId >= 500 && e.groupId <= 522 && e.class === 'phantom' && e.ambush).map((e) => e.groupId))].sort();
-    expect(groups).toEqual([502, 514]);
+    expect(groups).toEqual([514]);
     for (const q of groups) {
       const a = L.spawns.enemies.find((e) => e.groupId === q)!.ambush!, leash = a.leash!;
       const flat = (p: Vec3) => p.x >= leash.min.x && p.x <= leash.max.x && p.z >= leash.min.z && p.z <= leash.max.z;
@@ -542,7 +546,7 @@ describe('the barred gates (I-2)', () => {
   });
 
   it('the groups are the pin’s', () => {
-    expect(COURT_GROUPS).toEqual({ K0: [500], KD: [501, 502], K3: [503], K5: [506, 507], HALL: [508, 521], K6: [510, 511] });
+    expect(COURT_GROUPS).toEqual({ K0: [500], KD: [501], K3: [503], K5: [506, 507], HALL: [508, 521], K6: [510, 511] });
   });
 
   it('every gate names its court, and the gates of one court the same one', () => {

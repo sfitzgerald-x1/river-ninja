@@ -19,6 +19,8 @@ export interface GarrisonPost {
   /** (EnemySpawn) one of the many in the drill yard's battle; a leader's health times this */
   fodder?: true;
   hpMul?: number;
+  /** (EnemySpawn) a white assassin who stands in the open is drawn white only with this; one in ambush always is */
+  snowAssassin?: true;
   id: number;
   /** the space of `fortGraph` it belongs to */
   space: string;
@@ -184,6 +186,7 @@ function spawnOf(ph: PhysicsWorld, p: GarrisonPost, first = false): EnemySpawn {
     ...(p.rest ? { rest: p.rest } : {}),
     ...(p.fodder ? { fodder: true } : {}),
     ...(p.hpMul ? { hpMul: p.hpMul } : {}),
+    ...(p.snowAssassin ? { snowAssassin: true } : {}),
     ...(p.class === 'blade' && RESERVES[p.group] ? { reserve: { ...RESERVES[p.group] } } : {}),
     ...(g ? { guardBox: { min: { ...g.min }, max: { ...g.max } } } : {}),
     // (a fresh copy for every member: no two spawns share a record)
