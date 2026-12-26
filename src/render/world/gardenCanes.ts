@@ -133,7 +133,7 @@ export function summerCanes(ground:Heightfield,tall:Forms,low:Forms,clear:(x:num
     }
   }
   low.litter(fringe.finish(),true);
-  const motion=new CaneMotion(new Float32Array(roots)),last=new Float32Array(roots.length);
+  const motion=new CaneMotion(new Float32Array(roots),'garden'),last=new Float32Array(roots.length);
   last.set(motion.offset.array);
   return (pos:BufferAttribute,eye:V,dt:number,actors?:readonly CharacterView[],scene?:Scene)=>{
     const offset=motion.offset,version=offset.version;
