@@ -183,10 +183,17 @@ export function keepRooms(solids:readonly Solid[]) {
   const store=lights.find(p=>!above.includes(p));
   const material=keepWash(floor,centre(above[0]),centre(above[1]),centre(store)),shell=new Joinery(Room.Shell);
   const meshes:T.Mesh[]=[],cover:T.Box3[]=[];
+  // RoofMask blends four half-metre columns. Include the next sample in
+  // each wall (even at the off-grid sanmon jambs), so a drifting flake
+  // finishes fading outside the opening, never against an indoor screen.
+  const weatherMargin=new T.Vector3(.5,0,.5);
   const lamps:[number,number,number][]=[];
   for(const s of pieces) {
     const {x,y,z,w,h,d}=size(s.box);
-    if(s.tag==='maze-ceiling'||s.tag==='maze-lintel')cover.push(new T.Box3(new T.Vector3().copy(s.box.min),new T.Vector3().copy(s.box.max)));
+    if(s.tag==='maze-ceiling'||s.tag==='maze-lintel') {
+      const roof=new T.Box3(new T.Vector3().copy(s.box.min),new T.Vector3().copy(s.box.max));
+      cover.push(roof.expandByVector(weatherMargin));
+    }
     if(s.material==='wood'||s.tag==='maze-pillar')continue;
     // Carry the floor through the thickness of an internal doorway. The
     // entry and exit have their own stone treads, and the spy slit a sill.
