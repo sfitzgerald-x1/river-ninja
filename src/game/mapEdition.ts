@@ -125,6 +125,11 @@ export const MAP_EDITIONS: readonly MapEdition[] = [
     // the Watch's battle 245: she (2158) joins it; the camp's four reds (2140-2143) and the sorcerer on top (2157) are gone
     changed: { ids: [[2140, 2143], [2157, 2158]] },
   },
+  {
+    edition: 16,
+    news: 'Two blue knights now guard the top of the autumn watchtower alongside the ronin.',
+    changed: { ids: [[2159, 2160]] },
+  },
 ];
 
 /** The editions of the level a page loads: only the journey has any beyond the first. */
