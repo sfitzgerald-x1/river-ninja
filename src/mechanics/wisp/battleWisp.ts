@@ -10,7 +10,7 @@ import type { Actor, Level, SimContext } from '../../core/contract';
 import { distXZ, type Box3, type Vec3 } from '../../core/math';
 import type { PhysicsWorld } from '../../core/physics';
 import { squadFor, type Squad } from '../enemies';
-import { battleOf, onGround } from '../shared/battle';
+import { battleOf, onGround, standsBy } from '../shared/battle';
 import { inPicture } from '../shared/perception';
 import { ghostSpotOk, WISP, WispActor, type WispFlock, type WispHost } from './wisp';
 
@@ -76,6 +76,8 @@ export class GardenWisps implements WispFlock {
   private granted = 0;
   private rose = 0;
   private askAt = -Infinity;
+  /** its keeper stood by in the step before */
+  private keeperWaits = false;
   private chargeOwner: WispActor | null = null;
   /** who has been seen alive in this act (the actor himself, not his id) */
   private stood = new WeakSet<Actor>();
@@ -145,6 +147,10 @@ export class GardenWisps implements WispFlock {
     for (let i = this.up.length - 1; i >= 0; i--) if (this.up[i].gone()) this.up.splice(i, 1);
     if (!this.on) return;
     if (!ctx.player?.alive() || this.keeperFell(ctx)) return this.end(ctx);
+    // (while its keeper stands by nothing rises, nor in the very step they are free: the leader first. Nobody is watched meanwhile: for who falls then none ever rises)
+    const waited = this.keeperWaits;
+    this.keeperWaits = this.spec.keeper !== undefined && standsBy(ctx.physics, { id: this.spec.keeper });
+    if (waited || this.keeperWaits) return;
     this.watch(ctx);
     if (ctx.time < this.askAt - 1e-9) return;
     for (const o of [...this.owed].sort((a, b) => a.due - b.due)) {
@@ -180,6 +186,7 @@ export class GardenWisps implements WispFlock {
     this.up.length = 0;
     this.granted = this.rose = 0;
     this.askAt = -Infinity;
+    this.keeperWaits = false;
     this.stood = new WeakSet();
     this.settled.clear();
   }

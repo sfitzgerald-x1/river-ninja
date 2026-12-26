@@ -71,6 +71,9 @@ export const TURN = {
   behindWarningSec: 0.8,
   /** s between two first attacks begun from outside his picture without that wait (ask's `arriving`): not a volley from his back */
   arrivalEverySec: 4.0,
+  /** (setCloseQuarters) m beyond the ring (`within` + `clear`) from which a holder is clearly not there, and yields to one who is. Not the line itself:
+   *  two who stand either side of it would swap the place with every step. */
+  closeFarBy: 2,
 } as const;
 
 const EPS = 1e-9;
@@ -85,6 +88,8 @@ interface Waiter {
   warning: number;
   /** (ask's `arriving`) this bid is his first attack as he comes in */
   arriving?: boolean;
+  /** (mayPress) his distance from the player when he was last refused a place */
+  dist?: number;
 }
 /** One queue, one open warning. */
 interface Lane {
@@ -159,6 +164,7 @@ export class SharedTurn {
   /** (acts: `stage`) the act's keeper, and the reds who begin nothing without a place near him; null: there are no acts */
   private keeper: number | null = null;
   private ringed: ReadonlySet<number> | null = null;
+  private close = false;
   /** (acts: `stage`) the act's own pressing limit; null: the battle's */
   private press: { max: number; within: number } | null = null;
   /** whose wave runs, and until when at the latest; null: none has begun, or it was ended */
@@ -356,6 +362,24 @@ export class SharedTurn {
     this.waiters.delete(id);
     this.places.delete(id);
     this.unnext(id);
+  }
+  /** CLOSE QUARTERS (the battle's runner, every step it is so; the Lead, 25 Dec): he stands where nobody can back away from him (autumn's pagoda: its rooms,
+   *  balcony and stairs). There a place is for one who can use it now:
+   *  - a free place goes first to a waiter who stands AT THE RING (`dist <= within + TURN.clear`), the longest waiter among those; only if nobody stands
+   *    there, to the longest waiter anywhere, as ever;
+   *  - a holder who is clearly not there (`dist > within + TURN.clear + TURN.closeFarBy`) and holds no turn gives his place up when one at the ring waits;
+   *  - one told to make room is rid of his place in that step: he has nowhere to back off to.
+   *  Nobody's tenure is shortened (`pressFor`, `served`), the limit and the keeper's place stand, and his picture plays no part.
+   *  (The Enemies coder's count on the balcony: 92 places went to reds still on the lawn, 64 of whom never bid while they held one, the first bid after
+   *  19 s in the middle, while reds within 3 m of him asked 32,785 times and were given a place 28 times; and 170 s of place were spent backing away.)
+   *  Off (the default, and wherever the runner does not say so): as ever. */
+  setCloseQuarters(on: boolean): void {
+    this.close = on;
+  }
+  /** Is that switch on now? For a class whose own rule goes with it (a ghost goes without a ring place only in close quarters: the Lead, 25 Dec), so that the
+   *  runner's one call turns the whole package on and off together. */
+  get closeQuarters(): boolean {
+    return this.close;
   }
   /** HIS HANDS ARE BUSY (the battle's runner, every step; the Lead, 21f3c3ef, d8f0949d): while he hangs, climbs or pulls himself over, nobody outside the far lane begins a
    *  turn. Does nothing in a battle without a far lane (`!this.far`), so one-lane battles never become a hanging shelter. They keep their places in the queue, and what has begun goes on. */
@@ -628,11 +652,17 @@ export class SharedTurn {
         own.leaving = now; // (he finishes what he has begun, then goes)
         return true;
       }
+      if (this.close) {
+        this.places.delete(id); // (close quarters: nowhere to back off to)
+        return false;
+      }
       if (dist > own.far + 0.2) [own.far, own.leaving] = [dist, now];
       if (dist >= P.within + TURN.clear || now - own.leaving > TURN.backAway) this.places.delete(id);
       return false;
     }
-    if (this.places.size < max && (id === first || this.firstForPlace(id, now))) {
+    const atRing = this.close && dist <= P.within + TURN.clear + EPS;
+    if (atRing && this.places.size >= max) this.yieldFar(P.within + TURN.clear + TURN.closeFarBy);
+    if (this.places.size < max && (id === first || this.firstForPlace(id, now, atRing, P.within + TURN.clear))) {
       this.places.set(id, { since: now, last: now, served: false, leaving: NaN, far: 0, dist, closing: false, over: -Infinity });
       return true;
     }
@@ -640,8 +670,9 @@ export class SharedTurn {
       this.places.set(id, { since: now, last: now, served: false, leaving: NaN, far: 0, dist, closing: false, over: now });
       return true;
     }
-    this.wait(id, now);
-    if (this.places.size >= max) this.makeRoom(now);
+    this.wait(id, now).dist = dist;
+    // (close quarters: only one who stands at the ring sends a holder off; one who is not there could not take the place he frees)
+    if (this.places.size >= max && (!this.close || atRing)) this.makeRoom(now);
     return false;
   }
   /** (nearFirst) The place of one who stands beyond `within`, has not had his turn, holds none and has not been told to back away: his who has held it longest. */
@@ -675,11 +706,29 @@ export class SharedTurn {
     w.last = now;
     return w;
   }
-  /** Nobody who holds no place has waited longer for one. */
-  private firstForPlace(id: number, now: number): boolean {
+  /** (close quarters) The holder farthest beyond `beyond` who holds no turn gives his place up; the keeper has none here to give. One at a time. */
+  private yieldFar(beyond: number): void {
+    let out: number | null = null, far = beyond + EPS;
+    for (const [k, p] of this.places) {
+      if (this.holds(k) || !(p.dist > far)) continue;
+      out = k;
+      far = p.dist;
+    }
+    if (out !== null) this.places.delete(out);
+  }
+  /** Nobody who holds no place has waited longer for one. In close quarters (`atRing` of the one who asks; `near` = the ring's edge): one who stands at
+   *  the ring goes before one who does not, whatever their waiting. */
+  private firstForPlace(id: number, now: number, atRing = false, near = Infinity): boolean {
     const mine = this.waiters.get(id)?.since ?? now;
     for (const [k, w] of this.waiters) {
       if (k === id || this.places.has(k) || w.asked > -Infinity || now - w.last > 2 * FIXED_DT + EPS) continue;
+      if (this.close) {
+        const his = (w.dist ?? Infinity) <= near + EPS;
+        if (his !== atRing) {
+          if (his) return false;
+          continue;
+        }
+      }
       if (w.since < mine - EPS || (Math.abs(w.since - mine) <= EPS && k < id)) return false;
     }
     return true;
