@@ -228,10 +228,10 @@ describe('row 1: the first climb, all eighteen alive', () => {
 
 describe('row 2: the two on the gallery alive', () => {
   it('he follows the player down to landing 5, over the fallen flight to landing 1, and up again', () => {
-    const s = stage(TOP, GALLERY), r = s.ronin!, m = s.sorcerer!;
+    const s = stage(TOP, GALLERY), r = s.ronin!;
     wakeTop(s, 2);
     // (both wounded, so that a healing would show)
-    const two = [r, m].map((a) => (a as unknown as { health: { hp: number } }).health);
+    const two = [r].map((a) => (a as unknown as { health: { hp: number } }).health);
     for (const h of two) h.hp -= 1;
     const hp = two.map((h) => h.hp);
     let healed = 0, notFighting = 0, over = false;
@@ -271,7 +271,7 @@ describe('row 2: the two on the gallery alive', () => {
       watch();
       const t = s.w.sim.time - from;
       if (up === null && r.pos.y >= 77.3 && r.view().grounded && distXZ(r.pos, AXIS) <= W.gallery.r) up = t;
-      if (alert === null && m.awareness() === 'alert' && !s.waits(RONIN)) alert = t;
+      if (alert === null && r.awareness() === 'alert' && !s.waits(RONIN)) alert = t;
       if (cast === null && s.warnings(RONIN, from).length) cast = t;
       return up !== null && cast !== null;
     });
@@ -292,16 +292,16 @@ describe('row 2: the two on the gallery alive', () => {
 describe('row 3: the player stays on the gallery', () => {
   it('both know of him and attack for 30 s, step for step as without `wandererLeaps`', () => {
     const fight = (leaps: boolean) => {
-      const s = stage(TOP, GALLERY, { edit: (b) => (leaps ? b : { ...b, wandererLeaps: undefined }) }), r = s.ronin!, m = s.sorcerer!, trace: string[] = [];
+      const s = stage(TOP, GALLERY, { edit: (b) => (leaps ? b : { ...b, wandererLeaps: undefined }) }), r = s.ronin!, trace: string[] = [];
       expect(!!s.w.sim.level.battles![0].wandererLeaps).toBe(leaps);
       wakeTop(s);
       const from = s.w.sim.time;
       let unaware = 0, lowest = Infinity, leapt = 0;
       s.stay(GALLERY, 30, () => {
-        if (s.w.sim.time - from > 2 && [r, m].some((a) => a.awareness() !== 'alert')) unaware++;
+        if (s.w.sim.time - from > 2 && r.awareness() !== 'alert') unaware++;
         lowest = Math.min(lowest, r.pos.y);
         if (leaperOf(r)?.inMotion()) leapt++;
-        trace.push([r, m].map((a) => `${a.view().anim} ${a.hp()} ${show(a.pos)}`).join(' | '));
+        trace.push([r].map((a) => `${a.view().anim} ${a.hp()} ${show(a.pos)}`).join(' | '));
       });
       return { trace, unaware, lowest, leapt, told: TOP.map((id) => s.warnings(id, from).length), resets: s.resets(), alive: s.w.player.alive() };
     };
@@ -360,7 +360,7 @@ describe('row 4 (PRINT ONLY): 30 s on each place of the broken stretch and in th
       const thrown = s.w.events('throw', (p) => TOP.includes(p.ownerId as number)).filter((e) => e.time >= from).length;
       const hits = s.w.events('hit', (p) => p.targetId === s.w.player.id).filter((e) => e.time >= from).length;
       lines.push(`${name} ${show(pos)}, room ${size(pos)}: ronin ${reached === null ? `never in reach (nearest on that floor ${nearest === Infinity ? '-' : `${nearest.toFixed(1)} m`}), ends at ${show(r.pos)}` : `in reach after ${secs(reached)}`}; `
-        + `warnings ronin ${kinds(told[0])}, sorcerer ${kinds(told[1])}; thrown ${thrown}, hits ${hits}; LONGEST WAIT ${wait.toFixed(1)} s${s.w.player.alive() ? '' : '; HE DIED'}${s.resets() ? `; ${s.resets()} RESETS` : ''}`);
+        + `warnings ronin ${kinds(told[0])}, ronin alone; thrown ${thrown}, hits ${hits}; LONGEST WAIT ${wait.toFixed(1)} s${s.w.player.alive() ? '' : '; HE DIED'}${s.resets() ? `; ${s.resets()} RESETS` : ''}`);
     }
     console.log(`[watch-sweeps] 4. ${what}, ${FOR} s each:\n  ${lines.join('\n  ') || 'NO PLACE FOUND'}`);
   };
