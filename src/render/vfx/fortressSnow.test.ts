@@ -13,7 +13,7 @@ vi.mock('../world/pigment', async importOriginal => ({
   ...await importOriginal<typeof import('../world/pigment')>(), inkField: () => new T.Texture(),
 }));
 
-it('keeps falling snow and contact effects outside every roofed fortress storey', () => {
+it('keeps falling snow and contact effects outside every roofed fortress storey', async () => {
   const level = buildJourney(1);
   const world = new InkWorldRenderer(), physics = new PhysicsWorld(level), mask = new RoofMask();
   const atlas = new T.Texture<HTMLImageElement>();
@@ -27,8 +27,18 @@ it('keeps falling snow and contact effects outside every roofed fortress storey'
   try {
     world.init({ ...level, solids, decor, pickups: [], forts: level.forts.filter(f => f.id !== 2) },
       new T.Scene(), { shadowMap: {} } as T.WebGLRenderer);
+    // The boot loop can draw from the same camera before and after the
+    // garden arrives. VFX keeps this cover list, even while it's empty.
     const cover = world.weatherCover();
     mask.setCover(cover);
+    const hallRoof = level.drawn!.find(d => d.tag === 'palace-hall-roof')!.box;
+    const x = hallRoof.max.x - .25, z = hallRoof.max.z - .25;
+    const eye = physics.groundHeight(x, z, hallRoof.min.y).y + 1.6;
+    mask.update(physics, x, eye, z, 0);
+    await world.gardenChunk;
+    mask.update(physics, x, eye, z, 1 / 60);
+    expect(mask.covered(x, eye + .2, z), 'first frame under the hall eaves').toBe(1);
+    expect(mask.update(physics, x, eye, z, 2 / 60)).toBe(false);
     // Discover rooms independently of the weather entries, including new drawn-only roofs.
     // Descend from each ceiling separately so a balcony never hides the room below it.
     const roofs = [...solids, ...(level.drawn?.filter(d => d.kind === 'roof') ?? []),
@@ -58,7 +68,8 @@ it('keeps falling snow and contact effects outside every roofed fortress storey'
     }
     console.log(`Fortress snow: ${seen.size} floor contacts, ${seen.size * 4} air samples`);
     expect(Object.fromEntries(leaks)).toEqual({});
-    for (const tag of ['g0-gatehouse-lintel', 'lintel', 'stable-roof', 'palace-hall-roof', 'stair-tower', 'temple-hall', 'eave']) {
+    const rooms = world.gardenSeasons() ? ['garden-door-house', 'garden-door-niche'] : ['stair-tower'];
+    for (const tag of ['g0-gatehouse-lintel', 'lintel', 'stable-roof', 'palace-hall-roof', ...rooms, 'temple-hall', 'eave']) {
       expect(sampled.has(tag), tag).toBe(true);
     }
     if (solids.some(s => s.tag === 'pagoda-floor')) {
