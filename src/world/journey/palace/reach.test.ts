@@ -3,10 +3,10 @@
 // added. An upper bound, by geometry: a flight is a straight line in plan, clear for his feet and head at some height up to his lift.
 // It can miss a jump that bends round a corner in the air; the real player's tries cover those (the movement coder's).
 //
-// THE CLAIM: a shut gate is passed only by the design's two parkour links, both from the garden (fortress v2; `graph.ts`, kind `climb`):
-// the terrace face, and the slot gorge, whose wall kicks no straight flight makes, so its far end is given. The audience hall comes before the
-// lane: with G-D open he has it and its landing (W5), and no more until its own gate (5) opens. From the terrace he comes down the hall stair into
-// the room before it, behind the shut drawbridge. The north-west yard, the Shogun's hall and every barrier's top are never reached.
+// THE CLAIM: a shut gate is passed by no way at all. (The old garden had two parkour links round its gates, the terrace face and the slot gorge: both went when the
+// Garden of the Four Seasons was built.) The audience hall comes before the
+// lane: with G-D open he has it and its landing (W5), and no more until its own gate (5) opens. Gate 3 gives him
+// the garden and nothing behind it, the garden's grille (4) the forecourt. The Shogun's hall and every barrier's top are never reached.
 //
 // THE CONTROLS: a stretch of the garden's south wall cut to 0.1 m under his highest grab over W3's parapet must be found, and 0.1 m over
 // it must not (the real player's walls: 6.6 m climbed, 6.8 m never, 5,580 tries each; movement, 2026-12-22).
@@ -203,7 +203,7 @@ describe('what his highest jump opens in the palace', () => {
     };
     const shut = (open: number[]) => gates.filter((q) => !open.some((i) => gates.find((m) => m.id === i)!.groups.join() === q.groups.join()));
     const S = new Search(spacesOf), t0 = Date.now();
-    const box = ['K0', 'K1', 'K2', 'EW'], drill = [...box, 'KD', 'W1', 'W2'], hall = [...drill, 'HALL', 'W5'], lane = [...hall, 'K3', 'W3'], garden = [...lane, 'K5', 'W4', 'TERRACE', 'S3', 'STAIRHALL', 'K6'], gorge = [...garden, 'K9', 'K8', 'K7'];
+    const box = ['K0', 'K1', 'K2', 'EW'], drill = [...box, 'KD', 'W1', 'W2'], hall = [...drill, 'HALL', 'W5'], lane = [...hall, 'K3', 'W3'], garden = [...lane, 'K5'], forecourt = [...garden, 'K8'];
     console.log(`REACH: his lift ${LIFT} m, his highest grab ${EDGE.toFixed(2)} m; ${cands.length} standing places looked at`);
     const step = (name: string, open: number[], starts: number[], want: string[]) => {
       const before = new Set(S.by.keys());
@@ -218,7 +218,8 @@ describe('what his highest jump opens in the palace', () => {
     step("and the hall's way out", [1, 2, 5], [], lane);
 
     // THE CONTROLS, on the take-offs of this state: the wall between the lane and the garden, over W3's parapet
-    const wall = L.solids.find((q) => q.tag === 'court-wall' && Math.abs(q.box.min.z - 831.5) < 0.01 && Math.abs(q.box.max.x - 24) < 0.01)!, B = wall.box, was = B.max.y;
+    // (its longest piece, x -28 to 12.5: autumn's gate and gate 3 cut the rest of it short)
+    const wall = L.solids.find((q) => q.tag === 'court-wall' && Math.abs(q.box.min.z - 831.5) < 0.01 && Math.abs(q.box.min.x + 28) < 0.01)!, B = wall.box, was = B.max.y;
     const parapet = Math.max(...L.solids.filter((q) => q.tag === 'merlon' && q.box.min.z > 827 && q.box.max.z < 832).map((q) => q.box.max.y));
     expect(parapet).toBeCloseTo(71.7, 6);
     const found = (top: number): number => {
@@ -236,7 +237,7 @@ describe('what his highest jump opens in the palace', () => {
     expect(high).toBe(0);
 
     step('and G3', [1, 2, 5, 3], [], garden);
-    step('and G3, by the slot gorge', [1, 2, 5, 3], [F.start(56, 947)], gorge);
+    step("and the garden's grille", [1, 2, 5, 3, 4], [], forecourt);
     console.log(`REACH took ${((Date.now() - t0) / 1000).toFixed(1)} s`);
   });
 });

@@ -25,8 +25,8 @@ type B = any;
 const T = { timeout: 1_800_000 };
 /** places tried outside each box and inside it, spread as far apart as they go */
 const PLACES = 8;
-/** the four the palace has today: a fifth joins by itself, one that loses its leash is missed here */
-const GROUPS = [502, 507, 514, 517];
+/** the two the palace has today (507 and 517 went with the old garden and the upper ward; the Garden of the Four Seasons has its own battle): a third joins by itself, one that loses its leash is missed here */
+const GROUPS = [502, 514];
 
 const inXZ = (b: Box3, p: { x: number; z: number }) => p.x >= b.min.x && p.x <= b.max.x && p.z >= b.min.z && p.z <= b.max.z;
 const show = (p: Vec3) => `(${p.x.toFixed(1)}, ${p.y.toFixed(1)}, ${p.z.toFixed(1)})`;
@@ -129,9 +129,9 @@ describe('every ambush group with a leash keeps to its court (what exempts it fr
     return { backs, each };
   };
 
-  it('the groups are the palace’s four, each with one box and one circle for all its members and a first squad that is posted', () => {
-    // (the two waiting heavies carry a `leash` too, but never spring or arrive: they stand at their posts in plain sight — `garrison.test.ts`)
-    expect(L.spawns.enemies.filter((e) => e.ambush?.leash && e.class !== 'phantom').map((e) => [e.id, e.class])).toEqual([[3020, 'heavy'], [3030, 'heavy']]);
+  it('the groups are the palace’s two, each with one box and one circle for all its members and a first squad that is posted', () => {
+    // (the waiting heavy carries a `leash` too, but never springs or arrives: he stands at his post in plain sight — `garrison.test.ts`)
+    expect(L.spawns.enemies.filter((e) => e.ambush?.leash && e.class !== 'phantom').map((e) => [e.id, e.class])).toEqual([[3020, 'heavy']]);
     const leashed = [...new Set(L.spawns.enemies.filter((e) => e.ambush?.leash && e.class === 'phantom').map((e) => e.groupId))].sort((a, b) => a - b);
     expect(leashed).toEqual(GROUPS);
     for (const g of leashed) {

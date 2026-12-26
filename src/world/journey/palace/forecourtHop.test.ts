@@ -1,12 +1,12 @@
 // OVER THE FORECOURT's SOUTH WALL, AND INTO THE HALL FROM ABOVE (the Mechanics Lead's conditions for leaving that wall as it is): the wall
-// at z 906 (#370 on seed 1, a slide-off top at 81) stands 3 m over the Shogun's court and 13 m over the garden, so a double jump takes
-// him over it and down into the garden: a way back, never a way on. It may stay while these hold, with the real player on the built level:
+// at z 906 (a slide-off top at 81 east of the great stair, 87.1 west of it) stands 3 m over the Shogun's court there, so a double jump takes
+// him over it onto the ledge behind (78), and one more over the garden's inner wall (z 897, 79) and down into the garden, 10 m below: a way back, never a way on. It may stay while these hold, with the real player on the built level:
 //   (1) in the middle of the forecourt's fight he goes over: nobody follows, the five let him go by their ordinary rules, no heart
 //       comes back to him by waiting (#534), and no gate opens or shuts for it;
 //   (2) into the audience hall, from its landing (W5) or by its south door, with its gate (5) shut and its fight not begun: the red and the waiting
 //       heavy keep their rules, the gate opens when both are dead, and he is never shut in with nobody left to kill.
 //   (3) he dies in the garden: he comes back at the shrine he last took, not at one he skipped.
-// (That no standing place in the garden, his landing at z 901.3 among them, takes the Forecourt shrine is `shrines.test.ts`: "no palace
+// (That no standing place in the garden takes the Forecourt shrine is `shrines.test.ts`: "no palace
 // shrine is within 5 m of the far side of a wall ... and no standing place of the last stairwell or the garden takes the Forecourt shrine".)
 import { describe, expect, it } from 'vitest';
 import { BarredGates, LIFT_CLEAR_S } from '../../../core/barredGates';
@@ -25,6 +25,7 @@ import { driveRoute } from '../../../poc/world/routeDriver';
 import { buildJourney } from '../../ascent/journey';
 import { palaceLift } from './graph';
 import { ownGates } from './flood.testkit';
+import { shrinesOf as palaceShrines } from './shrines';
 
 const T = { timeout: 1_800_000 };
 const BUILT = ownGates(buildJourney(1));
@@ -33,6 +34,8 @@ const UP = palaceLift(BUILT);
 type Foe = Actor & { groupId?: number; notice(ctx: unknown, at: Vec3, why: string): void; maxHp?(): number };
 const RUNS = 20;
 const WALL_Z = 906;
+/** the garden's inner wall behind the ledge: z 897 to 898 */
+const INNER = { z0: 897, z1: 898 };
 const show = (p: Vec3) => `(${p.x.toFixed(1)}, ${p.y.toFixed(1)}, ${p.z.toFixed(1)})`;
 const flat = (a: Vec3, b: Vec3) => Math.hypot(a.x - b.x, a.z - b.z);
 
@@ -71,16 +74,16 @@ function world(at: Vec3, yaw: number, groups: number[] | 'all', opened: number[]
 }
 type World = ReturnType<typeof world>;
 
-/** He runs at the wall and jumps twice, again until he is over; the seconds it took, or null after 12 s. */
+/** He runs at the wall and jumps twice, again until he is over, and so at the inner wall behind it, down into the garden; the seconds it took, or null after 12 s. */
 function over(w: World, x: number): number | null {
   const p = w.player, t0 = w.sim.time;
   let last = -99, first = -99;
   for (let k = 0; k < 720; k++) {
-    if (p.pos.z < WALL_Z - 0.4) return w.sim.time - t0;
-    const ground = p.motor.grounded, near = p.pos.z - WALL_Z < 2.2;
+    if (p.pos.z < INNER.z0 - 0.4) return w.sim.time - t0;
+    const wall = p.pos.z < WALL_Z - 0.4 ? INNER.z1 : WALL_Z, ground = p.motor.grounded, near = p.pos.z - wall < 2.2;
     const press = (ground && near && k - last > 30) || (!ground && k === first + 18) || p.motor.mode === 'ledgeHang';
     if (press) { if (ground) first = k; last = k; }
-    const yaw = near ? Math.PI : Math.atan2(x - p.pos.x, WALL_Z + 1 - p.pos.z);
+    const yaw = near ? Math.PI : Math.atan2(x - p.pos.x, wall + 1 - p.pos.z);
     w.sim.step(inp({ yaw, down: ['forward', 'sprint', ...(k - last < 20 ? (['jump'] as const) : [])], pressed: press ? ['jump'] : [] }), FIXED_DT);
   }
   return null;
@@ -95,7 +98,7 @@ describe('(1) over the forecourt’s south wall in the middle of its fight', () 
     it(`all five alive, ${whites ? 'the whites up too' : 'the reds on him, the whites still standing by'}: nobody follows, they let him go, and no heart comes back by waiting`, T, () => {
       const bad: string[] = [], let_: number[] = [], took: number[] = [];
       for (let n = 0; n < RUNS; n++) {
-        const x = -16 + (n % 5) * 1.5 + (n >= 10 ? 27 : 0); // (west and east of the dry garden)
+        const x = 11 + (n % 10); // (east of the great stair: only there is the wall low)
         const w = world({ x, y: 78 + UP, z: 912.5 }, 0, [REDS, WHITES], BEFORE), five = w.of(REDS, WHITES);
         expect(five.length).toBe(5);
         w.wait(0.3 + n * 0.1);
@@ -132,28 +135,17 @@ describe('(1) over the forecourt’s south wall in the middle of its fight', () 
       expect([...new Set(bad)].slice(0, 10)).toEqual([]);
     });
 
-  it('come by the slot gorge, every gate still shut and every court alive: he goes over, and in 30 s no gate opens or shuts and none of the five follows', T, () => {
-    const bad: string[] = [];
-    for (let n = 0; n < 6; n++) {
-      const x = n < 3 ? -15 + n * 2 : 11 + (n - 3) * 2, w = world({ x, y: 78 + UP, z: 912.5 }, 0, 'all', []), five = w.of(REDS, WHITES);
-      const open = () => BUILT.barredGates!.filter((g) => w.gates.isOpen(g.id)).map((g) => g.id);
-      w.wait(0.5);
-      for (const r of w.of(REDS)) r.notice(w.ctx(), { ...w.player.pos }, 'group');
-      w.wait(2);
-      if (over(w, x) === null) { bad.push(`run ${n}: he never got over`); continue; }
-      w.wait(30, () => { for (const a of five) if (a.pos.z < WALL_Z - 0.4 || a.pos.y < 77 + UP) bad.push(`run ${n}: ${a.id} follows, at ${show(a.pos)}`); w.player.health.hp = 97; return false; });
-      if (w.moved.length || open().length) bad.push(`run ${n}: ${w.moved.join(', ')}; open ${open().join(', ')}`);
-    }
-    expect([...new Set(bad)].slice(0, 10)).toEqual([]);
+  it('west of the great stair the wall is as high as his hall’s: in 12 s of trying he never gets over', T, () => {
+    for (const x of [-19, -16, -13, -11]) expect(over(world({ x, y: 78 + UP, z: 912.5 }, 0, [], BEFORE), x), `from x ${x}`).toBeNull();
   });
 });
 
 describe('(3) he dies down there', () => {
-  it('having taken the Garden gate shrine and not the Forecourt’s: the hop, the landing and the garden take no shrine he skipped, and his death puts him back at the Garden gate', T, () => {
-    const id = (name: string) => shrinesOf(BUILT).find((c) => c.name === name)!.id, garden = id('Garden gate shrine');
+  it('having taken the garden’s entrance shrine and not the Forecourt’s: the hop, the landing and the garden take no shrine he skipped, and his death puts him back at the entrance', T, () => {
+    const id = (name: string) => shrinesOf(BUILT).find((c) => c.name === name)!.id, entrance = palaceShrines(BUILT).find((s) => s.key === 'GARDEN GATE')!.name, garden = id(entrance);
     const rows: string[] = [];
-    for (const x of [-13.5, -11.5, 11, 14, 17]) {
-      // (he came into the court by its east side: at the Forecourt shrine itself, or through the west gap, he would have taken it)
+    for (const x of [11, 13, 15, 17, 19]) {
+      // (set down east in the court: at the head of the great stair he would have taken the Forecourt shrine)
       const w = world({ x, y: 78 + UP, z: 912.5 }, 0, [REDS, WHITES], BEFORE), t = new ShrineTracker(shrinesOf(w.L), w.sim.physics), p = w.player;
       t.restore(garden, [id('Sanmon shrine'), garden]);
       const step = w.sim.step, took: string[] = [];
@@ -162,8 +154,8 @@ describe('(3) he dies down there', () => {
       w.wait(3);
       const down = { ...p.pos };
       expect(down.y).toBeLessThan(70 + UP);
-      // along the foot of the wall under the shrine and back, then he dies there
-      const r = driveRoute(w.sim, p, [{ x: down.x, z: down.z }, { x: -18.4, z: 901 }, { x: -11, z: 899 }], { legTimeout: 15 });
+      // along the foot of the inner wall to the grille, under the shrine, and past it, then he dies there
+      const r = driveRoute(w.sim, p, [{ x: down.x, z: down.z }, { x: 8, z: 893 }, { x: 0, z: 893 }, { x: -8, z: 893 }], { legTimeout: 15 });
       expect(r.failure).toBeNull();
       w.wait(3, () => { if (p.alive()) p.receiveHit({ attackerId: 0, kind: 'hazard', damage: 9999, knockback: { x: 0, y: 2, z: 0 }, pos: { ...p.pos }, heavy: true }, w.ctx()); return !p.alive(); });
       expect(p.alive()).toBe(false);
@@ -171,7 +163,7 @@ describe('(3) he dies down there', () => {
       const pt = resumePoint(w.L, t.last, { pos: { ...BUILT.spawns.player }, yaw: 0 }), pose = resolveResumePose(w.sim.physics, pt, null, BUILT.spawns.player, previousShrinePos(w.L, pt.shrineId));
       resumePlayer(p, pose.pos, w.ctx());
       w.wait(0.5);
-      expect([p.alive(), pose.source, pt.name]).toEqual([true, 'point', 'Garden gate shrine']);
+      expect([p.alive(), pose.source, pt.name]).toEqual([true, 'point', entrance]);
       expect(flat(p.pos, shrinesOf(BUILT).find((c) => c.id === garden)!.pos)).toBeLessThan(0.5);
       rows.push(`from x ${x} down at ${show(down)}, back at ${show(p.pos)}`);
     }

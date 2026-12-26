@@ -218,7 +218,7 @@ function withCourt(g: FortGraph, hallFirst: boolean): FortGraph {
   const court: FortSpace = { id: 'K5', name: "the temple's court", kind: 'court', box: box3(C.x0, C.y0, C.z0, C.x1, C.y1, C.z1) };
   const open = (id: string) => !shut.has(id), way = (ids: string[]) => ids.filter(open);
   return {
-    spaces: g.spaces.filter((s) => open(s.id)).map((s) => (s.id === 'K5' ? court : s)),
+    spaces: g.spaces.filter((s) => open(s.id)).map((s) => (s.id === 'K5' ? court : s.id === 'EW' ? { ...s, box: box3(s.box.min.x, s.box.min.y, s.box.min.z, s.box.max.x, s.box.max.y, Math.min(s.box.max.z, C.z0)) } : s)),
     links: [
       ...g.links.filter((l) => open(l.a) && open(l.b)),
       { a: 'K5', b: 'K8', kind: 'gate', at: box3(bar.min.x, bar.min.y, bar.min.z, bar.max.x, bar.max.y, 900), enemies: true, barred: { gate: 'G-COURT', opensWith: 'K5' }, note: "the grille before the great stair: up when the court's three keepers are down" },
