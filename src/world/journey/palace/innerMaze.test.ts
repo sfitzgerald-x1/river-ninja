@@ -90,9 +90,9 @@ describe("the fortress's indoor maze, stage 1", () => {
     }
     expect(off).toEqual([]);
     const { outer: O } = M, posted = L.spawns.enemies.filter((e) => within(O, e.pos));
-    // (the old outer court's six; the rooms' own people are stage 2's, below)
+    // (the old outer court's six are gone: the rooms have their own people, below, and nobody else)
     const rooms: number[] = Object.values(MAZE_GROUPS);
-    expect(posted.filter((e) => !rooms.includes(e.groupId)).length).toBe(6);
+    expect(posted.filter((e) => !rooms.includes(e.groupId)).map((e) => e.id)).toEqual([]);
     expect(posted.filter((e) => !ph.isFree(body(e.pos.x, e.pos.y, e.pos.z, 0.5)) || Math.abs(ph.groundHeight(e.pos.x, e.pos.z, e.pos.y + 0.5).y - e.pos.y) > 0.01).map((e) => e.id)).toEqual([]);
   });
 
