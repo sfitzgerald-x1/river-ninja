@@ -8,6 +8,7 @@ const marks = {
   ability3: 'M8 32 Q20 16 35 19 L30 24 Q23 24 16 32 L21 37 17 41Z M56 32 Q44 48 29 45 L34 40 Q41 40 48 32 L43 27 47 23Z M12 51 L46 12 53 12 19 52Z',
   jump: 'M14 33 Q24 22 31 12 L35 14 Q39 22 51 31 L46 30 47 33 Q37 29 32 23 Q27 29 14 33 M19 44 Q28 35 31 29 L35 30 Q38 36 46 41 L42 41 44 44 33 38 Q27 43 19 44 M29 49 L32 43 35 46 30 53Z',
   heavy: 'M10 13 L16 9 25 19 32 13 36 17 30 24 Q42 34 54 50 L45 47 48 52 Q33 44 21 32 L15 38 11 34 20 24Z M36 23 Q49 30 54 42 L43 31Z M20 37 L38 53 24 46Z',
+  sprint: 'M8 13L18 13 36 31 18 50 8 50 23 31Z M29 13L39 13 57 31 39 50 29 50 44 31Z M5 27L16 29 9 34 3 33Z',
   dodge: 'M11 26 Q27 26 36 23 L29 17 Q41 19 52 28 L31 46 33 42 27 44 38 32 Q20 33 15 30 L30 29Z M10 38 Q21 34 30 35 L25 39 17 39 21 38Z',
   throw: 'M39 8 Q31 13 25 22 L26 25 Q14 23 8 25 Q13 33 22 39 L25 38 Q23 50 25 56 Q33 51 39 42 L38 39 Q50 41 56 39 Q51 31 42 25 L39 26 Q41 14 39 8Z M37 32 A5 5 0 1 0 27 32 A5 5 0 1 0 37 32',
   sneak: 'M10 23 Q33 41 54 22 L47 33 51 39 44 36 41 38 42 45 36 40 29 40 24 46 23 39 20 37 13 41 17 33Z',
@@ -25,7 +26,8 @@ export const faces = {
   plunge: { label: 'Plunge', path: 'M28 5H36V17H46V22H36V48L32 56L28 48V22H18V17H28Z M6 19L14 30L14 40Z M58 19L50 30L50 40Z' },
 };
 export type SwordFace = keyof typeof faces;
-const words: Record<Button, string> = {
+const words: Record<Button | 'sprint', string> = {
+  sprint: 'Sprint',
   heavy: faces.attack.label, jump: 'Jump', dodge: 'Dodge', throw: 'Star', lock: 'Lock', sneak: 'Sneak',
   ability1: 'Berserk', ability2: 'Fire', ability3: 'Phase',
 };
@@ -33,7 +35,7 @@ const words: Record<Button, string> = {
 export const ring = `<path fill="currentColor" d="M41 4C18 -2 1 16 3 35S27 68 47 57Q59 50 60 37L61 41Q63 18 46 9L49 12Q58 19 57 32C57 48 44 58 30 57C12 56 4 39 9 24Q15 4 41 5Z"/>
   <path fill="currentColor" opacity=".8" d="M14 14Q35 -4 54 15Q42 4 25 10L28 8Z M4 47Q15 64 37 62Q13 66 4 47 M59 19L63 34 62 24Z"/>`;
 
-export function seal(action: Button | 'drink', angle: number) {
+export function seal(action: Button | 'drink' | 'sprint', angle: number) {
   // A drop above a nearly solid ground so both read over water and snow.
   if (action === 'drink') return `<svg aria-hidden="true" viewBox="0 0 64 64">
     <circle cx="32" cy="32" r="28" fill="currentColor" fill-opacity=".92" stroke="#fff9e8" stroke-opacity=".75" stroke-width="2.6"/>
