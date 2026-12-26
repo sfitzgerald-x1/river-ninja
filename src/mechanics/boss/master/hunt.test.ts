@@ -176,7 +176,8 @@ describe.runIf(ABILITY.phase.invisible >= 8)('the blind master: Phase invisibili
 
   // (the user's ruling, 2026-12-19: Phase invisibility 15 → 10 s) the moving row's bound is 80 % of the invisibility's
   // full duration — 12 s at 15, 8 s at 10 — so it reads what it always did: a reader keeps nearly all of it
-  const KEEP = Math.round(0.8 * ABILITY.phase.invisible);
+  // (and the user's of 2026-12-26: moving drains it twice as fast, so for somebody who never stands the full duration is half)
+  const KEEP = 0.4 * ABILITY.phase.invisible;
   it(`MOVING (walks away from fresh tells and off burning ground): keeps the invisibility ≥ ${KEEP} s (80 %) in ≥ 16 of 20 seeds`, () => {
     const kept: number[] = [];
     for (let s = 0; s < 20; s++) {
@@ -223,7 +224,7 @@ describe.runIf(ABILITY.phase.invisible >= 8)('the blind master: Phase invisibili
       const t0 = goInvisible(w);
       const hp = w.master.hp();
       const out: string[] = [];
-      for (let k = 0; k < Math.round(8 / FIXED_DT); k++) {
+      for (let k = 0; k < Math.round((0.45 * ABILITY.phase.invisible) / FIXED_DT); k++) { // (as long as a walker stays invisible)
         w.step(distXZ(w.player.pos, far) > 0.3 ? walkTo(w, far) : still(w));
         expect(w.master.awareness()).toBe('searching'); // the whole time he has lost him (never 'unaware')
         expect(w.master.bossInfo().engaged).toBe(true);
