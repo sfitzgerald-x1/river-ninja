@@ -84,6 +84,14 @@ export function mazeGates(): BarredGate[] {
   ];
 }
 
+/** The doors BEHIND him, 35..39 in the rooms' order: open until the alarm goes off in the room he is in, open again when it is won or he is out of it. */
+export function mazeEntryGates(gates: readonly BarredGate[]): BarredGate[] {
+  return MAZE_ENTRY_BARS.map(({ groupId, bar, inside }, i) => {
+    const out = gates.find((g) => g.groups.length === 1 && g.groups[0] === groupId)!;
+    return { id: 35 + i, bar: [structuredClone(bar)], court: structuredClone(out.court), groups: [groupId], look: 'doors' as const, shutsBehind: structuredClone(inside), shutsAtAlarm: true as const };
+  });
+}
+
 /** THE DOOR BEHIND HIM (all 5 rooms): while `HeartBattles.roomAlarm(groupId)` is true AND he stands inside `inside` (1.5 m clear of frame), the entry doorway bars. */
 export const MAZE_ENTRY_BARS: readonly { groupId: number; bar: Box3; inside: Box3 }[] = [
   { groupId: MAZE_GROUPS.guard, bar: barIn(D.guard), inside: box3(37.5, 65, 753, 61, 74, 777) },
@@ -113,4 +121,5 @@ export function placeInnerMazeBattles(level: Level): void {
       g.courtName = "the knights' hall";
     }
   }
+  level.barredGates.push(...mazeEntryGates(level.barredGates).filter((g) => !gateStands(level, `way into room ${g.id - 34}`, g.id, g.groups, g.bar[0])));
 }

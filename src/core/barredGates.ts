@@ -138,6 +138,8 @@ export interface BarredGatesOptions {
   /** (keepers) WHO HOLDS THIS GATE ALTHOUGH NONE OF ITS KEEPERS LIVES: ids, the one to be marked first; empty = nobody, its keepers alone decide. Asked in every
    *  step and in `restore`. The temple's garden: until its last season is won. */
   held?: (gateId: number) => readonly number[];
+  /** (shutsAtAlarm) Has the alarm gone off in this battle, and is it not won yet? Absent = never: such a gate then stays open. */
+  alarm?: (groupId: number) => boolean;
   /** (keepers) Gates whose "open" in a save, or at the save point, is believed although a keeper stands there again. */
   staysOpen?: readonly number[];
   /** Where level faults (`barredGateProblems`) are reported at load. Default: console.error. */
@@ -462,6 +464,7 @@ export class BarredGates {
   private readonly warn: (message: string) => void;
   private readonly putBack: (enemyId: number, woken: boolean) => boolean;
   private readonly held: (gateId: number) => readonly number[];
+  private readonly alarm: (groupId: number) => boolean;
   /** The ground around the courts and the keepers' posts, every bar down (absent: no gates), and its areas joined through the
    *  open gates. `grounds`: the courts' share of it. */
   private walks?: WalkAreas;
@@ -487,6 +490,7 @@ export class BarredGates {
     };
     this.putBack = opts.putBack ?? (() => false);
     this.held = opts.held ?? (() => NONE);
+    this.alarm = opts.alarm ?? (() => false);
     this.last = sim.time;
     this.gates = (sim.level.barredGates ?? []).map((def) => ({
       def,
@@ -710,6 +714,7 @@ export class BarredGates {
   private shutting(g: Gate, now: number): void {
     const p = this.sim.player;
     if (g.swing === null) {
+      if (g.def.shutsAtAlarm && !g.def.groups.some((id) => this.alarm(id))) return;
       if (!p?.alive() || !inBox(p.pos, g.def.shutsBehind!) || !this.grounded(p) || !this.mayShut(g, this.counted(g))) return;
       const shutIn = g.def.shutTime ?? SHUT_TIME_S;
       g.swing = now + shutIn;

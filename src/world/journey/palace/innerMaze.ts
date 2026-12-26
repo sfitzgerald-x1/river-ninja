@@ -91,8 +91,8 @@ export const INNER_MAZE = {
   racks: { xs: [[-25, -21], [-17, -13]] as [number, number][], z0: 753, z1: 753.7, high: 0.9 },
   /** the way through it, from the gate's sill to the sanmon's: the road's and the three `climb-…` paths' */
   way: [[26, 750], [26, 756], [37, 756], [41, 759], [41, 772.3], [38, 773.5], [38, 777.5], [18, 777.5], [18, 762.2], [0, 762.2], [-0.5, 762], [-12, 762], [-23, 763], [-23, 778], [-6, 778], [-5, 784], [27, 783.5], [28, 785], [28, 788]] as [number, number][],
-  /** posts of the old outer court's squads that would stand in its walls, until the rooms get their own: before gate 1, and in the knights' hall; 16 m or more from every shrine */
-  posts: { 3000: [15.5, 783], 3001: [20, 783], 3002: [17.5, 785.2], 3044: [-15, 778], 3045: [-8, 780] } as Readonly<Record<number, [number, number]>>,
+  /** the old outer court's guards: gone, the rooms have their own people (the plan he approved: two knights in the last room, nobody on the stair) */
+  gone: [2212, 3000, 3001, 3002, 3044, 3045] as readonly number[],
 } as const;
 
 /** What stands on the maze's ground at `(x, z)`, or null: not its ground (`palaceGround.ts`, vertex by vertex) */
@@ -270,11 +270,13 @@ export function routeInnerMaze(level: Level, legs: LegStructures[]): void {
   }
 }
 
-/** THE OLD COURT's SQUADS out of the new walls: after the garrison is posted (its own table is the enemies coder's) */
+/** THE OLD COURT's SQUADS leave: after the garrison is posted (its own table is the enemies coder's) */
 export function repostInnerMaze(level: Level): void {
   if (!INNER_MAZE_ON.on) return;
-  for (const e of level.spawns.enemies) {
-    const at = M.posts[e.id];
-    if (at) e.pos = { x: at[0], y: FLOOR, z: at[1] };
-  }
+  const rec = STRETCH_OF.get(level);
+  level.spawns.enemies = level.spawns.enemies.filter((e) => {
+    if (!M.gone.includes(e.id)) return true;
+    if (rec) (rec.replaced ??= []).push({ kind: 'enemy', id: e.id, by: PALACE_BY });
+    return false;
+  });
 }
