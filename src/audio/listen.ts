@@ -138,6 +138,10 @@ const SNEAK = -8; // in water; on dry ground he has steps of his own for it
 const OTHERS = -3;
 const THREAT = 8; // the heavy samurai and the bosses
 const UNSEEN = -5; // a kill from behind, against an ordinary blow
+/** dB, for the noise of a fight, his own and the enemies' alike. (The user, 25 December, of the louder mix: "but tone down combat noises a touch".) Warnings,
+ *  shouts, warps and spells are none: they tell him something, and stand out the better. Nor is a blow that lands on him, though it is the same recording. */
+export const FIGHT = -3;
+export const NOISE: ReadonlySet<SoundName> = new Set<SoundName>(['sword-swish', 'sword-swish-heavy', 'hit-body', 'hit-body-heavy', 'blade-on-blade', 'shuriken-throw', 'shuriken-wood', 'shuriken-stone', 'foe-swing', 'foe-swing-long', 'foe-swing-heavy', 'foe-overhead']);
 const WET = 0.05; // m: water counts up to so far under his feet, as in the player's motor (groundTick)
 const LIFT = 0.2; // m: he is drawn between two steps of the simulation, so a stair may lie a little over his feet
 
@@ -216,7 +220,7 @@ export function createListener(o: { level: Level; physics: Pick<PhysicsWorld, 'r
     out.owner = owner;
     out.his = isHis(owner);
     out.own = own;
-    out.gain = dB(db);
+    out.gain = dB(NOISE.has(name) ? db + FIGHT : db);
     out.speed = speed;
     out.after = 0;
     out.ends = undefined;
@@ -331,7 +335,7 @@ export function createListener(o: { level: Level; physics: Pick<PhysicsWorld, 'r
       const unseen = e.kind === 'assassination'; // (sent as heavy; but a ninja's kill from behind is quiet)
       const big = !unseen && (e.heavy || e.kind === 'spin');
       // a star that strikes far away is heard from there, though it is his
-      return cue(big ? 'hit-body-heavy' : 'hit-body', e.pos, e.attackerId, e.targetId === me || (how === 'near' && e.attackerId === me), unseen ? UNSEEN : !big && e.killed ? 2 : 0);
+      return cue(big ? 'hit-body-heavy' : 'hit-body', e.pos, e.attackerId, e.targetId === me || (how === 'near' && e.attackerId === me), (unseen ? UNSEEN : !big && e.killed ? 2 : 0) - (e.targetId === me ? FIGHT : 0));
     },
     deflect(e) {
       // `guard` is also set on a star he rolled or stepped away from, so `by` is asked first
@@ -375,7 +379,7 @@ export function createListener(o: { level: Level; physics: Pick<PhysicsWorld, 'r
       const owner = -1 - throwers[i];
       if (foot === 'wood') return cue('shuriken-wood', pos, owner, false);
       if (foot === 'stone') return cue('shuriken-stone', pos, owner, false);
-      return cue(STEP[foot], pos, owner, false, 4);
+      return cue(STEP[foot], pos, owner, false, 4 + FIGHT);
     },
     enemyTelegraph(e) {
       ended = e.enemyId; // called off, struck "now" or replaced: what he announced before is over in each case

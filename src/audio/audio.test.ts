@@ -9,7 +9,8 @@ import { Sim } from '../core/sim';
 import { makeTestLevel } from '../core/testLevel';
 import { createAudio, type GameAudio } from './index';
 import { LASTING, Places } from './lasting';
-import { SOUNDS, SOUND_NAMES, VERSIONS, type SoundName } from './sounds';
+import { FIGHT } from './listen';
+import { SOUNDS, SOUND_NAMES, VERSIONS, dB, type SoundName } from './sounds';
 
 type FS = { existsSync(p: URL): boolean; readFileSync(p: URL, e: string): string; readdirSync(p: URL): string[]; statSync(p: URL): { size: number } };
 const { existsSync, readFileSync, readdirSync, statSync } = (await import(/* @vite-ignore */ 'node:fs' as string)) as FS;
@@ -474,7 +475,7 @@ describe('voices', () => {
       const n = ctx.sources.length;
       events.emit('chargeRelease', { ownerId: id, pos, radius: 3, charge: 1 });
       const s = ctx.sources[n];
-      return s && { gain: s.to!.gain.value, pan: s.to!.to!.pan.value };
+      return s && { gain: s.to!.gain.value / dB(FIGHT), pan: s.to!.to!.pan.value };
     };
     const far = at(5, v3(10, 0, 0));
     expect(far.gain).toBeLessThan(0.63);
