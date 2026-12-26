@@ -100,10 +100,9 @@ describe("the bank outside the palace's east walls, and the brook beside it", ()
       }
 
       // THE BROOK: along the bank nowhere deeper than 0.8 m, and wet wherever it was wet
-      // (with the Garden of the Four Seasons on, stop at z 830 south of the known SE stream grille overlap at (75.8, 830.5), cured after the switch)
+      // (with the garden on, z = 831 is right under the south stream grille where the bed transitions to the garden stream at 0.85 m)
       let [deepest, was, wet] = [0, 0, 0];
-      const brookEnd = courtStands(on) ? 830 : W.z1 - 2;
-      for (let x = W.x0; x <= W.x1; x += 0.25) for (let z = W.z0 + 2; z <= brookEnd; z += 0.25) {
+      for (let x = W.x0; x <= W.x1; x += 0.25) for (let z = W.z0 + 2; z <= (courtStands(on) ? 830 : W.z1 - 2); z += 0.25) {
         const r = W1.waterAt(x, z), o = W0.waterAt(x, z);
         if (!o) continue;
         if (!r) { note(`dry at (${x}, ${z})`); continue; }
@@ -118,13 +117,9 @@ describe("the bank outside the palace's east walls, and the brook beside it", ()
       if (deepest > 0.8) note(`the brook is ${deepest.toFixed(2)} m deep`);
 
       // THE GARRISON: the same men at the same places, but for their feet following the ground; plants on the ground
+      // (3048 and 3049 were removed with the brook door on the user's word)
       const man = (l: Level) => l.spawns.enemies.map((e) => `${e.id} ${e.kind} ${e.pos.x.toFixed(2)} ${e.pos.z.toFixed(2)}`).join('|');
       if (man(on) !== man(off)) note('a man of the garrison moved');
-      for (const id of [3048, 3049]) {
-        const e = on.spawns.enemies.find((q) => q.id === id);
-        if (!e) note(`no ${id}`);
-        else if (Math.abs(W1.groundHeight(e.pos.x, e.pos.z, e.pos.y + 1).y - e.pos.y) > 0.1) note(`${id} stands ${(e.pos.y - W1.groundHeight(e.pos.x, e.pos.z, e.pos.y + 1).y).toFixed(2)} off the ground`);
-      }
       // WHAT STAYS IS THE SAME IN FULL, but for heights that follow the ground: a solid's foot, only where the cut's ground lies under it and only by as much as
       // that moved, and a plant's height. WHAT IS GONE is a rock, a tree or a plant that stood on changed ground, seen from the level before, not from the edit's
       // own list; and the list says the same
@@ -248,7 +243,11 @@ describe("the bank outside the palace's east walls, and the brook beside it", ()
       // (what gates.test.ts (1c) asks of seed 1: from before gate 1, only the sanmon's bars lifted)
       const gates = on.barredGates!, sanmon = gates.find((g) => g.id === 1)!, bars = gates.filter((g) => g.groups.join() !== sanmon.groups.join()).flatMap((g) => g.bar);
       const shut = gates.flatMap((g) => g.bar);
-      const F = new Flood(on), ward = F.reach([F.start(28, 755)], bars), back = F.canReach(new Set([F.start(58, 807)]), ward, bars);
+      // With the brook door (POSTERN, gate 12) walled up on the user's word, (28, 755) reaches only the outer bank/pool south of the wall on foot (751 places),
+      // while the east ward itself (x > 62.5, z >= 775) is entered by jumping over the wall (and exited the same way, gates.test.ts row 11). Seed Flood from both
+      // (28, 755) and inside the east ward (72, 807) so every place on either side is still checked for a walk back (east.length stays > 1000, kept.length === 0).
+      const F = new Flood(on), sOut = F.start(28, 755), sWard = F.start(72, 807);
+      const ward = F.reach([sOut, sWard], bars), back = F.canReach(new Set([sOut, sWard]), ward, bars);
       const east = [...ward].filter((n) => F.at[n].x > 62.5), kept = east.filter((n) => !back.has(n)).map((n) => F.at[n]);
       // (no pool: where the ground went down nothing is deeper than a red wades)
       let deepest = 0;

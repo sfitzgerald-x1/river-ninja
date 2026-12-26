@@ -111,10 +111,9 @@ export function buildDrillYard(level: Level, lowLanding = true): Solid[] {
   // THE WEST WALL (x −40) and THE x 62 WALL with the postern (80; 86.2 from z 812, within reach of the gorge's spine). The west wall is
   // as high as the lane's: the stable's roof stands right beside it, and behind its north corner lies the lane (`barrierLane`)
   b.block(D.westWall.x0, D.w1.z0, D.westWall.x1, D.lane.z0, LADDER.barrierLane, 'stone', 'court-wall');
-  const E = D.eastWall, P = E.postern;
-  b.block(E.x0, D.w1.z0, E.x1, P.z0, W, 'stone', 'court-wall');
-  b.slab(E.x0, P.head, P.z0, E.x1, W, P.z1, 'stone', 'lintel');
-  b.block(E.x0, P.z1, E.x1, E.spineFrom, W, 'stone', 'court-wall');
+  const E = D.eastWall;
+  // Postern removed on the user's word: flush plain stone wall from W1 to spineFrom (no doorway, lintel, or recess).
+  b.block(E.x0, D.w1.z0, E.x1, E.spineFrom, W, 'stone', 'court-wall');
   b.block(E.x0, E.spineFrom, E.x1, E.z1, S, 'stone', 'court-wall');
 
   // THE LANE's SOUTH WALL (z 822 … 823.5): west of G-D to the rim, G-D to x 29 at 83, x 29 to the x 62 wall at 86.2
