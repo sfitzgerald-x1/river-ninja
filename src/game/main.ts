@@ -1177,7 +1177,7 @@ const hooks: LoopHooks = {
 
     const dt = paused || runEnded ? 0 : frameDt;
     const hv: HudView = components.hudView(sim, paused);
-    stage.scene.userData.fireCharge = !runEnded && !awaitingStart && spawnT <= 0 && pv && !hv.dead && hv.fireCharge?.holding ? hv.fireCharge : undefined;
+    stage.scene.userData.fireCharge = !runEnded && !awaitingStart && spawnT <= 0 && pv && pv.anim !== 'chargeWindup' && !hv.dead && hv.fireCharge?.holding ? hv.fireCharge : undefined;
     chars.sync(views, dt, t);
     const projectiles = sim.projectiles.map((p) => p.view());
     chars.syncProjectiles(projectiles, dt, t);

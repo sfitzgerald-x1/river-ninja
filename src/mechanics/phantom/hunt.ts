@@ -9,10 +9,8 @@
 //     if he keeps the velocity he had then. A straight sprinter who never dodges takes it (20 / 20); a STOP, a TURN or a
 //     ROLL on the mark clears it (20 / 20 each). Marks and tells unchanged; every other phantom unchanged.
 //   - WAVES AND LULLS (HUNT_WAVES, above; huntfield's wave rows): stalked, struck, stalked — never continuous pressure.
-//   - THE PUNISH WINDOW (the Lead's rule): AFTER ITS CUT RESOLVES, HIT OR MISS, A HUNTER STANDS ITS FULL ORDINARY RECOVERY
-//     (PHANTOM.recover), materialised and targetable, before it may phase to a shadow — a lull or a wave's end never
-//     shortens it, nor does a hit that ends the recovery early (huntwaves' window rows); then HUNT_STAND.after more on
-//     foot (no phasing, no new strike from it).
+//   - THE PUNISH WINDOW: after short recovery it stays solid and fights on foot, even as the wave ends. Before the
+//     lull it can answer once with its own warned leap. A pair broken by death or injury falls back early.
 //   - NO HIGH TOPS (the Lead's ruling on the boss reviewer's 6 m platform): a hunt assumes its bounds hold no standable
 //     top beyond the phantom's reach (APPEAR.strikeUp, 2.0 m above the ground round it) — the level's to keep; hunt
 //     validation (`huntMembership().tops`) reports one, never throws. Meanwhile a striker with no strike of any kind
@@ -41,7 +39,7 @@ import { MOVE, NINJA } from '../shared/tuning';
 export type { Hunt };
 
 /** WAVES AND LULLS (the Mechanics Lead's ruling on the real forest's rows): the pack attacks in a WAVE of up to `wave`
- *  telegraph starts (hunt-wide ≥ startGap apart; a cancelled or missed attempt and a killed teller count), then FALLS
+ *  opening attacks (different hunters ≥ startGap apart; an on-foot counter is not a new entrance), then FALLS
  *  BACK — every striker a shadow, no telegraph starts — for a LULL that ends after `lull` s or once he has travelled
  *  `lullTravel` m (XZ) since the wave's last start, whichever first; then the next wave by ordinary marked arrivals.
  *  Mutable for the sizing bench; the chosen cell is the shipped default. */
@@ -80,7 +78,7 @@ export const HUNT_QUIET = { back: 4, leave: 3.5 };
  *  identity test that proves publishing it changes no gameplay state. */
 export const HUNT_AIM = { publish: true };
 /** THE STAND (s): after its recovery a striker stays on foot, materialised and targetable, `after` s longer before it may
- *  phase or strike again — the punish window: fighting back pays in kills. The user's pick (2026-12-22: option A, 3 s).
+ *  phase. It is free to move and answer back during those seconds, not planted in recovery.
  *  Mutable for the bench. */
 export const HUNT_STAND = { after: 3 };
 /** HOLD WHILE PUNISHED (the Lead's e68b6657): while he is PUNISHING a striker that stands its recovery or its stand, no
@@ -123,7 +121,11 @@ export const HUNT = {
   callRadius: 30,
   callAheadDeg: 60,
   /** at most this many STRIKERS at once (arrivals not yet materialised included) */
-  strikers: 3,
+  strikers: 2,
+  /** A close exchange, not a third reinforcement. The rest of the punish window is fought on foot. */
+  recover: 0.3,
+  counterAfter: 0.85,
+  warpCooldown: 3,
   /** telegraph starts by DIFFERENT hunters at least this far apart (s; a lone striker keeps its own cooldown) */
   startGap: 2.5,
   /** a woken hunter's first telegraph no earlier than this after the wake cue (s), its first cut no earlier than cutAfter */

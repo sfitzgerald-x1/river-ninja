@@ -21,7 +21,7 @@ import { fireDeck } from './fireDeck';
 import { FireRain } from './fireRain';
 import { RainMarks } from './rainMarks';
 import { FireCages } from './fireCage';
-import { CUT_MARK_STAMPS, CutMarks } from './cutMarks';
+import { CutMarks } from './cutMarks';
 import { HuntMarks } from './huntMarks';
 import { remember } from './recent';
 import { clearWhites, noteBodies, noteWhite, silent, WHITE_AMBUSH } from './whiteAmbush';
@@ -178,7 +178,7 @@ const ghostPose = [
 ];
 /** Kicked-up earth, and the shade of kicked-up snow. */
 const maple = [new T.Color('#9f4522'), new T.Color('#d57a23')], blossom = [new T.Color('#ef9fa5'), new T.Color('#ffe1da')];
-const earth = new T.Color('#6d5133'), snowShade = new T.Color('#9db0c4');
+const earth = new T.Color('#6d5133'), snowShade = new T.Color('#9db0c4'), snowLight = new T.Color('#f5fbff');
 class Fleck {
   pos = new T.Vector3(); vel = new T.Vector3();
   life = 0; age = 0; size = 0; stretch = 0; gravity = 0; rotation = 0; tilt = 0;
@@ -254,12 +254,11 @@ export class InkVfx implements VfxSystem {
   private ribbons?: Batch;
   private stamps?: Batch;
   private decals?: Batch;
-  /** Its own floor batch (a feint's three wedges would crowd every other floor mark out of `decals`); hidden, so no
-   *  draw call, while no mark is up. */
+  /** Wisp arrivals and charge paths only; sword hit areas aren't projected. */
   private cutDecals?: Batch;
   /** The Hollow Ronin's marked cuts ('cutWedge' ground tells). */
   readonly cutMarks = new CutMarks();
-  /** The wisps' tells: where one will rise, and a charge's path and planted cut (drawn in the cut-mark batch). */
+  /** The wisps' tells: where one will rise, and a charge's path. */
   readonly wispTells = new WispTells();
   /** The hunt's ground warnings drawn over the canes (the 2D overlay): see huntMarks.ts. */
   readonly huntMarks = new HuntMarks();
@@ -555,7 +554,7 @@ export class InkVfx implements VfxSystem {
     this.stamps = new Batch(scene, this.flecks.length + 6 * this.strokes.length + WARNING_STAMPS + this.flashSlots, 'stamps');
     this.ribbons = new Batch(scene, 8 * this.strokes.length, 'ribbons', this.stamps, this.flashWindows);
     this.decals = new Batch(scene, 3 * this.strokes.length, 'decals', this.stamps);
-    this.cutDecals = new Batch(scene, CUT_MARK_STAMPS + WISP_STAMPS, 'decals', this.stamps); this.cutDecals.mesh.name = 'Ink cut marks';
+    this.cutDecals = new Batch(scene, WISP_STAMPS, 'decals', this.stamps); this.cutDecals.mesh.name = 'Ink cut marks';
     this.drops = new Batch(scene, this.flecks.length, 'drops', this.stamps, this.flashWindows);
     this.encounters = new Encounters(camera, this.stamps, this.ribbons, this.decals);
     this.rain = new FireRain(camera, this.stamps, this.decals);
@@ -720,6 +719,8 @@ export class InkVfx implements VfxSystem {
       // Spills start at hit height; rings already have an authoritative event origin.
       if (s.type === 'spill') s.pos.y = support.y;
     }
+    // Sample the contact once, before the decal is lifted off the deck.
+    if (s.type === 'skid' && this.snowOnSurface?.(s.pos.x, support?.y ?? nearY, s.pos.z)) s.color = snowShade;
     s.pos.addScaledVector(s.normal, lift);
   }
   private hit(e: GameEvents['hit']) {
@@ -1025,13 +1026,13 @@ export class InkVfx implements VfxSystem {
   }
 
   // A low fan receding from the heel. The character rig owns the tiny toe-local accents.
-  private kick(pos: Vec3, dir: Vec3, power: number, air = false) {
+  private kick(pos: Vec3, dir: Vec3, power: number, air = false, dust = ink) {
     const r = this.rand;
     for (let i = 0; i < 23 * power; i++) {
       const fog = i % 4 === 0;
       const size = fog ? r.range(0.98, 1.42) : r.range(0.025, 0.084);
       const f = this.particle(pos, fog ? Stamp.Mist : i % 3 ? Stamp.Bead : Stamp.Brush,
-        i % 5 === 0 ? paper : ink, size * power, r.range(0.2, 0.37));
+        dust === snowShade ? (i % 3 ? snowLight : snowShade) : i % 5 === 0 ? paper : ink, size * power, r.range(0.2, 0.37));
       const side = (i % 2 ? -1 : 1) * r.range(0.4, 2.9) * power;
       f.pos.addScaledVector(dir, -r.range(0.11, 0.47)); f.pos.y += air ? 0.57 : 0.08;
       f.vel.copy(dir).multiplyScalar(-r.range(1.4, 5.4) * power);
@@ -1073,7 +1074,7 @@ export class InkVfx implements VfxSystem {
       const s = this.stroke('skid', pos, 0.54);
       this.ground(s, 0.04); s.dir.copy(this.travel).projectOnPlane(s.normal).normalize();
       s.radius = this.lastSpeed * 0.19;
-      this.kick(pos, this.travel, 1.17);
+      this.kick(pos, this.travel, 1.17, false, s.color);
       this.skidCooldown = 0.24;
     }
     this.travel.set(vel.x, 0, vel.z).normalize();
@@ -1679,7 +1680,7 @@ export class InkVfx implements VfxSystem {
           }
           return;
         }
-        // A hunter's marked arrival during a hunt: its spot and its cut drawn over the canes; its vanish withdraws it.
+        // A hunter's marked arrival during a hunt: its spot drawn over the canes; its vanish withdraws it.
         if (e.phase === 'appear') this.huntMarks.appear(e, (this.actor(e.actorId)?.ninjaClass ?? 'phantom') === 'phantom');
         else this.huntMarks.withdraw(e.actorId);
         // An echo he summoned (`summonedBy`) that is struck and vanishes in the same tick dissolves in a burst of ink.
@@ -1758,6 +1759,7 @@ export class InkVfx implements VfxSystem {
       }),
       bus.on('chargeRelease', e => {
         this.cancel('charge', e.ownerId);
+        this.breath?.releaseWave(e);
         const s = this.stroke('spin', e.pos, 0.41 + 0.11 * e.charge, e.ownerId);
         this.ground(s, 0.09); s.radius = e.radius; s.power = unit(e.charge);
         this.dust(s.pos, 1.52, false, false); this.shake(0.39 + s.power * 0.27);
@@ -1827,9 +1829,10 @@ export class InkVfx implements VfxSystem {
       }),
       bus.on('dodge', e => {
         this.cancel('window', e.id);
-        this.kick(e.pos, e.dir, 1.32, e.air);
+        const dust = !e.air && this.snowOnSurface?.(e.pos.x, e.pos.y, e.pos.z) ? snowShade : ink;
+        this.kick(e.pos, e.dir, 1.32, e.air, dust);
         if (!e.air && this.player?.id === e.id) this.stir(e.pos, 4);
-        const s = this.stroke('dodge', e.pos, 0.22, e.id); s.dir.copy(e.dir); s.power = e.air ? 1 : 0;
+        const s = this.stroke('dodge', e.pos, 0.22, e.id); s.dir.copy(e.dir); s.power = e.air ? 1 : 0; s.color = dust;
       }),
       bus.on('perfectDodge', e => {
         this.perfect = 1; const s = this.stroke('flash', e.pos, 0.28); s.pos.y += 0.85; s.color = pink;
@@ -2470,7 +2473,7 @@ export class InkVfx implements VfxSystem {
               skid.dir.copy(s.dir).projectOnPlane(skid.normal).normalize();
               // Both brushes start on the same slope. Only their origins diverge.
               s.normal.copy(skid.normal); s.dir.copy(skid.dir);
-              this.kick(owner.pos, skid.dir, 1.03);
+              this.kick(owner.pos, skid.dir, 1.03, false, skid.color);
             }
           }
           if (owner.anim === (low ? 'slideAttack' : 'sprintAttack')) {
@@ -2622,7 +2625,8 @@ export class InkVfx implements VfxSystem {
         }
         const draw = s.power && kind === 'archer';
         const size = draw ? 2.07 : s.color === gold ? 1.92 : 1.36;
-        const cap = kind === 'phantom' ? Math.max(0, 0.37 * this.depth(s.pos) / this.portalZoom) : Infinity;
+        // Keep the same star, a little broader against the white maze now that it warns alone.
+        const cap = kind === 'phantom' ? Math.max(0, (tk === 'leap' ? 0.43 : 0.37) * this.depth(s.pos) / this.portalZoom) : Infinity;
         const near = draw ? 1 - farness(this.depth(s.pos)) : 1; if (near <= 0) break; // (at a distance: `bowSigns`)
         this.glint(s.pos, near * Math.min(cap, size * (0.59 + t * t + Math.sin(15 * t) * 0.08)), s.color);
         if (draw) this.billboard(s.pos, Stamp.Brush, near * size * (0.5 + t), 0.054, -0.19, paper, 0.92);
@@ -2715,6 +2719,8 @@ export class InkVfx implements VfxSystem {
       }
       case 'wake':
       case 'skid': {
+        // On snow the existing kick carries the powder; don't overprint the trough with ink.
+        if (s.color === snowShade) break;
         const wet = s.type === 'wake';
         this.tangent.crossVectors(s.normal, s.dir);
         const length = s.radius * (wet ? 0.62 + t * 1.05 : 0.54 + 0.46 * unit(t * 4));
@@ -2741,7 +2747,7 @@ export class InkVfx implements VfxSystem {
         if (dt && s.count < s.age * 25) {
           s.count++;
           this.ghost(s);
-          this.scatter(s.pos, s.dir, 4, 1.2, 0.067, ink, Stamp.Brush);
+          this.scatter(s.pos, s.dir, 4, 1.2, 0.067, s.color, Stamp.Brush);
         }
         if (actor) s.pos.copy(actor.pos); else s.pos.addScaledVector(s.dir, dt * 10);
         break;
@@ -3060,7 +3066,7 @@ export class InkVfx implements VfxSystem {
           skid.pos.x += this.v.z * 0.32 * this.scuffSide; skid.pos.z -= this.v.x * 0.32 * this.scuffSide;
           this.ground(skid, 0.04); skid.radius = 1.5;
           skid.dir.copy(this.v).projectOnPlane(skid.normal).normalize();
-          this.tagOwner = a.id; this.kick(skid.pos, this.v, 0.75); this.tagOwner = -1;
+          this.tagOwner = a.id; this.kick(skid.pos, this.v, 0.75, false, skid.color); this.tagOwner = -1;
         }
         this.scuff = (this.scuff + step - marks * scuffStride) % scuffStride;
       }
@@ -3258,7 +3264,7 @@ export class InkVfx implements VfxSystem {
       if (age <= METEOR_IMPACT) m.drawImpact(age, this.camera, this.stamps);
       if (m.endSeen) m.active = false; // (its end's own frame was drawn; the next is not)
     }
-    if (this.cutDecals) this.cutMarks.draw(time, this.cutDecals, this.casterDown);
+    this.cutMarks.update(time, this.casterDown);
     if (this.cutDecals) this.wispTells.draw(time, this.cutDecals, this.casterDown);
     if (this.decals) this.gateNudge.draw(time, this.views, this.decals);
     if (!this.ended) this.peonySpells.draw(this.stamps, this.camera, this.scene, views, projectiles, time);
@@ -3325,6 +3331,7 @@ export class InkVfx implements VfxSystem {
       } else if (shot.kind === 'cleaver') this.encounters!.flyingCleaver(shot.pos, shot.vel);
     }
     for (const b of this.boltMarks) if (b.id >= 0 && !b.seen) b.id = -1; // landed, cut or gone
+    if (!this.ended && !this.camera.userData.cinematic && player) breath.swordFire(simDt, player, data.weaponTips?.get(player.id), this.sample, this.lowFire);
     breath.finish();
     this.rain?.finish(simDt, views, flameOf(this.scene), this.sample);
     if (!this.ended && this.scene) {
@@ -3522,7 +3529,7 @@ export class InkVfx implements VfxSystem {
       if (player && this.hiding.active) this.hiding.edge(c, w, h, this.camera, _time, this.offscreen, player);
     }
     // The hunt's ground warnings, over the canes (and over every scene pass and post: this overlay is drawn last).
-    if (this.huntMarks.active) this.huntMarks.draw(c, project, this.actorFn, this.player, this.camera?.position, this.views); // (he draws in front of a mark beyond him)
+    if (this.huntMarks.active) this.huntMarks.draw(c, project, this.player, this.camera?.position); // (he draws in front of a mark beyond him)
     // A hunt arrival's screen cue (its eye in frame, its edge arrow off it) for its WHOLE warning (0.8 s): its portal's
     // stroke draws it for the portal's 0.5 s; after that, while the arrival is live, it is drawn here.
     if (this.huntMarks.active && this.camera) { this.cueCtx = c; this.cueW = w; this.cueH = h; this.huntMarks.eachArrival(this.arrivalCueFn); }
