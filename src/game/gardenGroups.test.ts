@@ -1453,20 +1453,43 @@ describe("the garden's four seasons in the game (seed 1)", () => {
     expect([theirs.alive(), stuck.alive(), his.alive()], 'cut, for whoever still holds it').toEqual([false, true, false]);
   }, T);
 
-  it('the Lady struck in the one step between his foot on the seal’s ground and the beginning, her shutters shut: she comes down beside nobody and is back at her post', () => {
-    const p = page(), id = C[3].keepers[0], she = (): Actor => p.enemy(id)!, post = { ...she().pos };
-    const stage = (): string => (she() as unknown as { debug(): { stage: string } }).debug().stage, moved = (): number => Math.hypot(she().pos.x - post.x, she().pos.y - post.y, she().pos.z - post.z);
-    p.step();
-    // (the corner of that ground nearest to where she fights: 2.5 m)
-    p.go({ x: 22, y: p.sim.physics.groundHeight(22, 856, P.floor + palaceLift(p.level) + 1).y, z: 856 });
-    p.strike(id, 5);
-    expect([p.state(), stage()], 'struck before it begins, she is called down').toEqual(['waiting', 'down']);
-    let far = 0;
-    for (let n = 0; n < 12 / FIXED_DT; n++) {
+  it('nobody of the garden can be struck before it has begun: not in the one step between his foot on the seal’s ground and the beginning, and not after a season is lost', () => {
+    const stage = (a: Actor): string => (a as unknown as { debug(): { stage: string } }).debug().stage, lady = C[3].keepers[0];
+    for (const won of [0, 2]) {
+      const p = page(won ? emptySave({ gardenSeasons: won }) : null), corner: Vec3 = { x: 22, y: p.sim.physics.groundHeight(22, 856, P.floor + palaceLift(p.level) + 1).y, z: 856 };
+      const strikeAll = (when: string): void => {
+        const there = [1, 2, 3, 4].map((g) => C[g as Season].keepers[0]).filter((id) => p.living([id]).length);
+        expect(there, when).toContain(lady);
+        for (const id of there) {
+          const a = p.enemy(id)!, r = deliverHit(p.picture(), a, makeHit(p.player, a, { kind: 'swipe', damage: 5, knockback: 0, heavy: true })) as { applied: boolean };
+          expect([id, r.applied, a.hp() === a.maxHp()], `${when}: turned`).toEqual([id, false, true]);
+        }
+        expect(stage(p.enemy(lady)!), when).toBe('perch');
+      };
+      p.go(corner);
+      expect(p.state()).toBe('waiting');
+      strikeAll(`${won} won, before the first step`);
+      p.go(p.outside);
       p.step();
-      far = Math.max(far, moved());
+      p.go(corner);
+      expect(p.state()).toBe('waiting');
+      strikeAll(`${won} won, before it begins`);
+      p.step();
+      expect(p.state()).toBe('fighting');
+      p.until(() => !p.garden.entrance.active, 20, 'its opening is over');
+      p.go(p.outside);
+      p.until(() => p.state() === 'waiting', 16, 'it is lost');
+      p.go(corner);
+      strikeAll(`${won} won, lost once`);
+      p.step();
+      p.until(() => p.garden.entrance.active, 3, 'it begins again');
+      // (and once it has begun, blows count as ever)
+      p.until(() => !p.garden.entrance.active, 20, 'its opening is over again');
+      const red = p.living(p.sim.actors.filter((a) => a.faction === 'enemy').map((a) => a.id)).find((id) => !standsBy(p.sim.physics, { id }))!;
+      p.go(p.foot);
+      p.strike(red);
+      expect(p.living([red]), 'begun: he falls').toEqual([]);
     }
-    expect([p.state(), standsBy(p.sim.physics, { id }), far < 0.01, stage()]).toEqual(['fighting', true, true, 'perch']);
   }, T);
 
   it('autumn starts over: her ghosts are gone and rise anew, and the pagoda’s lamps, out with its archers, are lit again', () => {
