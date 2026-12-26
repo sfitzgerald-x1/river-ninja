@@ -1048,7 +1048,7 @@
       "the palace fortress's garrison (seed 1) > the gates' floor groups stand inside the court that counts them; the gallery's archers in none",
       "the palace fortress's garrison (seed 1) > the waiting heavy: 3020 after the hall's red; at his post, in his own space, no red's post within 6 m of him",
       "the palace fortress's garrison (seed 1) > the white assassins' groups: 502 and 514 only; every member the same; armed by groups that exist; each leash within its court and clear of the forts; every member inside its leash",
-      "the palace fortress's garrison (seed 1) > the forecourt's five stand exactly where `FORECOURT.posts` puts them, the two reds 10 m back toward his doors; whites only in courts",
+      "the palace fortress's garrison (seed 1) > the forecourt's five stand exactly where `FORECOURT.posts` puts them, the two reds back beside his doors; whites only in courts",
       "the palace fortress's garrison (seed 1) > nobody on the level is held in reserve"
     ],
     "src/world/journey/palace/gate1Top.test.ts": [

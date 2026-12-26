@@ -243,10 +243,10 @@ describe("the palace fortress's garrison (seed 1)", () => {
     return box3(x - 9, y - 0.3, z - 7.6, x + 9, y, z + 7.6);
   };
 
-  it("the forecourt's five stand exactly where `FORECOURT.posts` puts them, the two reds 10 m back toward his doors; whites only in courts", T, () => {
+  it("the forecourt's five stand exactly where `FORECOURT.posts` puts them, the two reds back beside his doors; whites only in courts", T, () => {
     const five = ours.filter((e) => e.groupId === 513 || e.groupId === 514).map((e) => [e.pos.x, e.pos.z, e.groupId, e.class]);
-    // (the great stair comes up where the reds stood: `garrisonOf`)
-    expect(five).toEqual(FORECOURT.posts.map(([x, z, g, cls]) => [x, g === 513 ? z + 10 : z, g, cls]));
+    // (the great stair comes up where the reds stood, and the shrine at its head is a rest: `garrisonOf`)
+    expect(five).toEqual(FORECOURT.posts.map(([x, z, g, cls]) => (g === 513 ? [Math.sign(x) * 8.5, 930.5, g, cls] : [x, z, g, cls])));
     for (const p of POSTS) if (p.class === 'phantom' && ours.some((e) => e.id === p.id)) expect(space.get(p.space)!.kind, `${p.id}`).toBe('court');
   });
 

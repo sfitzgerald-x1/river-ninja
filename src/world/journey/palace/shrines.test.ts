@@ -158,7 +158,7 @@ describe("the palace's shrines", () => {
       const L = journey(seed);
       const rows: [string, number, [number, number][]][] = [
         ['SANMON', 3005, [[26, 799.5], [14, 801.5]]], // (the drill squad on the dais)
-        ['FORECOURT', 3033, [[0, 922], [-10, 924]]], // (the west red in the reshaped forecourt)
+        ['FORECOURT', 3033, [[0, 922], [-8.5, 926]]], // (the west red in the reshaped forecourt)
       ];
       for (const [key, id, way] of rows) {
         const s = ACTIVE.find((q) => q.key === key)!, post = postsOf(L).find((q) => q.id === id)!;
@@ -250,6 +250,8 @@ describe("the palace's shrines", () => {
       const five = L.spawns.enemies.filter((e) => e.groupId === 513 || e.groupId === 514).map((e) => ({ id: e.id, d: Math.hypot(e.pos.x - c.x, e.pos.z - c.z) }));
       expect(five.length).toBe(5);
       expect(five.filter((q) => q.d < 16)).toEqual([]);
+      // (the two reds are awake and see 16 m: 3 m round the shrine is a rest, `fullWalk.test.ts`)
+      expect(five.filter((q) => (q.id === 3033 || q.id === 3034) && q.d < 19)).toEqual([]);
     });
 
   // NEVER THROUGH A WALL (the captain's reach rule and its 5 m level rule, `shrineBarriers.ts`): a death would put him past it

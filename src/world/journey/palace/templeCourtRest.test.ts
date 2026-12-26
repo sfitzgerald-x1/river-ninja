@@ -5,7 +5,7 @@ import { beforeAll, describe, expect, it } from 'vitest';
 import type { Actor, EnemySpawn, Level } from '../../../core/contract';
 import { FIXED_DT } from '../../../core/contract';
 import { emptyInput } from '../../../core/input';
-import { box3, type Vec3 } from '../../../core/math';
+import { box3, Rng, type Vec3 } from '../../../core/math';
 import { PhysicsWorld } from '../../../core/physics';
 import { Sim } from '../../../core/sim';
 import { components } from '../../../game/registry';
@@ -106,10 +106,10 @@ describe("shrine 23 at the garden's entrance, the lane alive behind its wall, th
     expect(bad.slice(0, 5)).toEqual([]);
   }, T);
 
-  interface Run { groups: readonly number[]; /** who must be alive */ there: readonly number[]; /** s he stands */ stand: number; /** put down here; else where the game puts him after a death */ at?: Vec3; way?: readonly { x: number; z: number }[]; sprint?: boolean }
+  interface Run { groups: readonly number[]; /** who must be alive */ there: readonly number[]; /** s he stands */ stand: number; /** put down here; else where the game puts him after a death */ at?: Vec3; way?: readonly { x: number; z: number }[]; sprint?: boolean; /** s he then strolls about, anywhere within 3 m of the shrine */ wander?: number }
   /** `groups` at their rounds, every gate shut; he is put back, stands, then goes along `way`: whatever anyone did about it. While he stands the garden's eight stay
    *  at their posts (the lane's people have rounds to walk) */
-  const run = (n: number, { groups, there, stand, at, way = [], sprint = false }: Run): string => {
+  const run = (n: number, { groups, there, stand, at, way = [], sprint = false, wander = 0 }: Run): string => {
     const M = structuredClone(L);
     const sim = new Sim(M, { activation: true }), player = components.createPlayer(sim, M) as unknown as Player, log: string[] = [];
     sim.physics.setDynamicSolids(shutGates(M));
@@ -128,6 +128,15 @@ describe("shrine 23 at the garden's entrance, the lane alive behind its wall, th
     const strayed = () => { for (const p of COURT_POSTS) { const a = foes().find((q) => q.id === p.id), off = a ? Math.max(Math.hypot(a.pos.x - p.at[0], a.pos.z - p.at[2]), p.at[1] + UP - a.pos.y) : 0; if (off > AT_POST) note(`${p.id} ${off.toFixed(1)} m off his post`); } return log.length > 0; };
     for (let k = Math.round(stand / FIXED_DT); k > 0 && !look() && !strayed(); k--) sim.step(still(), FIXED_DT);
     if (!log.length && !at) { const off = Math.hypot(player.pos.x - S.x, player.pos.z - S.z); if (off > 0.6) note(`he stands ${off.toFixed(2)} m from the shrine`); }
+    if (!log.length && wander) {
+      const t1 = sim.time, rng = new Rng(0x5e17 + n * 977), spots = places(3);
+      let far = 0;
+      while (!log.length && sim.time - t1 < wander) {
+        const q = spots[Math.floor(rng.next() * spots.length)];
+        driveRoute(sim, player, [{ x: player.pos.x, z: player.pos.z }, q], { legTimeout: 1.5, arrive: 0.4, onStep: () => { far = Math.max(far, Math.hypot(player.pos.x - S.x, player.pos.z - S.z)); return look() || strayed() ? 'noticed' : null; } });
+      }
+      if (!log.length && far < 2) note(`he strolled only ${far.toFixed(1)} m from the shrine: this shows nothing`);
+    }
     if (!log.length && way.length) {
       const raw = sim.step.bind(sim);
       if (sprint) sim.step = (given, dt) => { const i = given ?? emptyInput(); return raw({ ...i, down: { ...i.down, sprint: true }, held: { ...i.held, sprint: 1 } }, dt); };
@@ -151,6 +160,12 @@ describe("shrine 23 at the garden's entrance, the lane alive behind its wall, th
     const bad: string[] = [];
     for (let n = 0; n < RUNS; n++) { const what = run(n, { groups: [...LANE, ...GARDEN], there: [...BEHIND, ...EIGHT], stand: STAND }); if (what) bad.push(`run ${n}: ${what}`); }
     console.log(`SHRINE 23 after a death: ${RUNS - bad.length} of ${RUNS} quiet for ${STAND} s${bad.length ? ` | ${bad.join(' | ')}` : ''}`);
+    expect(bad).toEqual([]);
+  }, T);
+  it(`a rest at shrine 23 before the garden has begun: he stands ${STAND} s and strolls ${STAND} s within 3 m of it, the garden's eight and the lane's people alive: ${RUNS} of ${RUNS} nobody notices`, () => {
+    const bad: string[] = [];
+    for (let n = 0; n < RUNS; n++) { const what = run(n, { groups: [...LANE, ...GARDEN], there: [...BEHIND, ...EIGHT], stand: STAND, wander: STAND }); if (what) bad.push(`run ${n}: ${what}`); }
+    console.log(`SHRINE 23 stroll: ${RUNS - bad.length} of ${RUNS} quiet${bad.length ? ` | ${bad.join(' | ')}` : ''}`);
     expect(bad).toEqual([]);
   }, T);
   it(`he rests there ${REST} s, the garden's eight at their posts, the lane's people at their rounds: ${RUNS} of ${RUNS} nobody notices`, () => {
