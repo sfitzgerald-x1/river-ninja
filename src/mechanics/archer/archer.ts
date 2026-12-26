@@ -42,15 +42,17 @@ import { bodyBox, type Body, type PhysicsWorld } from '../../core/physics';
 import { groundTop, hazardAt, JUMP_CLEARANCE, NinjaActor, Squad, squadFor, Steering, type SquadMember, type SteerResult } from '../enemies';
 import { GroundNear, type GroundAsked } from '../enemies/steer';
 import { keepOnSide } from '../enemies/edge';
+import { fanHold, fanRun, tideFan } from '../enemies/tideFan';
+import { emptyTideRepoStats, findTideSpot, TIDE_REPO } from './tideReposition';
 import { groundTopY, type GroundTop } from '../enemies/steer';
 import { deliverHit, Health, launchOf, makeHit, NO_HIT, type HitResultEx, type MechanicsHitInfo } from '../shared/damage';
 import { justArrived } from '../shared/arrival';
-import { battleOf, closedGround, edgeBetween, heldGround, keepsToEdge, onActiveGround, onGround as inBoxes, standsBy, wrongSide } from '../shared/battle';
+import { arrivedInAct, battleOf, closedGround, edgeBetween, heldGround, inArena, keepsToEdge, nearestInArena, onActiveGround, onGround as inBoxes, standsBy, wrongSide } from '../shared/battle';
 import { bodyNearby, memberAtRest } from '../shared/rest';
 import { bossHoldsAlliesAt, classVariance, isBossActor, isEnemyActor, throwShuriken, type AlertReason, type EnemyActor, type EnemyDeps } from '../shared/enemy';
 import { facingWedge, HitOnce, hostileTo, swipePlaneNormal, targetsInWedge, type Wedge } from '../shared/hitbox';
 import { applyGravity, isUnstandableTop, offTrunkTop, onCapAt, placeOnGround } from '../shared/kinematics';
-import { assassinationOpening, canHear, canSee, detectionRate, isPhased, isUnawareForAssassination, REAR_STARTLE, inRearArc, stealthOf, walkerSpeed, type Sighting } from '../shared/perception';
+import { assassinationOpening, canHear, canSee, detectionRate, inPicture, isPhased, isUnawareForAssassination, REAR_STARTLE, inRearArc, stealthOf, walkerSpeed, type Sighting } from '../shared/perception';
 import { applySeparation, passesThroughBodies } from '../shared/separation';
 import { inShrineQuiet } from '../shared/shrineQuiet';
 import { clearStarGuard, makeStarGuard, onStarGuard, starEvadeView, type StarEvasion, type StarThrow } from '../shared/starGuard';
@@ -864,7 +866,24 @@ export class ArcherActor implements EnemyActor, PressureArcher {
   /** Movement/plan rays stopped at the active act's ground edge; always 0 outside a battle with `ground`. */
   retreatGroundRefused = 0;
   private actGroundBat: ReturnType<typeof battleOf> = undefined;
+  private actArrived = false;
+  /** Remembered: true once this arrived archer has stood inside `inArena` during this act (protects posted bows off-ground). */
+  private actWasInside = false;
+  private returningToAct = false;
+  /** Pure box-arithmetic inArena/onActiveGround checks in battles with acts (0 outside). */
+  actGroundChecks = 0;
+  /** Calls to nearestInArena (only runs in steps where an arrived act archer is outside the strip). */
+  actNearestCalls = 0;
   private otherGroundAt = -Infinity;
+  /** Tide-bow repositioning into picture + line (Lead 5ffa7c53 / ae09756d); always 0 for non-tide & posted archers. */
+  readonly tideRepoStats = emptyTideRepoStats();
+  private tideBadT = 0;
+  private tideDwellUntil = -Infinity;
+  private tideGoal: Vec3 | null = null;
+  private tideVias: Vec3[] = [];
+  private tideRetryAt = -Infinity;
+  private tideProg: { d: number; at: number } | null = null;
+  private tideUnreached: { pos: Vec3; until: number }[] = [];
   /** The other group last within `otherGround.fight` m of him, and when. */
   private fightOf = { groupId: -1, at: -Infinity };
   /** Her reach on this step (reachNow). */
@@ -1778,7 +1797,18 @@ export class ArcherActor implements EnemyActor, PressureArcher {
   // ---------------------------------------------------------------- update
   update(ctx: SimContext): void {
     const actBat = battleOf(ctx.level, this.groupId);
-    this.actGroundBat = actBat?.ground && onActiveGround(ctx.physics, actBat, this.pos.x, this.pos.z, this.pos.y) ? actBat : undefined;
+    const hasActs = !!actBat?.acts?.length && !!actBat.ground;
+    this.actArrived = hasActs && !this.dead && !this.retired && arrivedInAct(ctx.physics, this);
+    let wasOnAct = false;
+    if (this.actArrived && actBat) {
+      this.actGroundChecks++;
+      wasOnAct = inArena(ctx.physics, this, this.pos.x, this.pos.z, this.pos.y);
+      if (wasOnAct) this.actWasInside = true;
+      this.actGroundBat = this.actWasInside ? actBat : undefined;
+    } else {
+      this.actWasInside = false;
+      this.actGroundBat = actBat?.ground && onActiveGround(ctx.physics, actBat, this.pos.x, this.pos.z, this.pos.y) ? actBat : undefined;
+    }
     const bound = !this.retired && this.bound(ctx);
     if (this.retired || (!bound && !this.guardBox)) return this.step(ctx);
     const from = { ...this.pos };
@@ -1787,6 +1817,16 @@ export class ArcherActor implements EnemyActor, PressureArcher {
     this.step(ctx);
     if (this.admission !== 'admitted') return;
     keepOnSide(ctx, this.steer.closed, from, this, R, H); // (the edge stops whatever moved her, as a wall does)
+    if (this.actArrived && wasOnAct) {
+      this.actGroundChecks++;
+      if (!inArena(ctx.physics, this, this.pos.x, this.pos.z, this.pos.y)) {
+        keepOnSide(ctx, (_f, x, z) => {
+          this.actGroundChecks++;
+          return !inArena(ctx.physics, this, x, z, this.pos.y);
+        }, from, this, R, H);
+        this.retreatGroundRefused++;
+      }
+    }
     if (!bound) return; // (a box in the field: its border, and no more of a battle's rules)
     if (this.evasion || this.starMove) this.squad?.turn?.keep(this.id, ctx.time); // (a star costs her no place in the queue)
     this.settleTurn(ctx);
@@ -1816,6 +1856,10 @@ export class ArcherActor implements EnemyActor, PressureArcher {
   }
   /** Nothing of hers begins: she stands by, the edge lies between them (or the battle sleeps), or she is off her ground. */
   private silent(ctx: SimContext): boolean {
+    if (this.actArrived && this.actWasInside) {
+      this.actGroundChecks++;
+      if (!inArena(ctx.physics, this, this.pos.x, this.pos.z, this.pos.y)) return true;
+    }
     if (this.offGround(ctx) !== null) return true;
     if (!this.bound(ctx)) return false;
     return standsBy(ctx.physics, this) || this.edge(ctx, ctx.player) || wrongSide(ctx.physics, this, this.pos.x, this.pos.z);
@@ -2135,7 +2179,22 @@ export class ArcherActor implements EnemyActor, PressureArcher {
     } else if (this.flourish > 0) {
       if (this.lastKnown) this.wantYaw = yawToward(this.pos, this.lastKnown);
     } else {
-      switch (this.aware) {
+      let outsideHandled = false;
+      if (this.actArrived && this.actWasInside && !this.keeps) {
+        this.actGroundChecks++;
+        if (!inArena(ctx.physics, this, this.pos.x, this.pos.z, this.pos.y)) {
+          outsideHandled = true; // Even a blocked return may not fall through to an attack.
+          this.actNearestCalls++;
+          const back = nearestInArena(ctx.physics, this, this.pos);
+          if (back) {
+            this.role = 'reposition';
+            this.returningToAct = true;
+            this.moveTo(ctx, back, ARCHER.chaseSpeed, 0.4);
+            this.returningToAct = false;
+          }
+        }
+      }
+      if (!outsideHandled) switch (this.aware) {
         case 'unaware':
           this.behaveUnaware(ctx);
           break;
@@ -2365,12 +2424,13 @@ export class ArcherActor implements EnemyActor, PressureArcher {
         return 'blocked';
       }
     }
-    if (this.actGroundBat && !this.guardBox && (this.wish.x || this.wish.z)) {
+    if (this.actGroundBat && !this.returningToAct && !this.guardBox && (this.wish.x || this.wish.z)) {
       const l = Math.hypot(this.wish.x, this.wish.z);
       const ahead = R + 0.1;
       const ax = this.pos.x + (this.wish.x / l) * ahead;
       const az = this.pos.z + (this.wish.z / l) * ahead;
-      if (!onActiveGround(ctx.physics, this.actGroundBat, ax, az, this.pos.y)) {
+      if (this.actArrived) this.actGroundChecks++;
+      if (this.actArrived ? !inArena(ctx.physics, this, ax, az, this.pos.y) : !onActiveGround(ctx.physics, this.actGroundBat, ax, az, this.pos.y)) {
         this.retreatGroundRefused++;
         this.steer.clearOutputs();
         this.wish = { x: 0, z: 0 };
@@ -2566,7 +2626,13 @@ export class ArcherActor implements EnemyActor, PressureArcher {
       const x = from.x + dir.x * s;
       const z = from.z + dir.z * s;
       if (shut?.({ x: from.x + dir.x * ok, y: prevY, z: from.z + dir.z * ok }, x, z)) break; // (a battle's edge, or her own box)
-      if (this.actGroundBat && !onActiveGround(phys, this.actGroundBat, x, z, prevY)) { this.retreatGroundRefused++; break; }
+      if (this.actGroundBat) {
+        if (this.actArrived) this.actGroundChecks++;
+        if (this.actArrived ? !inArena(phys, this, x, z, prevY) : !onActiveGround(phys, this.actGroundBat, x, z, prevY)) {
+          this.retreatGroundRefused++;
+          break;
+        }
+      }
       if (budget && --budget.left < 0) break;
       // (up to 15 points a sample, 12 bearings in one step: they look at the solids of this stretch, fetched once)
       if (s > until) {
@@ -2721,6 +2787,12 @@ export class ArcherActor implements EnemyActor, PressureArcher {
 
   // ---------------------------------------------------------------- combat
   private combat(ctx: SimContext): void {
+    const fanPt = fanRun(ctx, this);
+    if (fanPt) {
+      this.role = 'reposition';
+      this.moveTo(ctx, fanPt, ARCHER.chaseSpeed, 0.4);
+      return;
+    }
     const P = this.perceivedTarget(ctx);
     if (!P) {
       this.role = 'hold';
@@ -2896,9 +2968,75 @@ export class ArcherActor implements EnemyActor, PressureArcher {
       return;
     }
 
+    // TIDE-BOW REPOSITIONING (Lead 5ffa7c53 / ae09756d): only for unposted bows who came with a tide, after fan release.
+    const hasShotHere = this.seen && range <= this.reachNow(ctx) && ctx.physics.lineOfSight(bow, Pc, isOpenRail);
+    if (tideFan(this) && !fanHold(ctx, this) && !this.watch.length && !this.guardBox && this.fortId === undefined) {
+      const inPic = inPicture(ctx, { x: this.pos.x, y: this.pos.y + 1.3, z: this.pos.z });
+      if (hasShotHere && inPic) {
+        this.tideBadT = 0;
+        if (ctx.time >= this.tideDwellUntil) this.tideDwellUntil = ctx.time + TIDE_REPO.dwellSec;
+        this.tideGoal = null;
+        this.tideVias.length = 0;
+        this.tideProg = null;
+      } else {
+        const dwellHolds = hasShotHere && ctx.time < this.tideDwellUntil;
+        if (!hasShotHere) this.tideDwellUntil = -Infinity;
+        if (!dwellHolds) this.tideBadT += dt;
+        const markUnreached = () => {
+          if (!this.tideGoal) return;
+          this.tideUnreached.push({ pos: { ...this.tideGoal }, until: ctx.time + TIDE_REPO.unreachMemorySec });
+          this.tideRepoStats.unreached++;
+          this.tideGoal = null;
+          this.tideVias.length = 0;
+          this.tideProg = null;
+        };
+        if (this.tideGoal) {
+          const wp = this.tideVias[0] ?? this.tideGoal;
+          const dw = distXZ(this.pos, wp);
+          if (!this.tideProg || dw <= this.tideProg.d - 1.0) this.tideProg = { d: dw, at: ctx.time };
+          if (dw <= 0.65) {
+            if (this.tideVias.length) { this.tideVias.shift(); this.tideProg = null; }
+            else { this.tideGoal = null; this.tideProg = null; this.tideBadT = 0; }
+          } else if (ctx.time - this.tideProg.at >= TIDE_REPO.stallSec) {
+            markUnreached();
+          } else {
+            this.role = 'reposition';
+            const st = this.moveTo(ctx, wp, ARCHER.chaseSpeed * this.variance.speed, 0.5, false);
+            this.wantYaw = facing;
+            if (st === 'blocked') {
+              if (this.tideVias.length) { this.tideVias.shift(); this.tideProg = null; }
+              else markUnreached();
+            }
+            return;
+          }
+        }
+        if (!this.tideGoal && !dwellHolds && this.tideBadT >= TIDE_REPO.standSec - 1e-9 && ctx.time >= this.tideRetryAt && takePlanTicket(ctx)) {
+          this.tideUnreached = this.tideUnreached.filter((u) => u.until > ctx.time);
+          // Read other bows from her own squad/battle only (never scanning the whole journey)
+          const otherBows: Vec3[] = [];
+          const pool = this.squad?.members.values() ?? [];
+          for (const m of pool) {
+            this.tideRepoStats.otherBowVisits++;
+            if (m !== this && m instanceof ArcherActor && m.alive()) otherBows.push(m.pos);
+          }
+          const pick = findTideSpot(ctx, this, P, otherBows, this.tideUnreached.map((u) => u.pos), this.tideRepoStats);
+          this.tideRetryAt = ctx.time + TIDE_REPO.replanSec;
+          if (pick) {
+            this.tideGoal = pick.goal;
+            this.tideVias = pick.vias;
+            this.tideProg = null;
+            this.tideBadT = 0;
+            this.role = 'reposition';
+            this.moveTo(ctx, this.tideVias[0] ?? this.tideGoal, ARCHER.chaseSpeed * this.variance.speed, 0.5, false);
+            this.wantYaw = facing;
+            return;
+          }
+        }
+      }
+    }
+
     // POSITION
     // (Lead aead858b part 3: an archer with a level post does not search at all while she holds it; she plans only once she has left it)
-    const hasShotHere = this.seen && range <= this.reachNow(ctx) && ctx.physics.lineOfSight(bow, Pc, isOpenRail);
     const holdsAuthoredPost =
       (this.watch.length > 0 || this.guardBox !== null || this.fortId !== undefined) &&
       !this.fleeing &&
@@ -3226,6 +3364,7 @@ export class ArcherActor implements EnemyActor, PressureArcher {
   }
 
   private tryDraw(ctx: SimContext, P: Vec3, bow: Vec3): boolean {
+    if (fanHold(ctx, this)) return false;
     const book = this.book!;
     const chest = this.chestAt(P);
     // (the zones, the answer rule, the fort's hold and the squad's books are all evaluated first, in drawAdmits and before
@@ -3836,6 +3975,7 @@ export class ArcherActor implements EnemyActor, PressureArcher {
 
   // ---------------------------------------------------------------- the cornered jab
   private tryJab(ctx: SimContext): void {
+    if (fanHold(ctx, this)) return;
     const sq = this.squad!;
     const landAt = ctx.time + ARCHER.jabTelegraph;
     if (this.silent(ctx)) return;

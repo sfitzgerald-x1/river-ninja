@@ -304,6 +304,26 @@ export function journeyLeg2(ctx: JourneyCtx): LegStructures {
   return P.out;
 }
 
+/** THE RUN FACE AT THE LEAP, its top over the road (m). The user, 2026-12-26: "this wall needs to be a touch taller, its hard to wall run and I often end up climbing it
+ *  accidentally". The leg builds it 3.9 m high, and its hands' reach (body 1.8 + 0.45) took hold of that edge as soon as his feet were 1.65 m up: a plain jump lifts them 2.2,
+ *  and the run lifts him on. `leapFace.test.ts` counts the grabs */
+export const LEAP_FACE_TOP = 5.4;
+/** Raises it, late in the build (`buildJourney`, after everything that plants or clears): its id, foot, length and faces kept: nothing is planted, cleared or numbered by its new height. */
+export function raiseLeapFace(level: Level, leg2?: LegStructures): void {
+  const gap = leg2?.checks.gap;
+  if (!gap?.face) return;
+  const F = gap.face;
+  const same = (b: Box3) => b.min.x === F.min.x && b.min.z === F.min.z && b.max.x === F.max.x && b.max.z === F.max.z;
+  const wall = level.solids.find((s) => s.leg === 2 && s.tag === 'run-rock' && same(s.box));
+  if (!wall) throw new Error('the run face at the leap is not where its leg built it');
+  const top = Math.round((gap.road + LEAP_FACE_TOP) * 1000) / 1000;
+  const raised = (b: Box3): Box3 => ({ min: { ...b.min }, max: { ...b.max, y: top } });
+  // (the level's wall, and the leg's own record of it: `journeyFaces.test.ts` holds the one against the other)
+  leg2!.solids = leg2!.solids.map((s) => (s.tag === 'run-rock' && same(s.box) ? { ...s, box: raised(s.box) } : s));
+  wall.box = raised(wall.box);
+  gap.face = raised(F);
+}
+
 export const feet = (th: (x: number, z: number) => number, x: number, z: number): Vec3 => ({ x, y: Math.round(th(x, z) * 1000) / 1000, z });
 
 /** The ground lips of a washed-out stretch along a path: the last point at road height before the drop, the first after. */

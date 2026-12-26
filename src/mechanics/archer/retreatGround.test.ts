@@ -5,7 +5,7 @@
 import { describe, expect, it } from 'vitest';
 import type { Level } from '../../core/contract';
 import { box3 } from '../../core/math';
-import { setActiveActGround } from '../shared/battle';
+import { setActiveActGround, setArrivedInAct } from '../shared/battle';
 import { ARCHER } from '../shared/tuning';
 import { arena, archerSpawn, at, flatLevel } from './testkit';
 
@@ -107,5 +107,72 @@ describe('battle archer retreat stays on the active act ground (Lead 64d6f7b4)',
     console.log(`[retreat-ground] repeated edge refusal: firstRefusalAt=${firstRefusalAt.toFixed(2)}s, firstActionAt=${firstActionAt.toFixed(2)}s, delta=${delta.toFixed(2)}s, refused=${a.retreatGroundRefused}`);
     expect(firstRefusalAt, 'refusal fired').toBeLessThan(1.0);
     expect(delta, 'draws or jabs within 2.5 s of first refusal').toBeLessThanOrEqual(2.5);
+  });
+
+  it('rev3e: backing off from 1 m inside the northern edge under approach alone stays on the strip (never beyond)', T, () => {
+    const B = { groupId: 755, gap: 0.4, ground: FULL_GROUND, strip: 4, acts: [{ ground: ACT_GROUND, company: [9875] }] };
+    const L: Level = { ...flatLevel(), battles: [B] };
+    const sp = archerSpawn(9875, at(0, 0, 1.0), Math.PI, { groupId: 755 });
+    const w = arena([sp], at(0, 0, -2.0), { level: L, player: 'stub' });
+    setActiveActGround(w.sim.physics, 755, ACT_GROUND);
+    setArrivedInAct(w.sim.physics, 755, new Set([9875]));
+    const a = w.archers[0];
+    w.run(0.05);
+    w.alertAll();
+    let maxZ = a.pos.z;
+    w.run(6.0, undefined, () => {
+      w.player.pos.z = Math.min(5.2, -2.0 + w.sim.time * 1.8);
+      w.alertAll();
+      if (a.pos.z > maxZ) maxZ = a.pos.z;
+    });
+    console.log(`[rev3e edge-approach] maxZ=${maxZ.toFixed(2)} (strip<=6.00) checks=${a.actGroundChecks} nearestCalls=${a.actNearestCalls} refused=${a.retreatGroundRefused}`);
+    expect(maxZ, 'never steps beyond the strip (z <= 6.05)').toBeLessThanOrEqual(6.05);
+    expect(a.actNearestCalls, 'nearestInArena never called while inside').toBe(0);
+  });
+
+  it('rev3e: arrived archer placed 2 m beyond the strip walks straight back in and opens no warning until inside', T, () => {
+    const B = { groupId: 756, gap: 0.4, ground: FULL_GROUND, strip: 4, acts: [{ ground: ACT_GROUND, company: [9876] }] };
+    const L: Level = { ...flatLevel(), battles: [B] };
+    const sp = archerSpawn(9876, at(0, 0, 1.0), Math.PI, { groupId: 756 });
+    const w = arena([sp], at(0, 0, -10), { level: L, player: 'stub' });
+    setActiveActGround(w.sim.physics, 756, ACT_GROUND);
+    setArrivedInAct(w.sim.physics, 756, new Set([9876]));
+    const a = w.archers[0];
+    w.run(0.05);
+    a.pos.z = 8.0; // knocked 2 m beyond strip (z = 6)
+    w.alertAll();
+    let warnsOutside = 0, warnsInside = 0, backInsideAt = Infinity;
+    w.sim.events.on('enemyTelegraph', (e) => {
+      if (e.enemyId !== 9876) return;
+      if (a.pos.z > 6.02) warnsOutside++;
+      else warnsInside++;
+    });
+    w.run(6.0, undefined, () => {
+      w.alertAll();
+      if (a.pos.z <= 6.02 && backInsideAt === Infinity) backInsideAt = w.sim.time;
+    });
+    console.log(`[rev3e knockback-return] finalZ=${a.pos.z.toFixed(2)} backInsideAt=${backInsideAt.toFixed(2)}s warnsOutside=${warnsOutside} warnsInside=${warnsInside} checks=${a.actGroundChecks} nearestCalls=${a.actNearestCalls}`);
+    expect(backInsideAt, 'returned inside strip within 3 s').toBeLessThanOrEqual(3.0);
+    expect(a.pos.z, 'stayed inside strip').toBeLessThanOrEqual(6.05);
+    expect(warnsOutside, '0 warnings while outside strip').toBe(0);
+    expect(warnsInside, 'warns after returning inside').toBeGreaterThan(0);
+  });
+
+  it('rev3e: posted archer who never stood on the act ground stays at her post (actNearestCalls === 0) and warns normally', T, () => {
+    const B = { groupId: 757, gap: 0.4, strip: 4, ground: FULL_GROUND, acts: [{ ground: ACT_GROUND, company: [9877] }] };
+    const L: Level = { ...flatLevel(), battles: [B] };
+    const sp = archerSpawn(9877, at(0, 0, 8.0), Math.PI, { groupId: 757 }); // posted outside act ground+strip
+    const w = arena([sp], at(0, 0, -6), { level: L, player: 'stub' });
+    setActiveActGround(w.sim.physics, 757, ACT_GROUND);
+    setArrivedInAct(w.sim.physics, 757, new Set([9877]));
+    const a = w.archers[0];
+    w.run(0.05);
+    w.alertAll();
+    let warns = 0;
+    w.sim.events.on('enemyTelegraph', (e) => { if (e.enemyId === 9877) warns++; });
+    w.run(5.0, undefined, () => { w.alertAll(); });
+    console.log(`[rev3e posted-off-ground] finalZ=${a.pos.z.toFixed(2)} warns=${warns} nearestCalls=${a.actNearestCalls}`);
+    expect(a.actNearestCalls, 'never pulled off post when never inside arena').toBe(0);
+    expect(warns, 'warns normally from post').toBeGreaterThan(0);
   });
 });

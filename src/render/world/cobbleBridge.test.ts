@@ -71,3 +71,33 @@ it('leaves the old flat span and an incomplete group to the ordinary renderer',(
     expect(result.parts.size).toBe(0);
   }
 });
+
+// (a brown patch came and went on the corner posts: the bridge's dark core ended in the plane of their faces)
+it('draws nothing twice in the plane where the bridge and its corner posts end, and leaves no hole there',()=>{
+  for(const sample of [span(73,40,-30,20),span(81,28,44,6)]) {
+    const {spans}=cobbleBridges(sample.parts,[sample.river]), g=spans[0].draw();
+    const p=g.attributes.position, index=g.index!;
+    for(const sign of [-1,1]) {
+      const posts=sample.parts.filter(s=>s.tag==='pond-post' && Math.sign(s.box.min.z+.25)===sign).map(s=>s.box);
+      const end=sign<0?posts[0].min.z:posts[0].max.z, flat:number[][]=[];
+      for(let i=0;i<index.count;i+=3) {
+        const v=[0,1,2].map(k=>index.getX(i+k));
+        if(v.every(k=>Math.abs(p.getZ(k)-end)<.001)) flat.push(v.flatMap(k=>[p.getX(k),p.getY(k)]));
+      }
+      const cover=(x:number,y:number)=>flat.filter(([a,b,c,d,e,f])=>{
+        const s=(a-x)*(d-y)-(c-x)*(b-y), t=(c-x)*(f-y)-(e-x)*(d-y), u=(e-x)*(b-y)-(a-x)*(f-y);
+        return s>0===t>0 && t>0===u>0;
+      }).length;
+      let twice=0, bare=0;
+      for(const {min:a,max:b} of posts) for(let x=a.x+.0113;x<b.x;x+=.02) for(let y=a.y+.0127;y<b.y-.2;y+=.02) {
+        const n=cover(x,y);
+        if(n>1) twice+=.0004;
+        if(!n) bare+=.0004;
+      }
+      expect([twice.toFixed(3),bare.toFixed(3)],`end ${sign}, m2 drawn twice and not at all`).toEqual(['0.000','0.000']);
+      // between the posts the end is still closed
+      expect(cover(sample.x+.0113,sample.water+.5)).toBe(1);
+    }
+    g.dispose();
+  }
+});

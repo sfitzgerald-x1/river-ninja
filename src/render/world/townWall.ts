@@ -126,14 +126,19 @@ export function townGeometry(solids:readonly Solid[], verandas:readonly Box3[] =
     }
     box(x,y+.66*scale,z,.047,.39*scale,.047,ink);box(x,y-.65*scale,z,.075,.36*scale,.075,'#ab381e');
   }
-  function masonry(x:number,y:number,z:number,w:number,h:number,d:number,trim=.16) {
+  // `from`: the world height each face begins at (+z, +x, -z, -x), where
+  // another piece's stones already lie in the same plane below it.
+  function masonry(x:number,y:number,z:number,w:number,h:number,d:number,trim=.16,from?:readonly number[]) {
     for(let f=0;f<4;f++) {
+      const bare=from?Math.max(0,from[f]-y)/h:0;
       const length=f%2?d:w, sign=f<2?1:-1;
       const p=(u:number,v:number)=>f%2?[x+sign*w/2,y+v,z+u]:[x+u,y+v,z+sign*d/2];
       let u=-length/2;
       while(u<length/2-.0001) {
         const end=Math.min(u+16,length/2),start=.03+rand()*.09, base=Math.max(.005,Math.min(.55,(y-19.2)/17));
-        for(const [b,t,c,k] of [[0,.23,.51,.84],[.23,.69,.84,1],[.69,.97,1,.89],[.97,1,.89,.58]]){
+        for(const [b0,t,c0,k] of [[0,.23,.51,.84],[.23,.69,.84,1],[.69,.97,1,.89],[.97,1,.89,.58]]){
+          if(t<=bare) continue;
+          const b=Math.max(b0,bare),c=c0+(k-c0)*(b-b0)/(t-b0);
           q(p(u,h*b),p(end,h*b),p(end,h*t),p(u,h*t),'#eee8dc',[start,Math.min(.967,base+h*b/17),start+(end-u)/19,Math.min(.97,base+h*t/17)],[c,c,k,k]);
         } u=end;
       }
@@ -173,9 +178,11 @@ export function townGeometry(solids:readonly Solid[], verandas:readonly Box3[] =
     }
     box(x,y+.7,z,along?w:.19,.13,along?.19:d,tile);
   }
+  /** Its stones end here; the timber watch stands on them. */
+  const stonesTo=(top:number)=>top-34.52+30.3;
   function tower(x:number,z:number,bottom:number,top:number,side:number){
     const shift=top-34.52;
-    masonry(x,bottom,z,side,shift+30.3-bottom,side);
+    masonry(x,bottom,z,side,stonesTo(top)-bottom,side);
     const first=pts.length;
     box(x,30.28,z,3.81,.36,3.81,wood);box(x,30.55,z,3.65,.22,3.65,bread);
     box(x,31.02,z,3.43,1,3.43,oak);box(x,32.8,z,3.69,.23,3.69,wood);
@@ -245,7 +252,27 @@ export function townGeometry(solids:readonly Solid[], verandas:readonly Box3[] =
       box(x,ridge,z,.32,.24,step,black);
     }
   }
+  // Slide-off collision splits a tower along X. Join contiguous slices
+  // before drawing, so there is one peaked watch roof per footprint.
+  const slices=solids.filter(s=>s.tag==='town-tower').map(s=>s.box).sort((a,b)=>a.min.z-b.min.z||a.min.x-b.min.x);
   const towers:Box3[]=[];
+  for(let i=0;i<slices.length;i++) {
+    const {min,max}=slices[i];let end=max.x;
+    while(i+1<slices.length && slices[i+1].min.z===min.z && Math.abs(slices[i+1].min.x-end)<.001)
+      end=slices[++i].max.x;
+    towers.push({min,max:{...max,x:end}});
+  }
+  // At both gateways the wall runs into its tower and ends in the plane of
+  // the tower's face. Two courses of stones in one plane flicker: the tower
+  // draws that face, and the wall only what stands over the tower's stones.
+  function endsIn({min:a,max:b}:Box3) {
+    return ([['z',1],['x',1],['z',-1],['x',-1]] as const).map(([k,sign])=>{
+      const u=k==='z'?'x':'z';
+      const t=towers.find(({min,max})=>Math.abs(sign>0?max[k]-b[k]:min[k]-a[k])<.01 &&
+        min[u]<=a[u]+.001 && max[u]>=b[u]-.001 && min.y<b.y && max.y>a.y);
+      return t?stonesTo(t.max.y):-Infinity;
+    });
+  }
   for(const s of solids) {
     const {min:a,max:b}=s.box,x=(a.x+b.x)/2,z=(a.z+b.z)/2,w=b.x-a.x,d=b.z-a.z,h=b.y-a.y;
     switch(s.tag) {
@@ -255,10 +282,9 @@ export function townGeometry(solids:readonly Solid[], verandas:readonly Box3[] =
         const sill=solids.some(t=>t.tag==='town-gate-head' && t.box.max.x===b.x &&
           t.box.min.z===a.z && t.box.max.z===b.z);
         if(sill) abutment(s.box);
-        else {masonry(x,a.y,z,w,h,d);cap(x,b.y,z,w,d);}
+        else {masonry(x,a.y,z,w,h,d,.16,endsIn(s.box));cap(x,b.y,z,w,d);}
         break;
       }
-      case 'town-tower': towers.push(s.box);break;
       case 'town-grate': {
         // A single impenetrable slab in physics. Show water through
         // closely spaced bars down to the bed, with no walkable shelf.
@@ -275,15 +301,7 @@ export function townGeometry(solids:readonly Solid[], verandas:readonly Box3[] =
       }
     }
   }
-  // Slide-off collision splits a tower along X. Join contiguous slices
-  // before drawing, so there is one peaked watch roof per footprint.
-  towers.sort((a,b)=>a.min.z-b.min.z||a.min.x-b.min.x);
-  for(let i=0;i<towers.length;i++) {
-    const {min:a,max:b}=towers[i];let end=b.x;
-    while(i+1<towers.length && towers[i+1].min.z===a.z && Math.abs(towers[i+1].min.x-end)<.001)
-      end=towers[++i].max.x;
-    tower((a.x+end)/2,(a.z+b.z)/2,a.y,b.y,end-a.x);
-  }
+  for(const {min:a,max:b} of towers) tower((a.x+b.x)/2,(a.z+b.z)/2,a.y,b.y,b.x-a.x);
   townBridge(solids,{box,q,masonry,pick});
   brookBridge(solids,{box,q,pick});
   // The front of the long veranda over the brook sits high on the slope.

@@ -905,8 +905,12 @@ export interface BarredGate {
    *  (gateKeepers.ts) and by the level check (barredGateProblems). Whoever fights by a court goes by `court`. Absent = `court` is all of it. */
   ground?: readonly Box3[];
   /** The court's name as it reads after "in" on the HUD's line ("the garden"): short, plain English. Absent = the line names no
-   *  court. Not used with `keepers`. */
+   *  court. With `keepers`: the line then speaks as at a court ("Defeat all enemies to open the gate: 6 left in the village"), for keepers
+   *  who are everybody there; their marks and every other rule of theirs stay. */
   courtName?: string;
+  /** (keepers) The first resume point (`Checkpoint.id`) BEYOND this gate. A saved run that has reached it or a later one finds the gate open, its keepers alive or
+   *  not: it passed here before the gate was built. A run that has not finds it as its keepers have it. Absent = no such run is let through. */
+  openFrom?: number;
   /** Seconds the bar takes to lift (drawing only). Absent = 1.2 s. */
   liftTime?: number;
   /** A WAY IN THAT SHUTS BEHIND HIM (the user, for the walled village: "When you enter, the gate can close behind you and you

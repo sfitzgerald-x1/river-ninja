@@ -411,8 +411,10 @@ export const forestHuntAfterStretch: PostStretchJob = (level, parts, stretch) =>
     return { x, z };
   };
   for (const l of FOREST_DESIGN.lanterns) {
+    const id = decorId();
+    if (l.gone) continue; // (its number stays used)
     const q = beside(l.x, l.z);
-    addDecor({ leg: 4, id: decorId(), kind: 'stoneLantern', pos: { x: q.x, y: feetY(q.x, q.z), z: q.z }, yaw: 0, scale: 1, seed: Math.round(Math.abs(l.x * 131 + l.z * 17)) % 100_000, tag: l.lit ? 'forest-lantern-lit' : 'forest-lantern-dark' });
+    addDecor({ leg: 4, id, kind: 'stoneLantern', pos: { x: q.x, y: feetY(q.x, q.z), z: q.z }, yaw: 0, scale: 1, seed: Math.round(Math.abs(l.x * 131 + l.z * 17)) % 100_000, tag: l.lit ? 'forest-lantern-lit' : 'forest-lantern-dark' });
   }
   // the glade's checkpoint (16, "the forest clearing": moved, id kept)
   const cp16 = level.checkpoints.find((c) => c.name === 'the forest clearing' && !c.shrine);

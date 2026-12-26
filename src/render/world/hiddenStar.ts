@@ -206,7 +206,7 @@ export class FindStones {
   constructor(level:Pick<Level,'finds'|'solids'|'decor'|'paths'>,events?:EventBus<GameEvents>) {
     let winterSpur=false;
     for(const s of level.solids) {
-      if(s.tag==='winter-find-top') winterSpur=true;
+      if(s.tag==='winter-cave-stone') winterSpur=true;
       if(s.tag==='find-stone') this.stones.push(s);
       if(s.tag==='find-stone'||s.tag==='cave-stone') this.rests.push(support(s));
     }
@@ -217,7 +217,7 @@ export class FindStones {
     if(!level.finds?.length) return;
     const flash=flashShape(), white=new T.MeshBasicMaterial({color:0xe5f7ff,depthWrite:false});
     for(const find of level.finds) {
-      // Against falling snow catch a warmer, broader reflection in the
+      // Against the lantern catch a warmer, broader reflection in the
       // brass eye. Same shader and depth test; no through-wall hint.
       const spur=winterSpur && find.id===704;
       const glint=spur

@@ -17,7 +17,9 @@ it('inks the raised forest step and both cheeks without crossing the route, rive
   const at=(x:number,z:number)=>mask![(z-originZ)/c*cols+(x-originX)/c];
   const gorge=level.zones.some(z=>z.kind==='deepWater' && z.tag==='valley gorge');
   expect(edges.length).toBeGreaterThan(gorge?108:140);
-  for(const x of (gorge?[-40,0,42,94]:[-40,0,42,64,90,94])) for(const z of [656,658]) expect(at(x,z),`${x},${z}`).toBe(255);
+  for(const x of (gorge?[-44,-28,0,42,94]:[-44,-28,0,42,64,90,94])) for(const z of [656,658]) expect(at(x,z),`${x},${z}`).toBe(255);
+  // The hidden cave's mouth (x -37): it draws its own rock, so the step leaves just that gap.
+  for(const x of [-40,-36,-32]) for(const z of [656,658]) expect(at(x,z),`${x},${z}`).toBe(0);
   for(const x of [96,98,112,114]) for(const z of [660,664,668]) expect(at(x,z),`${x},${z}`).toBe(255);
   for(const z of [656,658,660,666,674]) expect(at(104,z)).toBe(0);
   const front=faces.filter(f=>f.z===656), cheeks=faces.filter(f=>f.z>=658&&f.z<682&&f.nx);

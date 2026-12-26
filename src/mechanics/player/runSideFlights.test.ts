@@ -6,7 +6,7 @@
 // THE CONTROL is the same run and kick with his upward speed set to LAUNCH: it must carry him over the barrier, so a `peakY` under it is
 // the player's limit and not a script that never gets there. Every group prints its FLIGHT line before anything is asserted.
 import { describe, expect, it } from 'vitest';
-import type { Action, Level, Solid } from '../../core/contract';
+import type { Action, Solid } from '../../core/contract';
 import { BODY_SIZE, FIXED_DT } from '../../core/contract';
 import { box3, type Box3, type Vec3 } from '../../core/math';
 import { Sim } from '../../core/sim';
@@ -178,20 +178,7 @@ function judge(group: string, rows: Row[], barriers: Barrier[]): void {
 }
 
 /** A clone of the level with nobody in it and `runSide` on the target solids, which it returns. */
-const X: XZ = { x: 1, z: 0 }, _X: XZ = { x: -1, z: 0 }, Z: XZ = { x: 0, z: 1 }, _Z: XZ = { x: 0, z: -1 };
-
-let palaceBuilt: Level | null = null;
-/** the journey as it ships, built once for both palace groups (each clones it) */
-const palace = (): Level => (palaceBuilt ??= buildJourney(1));
-/** The palace's inner wall round the last stairwell: every piece of it that ends at 100.9 (its copings lie on top of that). */
-function innerWall(level: Level, target: XZ): Barrier {
-  const TOP = 100.9;
-  const boxes = level.solids
-    .filter((s) => (s.tag === 'court-wall' || s.tag === 'gatehouse') && Math.abs(s.box.max.y - TOP) < 0.02 && s.box.min.x > -33.5 && s.box.min.z > 902 && s.box.max.z < 936)
-    .map((s) => s.box);
-  expect(boxes.length, 'pieces of the inner wall').toBe(5);
-  return { name: 'the inner wall', top: Math.min(...boxes.map((b) => b.max.y)), boxes, target };
-}
+const X: XZ = { x: 1, z: 0 }, Z: XZ = { x: 0, z: 1 };
 
 describe('runSide on the last three groups, seed 1: the real player stays 3.6 m under the barrier', () => {
   it('the summer village: the bridge’s west pier, at the river grate (no Phase there)', T, () => {
@@ -214,20 +201,5 @@ describe('runSide on the last three groups, seed 1: the real player stays 3.6 m 
     }
   });
 
-  it('the last stairwell: its two partitions, at the inner wall (with Phase)', T, () => {
-    const level = structuredClone(palace()); level.spawns.enemies = []; const solids = level.solids.filter((s) => s.tag === 'stair-partition');
-    expect(solids.length).toBe(2);
-    const deep = (s: Solid) => s.box.max.z - s.box.min.z;
-    const [long, short] = [...solids].sort((a, b) => deep(b) - deep(a));
-    const south = innerWall(level, { x: -25, z: 903.3 }), west: Barrier = { ...south, target: { x: -33, z: 930 } };
-    const hops = [0.8, 1.6, 2.4], sim = new Sim(level);
-    // (from the top landing, the higher floor, and from the well's floor, where the kick sends him straight at the inner wall)
-    const landing: Face[] = [
-      { name: 'west partition, landing side', solid: long, n: X, u: _Z, from: { x: -25.9, z: 918.3 }, at: 911, hops, lefts: [2.5, 1.8, 1.2] },
-      { name: 'south partition, landing side', solid: short, n: Z, u: _X, from: { x: -19.4, z: 911.5 }, at: -25.6, hops, lefts: [2.2, 1.5, 0.8] },
-      { name: 'south partition, well side', solid: short, n: _Z, u: X, from: { x: -31.9, z: 906.4 }, at: -25, hops, lefts: [3, 1.8, 0.6] },
-    ];
-    const well: Face[] = [{ name: 'west partition, well side', solid: long, n: _X, u: Z, from: { x: -30.6, z: 904.6 }, at: 913, hops, lefts: [9, 6.5, 4] }];
-    judge('stair-partition', [...flights(sim, landing, [south], true), ...flights(sim, well, [west], true)], [south]);
-  });
+  // Retired with the Garden of the Four Seasons: the old last stairwell (K7) and its two `stair-partition` solids are removed by `templeCourt.ts` (no partition walls stand beside the new great stair at gate 4).
 });

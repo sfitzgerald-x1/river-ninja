@@ -51,6 +51,10 @@ const WALL_RUN_EXCEPTIONS: readonly { match: (s: Solid, face: '+x' | '-x' | '+z'
   { match: (s) => s.tag === 'sakura-toll-wall', reason: "sakura maze toll gate piers: prevents bypassing the toll gate beside the King's wall" },
   { match: (s) => s.tag === 'mausoleum-body', reason: "Hollow Ronin cemetery mausoleum walls: Movement Audit on 1c2e230e with runSide reached 60.47 m alone (2.54 m under 63.01 m walkable rim) and 60.98 m beside wraith #2450 (2.02 m), failing the 3.60 m Fort 3 seal margin" },
   { match: (s) => s.tag === 'watch-cliff', reason: "Watch v2 waterfall backstop cliff (#-4440, x 68..98, z 538.3..539.8, top 95.5 m): seals the waterfall cleft so nobody can wall-run or climb over the waterfall lip past the Hollow Ronin's boss gate and seal (+z face faces north into Leg 4 behind his seal; Movement Audit 570e98f8: 0/5,000 cleft, 3.99 m margin)" },
+  { match: (s) => s.tag === 'garden-water-gate', reason: "Garden of the Four Seasons SE stream grille (x 77.7, z 831..833.5): boundary water seal preventing bypass of gate 3 into the garden" },
+  { match: (s) => s.tag === 'court-ice', reason: "Garden of the Four Seasons anti-wall-run ice layer on the audience hall's east wall (templeCourt.ts:westIce): intentionally sheds wall-runs to prevent climbing past the shut inner wall" },
+  { match: (s) => s.tag === 'garden-edge', reason: "Garden of the Four Seasons winter low tiled battle-edge wall (gardenEdge.ts, 2.2 m high, slideTop): explicitly non-runnable (gardenEdge.test.ts: runs [])" },
+  { match: (s) => s.tag === 'border-cascade', reason: "Garden of the Four Seasons east waterfall cascade rock (gardenBorder.ts, x 110.1, z 862): mossy waterfall face sealing the east outer wall behind summer's corner" },
 ];
 
 describe('Solid.runSide: opt-in wall-run permission on slideTop solids', () => {

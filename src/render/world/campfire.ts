@@ -97,7 +97,7 @@ export function campfires(decor: Decor[], field: T.Texture, camp = sakuraCamp(de
           p.x+=t*t*.21;
           float width=(.14+.08*sin(k*2.91))*(1.-t*t)*(.66+.31*sin(3.9*t));
           p+=right*(x*width+.235*t*sin(phase-5.*t));
-          else if(instanceMatrix[1].y>15.) {
+          if(instanceMatrix[1].y>15.) {
             // Keep the signal hearth legible under its plume from the
             // overlook. Broaden the same depth-tested strokes at distance;
             // ordinary cooking fires and the nearby light stay local.

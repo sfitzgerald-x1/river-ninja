@@ -190,8 +190,10 @@ const DRAWN = {
     { x: -35.44, z: 633.28, lit: true },
     { x: -12.81, z: 642.3, lit: true },
     { x: 12.97, z: 638.24, lit: true },
-    { x: -45.5, z: 616.6, lit: true },
-    { x: -51.5, z: 617, lit: true },
+    // (three stood within 6 m of each other in the glade; the user, 2026-12-26: "we could compress to one lantern here". The one at (-49.32, 620.66) stays, where the lit way
+    //  leaves the glade; these two are not built, but keep their numbers, so that nothing after them moves)
+    { x: -45.5, z: 616.6, lit: true, gone: true },
+    { x: -51.5, z: 617, lit: true, gone: true },
     { x: -59.1, z: 611.2, lit: true },
     { x: -49.07, z: 605.89, lit: true },
     { x: 46.6, z: 640.6, lit: true },
@@ -212,7 +214,7 @@ const DRAWN = {
     { x: 52.0, z: 669.6, lit: true },
     { x: -2.9, z: 680.5, lit: true },
     { x: 2.9, z: 681.5, lit: true },
-  ] as readonly { x: number; z: number; lit: boolean }[],
+  ] as readonly { x: number; z: number; lit: boolean; gone?: boolean }[],
 } as const;
 /** a list with the graveyard and without it, chosen when it is READ: a test may turn the switch at any time */
 const byGraves = <T extends WithGraves>(all: readonly T[]) => {

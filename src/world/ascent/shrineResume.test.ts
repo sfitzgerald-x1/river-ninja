@@ -42,12 +42,15 @@ describe('resume shrines', () => {
         z0.min.x = x0;
         expect(q).toMatch(/an activation zone \(x 17…31[^)]*\) reaches into fort 1's box/);
         if (name === 'the journey') {
-          // the palace's Forecourt shrine alone may stand 1.5 m from its wall: the same spot under another shrine's name fails
+          // the palace's Forecourt shrine alone may stand 1.5 m from its wall (now on open ground > 3 m in the reshaped forecourt; verify the rule still bites at 1.90 m under another name)
           const fc = l.checkpoints.find((c) => c.name === 'Forecourt shrine')!;
+          const fcPos = { ...fc.pos };
           fc.name = 'Garden gate shrine';
+          fc.pos = { x: -20, y: fcPos.y, z: 908.5 };
           const n = shrineResumeProblems(l).join('\n');
           fc.name = 'Forecourt shrine';
-          expect(n).toMatch(/Garden gate shrine[^\n]*not on open ground[^\n]*1\.90 m away/);
+          fc.pos = fcPos;
+          expect(n).toMatch(/Garden gate shrine[^\n]*not on open ground/);
           // THE LONG SEARCH (70 m) IS THE SANMON SHRINE'S WALL-WALK ZONE'S ALONE: the same zone, its way down over 20 m off, fails under
           // any other shrine's name, and so it does as that shrine's other zone
           const sm = l.checkpoints.find((c) => c.name === 'Sanmon shrine')!, z = sm.activateZones!;

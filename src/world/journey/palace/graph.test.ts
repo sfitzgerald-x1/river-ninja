@@ -8,6 +8,7 @@ import { buildJourney } from '../../ascent/journey';
 import { fortGraph } from '../../index';
 import { longForm } from '../mode';
 import { hallIsFirst } from './hallIsFirst';
+import { courtStands } from './templeCourt';
 
 const SEEDS = longForm() ? [1, 2, 3, 5, 7, 10, 13, 20, 22, 42, 100, 1000] : [1, 2, 3];
 const T = { timeout: 1_800_000 };
@@ -31,7 +32,7 @@ describe('fortGraph (I-1 (G))', () => {
       // EVERY WALL-WALK HAS A BUILT WAY UP FROM ITS OWN COURT (both ends where it runs over 30 m, but W3 with the hall before the lane)
       const walks = g.links.filter((l) => l.kind === 'walk');
       console.log(`GRAPH seed ${seed}: ${g.spaces.length} spaces, ${g.links.length} links; walks: ${walks.map((l) => `${l.a}→${l.b} x ${l.at.min.x.toFixed(1)}…${l.at.max.x.toFixed(1)} z ${l.at.min.z.toFixed(1)}…${l.at.max.z.toFixed(1)}`).join('; ')}`);
-      const own: Record<string, string> = { W1: 'KD', W2: 'KD', W3: 'K3', W4: 'K5', W5: 'HALL' };
+      const own: Record<string, string> = courtStands(L) ? { W1: 'KD', W2: 'KD', W3: 'K3', W5: 'HALL' } : { W1: 'KD', W2: 'KD', W3: 'K3', W4: 'K5', W5: 'HALL' };
       for (const [w, court] of Object.entries(own)) {
         const ups = walks.filter((l) => l.b === w && l.a === court);
         expect(ups.length, `${w} from ${court}`).toBeGreaterThanOrEqual(1);
@@ -54,8 +55,11 @@ describe('fortGraph (I-1 (G))', () => {
       expect(g.spaces.filter((s) => !seen.has(s.id)).map((s) => s.id)).toEqual([]);
       // HIS HALL: entered only by his doors' gate
       expect(g.links.filter((l) => l.a === 'BOSS' || l.b === 'BOSS').map((l) => `${l.a}–${l.b} ${l.kind} ${l.barred?.gate}`)).toEqual(['K8–BOSS gate G8']);
-      // THE BARRED GATES (I-2's records): the seven, the eighth, and the walk doors and the postern that lift with them (W4's door is walled up where the hall comes first)
-      expect(g.links.filter((l) => l.barred).map((l) => l.barred!.gate).sort()).toEqual(['G-D', 'G-H', 'G-SANMON', 'G3', 'G5', 'G6', 'G8', 'POSTERN', 'W1-DOOR', 'W2-DOOR', ...(hallIsFirst(L) ? [] : ['W4-DOOR'])]);
+      // THE BARRED GATES (I-2's records): with the garden on, G-COURT replaces G5/G6 (drawbridge & alleys shut by withCourt; G-H is the hall's way out)
+      const wantGates = courtStands(L)
+        ? ['G-COURT', 'G-D', 'G-H', 'G-SANMON', 'G3', 'G8', 'POSTERN', 'W1-DOOR', 'W2-DOOR']
+        : ['G-D', 'G-H', 'G-SANMON', 'G3', 'G5', 'G6', 'G8', 'POSTERN', 'W1-DOOR', 'W2-DOOR', ...(hallIsFirst(L) ? [] : ['W4-DOOR'])];
+      expect(g.links.filter((l) => l.barred).map((l) => l.barred!.gate).sort()).toEqual(wantGates);
     });
   it("today's layout has no palace", T, () => {
     expect(fortGraph(buildAscent(1)).spaces).toEqual([]);

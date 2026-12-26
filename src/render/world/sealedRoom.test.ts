@@ -287,17 +287,25 @@ describe('in the world renderer',()=>{
     world.init(level,scene,gl);
     await world.ready;
     const [{fort:hall,box,court,floor}]=sealedRooms(level), camera=new T.PerspectiveCamera(60,16/9,.1,4000);
-    world.setGateClosed(hall.id,true);
     const middle=new T.Vector3((court.min.x+court.max.x)/2,floor+2,(court.min.z+court.max.z)/2);
     const matrix=new T.Matrix4(), ball=new T.Sphere();
     let time=0;
-    for(const [dx,dz] of [[0,-1],[1,0],[0,1],[-1,0]]) {
+    // What this lens leaves out with the doors still open: the garden behind its own south wall (gardenView.ts), nothing of the hall's.
+    const look=(dx:number,dz:number)=>{
       camera.position.copy(middle);
       camera.lookAt(middle.x+dx,middle.y,middle.z+dz);
       camera.updateMatrixWorld();
       world.update(camera,time+=1/60,1/60,[]);
       scene.updateMatrixWorld();
+    };
+    look(-1,0);
+    const open=new Set(missing(scene));
+    let more=0;
+    world.setGateClosed(hall.id,true);
+    for(const [dx,dz] of [[0,-1],[1,0],[0,1],[-1,0]]) {
+      look(dx,dz);
       const out=missing(scene);
+      more+=out.filter(m=>!open.has(m)).length;
       expect(out.some(m=>/_\d-(near|mid|far)$/.test(m.name)),'a tier of the forest').toBe(true);
       for(const mesh of out) {
         const g:T.BufferGeometry=mesh.geometry;
@@ -322,8 +330,9 @@ describe('in the world renderer',()=>{
         if(o instanceof T.Mesh && o.geometry instanceof T.SphereGeometry && o.geometry.parameters.radius===2000) expect(lacks(o)).toBe(false);
       });
     }
+    expect(more,'left out only because the doors are shut').toBeGreaterThan(0);
     world.setGateClosed(hall.id,false);
-    world.update(camera,time+=1/60,1/60,[]);
-    expect(missing(scene)).toEqual([]);
+    look(-1,0);
+    expect(missing(scene).filter(m=>!open.has(m)).map(m=>m.name)).toEqual([]);
   },180_000);
 });

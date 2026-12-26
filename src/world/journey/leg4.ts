@@ -717,7 +717,7 @@ export function journeyLeg4(ctx: JourneyCtx): LegStructures {
   addPostStretch(P.out, woodBridgesAfterStretch);
   // THE OLD STONE MAUSOLEUM in the Hollow Ronin's cemetery cove (mausoleum.ts): solids only, negative ids so no existing id moves
   addPostStretch(P.out, mausoleumAfterStretch);
-  // THE FOURTH HIDDEN SHURIKEN (winterFind.ts, id 704): own negative ids (-3400..-3403), clear of Forest Hunt 1 and the stables seal
+  // THE FOURTH HIDDEN SHURIKEN (704): the old overlook and the hidden cave off D5, after the hunt's floor.
   addPostStretch(P.out, winterFindAfterStretch);
   // THE LANTERN POSTS of the valley's two plank bridges (bridgePosts.ts), after the valley that builds the decks: solids only, beside their deck
   // in the list and with ids of their own, so no other id moves

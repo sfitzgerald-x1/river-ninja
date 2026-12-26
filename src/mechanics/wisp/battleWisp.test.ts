@@ -167,6 +167,43 @@ describe('a wisp\'s part in the battle', () => {
     expect(f.lit).not.toContain(tellId);
   });
 
+  it('inside: four press already, but a summoned wisp can warn on its blade turn without a place', () => {
+    const f = garden(), four = [1, 2, 3, 4];
+    f.turn().setCloseQuarters(true);
+    const fill = () => { for (const id of four) f.turn().mayPress(id, f.w.sim.time, 3); };
+    fill();
+    f.start();
+    f.run(10, () => {
+      fill();
+      expect([...placed(f).keys()]).toEqual(four);
+    });
+    expect(f.strikes.length).toBeGreaterThan(0);
+    expect(f.turn().stats).toMatchObject({ overran: 0, clashes: 0 });
+  });
+
+  it('crossing indoors: a far wisp yields to a red at the ring, never at the cost of an open warning', () => {
+    const f = garden(), turn = f.turn();
+    f.start();
+    const q = f.toWindup(), tell = q.tell()!;
+    expect(placed(f).has(q.id)).toBe(true);
+    // The player has moved away: the wisp was last seen well beyond the ring.
+    const press = (id: number, d = 3) => turn.mayPress(id, f.w.sim.time, d);
+    expect(press(q.id, 20)).toBe(true);
+    for (const id of [1, 2, 3]) press(id);
+    turn.setCloseQuarters(true);
+    expect(press(4)).toBe(false);
+    expect(turn.holds(q.id)).toBe(true);
+    expect(placed(f).has(q.id)).toBe(true);
+    while (f.w.sim.time < tell.at + tell.dangerStart + FIXED_DT) {
+      f.step();
+      for (const id of [1, 2, 3, 4]) press(id);
+    }
+    expect(f.cancels).toEqual([]);
+    expect(f.lit).toContain(tell.tellId);
+    expect(placed(f).has(q.id)).toBe(false);
+    expect(placed(f).has(4)).toBe(true);
+  });
+
   it('four press him already: it keeps to the ring and does not charge; it comes in turn, and there is never a fifth', () => {
     // GUARDS wisp.ts hover(): `ready && !ring`; askPlace(): `turn.mayPress(...)`
     const f = garden(), fakes = [1, 2, 3, 4], strays: number[] = [];
@@ -332,6 +369,29 @@ describe('act 4\'s spawner', () => {
     expect(f.g.counts()).toEqual({ risen: 3, up: 0, owed: 0 });
     f.run(4);
     expect(f.rises.length).toBe(3);
+  });
+
+  it('its keeper stands by: nobody rises, however long; one step after the keeper is free the first three do; for who fell meanwhile none, for who falls later one', () => {
+    // GUARDS battleWisp.ts step(): `keeperWaits` before watch()
+    const f = garden({ men: [at(3, 0, 9), at(-3, 0, 9)] }), wait = (on: boolean) => setStandsBy(f.w.sim.physics, KEEPER, on);
+    wait(true);
+    f.start();
+    f.run(4);
+    fall(f.men[0]);
+    f.run(6);
+    expect([f.rises.length, f.g.counts().up]).toEqual([0, 0]);
+    wait(false);
+    f.step();
+    expect(f.rises.length, 'the keeper first').toBe(0);
+    f.step();
+    expect(f.rises.length).toBe(GARDEN_WISP.initialCount);
+    f.run(2);
+    f.cut();
+    f.run(GARDEN_WISP.riseDelay + 2);
+    expect(f.g.counts().risen, 'none for the one who fell meanwhile').toBe(GARDEN_WISP.initialCount);
+    fall(f.men[1]);
+    f.run(GARDEN_WISP.riseDelay + 2);
+    expect(f.g.counts().risen, 'one for who falls now').toBe(GARDEN_WISP.initialCount + 1);
   });
 
   it('four up at once and no more: the owed wait, and each rises as one falls; never an eighth', () => {

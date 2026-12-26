@@ -61,7 +61,12 @@ describe('the new valley: its crests over every place he can stand', () => {
       };
       // (the cliff, but for the climb and the river's gorge, from the maze's side)
       const edge: [number, number, number][] = [];
-      for (let x = -44; x <= 134; x += 2) if (!(x >= K.x0 && x <= K.x1) && !inGorge(x, L)) edge.push([x, hf.height(x, L), L - 2]);
+      // Across D5 the heightfield is the tunnel floor; the continuous solid roof carries the original crest.
+      const lip = lv.solids.filter(s => s.tag?.startsWith('winter-cave-') && s.box.min.z <= L && s.box.max.z >= L);
+      for (let x = -44; x <= 134; x += 2) if (!(x >= K.x0 && x <= K.x1) && !inGorge(x, L)) {
+        const y = Math.max(hf.height(x, L), ...lip.filter(s => x >= s.box.min.x && x <= s.box.max.x).map(s => s.box.max.y));
+        edge.push([x, y, L - 2]);
+      }
       check('the cliff', edge, S.filter((n) => n.z < L - 1 && n.x > -46 && n.x < 112 && n.y < 74));
       // (the ridge, from the climb and the hillside east of it)
       const ridge: [number, number, number][] = [];

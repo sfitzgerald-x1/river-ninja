@@ -144,8 +144,9 @@ describe('the valley round the temple garden, seed 1', () => {
     for (const side of ['north', 'east', 'west'] as const) expect(last.ridges[side], `the ${side} massif`).toBeGreaterThanOrEqual(150);
 
     const plants = on.decor.filter((d) => d.tag === 'garden-valley'), hf = new Heightfield(t);
-    expect(plants.length).toBe(last.pines + last.boulders);
-    expect(plants.length).toBeGreaterThan(20);
+    // (two pines without room for a crown are left out, and the pieces after it clear a few more: 67 of 72 stand)
+    expect(plants.length).toBeLessThanOrEqual(last.pines + last.boulders);
+    expect(plants.length).toBeGreaterThanOrEqual(65);
     expect(plants.length).toBeLessThanOrEqual(80);
     const off0 = plants.filter((d) => (d.kind !== 'pine' && d.kind !== 'rock') || d.pos.y - lift < 94.5 || Math.abs(hf.height(d.pos.x, d.pos.z) - d.pos.y) > 0.5 || gardenValleyKept(d.pos.x, d.pos.z));
     expect(off0).toEqual([]);

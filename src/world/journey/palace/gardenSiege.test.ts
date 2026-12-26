@@ -7,7 +7,7 @@ import { TEMPLE_COURT_GROUND_ON } from '../../palaceGround';
 import { buildJourney } from '../../ascent/journey';
 import { groupStage, type GardenGroups } from './gardenGroups';
 import { GARDEN_PLAN as P } from './gardenPlan';
-import { springCrowd, summerCrowd, type SiegeCrowd } from './gardenWaves';
+import { springCrowd, summerCrowd, tideForm, type SiegeCrowd } from './gardenWaves';
 import { palaceLift } from './graph';
 import { HALL_FIRST_ON } from './hallIsFirst';
 import { TEMPLE_COURT_ON } from './templeCourt';
@@ -26,21 +26,20 @@ const firm = (p: Vec3) => Math.abs(ph.groundHeight(p.x, p.z, p.y + 0.6).y - p.y)
 const ours = (p: Vec3) => S.grounds[2].some((g) => p.x >= g.min.x && p.x <= g.max.x && p.z >= g.min.z && p.z <= g.max.z);
 
 describe("summer's siege", () => {
-  it('twelve reds, two whites and two archers, as the user said; one comes back for each; and nobody has an id of theirs', () => {
-    const { reds, whites, bows } = C.siege, R = C.refill, all = [...C.mains, ...C.guards.map((g) => g.id), ...reds, ...whites, ...bows, ...R.ids];
-    expect([reds.length, whites.length, bows.length, C.guards.length]).toEqual([12, 2, 2, 2]);
-    expect([new Set(all).size, R.ids.length, R.for.length]).toEqual([all.length, 16, 16]);
-    R.ids.forEach((id, i) => expect(S.classOf(id), `${id}`).toBe(S.classOf(R.for[i])));
+  it('twenty-four reds, four whites and four archers in eight tides; and nobody has an id of theirs', () => {
+    const tides = C.tides.of.flat(), of = (c: string) => tides.filter((id) => S.classOf(id) === c), all = [...C.mains, ...C.guards.map((g) => g.id), ...tides];
+    expect([of('blade').length, of('phantom').length, of('archer').length, C.guards.length, new Set(all).size]).toEqual([24, 4, 4, 2, all.length]);
+    expect([...C.bows].sort()).toEqual(of('archer').sort());
     const spring = springCrowd(L)!, taken = new Set([...spring.crowd, ...spring.refill.members].map((m) => m.id));
     expect(all.filter((id) => taken.has(id) || (id !== 3110 && id !== 3105 && L.spawns.enemies.some((e) => e.id === id)))).toEqual([]);
     // (there as it opens: the knight, his guards, four reds and the tower's three archers)
     expect(1 + 2 + 4 + 3).toBeLessThanOrEqual(C.maxAlive);
   });
-  it('the hiding places: on summer’s ground, level and dry, room for three abreast, the way out toward the tower free, trees or bamboo round each, and on every side of the tower but the south', () => {
+  it('the hiding places: on summer’s ground, level and dry, room for the four of a tide as they stand there, the way out toward the tower free, trees or bamboo round each, and on every side of the tower but the south', () => {
     const bad: string[] = [], [tx, tz] = P.tower.at;
     for (const h of C.hides) {
-      const dx = h.exit.x - h.at.x, dz = h.exit.z - h.at.z, d = Math.hypot(dx, dz), side = { x: -dz / d, z: dx / d };
-      for (let k = 0; k <= d; k += 0.5) for (const u of [-1.2, 0, 1.2]) {
+      const dx = h.exit.x - h.at.x, dz = h.exit.z - h.at.z, d = Math.hypot(dx, dz), side = { x: dz / d, z: -dx / d };
+      for (const [u, back] of tideForm(h)) for (let k = -back; k <= d + 1; k += 0.25) {
         const p = { x: h.at.x + (dx / d) * k + side.x * u, y: h.at.y, z: h.at.z + (dz / d) * k + side.z * u };
         if (!ours(p) || !firm(p) || !room(p)) bad.push(`${h.id} at ${show(p)}`);
       }
@@ -107,14 +106,16 @@ describe("summer's siege", () => {
     expect(ph.lineOfSight(eye(climb.camPos[2]), { ...C.stand, y: C.stand.y + 1.6 }), 'him on the top').toBe(true);
     expect(sees([door, { ...climb, lookAt: [[82.5, 70.5, 848.9], [85.5, 74, 850.4], [89.5, 79.5, 849.2]] }]).length, 'the control: points in the stone, as they were').toBeGreaterThan(5);
   });
-  it('nobody shoots him on the top from below: where the siege’s archers come out, and those of the refill, next to nothing of it is seen', () => {
+  it('the tides’ archers come from the sides with a line to the tower’s top, the whites from the others; one after the other never from the same side', () => {
     const { at: [cx, cz], r, top } = P.tower.platforms[2], spots: Vec3[] = [];
-    for (let x = cx - r + 0.6; x < cx + r; x += 0.5) for (let z = cz - r + 0.6; z < cz + r; z += 0.5) if (Math.hypot(x - cx, z - cz) < r - 0.5) spots.push({ x, y: top + up + 1.2, z });
-    const seen = new Map(C.hides.map((h) => [h.id, spots.filter((p) => ph.lineOfSight({ ...h.exit, y: h.exit.y + 1.5 }, p)).length / spots.length]));
-    console.log(`TOP ${spots.length} places; seen from ${[...seen].map(([id, q]) => `${id} ${(100 * q).toFixed(1)} %`).join(', ')}`);
-    expect(C.bowsFrom.length).toBe(2);
-    expect(Math.max(...[...C.bowsFrom, ...C.refill.from].map((id) => seen.get(id)!))).toBeLessThan(0.015);
-    expect(seen.get('summer-west'), 'the control: from the west there is a strip along the rim').toBeGreaterThan(0.04);
+    for (let x = cx - r + 0.6; x < cx + r; x += 1.2) for (let z = cz - r + 0.6; z < cz + r; z += 1.2) if (Math.hypot(x - cx, z - cz) < r - 0.5) spots.push({ x, y: top + up + 1.2, z });
+    // (what the best of the places within 12 m of a hiding place sees of it, 12 m and more from its middle: there her bow may stand)
+    const best = (h: { at: Vec3 }): number => { let m = 0; for (let x = h.at.x - 12; x <= h.at.x + 12; x += 1.5) for (let z = h.at.z - 12; z <= h.at.z + 12; z += 1.5) { const q = { x, y: h.at.y, z }; if (Math.hypot(x - cx, z - cz) >= 12 && ours(q) && firm(q) && room(q)) m = Math.max(m, spots.filter((p) => ph.lineOfSight({ ...q, y: q.y + 1.45 }, p)).length / spots.length); } return m; };
+    const seen = new Map(C.hides.map((h) => [h.id, best(h)])), sides = (c: string) => C.tides.from.filter((_, k) => S.classOf(C.tides.of[k][3]) === c);
+    console.log(`TOP ${spots.length} places; at best seen from ${[...seen].map(([id, q]) => `${id} ${(100 * q).toFixed(0)} %`).join(', ')}`);
+    expect(Math.min(...sides('archer').map((id) => seen.get(id)!))).toBeGreaterThan(0.08);
+    expect(Math.min(...sides('archer').map((id) => seen.get(id)!))).toBeGreaterThanOrEqual(Math.max(...sides('phantom').map((id) => seen.get(id)!)));
+    C.tides.from.slice(1).forEach((id, k) => expect(id).not.toBe(C.tides.from[k]));
   });
   it('the hold’s box: the whole tower lies in it, the ground before summer’s door and the garden’s middle do not', () => {
     const { min, max } = C.hold, inside = (x: number, z: number) => x >= min.x && x <= max.x && z >= min.z && z <= max.z, [tx, tz] = P.tower.at, D = S.doors[2];

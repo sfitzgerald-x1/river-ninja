@@ -126,3 +126,42 @@ it('does not take over gate leaves or unrelated structures',()=>{
   for(const tag of ['town-gate-bar','bridge','bridge-step','wall','tower'])expect(townPiece({...sill,tag})).toBe(false);
   expect(townWall([{...head,leg:4}])).toBeUndefined();
 });
+
+/** Upright drawn quads of `t` that lie in one plane and overlap: their shared area in m2, by plane and height. */
+function doubled(t:ReturnType<typeof fixture>) {
+  const p=t.mesh.geometry.attributes.position,sides:{k:0|2;at:number;u0:number;u1:number;y0:number;y1:number}[]=[];
+  for(let i=0;i<p.count;i+=4) {
+    const b=new T.Box3();
+    for(let j=i;j<i+4;j++)b.expandByPoint(new T.Vector3().fromBufferAttribute(p,j));
+    const s=b.getSize(new T.Vector3());
+    if(s.y<.02) continue;
+    if(s.z<.0005 && s.x>.02) sides.push({k:2,at:b.min.z,u0:b.min.x,u1:b.max.x,y0:b.min.y,y1:b.max.y});
+    if(s.x<.0005 && s.z>.02) sides.push({k:0,at:b.min.x,u0:b.min.z,u1:b.max.z,y0:b.min.y,y1:b.max.y});
+  }
+  const where=new Map<string,number>();
+  sides.forEach((a,i)=>{for(const b of sides.slice(i+1)) if(a.k===b.k && Math.abs(a.at-b.at)<.005) {
+    const area=Math.max(0,Math.min(a.u1,b.u1)-Math.max(a.u0,b.u0))*Math.max(0,Math.min(a.y1,b.y1)-Math.max(a.y0,b.y0));
+    if(area>.0005) {const key=`${a.k?'z':'x'} ${a.at.toFixed(2)}, y ${Math.max(a.y0,b.y0).toFixed(1)}`;where.set(key,(where.get(key)??0)+area);}
+  }});
+  return where;
+}
+// (the user, 2026-12-26: a flickering strip in the stones beside the way out)
+it.each([
+  ['the way out',town.exit,'exit-north','exit-north','z0',23.6],
+  ['the main gate',town.main,'main-south','river-1','z1',23],
+] as const)('%s: wall and tower never draw the same stones twice in the plane of the gateway; no hole in it either',(_,door,tower,wall,side,floor)=>{
+  const watch=TOWN_TOWERS.find(t=>t.key===tower)!,r=town.towerSide/2,top=townRuns().find(q=>q.key===wall)!.top;
+  const z=door===town.exit?town.exit.z1:town.main.z0, out=door===town.exit?1:-1;
+  const slabs=[0,1,2].map(k=>slab('town-tower',watch.x-r+1.2*k,19,watch.z-r,watch.x-r+1.2*(k+1),watch.top+town.towerOver,watch.z+r));
+  const run=slab('town-wall',door.x-.5,19,side==='z0'?z:z-9,door.x+.5,top,side==='z0'?z+6:z);
+  const t=fixture([run,...slabs]);
+  const twice=doubled(t);
+  const here=[...twice].filter(([k])=>k.startsWith(`z ${z.toFixed(2)},`)).reduce((sum,[,v])=>sum+v,0);
+  // (14.2 and 12.0 m2 before. What may stay: the watch's own 1.4 cm of stone, all round, behind its beam)
+  expect(here,JSON.stringify([...twice])).toBeLessThan(.06);
+  // seen from the gateway: stones in that plane from the ground up to the wall's top or the tower's timber
+  for(const x of [door.x-1.7,door.x-.45,door.x,door.x+.45,door.x+1.7]) for(let y=floor;y<29;y+=.5)
+    expect(t.hit(x,y,z-out,0,0,out)?.z,`(${x}, ${y})`).toBeCloseTo(z,3);
+  for(const y of [31.2,32]) if(y<top-.3) expect(t.hit(door.x,y,z-out*3,0,0,out)).toBeDefined();
+  t.dispose();
+});

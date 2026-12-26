@@ -147,7 +147,10 @@ function masonry(deck: Solid[], posts: Solid[], apron: Solid[], west: number, ea
   for (let i=0;i<deck.length;i++) {
     const {min:a,max:b}=deck[i].box, z=a.z, end=b.z;
     const y=boundary(i,-1), top=boundary(i,1), lo=boundary(i,-1,true), hi=boundary(i,1,true);
-    stone(west+.018,east-.018,z,end,lo,hi,y-.02,top-.02,joint);
+    // Between its corner posts the bridge ends in the posts' own plane. Stop
+    // the dark core beside them there: two stones in one plane flicker.
+    const posted=posts.some(({box:p})=>p.min.z<=z+.001 && p.max.z>=end-.001);
+    stone(posted?min.x:west+.018,posted?max.x:east-.018,z,end,lo,hi,y-.02,top-.02,joint);
     for (const s of [-1,1]) {
       const x=s<0?west:east, inner=s<0?min.x:max.x;
       const l=Math.min(x,inner), r=Math.max(x,inner);
@@ -177,7 +180,7 @@ function masonry(deck: Solid[], posts: Solid[], apron: Solid[], west: number, ea
         }
       }
       const h=railHeight;
-      stone(l+.012,r-.012,z,end,y-.08,top-.08,y+h-.018,top+h-.018,joint);
+      if (!posted) stone(l+.012,r-.012,z,end,y-.08,top-.08,y+h-.018,top+h-.018,joint);
       const block=rng.pick(granite);
       for (const plane of [l,r]) face(plane,plane===r?1:-1,z+.009,end-.009,y-.04,top-.04,y+h-.137,top+h-.137,block);
       stone(l-.025,r+.025,z+.004,end-.004,y+h-.13,top+h-.13,y+h-.07,top+h-.07,'#757973');
@@ -190,7 +193,7 @@ function masonry(deck: Solid[], posts: Solid[], apron: Solid[], west: number, ea
     stone(a.x-.006,b.x+.006,a.z,b.z,a.y,a.y,h-.18,h-.18,'#9e9f93');
     stone(a.x-.025,b.x+.025,a.z-.025,b.z+.025,h-.99,h-.99,h-.715,h-.715,'#777d66');
     stone(a.x-.019,b.x+.019,a.z-.019,b.z+.019,h-.715,h-.715,h-.68,h-.68,'#b6b4a7');
-    stone(a.x-.012,b.x+.012,a.z,b.z,h-.19,h-.19,h-.128,h-.128,joint);
+    stone(a.x-.012,b.x+.012,a.z-.012,b.z+.012,h-.19,h-.19,h-.128,h-.128,joint);
     stone(a.x-.038,b.x+.038,z,end,h-.13,h-.13,h-.075,h-.075,'#99978b');
     worn(a.x-.039,b.x+.039,z,end,h-.076,h-.076,.092,'#d5d0bc',.021,.081);
   }

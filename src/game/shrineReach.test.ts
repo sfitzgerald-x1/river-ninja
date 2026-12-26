@@ -43,17 +43,13 @@ const ROAD_RUNS: Record<string, { reach: string[]; zone: string[] }> = {
   // (the bamboo valley: the Stables shrine stands on the village's road now, with the village's number)
   'Stables shrine': { reach: [], zone: ['village-road as drawn', 'village-road reversed'] },
   'Sanmon shrine': { reach: ['temple-forecourt as drawn', 'temple-forecourt reversed'], zone: [] },
-  'Garden gate shrine': { reach: ['palace-island-loop reversed'], zone: ['temple-forecourt as drawn', 'temple-forecourt reversed'] },
-  'Terrace shrine': { reach: [], zone: ['palace-west as drawn', 'palace-west reversed'] },
-  'Forecourt shrine': { reach: ['palace-west as drawn', 'palace-west reversed'], zone: [] },
-  'Temple walk shrine': { reach: [], zone: ['gorge-far reversed'] },
+  'Garden gate shrine': { reach: [], zone: ['temple-forecourt as drawn', 'temple-forecourt reversed'] },
+  'Forecourt shrine': { reach: ['temple-forecourt as drawn', 'temple-forecourt reversed'], zone: [] },
 };
 /** THE ONLY RUNS LEFT OUT, each for want of a run-up (RUN_UP), and why there is none. One more fails the test, and so does one of these
  *  that can be run after all. */
 const LEFT_OUT: { shrine: string; run: string; why: string }[] = [
   { shrine: 'Gorge shrine', run: 'far-deck as drawn', why: 'he arrives over the gorge by wall kicks: no road before it' },
-  { shrine: 'Garden gate shrine', run: 'palace-island-loop as drawn', why: 'the loop begins at the shrine' },
-  { shrine: 'Temple walk shrine', run: 'gorge-far as drawn', why: 'he arrives across the gorge' },
 ];
 /** A table of runs in the form of ROAD_RUNS, whole. */
 const asTable = (t: typeof ROAD_RUNS): string => {
