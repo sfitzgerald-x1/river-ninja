@@ -157,6 +157,20 @@ describe('the drill yard, one battle of 23', () => {
     expect(told).toEqual([]);
   });
 
+  it('after the alarm nobody begins anything at him on the doorstep: neither by the shrine nor in the sanmon', T, () => {
+    for (const [x, z] of [[30, 797], [28, 793]]) {
+      const w = world({ x: 14, y: cp.pos.y + 0.02, z: 806 }, 0), begun: string[] = [], y = w.sim.physics.groundHeight(x, z, cp.pos.y + 1).y;
+      w.sim.events.on('enemyTelegraph', (e) => void begun.push(`${e.enemyId} at ${(w.sim.time).toFixed(1)} s`));
+      w.wait(0.5);
+      for (const a of w.foes()) a.notice(w.ctx(), { ...w.player.pos }, 'group');
+      expect(w.wait(20, () => begun.length > 2), 'they fight him in the yard').toBe(true);
+      begun.length = 0;
+      // (put back each step: what was in the air may knock him off it)
+      for (let k = 0; k < 9 / FIXED_DT; k++) { if (k === 0 || Math.hypot(w.player.pos.x - x, w.player.pos.z - z) > 0.5) w.player.respawn({ x, y: y + 0.02, z }, w.ctx()); w.wait(FIXED_DT); }
+      expect(begun, `begun at him at (${x}, ${z})`).toEqual([]);
+    }
+  });
+
   for (const [how, from, ways, wall] of ROWS) it(`the stable’s roof, ${how}: he never comes to rest on it, hands off or running on, and is back on the battle’s ground in time, on nobody’s post and in no wall`, T, () => {
     const sim = new Sim(L), ph = sim.physics, p = createPlayer({ spawn: { x: -30, y: 80.1, z: 806 }, yaw: 0 });
     sim.add(p);

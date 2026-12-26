@@ -68,7 +68,7 @@ it('the alarm releases waiting blocks at 20, 40 and 60 m one raise apart', () =>
   expect(startsByAlarm).toEqual({ struck: [1.5, 0], sight: [1.5, 0] });
 });
 
-it('the yard knight waits for his fourth loss or twelve seconds unless struck', () => {
+it('the yard knight waits for his fourth loss, but eight seconds at least and twelve at most, unless struck', () => {
   function start(cause: 'loss' | 'timeout' | 'blow') {
     const level = wideFlat(), groupId = 501, leader = 61, ranks = [62, 63, 64, 65, 66, 67, 68, 69];
     level.battles = [{ groupId, ground: [level.bounds], gap: .4, pressing: { max: 4, within: 6 },
@@ -99,5 +99,5 @@ it('the yard knight waits for his fourth loss or twelve seconds unless struck', 
   }
   const starts = { fourth: start('loss'), timeout: start('timeout'), struck: start('blow') };
   console.log('yard knight: release seconds', starts);
-  expect(starts).toEqual({ fourth: 4, timeout: 12, struck: 3 });
+  expect(starts).toEqual({ fourth: 8, timeout: 12, struck: 3 });
 });
