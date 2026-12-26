@@ -258,6 +258,8 @@ interface WindupAction {
   kind: 'windup';
   t: number;
   first: boolean;
+  /** Seconds held on dry ground during this wind-up (0 while in shallow water / swimming; starts when walking out). */
+  fireHeld?: number;
   /** Touch single-button hold (`chargeAttack`): release before full strikes heavy/launcher, at full strikes spin; cancel drops with no blow. */
   touch?: { heavyKind: 'heavy' | 'launcher'; chain: boolean };
 }
@@ -768,6 +770,8 @@ export class PlayerCombat implements PlayerCombatModule {
   readonly pressPredicted: { shuriken: Actor | null; fire: Actor | null } = { shuriken: null, fire: null };
   /** This step's motor view (fireTargetAt's callers do not pass it). */
   private motorNow: MotorView | null = null;
+  /** This step's standing-in-water state (shared by wind-up fire gathering and release). */
+  private inWaterNow = false;
   /** (one predicate instance: no closure per step; T1.1 — a CHEAP body test with no view() call: an actor's own
    *  `noBodyContact` flag and its `presence` field when it keeps one (the Hollow Ronin, the phantom, the Bandit King);
    *  an actor without the field always has its body) */
@@ -981,6 +985,8 @@ export class PlayerCombat implements PlayerCombatModule {
     this.rewards(ctx, self);
     this.lockedPresses(ctx);
     this.motorNow = motor;
+    const wFoot = ctx.physics.waterAt(motor.pos.x, motor.pos.z);
+    this.inWaterNow = motor.mode === 'swim' || (!!wFoot && wFoot.surfaceY > motor.pos.y + 0.05);
     this.phasePending = null; // (an unanswered step — no afterMotor call — never commits)
     if (motor.dodgeInvulnerable || this.clock < this.stepIframesUntil - EPS) this.lastProtectedAt = this.clock;
     if (Number.isNaN(this.launchY) || motor.grounded || motor.mode === 'swim' || ATTACHED_MODES.includes(motor.mode)) {
@@ -1136,7 +1142,9 @@ export class PlayerCombat implements PlayerCombatModule {
     } else this.lockUnseen = true;
     const a = this.action;
     if (a) {
-      a.t += dt * (a.kind === 'swipe' || a.kind === 'windup' || a.kind === 'spin' || a.kind === 'recoil' ? this.attackRate() : 1);
+      const rate = a.kind === 'swipe' || a.kind === 'windup' || a.kind === 'spin' || a.kind === 'recoil' ? this.attackRate() : 1;
+      a.t += dt * rate;
+      if (a.kind === 'windup') a.fireHeld = this.inWaterNow ? 0 : (a.fireHeld ?? 0) + dt * rate;
       a.first = false;
     }
     // an action in progress dies when the motor leaves the modes that can attack (the real Player also interrupts)
@@ -2802,8 +2810,8 @@ export class PlayerCombat implements PlayerCombatModule {
     if (a?.kind !== 'windup') return null;
     if (!this.ab.unlocked('fire') || this.ab.fireCharges < 1 - EPS) return null;
     const m = motor ?? this.motorNow;
-    if (m && m.mode === 'swim') return null;
-    return this.fireLevel(a.t);
+    if (this.inWaterNow || (m && m.mode === 'swim')) return null;
+    return this.fireLevel(a.fireHeld ?? 0);
   }
 
   /** HudView.fireCharge while holding a sword charge with Dragon's Breath ready (same levels & progress as held Fireball). */
@@ -2812,11 +2820,12 @@ export class PlayerCombat implements PlayerCombatModule {
     if (a?.kind !== 'windup') return null;
     const level = this.swirlFireLevel();
     if (!level) return null;
+    const held = a.fireHeld ?? 0;
     const T = ABILITY.fire.levelTimes;
     const max = Math.max(1, Math.min(3, Math.floor(this.ab.fireCharges + EPS)));
     const from = level === 1 ? 0 : T[level - 2];
     const to = level === 3 ? Infinity : T[level - 1];
-    const progress = level >= max ? 1 : clamp((a.t - from) / (to - from), 0, 1);
+    const progress = level >= max ? 1 : clamp((held - from) / (to - from), 0, 1);
     return { level, progress, holding: true };
   }
 
@@ -2826,12 +2835,10 @@ export class PlayerCombat implements PlayerCombatModule {
     const lt = this.lock.target;
     const yaw = lt && (lt.alive() || this.lockUnseen) ? yawToward(motor.pos, this.lockAimPos(lt)) : (this.releaseYaw ?? ctx.input.cameraYaw);
     // Dragon's Breath secondary invocation: charged circle spends held-fireball charges and releases an expanding ground
-    // fire ring beyond the blade (only when unlocked, >= 1 charge, and not standing in water).
+    // fire ring beyond the blade (same standing-in-water rule as wind-up gathering).
     const level = this.swirlFireLevel(motor);
-    const w0 = ctx.physics.waterAt(motor.pos.x, motor.pos.z);
-    const inWater = motor.mode === 'swim' || (!!w0 && w0.surfaceY > motor.pos.y + 0.05);
     let fireWave: SwirlFireWave | undefined;
-    if (level && !inWater) {
+    if (level) {
       let shadow = false;
       if (this.ab.stillLeft > 0) {
         this.ab.endStill();
@@ -2855,7 +2862,7 @@ export class PlayerCombat implements PlayerCombatModule {
         burnAt: new Map<number, number>(),
       };
       this.swirlWaves.push(fireWave);
-      ctx.events.emit('abilityUsed', { ownerId: self.id, id: 'fire', pos: motor.center(), dir: forwardFromYaw(yaw), level } as never);
+      ctx.events.emit('abilityUsed', { ownerId: self.id, id: 'fire', pos: motor.center(), dir: forwardFromYaw(yaw), level, circle: true } as never);
     }
     this.action = { kind: 'spin', t: 0, first: true, charge, yaw, once: new HitOnce(), ground0: motor.grounded, loose: false, done: 0, ...(fireWave ? { fireWave } : {}) };
     this.chargeArmed = false;

@@ -5,7 +5,7 @@ import type { Rng, Vec3 } from '../core/math';
 import type { PhysicsWorld } from '../core/physics';
 import { snowAt } from '../core/snow';
 import { BEDS, CLOSE, NO_SEASON, Seasons, farLeft, windLeft } from './seasons';
-import { SOUNDS, type LastingName } from './sounds';
+import { CIRCLE, SOUNDS, type LastingName } from './sounds';
 
 export const LASTING: readonly LastingName[] = [
   'berserk-on', 'phase-on', 'breath-charge', 'breath-charge-2', 'breath-charge-3', 'fire-zone',
@@ -183,15 +183,20 @@ export class Places {
     this.shares = this.seasons.weights(me ? me.pos.x : this.x, me ? me.pos.z : this.z);
     this.loud['berserk-on'] = me?.berserk ? 1 : 0;
     this.loud['phase-on'] = me?.phased ? 1 : 0;
-    const held = me?.fireCharge?.holding ? me.fireCharge : undefined;
+    // (his charged circle: the HUD tells its charge as it does a held fireball's, but only `swirlFire` says that there is fire in it)
+    const circle = me?.swirlFire;
+    const held = circle ? { level: circle, progress: me.fireCharge?.progress ?? 1 } : me?.fireCharge?.holding && me.anim !== 'chargeWindup' ? me.fireCharge : undefined;
+    const gathers = circle ? CIRCLE.gathers : BREATHS;
     const swells = held ? 0.7 + 0.3 * unit(held.progress) : 0; // towards the next charge
     // one line upwards: a charge begins as loud as the one before it ended, and takes over from it within HANDS_OVER, at equal power
     const step = Math.max(0, now - this.heldAt) / HANDS_OVER;
     this.heldAt = now;
     this.fire = !held ? 0 : this.fire === 0 ? held.level : this.fire + Math.max(-step, Math.min(step, held.level - this.fire));
-    for (let i = 0; i < BREATHS.length; i++) {
+    for (const n of BREATHS) this.loud[n] = 0;
+    for (const n of CIRCLE.gathers) this.loud[n] = 0;
+    for (let i = 0; i < gathers.length; i++) {
       const part = held ? Math.max(0, 1 - Math.abs(this.fire - i - 1)) : 0;
-      this.loud[BREATHS[i]] = Math.sin(part * Math.PI / 2) * (i + 1 === held?.level ? swells : 1);
+      this.loud[gathers[i]] = Math.sin(part * Math.PI / 2) * (i + 1 === held?.level ? swells : 1);
     }
     this.burning(fires);
     const cell = (this.cells ?? this.build()).get(key(Math.floor(this.x / CELL), Math.floor(this.z / CELL)));

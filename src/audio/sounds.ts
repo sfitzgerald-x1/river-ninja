@@ -109,6 +109,9 @@ export type SoundName =
   | CallName
   | LastingName;
 
+/** THE DRAGON'S BREATH IN HIS CHARGED CIRCLE: what lasts while it gathers, for one, two and three charges, and its blast. (The fireball's, until the circle has its own: then only these names change.) */
+export const CIRCLE = { gathers: ['breath-charge', 'breath-charge-2', 'breath-charge-3'], blast: 'breath-burst' } as const satisfies { gathers: readonly LastingName[]; blast: SoundName };
+
 export type Version = 'a' | 'b' | 'c' | 'd';
 /** The versions in their order; a sound has the first `versions` of them. */
 export const VERSIONS: readonly Version[] = ['a', 'b', 'c', 'd'];

@@ -2618,7 +2618,9 @@ export interface GameEvents {
    *  (also emits `teleport` vanish/appear from `pos` to `to`); STATIONARY invisibility when `to` is absent (live state in
    *  CharacterView.phased). Bosses' own moves use their telegraphs / teleport / fireZone events.
    *  `level`: how many charges the Dragon's Breath was released with. */
-  abilityUsed: { ownerId: number; id: AbilityId; pos: Vec3; dir: Vec3; to?: Vec3; level?: 1 | 2 | 3 };
+  abilityUsed: { ownerId: number; id: AbilityId; pos: Vec3; dir: Vec3; to?: Vec3; level?: 1 | 2 | 3;
+    /** Fire only: it went into his charged circle, and no fireball leaves him (`chargeRelease.fireLevel` has the rest). */
+    circle?: true };
   /** The player executed a finishable enemy (emitted only when the receiver accepted the execution). */
   finisher: { attackerId: number; targetId: number; pos: Vec3 };
   /** The player's health rose by `amount` whole pips (never emitted when nothing was healed). */
