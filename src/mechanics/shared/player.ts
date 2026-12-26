@@ -136,6 +136,8 @@ export interface AnimOverride {
   progress: number;
   comboIndex?: number;
   charge?: number;
+  /** the Fire charges his charged circle will spend (`CharacterView.swirlFire`) */
+  swirlFire?: 1 | 2 | 3;
   aim?: Vec3 | null;
   /**
    * `progress` at which this attack's forward step is complete and the feet are planted (it varies with rhythm and
