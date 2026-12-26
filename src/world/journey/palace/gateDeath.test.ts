@@ -24,8 +24,9 @@ type Foe = Actor & { groupId?: number; inAmbush?(): boolean };
 const show = (p: Vec3) => `(${p.x.toFixed(1)}, ${p.y.toFixed(1)}, ${p.z.toFixed(1)})`;
 
 /** Each palace barred court with a shrine to come back to (the garden's gate 4 is run by gardenGroups.ts and tested in game/gardenGroups.test.ts; old alleys gate 6 is gone). */
-const COURTS: { gate: number; name: string; shrine: string; first: number[]; whites: number[]; on?: [number, number][] }[] = [
-  { gate: 2, name: 'the drill yard', shrine: 'SANMON', first: [501], whites: [502] },
+const COURTS: { gate: number; name: string; shrine: string; first: number[]; whites: number[]; on?: [number, number][]; from?: [number, number] }[] = [
+  // (all 36 stand in the open, none hidden; he strikes from inside the yard: the doorstep with the shrine is outside the battle)
+  { gate: 2, name: 'the drill yard', shrine: 'SANMON', first: [501], whites: [], from: [27, 803] },
   // (its whites rise within 14 m of (0, 928): he has to walk on toward the doors, which is his way)
   { gate: 8, name: 'the forecourt', shrine: 'FORECOURT', first: [513], whites: [514], on: [[0, 913], [0, 919]] },
 ];
@@ -67,6 +68,7 @@ function start(c: (typeof COURTS)[number]) {
   };
   const left = (groups: number[]) => (sim.actors as Foe[]).filter((a) => a.groupId !== undefined && groups.includes(a.groupId) && a.hp() > 0);
   const slay = (groups: number[], n = Infinity) => {
+    if (c.from) player.teleport({ x: c.from[0], y: sim.physics.groundHeight(c.from[0], c.from[1], cp.pos.y + 1).y, z: c.from[1] }, sim.context(emptyInput(), FIXED_DT), 0);
     const target = Math.max(0, left(groups).length - n);
     return wait(25, () => {
       const ctx = sim.context(emptyInput(), FIXED_DT);

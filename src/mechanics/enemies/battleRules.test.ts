@@ -797,6 +797,16 @@ describe('while his hands are busy the blades hold', () => {
 });
 
 
+it('a marked red keeps full health in the drill yard but still has 20 in the garden', () => {
+  const yard = red(3004, 0, 10, { fodder: true });
+  const garden = red(3160, 0, 12, { groupId: 530, fodder: true });
+  const enemies = [yard, garden];
+  const level = levelOf(enemies, { yard: { blocks: [{ leader: 3416, ranks: [yard.id] }], raiseSec: 1.5, waysPerStep: 3 } });
+  level.battles!.push({ groupId: garden.groupId, gap: 0.4, acts: [{ keeper: 3081, mains: [3081], company: [garden.id] }] });
+  const { ninjas } = setupReal(enemies, at(0, 0, 0), level, 0);
+  expect(ninjas.map(a => [a.fodder, a.hp(), a.maxHp()])).toEqual([[true, NINJA.hp, NINJA.hp], [true, 20, 20]]);
+});
+
 describe('the garden ring on level ground', () => {
   const lawn = (press: number, visible: boolean) => {
     const keeper = 3081, id = 3160;

@@ -504,7 +504,7 @@ export class BanditActor implements EnemyActor, HoldMember {
   readonly faction = 'enemy' as const;
   groupId: number;
   readonly health = new Health(BANDIT.hp);
-  /** One of the garden's many (EnemySpawn.fodder): FODDER_HP health, and a longer warning from behind the player's back. */
+  /** One of the garden's many (EnemySpawn.fodder): FODDER_HP health (not in the drill yard), and a longer warning from behind the player's back. */
   readonly fodder: boolean;
   /** UNSEEN THROW: what hits thrown from farther off than he can see have cost him since he last saw the player. */
   private readonly unseenThrow = new UnseenThrow();
@@ -716,12 +716,14 @@ export class BanditActor implements EnemyActor, HoldMember {
   constructor(
     spawn: EnemySpawn,
     private readonly deps: EnemyDeps,
+    level?: Level,
   ) {
     this.id = spawn.id;
     this.groupId = spawn.groupId;
     this.fodder = spawn.fodder === true && spawn.class !== 'lieutenant'; // (he has his own health)
     // (as the red's: where `debugHp` is set it is a test's, and his health is left alone)
-    if (this.fodder && spawn.debugHp === undefined) this.health.hp = this.health.max = Math.min(this.health.max, FODDER_HP);
+    // (in the drill yard's battle, `yard`, a marked man has his class's health, the user's word: there the mark is for the turn and the warnings alone)
+    if (this.fodder && spawn.debugHp === undefined && !(level && battleOf(level, spawn.groupId)?.yard)) this.health.hp = this.health.max = Math.min(this.health.max, FODDER_HP);
     this.pos = { ...spawn.pos };
     this.post = { ...spawn.pos };
     this.topHome = { ...spawn.pos };
@@ -5176,8 +5178,8 @@ export class BanditActor implements EnemyActor, HoldMember {
 }
 
 /** EnemyFactory for bandits (wire it as byClass({ …, bandit: createBandit })). Actor id = spawn.id. */
-export const createBanditActor = (spawn: EnemySpawn, _level: Level, deps: EnemyDeps): BanditActor => {
+export const createBanditActor = (spawn: EnemySpawn, level: Level, deps: EnemyDeps): BanditActor => {
   warmUpSearch(); // (once a visit, while the level is being filled)
-  return new BanditActor(spawn, deps);
+  return new BanditActor(spawn, deps, level);
 };
 export const isBandit = (a: Actor): a is BanditActor => a instanceof BanditActor;

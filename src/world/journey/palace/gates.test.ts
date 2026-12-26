@@ -15,7 +15,7 @@ import { Sim } from '../../../core/sim';
 import { createPlayer } from '../../../mechanics/player';
 import { inp, jumpOnto } from '../../../mechanics/player/testkit';
 import { HEAVY, MOVE } from '../../../mechanics/shared/tuning';
-import { memberIds } from '../../../core/barredGates';
+import { EDGE_M, memberIds } from '../../../core/barredGates';
 import { buildForecourt, FORECOURT } from './forecourt';
 import { LOW_WALL } from './copings';
 import { COURT_GROUPS, PALACE_GATES, palaceGates, placeGates } from './gates';
@@ -271,9 +271,9 @@ describe('the barred gates (I-2)', () => {
       // (a place with no WALK back: the real player must get out of it by one jump or climb, onto a place that has one)
       const stuck = walkless.filter((n) => !getsOut(F.at[n], back, all));
       console.log(`ALL SHUT ${nameOf(g.id)}: from ${show(F.at[a])} ${floor.size} places of its court's floor, ${walkless.length} of them without a walk back${walkless.length ? ` (${walkless.slice(0, 4).map((n) => show(F.at[n])).join(' ')}: a jump)` : ''}, ${stuck.length} without any way back`);
-      // (each enemy it waits for stands on that floor: a place the player walks to)
+      // (each enemy it waits for stands on that floor, or up on a walk he gets to on foot from there: the drill yard's archers)
       // (or one hop, ≤ 1.2 m, up from it: nine drill on the yard's dais, 1 m high, 11 m by 6: from its edge on it is one floor)
-      for (const p of POSTS.filter((q) => g.groups.includes(q.group))) if (![...floor].some((n) => offDais(F.at[n], p) < 2 && p.y - F.at[n].y < 1.2)) out.push(`${nameOf(g.id)}: post ${p.id} ${show(p)} is not on the floor reached from its approach`);
+      for (const p of POSTS.filter((q) => g.groups.includes(q.group))) if (![...floor].some((n) => offDais(F.at[n], p) < 2 && p.y - F.at[n].y < 1.2) && !(p.y > g.court.max.y && [...s].some((n) => Math.abs(F.at[n].y - p.y) < 0.5 && Math.hypot(F.at[n].x - p.x, F.at[n].z - p.z) < 2))) out.push(`${nameOf(g.id)}: post ${p.id} ${show(p)} is not on the floor reached from its approach`);
       if (floor.size < 100) out.push(`${nameOf(g.id)}: only ${floor.size} places of its court reached from ${show(F.at[a])}`);
       for (const n of stuck.slice(0, 6)) out.push(`${nameOf(g.id)}: no way back to it from ${show(F.at[n])} (${stuck.length} such)`);
     }
@@ -319,7 +319,9 @@ describe('the barred gates (I-2)', () => {
       expect([...ids].sort((a, b) => a - b), nameOf(g.id)).toEqual(mine.map((p) => p.id).sort((a, b) => a - b));
       for (const q of g.groups) if (!mine.some((p) => p.group === q)) out.push(`${nameOf(g.id)}: group ${q} has no post: it would open by itself`);
       for (const p of mine) {
-        if (!holds(g.court, p)) out.push(`${nameOf(g.id)}: post ${p.id} of group ${p.group} ${show(p)} is outside its court`);
+        // (up on a walk along its edge they count too, as far as EDGE_M from its floor plan: the drill yard's archers)
+        const near = p.y > g.court.max.y && Math.max(g.court.min.x - p.x, p.x - g.court.max.x, g.court.min.z - p.z, p.z - g.court.max.z) < EDGE_M - 1;
+        if (!holds(g.court, p) && !near) out.push(`${nameOf(g.id)}: post ${p.id} of group ${p.group} ${show(p)} is outside its court`);
         const y = F.ph.groundHeight(p.x, p.z, p.y + 0.3).y;
         if (Math.abs(y - p.y) > 0.15) out.push(`${nameOf(g.id)}: post ${p.id} ${show(p)} is ${(p.y - y).toFixed(2)} m off its ground`);
       }

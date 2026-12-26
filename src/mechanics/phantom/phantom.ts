@@ -721,7 +721,8 @@ export class PhantomActor implements EnemyActor, Hunter {
     // the plain phantom's
     this.fodder = !!spawn.fodder;
     const hp = this.ambush ? PHANTOM.snow.hp : PHANTOM.hp;
-    this.health = new Health(this.fodder && spawn.debugHp === undefined ? Math.min(hp, FODDER_HP) : hp);
+    // Yard ranks keep the offscreen warning rule, not the garden's health cap.
+    this.health = new Health(this.fodder && spawn.debugHp === undefined && !(level && battleOf(level, this.groupId)?.yard) ? Math.min(hp, FODDER_HP) : hp);
     this.pos = { ...spawn.pos };
     this.post = { ...spawn.pos };
     this.topHome = { ...spawn.pos };

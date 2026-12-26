@@ -59,7 +59,7 @@ interface Court {
 /** in the order he meets them: the hall (gate 5) lies between the drill yard and the lane */
 const OLD_COURTS: Court[] = [
   { id: 1, name: 'G-SANMON (the gate box)', first: [500], second: [], over: [], onWay: [] },
-  { id: 2, name: 'G-D (the drill yard)', first: [501], second: [502], over: [], onWay: [] },
+  { id: 2, name: 'G-D (the drill yard)', first: [501], second: [], over: [], onWay: [] },
   // (its name from when it stood at the stair; it is the doors over the hall's landing now, and the test lists know it by this name)
   { id: 5, name: 'G-H, the barricade (the hall)', first: [508, 521], second: [], over: [], onWay: [] },
   { id: 3, name: 'G3 (the Arrow Walk)', first: [503], second: [], over: [504], onWay: [] },
@@ -118,7 +118,7 @@ const PIECES = {
   'the shrines (rn/palace-shrines)': SHRINES.every((s) => !!shrineAt(BUILT, s)),
   // (with the garden the Forecourt shrine heals him, just before the last court; the basin at the doors and gate 8's heal went with it)
   'the full heal (rn/palace-shrines)': GARDEN_STANDS ? !!shrineAt(BUILT, SHRINES[2]) : !!THRESHOLD?.ThresholdHeal && (BUILT.barredGates ?? []).some((g) => g.id === 8 && !!g.heal),
-  'the unseen whites (rn/palace-phantom, rn/palace-boxes)': /\bunseenNow\b/.test(PHANTOM_SRC) && palaceSpawns(BUILT).some((e) => (e.ambush as { unseen?: boolean } | undefined)?.unseen),
+  'the unseen whites (rn/palace-phantom, rn/palace-boxes)': /\bunseenNow\b/.test(PHANTOM_SRC),
   'the forecourt out to the hall’s wall (gate 8’s court and 514’s leash to z 934.7)': (BUILT.barredGates ?? []).some((g) => g.id === 8 && g.court.max.z >= 934.69) && palaceSpawns(BUILT).filter((e) => e.groupId === 514).every((e) => (e.ambush?.leash?.max.z ?? 0) >= 934.69),
   'the forecourt’s trigger over its whole floor (514’s radius 31 m)': palaceSpawns(BUILT).some((e) => e.groupId === 514) && palaceSpawns(BUILT).filter((e) => e.groupId === 514).every((e) => (e.ambush?.radius ?? 0) >= 30.9),
   'the rising groups (rn/palace-phantom)': /\barmAfter\b/.test(PHANTOM_SRC),
@@ -206,7 +206,7 @@ function start(L: Level, at: Vec3, yaw: number, o: { spawns?: EnemySpawn[]; open
   run.gates = new BarredGates(sim, { opened: o.opened, warn: (m) => warnings.push(m), ...(GARDEN_STANDS ? { held: (id: number) => (id === 4 && !run.gardenWon ? GARDEN_GATE_HELD : []), staysOpen: [4] } : {}) });
   const spawns = o.spawns ?? palaceSpawns(L), onLevel = new Set(L.spawns.enemies.map((e) => e.id));
   components.spawnSome(sim, L, spawns);
-  const unexpected = spawns.filter((s) => s.kind !== 'ninja' || !['blade', 'phantom', 'heavy', 'archer'].includes(classOf(s)));
+  const unexpected = spawns.filter((s) => s.kind !== 'ninja' || !['blade', 'phantom', 'heavy', 'archer', 'bandit', 'lieutenant', 'wanderer', 'berserker'].includes(classOf(s)));
   expect(unexpected.map((s) => `${s.id} (group ${s.groupId}): ${s.kind}/${s.boss ?? classOf(s)}`),
     'Full Walk spawned an unwatched enemy class; widen the slow-test watch list for its mechanics folder').toEqual([]);
   if (o.opened) run.gates.restore();
@@ -310,6 +310,8 @@ function slay(run: Run, groups: number[], what: string, except: number[] = []): 
 }
 /** the gates these courts have lifted, their side doors with them */
 const openedBy = (L: Level, done: Court[]): number[] => (L.barredGates ?? []).filter((g) => done.some((c) => (c.won ? c.id === g.id : [...c.first, ...c.second].sort().join() === [...g.groups].sort().join()))).map((g) => g.id);
+/** the battles these dead have lost: a save names them, or a battle not won stands again whole */
+const wonOf = (L: Level, dead: ReadonlySet<number>): number[] => (L.battles ?? []).map((b) => b.groupId).filter((g) => dead.has(g));
 /** the last death of a group's members */
 const lastDeath = (run: Run, groups: number[]): number => Math.max(...run.L.spawns.enemies.filter((e) => groups.includes(e.groupId)).map((e) => run.deaths.get(e.id) ?? -Infinity));
 
@@ -478,7 +480,7 @@ describe('the palace, from the gate box to inside the Shogun’s doors', () => {
     expect(run.player.hp(), 'unhurt').toBe(run.player.maxHp());
   });
 
-  const POSTED = GARDEN_STANDS ? 23 : 46;
+  const POSTED = (GARDEN_STANDS ? 23 : 46) + 31; // (31: the drill yard's new men)
   step(`the pieces agree: ${POSTED} enemies, and every gate is still shut 2 s after the start`, [GARRISON, GATES], () => {
     const L = copy(), run = start(L, atTheGateBox(L), 0);
     expect(palaceSpawns(L).length).toBe(POSTED);
@@ -522,17 +524,6 @@ describe('the palace, from the gate box to inside the Shogun’s doors', () => {
   // each threshold, stair, walk and bridge approach touching the three courts with hidden whites. On the way OUT and ON the court's own
   // walks they rise with him standing there; on the way IN it is enough that they rise as he walks on (`on`: a point of the floor).
   const ALL_PLACES: { gate: number; where: string; kind: 'in' | 'on' | 'out'; x: number; y: number; z: number; on?: XZ[]; wide?: true }[] = [
-    { gate: 2, where: "the sanmon's passage", kind: 'in', x: 28, y: 68, z: 790.2, on: [[26, 799.5]] },
-    { gate: 2, where: "W1's walk, west", kind: 'on', x: 0, y: 70.5, z: 790.3 },
-    { gate: 2, where: "W1's rubble ramp", kind: 'on', x: -35.7, y: 69.4, z: 794.4 },
-    { gate: 2, where: "W1's stair at x 6", kind: 'on', x: 6, y: 69.4, z: 793.8 },
-    { gate: 2, where: "W1's walk, east", kind: 'on', x: 45, y: 70.5, z: 790.3 },
-    { gate: 2, where: "W1's stair at x 50", kind: 'on', x: 50, y: 69.4, z: 793.8 },
-    { gate: 2, where: "W2's walk", kind: 'out', x: 10, y: 70.5, z: 820.5, on: [[52, 820.6], [52, 813]] },
-    { gate: 2, where: "W2's rubble ramp", kind: 'out', x: -28, y: 69.4, z: 816 },
-    { gate: 2, where: "W2's stair at x 52", kind: 'out', x: 52, y: 69.4, z: 816.8 },
-    { gate: 2, where: "W2's walk at its door", kind: 'out', x: -30, y: 70.5, z: 820, on: [[-28, 820.6], [-28, 811]] },
-    { gate: 2, where: "G-D's approach", kind: 'out', x: -34, y: 68, z: 817.6 },
     { gate: 4, where: "G3's passage", kind: 'in', x: 32, y: 68, z: 834.8, on: [[31, 845]] },
     { gate: 4, where: "W4's walk, east", kind: 'on', x: 10, y: 70.5, z: 834.7 },
     { gate: 4, where: "W4's east flight", kind: 'on', x: 25, y: 69.4, z: 838 },
@@ -568,11 +559,11 @@ describe('the palace, from the gate box to inside the Shogun’s doors', () => {
   /** THE KNOWN GAP (the palace owner, for tonight's build): W2's top lies outside the drill yard's box, so there the whites stay down
    *  until he comes down off it. Each place is still walked: they must rise on his way down, and one that starts to rise with him up
    *  there fails, so that it is taken off this list. */
-  const KNOWN_GAP = ["W2's walk", "W2's walk at its door"];
+  const KNOWN_GAP: string[] = [];
   const SIDE_WAYS: string[] = GARDEN_STANDS ? [] : ["the terrace face's top", "the gorge stair's foot"];
   it('every opening the palace map gives these courts has a place in the list', () => {
     // (the courts with hidden whites; the garden has none of this kind)
-    const g = fortGraph(BUILT), space: Record<number, string> = GARDEN_STANDS ? { 2: 'KD', 8: 'K8' } : { 2: 'KD', 4: 'K5', 8: 'K8' };
+    const g = fortGraph(BUILT), space: Record<number, string> = GARDEN_STANDS ? { 8: 'K8' } : { 4: 'K5', 8: 'K8' };
     expect(Object.keys(space).map(Number)).toEqual(COURTS.filter((c) => c.second.length).map((c) => c.id).sort((a, b) => a - b));
     const bare = Object.entries(space).flatMap(([gate, id]) => g.links.filter((l) => l.a === id || l.b === id)
       .filter((l) => !PLACES.some((q) => q.gate === Number(gate) && inXZ(q, l.at, 2.5) && q.y >= l.at.min.y - 1 && q.y <= l.at.max.y + 1))
@@ -584,7 +575,7 @@ describe('the palace, from the gate box to inside the Shogun’s doors', () => {
     step(`a side way out, ${q.where}: he is not held there, and walking back into the court raises the whites with their full warning`, [GARRISON, GATES, RISE], () => {
       const L = copy(), i = COURTS.findIndex((c) => c.id === q.gate), c = COURTS[i], before = new Set(COURTS.slice(0, i).flatMap((z) => [...z.first, ...z.second, ...z.over, ...z.onWay]));
       const opened = openedBy(L, COURTS.slice(0, i));
-      applySaveToLevel(L, { beaten: [], killed: L.spawns.enemies.filter((e) => before.has(e.groupId)).map((e) => e.id), spent: [] });
+      applySaveToLevel(L, { beaten: [], battles: wonOf(L, before), killed: L.spawns.enemies.filter((e) => before.has(e.groupId)).map((e) => e.id), spent: [] });
       const run = start(L, ground(L, q.x, q.z, q.y + 0.4), 0, { opened });
       wait(run, 0.5);
       slay(run, c.first, `${c.name}: its first squad`);
@@ -775,7 +766,7 @@ describe('the palace, from the gate box to inside the Shogun’s doors', () => {
       const L = copy(), i = COURTS.findIndex((c) => c.id === sh.next), before = COURTS.slice(0, i), dead = new Set(before.flatMap((c) => [...c.first, ...c.second, ...c.over, ...c.onWay]));
       const opened = openedBy(L, before);
       const cp = shrineAt(L, sh)!, pt = resumePoint(L, cp.id, { pos: cp.pos, yaw: 0 });
-      applySaveToLevel(L, { beaten: [], killed: L.spawns.enemies.filter((e) => dead.has(e.groupId)).map((e) => e.id), spent: [] });
+      applySaveToLevel(L, { beaten: [], battles: wonOf(L, dead), killed: L.spawns.enemies.filter((e) => dead.has(e.groupId)).map((e) => e.id), spent: [] });
       const run = start(L, { ...cp.pos }, pt.yaw, { opened });
       run.tracker.restore(cp.id, [cp.id]);
       wait(run, 2);
@@ -791,7 +782,7 @@ describe('the palace, from the gate box to inside the Shogun’s doors', () => {
       const L = copy(), before = COURTS.slice(0, done), dead = new Set(before.flatMap((c) => [...c.first, ...c.second])), hall = COURTS.find((c) => c.id === 5)!;
       const opened = openedBy(L, before);
       const cp = shrineAt(L, SHRINES[0])!, pt = resumePoint(L, cp.id, { pos: cp.pos, yaw: 0 });
-      applySaveToLevel(L, { beaten: [], killed: L.spawns.enemies.filter((e) => dead.has(e.groupId)).map((e) => e.id), spent: [] });
+      applySaveToLevel(L, { beaten: [], battles: wonOf(L, dead), killed: L.spawns.enemies.filter((e) => dead.has(e.groupId)).map((e) => e.id), spent: [] });
       const run = start(L, { ...cp.pos }, pt.yaw, { opened }), alive = () => members(run, hall.first).map((a) => a.id).sort();
       run.tracker.restore(cp.id, [cp.id]);
       wait(run, 2);
@@ -814,7 +805,8 @@ describe('the palace, from the gate box to inside the Shogun’s doors', () => {
   // NOT THERE UNTIL THEY RISE (contract: `ambush.unseen`; 502, 507 and K9's 517): with one red left alive, he walks through every
   // white's post, stands on it, cuts, spins, throws and dashes there, and every kind of blow of his is delivered at it. None lands,
   // none wakes one, none moves one or shows one, and the gate stays shut. Then the last red falls, and they come with one cue.
-  const UNSEEN_SQUADS = ([[502, 501, 'the drill yard'], [507, 506, 'the garden'], [517, 516, 'the upper ward']] as const).filter(([gid]) => !GARDEN_STANDS || gid === 502);
+  // (the drill yard's 36 stand in the open: none of them hides)
+  const UNSEEN_SQUADS = ([[507, 506, 'the garden'], [517, 516, 'the upper ward']] as const).filter(() => !GARDEN_STANDS);
   it('every squad that is not there until it rises has its row below', () => {
     expect([...new Set(palaceSpawns(BUILT).filter((e) => (e.ambush as { unseen?: boolean } | undefined)?.unseen).map((e) => e.groupId))].sort()).toEqual(UNSEEN_SQUADS.map(([gid]) => gid));
   });
@@ -922,75 +914,9 @@ describe('the palace, from the gate box to inside the Shogun’s doors', () => {
     expect(skipRun(L, SKIP_ROUTES.east, 0).past).toBe('K5');
   });
 
-  // WHITES WHO CAN'T REACH HIM WITHDRAW, AND COME BACK (contract: `ambush`, `BarredGate`): halfway up W1's rubble ramp, the camera behind him
-  // to the south, the drill yard's two find no place to arrive at him from (on W1's top, one step up, they do). Once both have risen he stands
-  // there 25 s: they go out of sight, nothing of his touches them, and their gate stays shut. He walks down the ramp: each comes back, its own cue, for the place it comes to, at least 0.8 s before it is there again, and
-  // that is no second rising. They fall, and only then the gate lifts.
-  step('the drill yard’s whites withdraw while he stands where they can’t reach him, come back as he comes down, and hold their gate all the while', [GARRISON, GATES, RISE, UNSEEN], () => {
-    const L = copy(), c = COURTS.find((q) => q.id === 2)!, run = start(L, atTheGateBox(L), 0, { spawns: L.spawns.enemies.filter((e) => [...c.first, ...c.second].includes(e.groupId)) });
-    const spot = ground(L, -35.5, 794.5, 70.6 + UP), cues = cuesOf(run, c.second[0]), told: { t: number; pos: Vec3; used: boolean }[] = [], since = new Map<number, number>(), log: string[] = [], bad: string[] = [];
-    expect(Math.abs(spot.y - 69.3 - UP), `the ramp at ${at(spot)}`).toBeLessThan(0.2);
-    run.sim.events.on('ambush', (e) => void (c.second.includes(e.groupId) && told.push({ t: run.sim.time, pos: { ...e.pos }, used: false })));
-    comeTo(run, spot);
-    slay(run, c.first, `${c.name}: its first squad`);
-    const whites = members(run, c.second), away = new Map<number, boolean>(), gone = new Map<number, number>(), backs = new Map<number, number>();
-    expect(whites.length).toBe(2);
-    expect(wait(run, 4, () => whites.every((a) => a.awareness() !== 'unaware')), `both risen: ${list(whites)}`).toBe(true);
-    const t0 = run.sim.time, t = () => (run.sim.time - t0).toFixed(1);
-    const look = () => {
-      if (run.gates.isOpen(c.id) && members(run, c.second).length && !bad.length) bad.push(`${t()} s: the gate is open with ${list(members(run, c.second))}`);
-      for (const a of whites) {
-        const w = a.hp() > 0 && withdrawn(a), was = away.get(a.id) ?? false;
-        if (w && !was) { since.set(a.id, run.sim.time); gone.set(a.id, (gone.get(a.id) ?? 0) + 1); log.push(`${t()} s ${a.id} withdraws`); }
-        if (w) {
-          const hp = a.hp(), r = deliverHit(run.sim.context(emptyInput(), FIXED_DT), a, makeHit(run.player as unknown as Actor, a, { kind: 'shuriken', damage: 5, knockback: 0, heavy: false }));
-          if ((r.applied || a.hp() < hp) && bad.length < 6) bad.push(`${t()} s: ${a.id} was hit while withdrawn`);
-        }
-        if (!w && was && a.hp() > 0 && a.awareness() !== 'unaware') {
-          backs.set(a.id, (backs.get(a.id) ?? 0) + 1);
-          // (its own cue: one given since it withdrew, for the place it now stands at, and for no other return)
-          const cue = told.find((q) => !q.used && q.t >= since.get(a.id)! && Math.hypot(q.pos.x - a.pos.x, q.pos.z - a.pos.z) < 1), ago = cue ? run.sim.time - cue.t : NaN;
-          if (cue) cue.used = true;
-          log.push(`${t()} s ${a.id} back at ${at(a.pos)}, ${ago.toFixed(2)} s after its cue`);
-          if (!(ago >= 0.8 - 1e-6) && bad.length < 6) bad.push(`${t()} s: ${a.id} is back at ${at(a.pos)} ${cue ? `only ${ago.toFixed(2)} s after its cue` : 'with no cue of its own'}`);
-        }
-        away.set(a.id, w);
-      }
-    };
-    // held on his spot: a blow, or a dash of his, puts him off it for a step at most
-    for (let n = 0; n < 25 / FIXED_DT; n++) {
-      const i = still(run);
-      i.cameraYaw = 0;
-      i.cameraPos = { x: run.player.pos.x, y: run.player.pos.y + 2.2, z: run.player.pos.z - 5 };
-      i.aimDir = { x: 0, y: 0, z: 1 };
-      run.sim.step(i, FIXED_DT);
-      if (Math.hypot(run.player.pos.x - spot.x, run.player.pos.z - spot.z) > 0.3) (run.player as unknown as { body: { reset(p: Vec3, ph: PhysicsWorld): void } }).body.reset({ ...spot, y: spot.y + 0.02 }, run.sim.physics);
-      look();
-    }
-    const left = whites.filter(withdrawn).length, times = [...gone.values()].reduce((a, b) => a + b, 0);
-    const r = driveRoute(run.sim, run.player, [{ x: run.player.pos.x, z: run.player.pos.z }, { x: -35.5, z: 799 }, { x: -29, z: 803 }], { legTimeout: 8, arrive: 0.6, onStep: () => { look(); return null; } });
-    const down = run.sim.time;
-    wait(run, 15, () => { look(); return whites.every((a) => !withdrawn(a) && a.awareness() !== 'unaware'); });
-    const here = whites.every((a) => !withdrawn(a) && a.awareness() !== 'unaware'), took = run.sim.time - down;
-    console.log(`WALK WITHDRAW: at ${at(spot)} ${times} withdrawals in 25 s, ${left} of 2 away at the end of them; he comes down to ${at(run.player.pos)}, and both are there ${here ? `${took.toFixed(1)} s later` : 'NOT within 15 s'}; ${cues.rises} rising, ${cues.returns} cues of a return, ${[...backs.values()].reduce((a, b) => a + b, 0)} returns; ${log.slice(0, 14).join(' | ')}`);
-    expect(times, 'nobody withdrew: this step shows nothing').toBeGreaterThan(0);
-    expect(r.failure ?? null, 'down the ramp').toBeNull();
-    expect(here, `back: ${list(whites)}, with him at ${at(run.player.pos)}`).toBe(true);
-    expect([...backs.values()].reduce((a, b) => a + b, 0), 'returns').toBeGreaterThan(0);
-    expect(bad).toEqual([]);
-    expect(cues.rises, 'one rising').toBe(1);
-    expect(cues.returns, 'cues of a return').toBeGreaterThan(0);
-    expect(run.gates.isOpen(c.id), 'shut with both alive').toBe(false);
-    slay(run, c.second, `${c.name}: its whites`);
-    const fell = lastDeath(run, c.second);
-    expect(wait(run, 5, () => run.gates.isOpen(c.id)), 'the gate lifts once they are dead').toBe(true);
-    expect(run.sim.time - fell, 'seconds from the last death').toBeLessThan(LIFT_CLEAR_S + 0.2);
-    expect(run.warnings).toEqual([]);
-  });
-
   // A WHITE THAT HAS FOLLOWED HIM OFF THE FLOOR STILL HOLDS ITS GATE (the fault that held the push: gate 2 lifted with both whites alive beside
   // him on W1, gate 4 with them down in the moat): he stands there 25 s among them; the gate stays shut, and lifts once both have fallen
-  for (const { gate, where, x, y, z } of [{ gate: 2, where: 'on W1', x: -32.75, y: 70.5 + UP, z: 789.25 }, ...PLACES.filter((q) => q.where === "the moat's floor").map((q) => ({ ...q, where: 'down in the moat' }))])
+  for (const { gate, where, x, y, z } of PLACES.filter((q) => q.where === "the moat's floor").map((q) => ({ ...q, where: 'down in the moat' })))
     step(`the whites ${where} with him hold their gate`, [GARRISON, GATES, RISE], () => {
       const L = copy(), c = COURTS.find((q) => q.id === gate)!, g = gateOf(L, gate), run = start(L, atTheGateBox(L), 0, { spawns: L.spawns.enemies.filter((e) => [...c.first, ...c.second].includes(e.groupId)) }), spot = ground(L, x, z, y + 0.4);
       comeTo(run, spot);
@@ -1171,7 +1097,7 @@ describe('the palace, from the gate box to inside the Shogun’s doors', () => {
         const dead = new Set(before.flatMap((c) => [...c.first, ...c.second, ...c.over, ...c.onWay]));
         const opened = openedBy(L, before);
         const cp = shrineAt(L, sh)!, pt = resumePoint(L, cp.id, { pos: cp.pos, yaw: 0 });
-        applySaveToLevel(L, { beaten: [], killed: L.spawns.enemies.filter((e) => dead.has(e.groupId)).map((e) => e.id), spent: [] });
+        applySaveToLevel(L, { beaten: [], battles: wonOf(L, dead), killed: L.spawns.enemies.filter((e) => dead.has(e.groupId)).map((e) => e.id), spent: [] });
         // (the world's clock first runs with him far off, in the gate box; then it goes back to the save, and he resumes, as after a death)
         const run = start(L, atTheGateBox(L), pt.yaw, { opened }), rng = new Rng(0x5e17 + n * 977);
         run.tracker.restore(cp.id, [cp.id]);
@@ -1204,7 +1130,7 @@ describe('the palace, from the gate box to inside the Shogun’s doors', () => {
   // …AND WITH THE COURT's REDS DEAD AND ITS WHITES STILL DOWN (the lead's row): he resumes inside that court's box and stands still. For
   // 10 s nothing at all happens — no cue, no warning, no white moves — and nobody strikes him in 90 s. By a death, and by a page reload:
   // the reds were dead when the save point was reached, so both lead to the same world.
-  for (const sh of RESTS.filter((q) => q.name !== 'TERRACE')) // (TERRACE's next court has no whites)
+  for (const sh of RESTS.filter((q) => COURTS.find((c) => c.id === q.next)?.second.length)) // (only where the next court has hidden whites)
     for (const by of ['a death', 'a page reload'] as const)
       step(`a rest with the reds dead and the whites down: ${sh.name}, back by ${by}`, [GARRISON, GATES, RISE, SHRINE], () => {
         const back = (how: 'a death' | 'a page reload' = by) => {
@@ -1212,7 +1138,7 @@ describe('the palace, from the gate box to inside the Shogun’s doors', () => {
           const dead = new Set([...before.flatMap((z) => [...z.first, ...z.second, ...z.over, ...z.onWay]), ...c.first]);
           const opened = openedBy(L, before);
           const cp = shrineAt(L, sh)!, pt = resumePoint(L, cp.id, { pos: cp.pos, yaw: 0 });
-          applySaveToLevel(L, { beaten: [], killed: L.spawns.enemies.filter((e) => dead.has(e.groupId)).map((e) => e.id), spent: [] });
+          applySaveToLevel(L, { beaten: [], battles: wonOf(L, dead), killed: L.spawns.enemies.filter((e) => dead.has(e.groupId)).map((e) => e.id), spent: [] });
           const run = start(L, how === 'a death' ? atTheGateBox(L) : { ...cp.pos }, pt.yaw, { opened });
           run.tracker.restore(cp.id, [cp.id]);
           run.topUp = false;

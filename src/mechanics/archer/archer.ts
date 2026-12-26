@@ -473,6 +473,9 @@ export function isBusyHands(ctx: SimContext, p: Actor): boolean {
 
 const DRILL_NO_SHOT_SEC = 1.0;
 const DRILL_SPOT_SEP = 3.5;
+const DRILL_FRIENDLY_HIGH_DELTA = 2.3; // m: yard-only elevation earning the 3 m small-friend stop-short (2.5 m wall-walk; Lead 9b6c0f8f)
+const DRILL_WALK_LEVEL_DY = 1.0;       // m: yard ring fallback stays on the archer's own walk level (Lead 9b6c0f8f)
+const DRILL_HIGH_HOLD_DY = 1.5;        // m: last-three yard archer >= 1.5 m above player stays on the walk and shoots (Lead 9b6c0f8f)
 const R = BODY_SIZE.ninja.radius;
 const H = BODY_SIZE.ninja.height;
 /** The footprint trunkUnder samples (x, z pairs): groundTop's own (the centre and the four corners at one body radius). */
@@ -617,6 +620,9 @@ function turnHeld(self: ArcherActor, ids: ReadonlySet<number> | undefined, ctx: 
   return false;
 }
 
+/** `isSmallFriend`, per man. */
+const SMALL_FRIEND = new WeakMap<Actor, { battles: SimContext['level']['battles']; small: boolean }>();
+
 // ---------------------------------------------------------------- ARCH-RETIRE.1: one live archer per spawn id per sim
 /** The archer that holds each spawn id in a simulation (its physics world): the adoption / duplicate rule. */
 const LIVE_ARCHERS = new WeakMap<object, Map<number, ArcherActor>>();
@@ -648,6 +654,8 @@ export class ArcherActor implements EnemyActor, PressureArcher {
   private readonly authoredPost: Vec3;
   /** Garden/siege fodder mark (`EnemySpawn.fodder`; read by `PlayerCombat.onKill` for quarter kills). */
   readonly fodder: boolean;
+  /** Spawn belongs to a battle with `yard` (drill-yard rules: normal HP, 2.3 m friend allowance, walk hold; Lead 53275c51 / 9b6c0f8f). */
+  private readonly yardBat: boolean;
   /** EnemySpawn.tightFriendArc: every friend check of hers is the solved arc's, with friendlyClearTight (friendOnPath). */
   private readonly tightFriendArc: boolean;
   readonly health: Health;
@@ -916,13 +924,17 @@ export class ArcherActor implements EnemyActor, PressureArcher {
   constructor(
     spawn: EnemySpawn,
     private readonly deps: EnemyDeps,
+    level?: Level,
   ) {
     this.id = spawn.id;
     this.groupId = spawn.groupId;
     this.fortId = spawn.fortId;
     this.fodder = !!spawn.fodder;
     this.tightFriendArc = !!spawn.tightFriendArc;
-    this.health = new Health(spawn.debugHp ?? (this.fodder ? ARCHER_AI.fodderHp : ARCHER.hp));
+    // Lead 53275c51: in a drill-yard battle (`battle.yard`), marked (`fodder: true`) archers keep the mark
+    // (picture & friend allowance) but take ordinary ARCHER.hp (28); garden fodder stays at ARCHER_AI.fodderHp (20).
+    this.yardBat = !!(level && battleOf(level, spawn.groupId)?.yard);
+    this.health = new Health(spawn.debugHp ?? (this.fodder && !this.yardBat ? ARCHER_AI.fodderHp : ARCHER.hp));
     this.guardBox = spawn.guardBox ?? null;
     this.authoredPost = { ...spawn.pos };
     this.pos = { ...spawn.pos };
@@ -2740,7 +2752,7 @@ export class ArcherActor implements EnemyActor, PressureArcher {
         const x = P.x + Math.sin(ang) * r;
         const z = P.z + Math.cos(ang) * r;
         const g = groundTop(phys, x, z, this.pos.y + 2.5);
-        if (!g || g.trunk || Math.abs(g.y - this.pos.y) > 4.0) continue;
+        if (!g || g.trunk || Math.abs(g.y - this.pos.y) > DRILL_WALK_LEVEL_DY) continue;
         const cand = { x, y: g.y, z };
         if (this.actGroundBat && !inArena(phys, this, x, z, g.y)) continue;
         if (!farEnough(cand)) continue;
@@ -3094,8 +3106,9 @@ export class ArcherActor implements EnemyActor, PressureArcher {
     if (!drill || hasShotHere) this.drillNoShotT = 0;
     else this.drillNoShotT += ctx.dt;
     if (drill) {
-      if (drill.last && d > 11.2) {
-        // Last three alive: close in to 9–12 m even with a clear line (still asks the far lane before drawing above).
+      if (drill.last && d > 11.2 && this.pos.y - P.y < DRILL_HIGH_HOLD_DY) {
+        // Last three alive on his level: close in to 9–12 m even with a clear line (still asks the far lane before drawing above).
+        // Elevated >= 1.5 m (e.g. on a 2.5 m wall-walk): stays up and shoots when she has a line; without a line falls through to walk replan below.
         this.role = 'reposition';
         this.moveTo(ctx, P, speed, 10.5, false);
         this.wantYaw = facing;
@@ -3819,6 +3832,12 @@ export class ArcherActor implements EnemyActor, PressureArcher {
   /** Small friend eligible for the elevated 3 m early-end (Lead e5a177d5): fodder or small class (`blade`, `bandit`, `archer`)
    *  that is NOT listed in any battle's `mains` and NOT a boss or major class (heavy, berserker, lieutenant, ronin, etc.). */
   private isSmallFriend(ctx: SimContext, a: Actor): boolean {
+    // (what he is never changes, and his view is dear to build: asked once per man and per list of battles)
+    let known = SMALL_FRIEND.get(a);
+    if (known?.battles !== ctx.level.battles || !known) SMALL_FRIEND.set(a, (known = { battles: ctx.level.battles, small: this.looksSmall(ctx, a) }));
+    return known.small;
+  }
+  private looksSmall(ctx: SimContext, a: Actor): boolean {
     if (ctx.level.battles) {
       for (const b of ctx.level.battles) {
         if (b.acts?.some((act) => act.mains?.includes(a.id))) return false;
@@ -3855,7 +3874,8 @@ export class ArcherActor implements EnemyActor, PressureArcher {
   }
   /** Distance (m) before the target where the friend check ends for small friends: 3 m for an elevated fodder archer, 0.5 m otherwise. */
   private smallStopShort(targetFeetY?: number, fromY = this.pos.y): number {
-    return this.fodder && targetFeetY !== undefined && fromY - targetFeetY >= ARCHER_AI.friendlyHighDelta
+    const highDelta = this.yardBat ? DRILL_FRIENDLY_HIGH_DELTA : ARCHER_AI.friendlyHighDelta;
+    return this.fodder && targetFeetY !== undefined && fromY - targetFeetY >= highDelta
       ? ARCHER_AI.friendlyStopShortHigh : ARCHER_AI.friendlyStopShort;
   }
   /** Straight-line friend check used in planBand, couldDraw, eligibility, and atBay (stops 3 m short for small friends on elevated fodder).
@@ -4581,7 +4601,7 @@ function segPointDistXZ(a: Vec3, b: Vec3, p: Vec3): number {
 }
 
 /** EnemyFactory for archers (wire it as byClass({ blade: createNinja, archer: createArcher, … })). Actor id = spawn.id. */
-export const createArcher = (spawn: EnemySpawn, _level: Level, deps: EnemyDeps): ArcherActor => new ArcherActor(spawn, deps);
+export const createArcher = (spawn: EnemySpawn, level: Level, deps: EnemyDeps): ArcherActor => new ArcherActor(spawn, deps, level);
 
 export const isArcher = (a: Actor): a is ArcherActor => a instanceof ArcherActor;
 

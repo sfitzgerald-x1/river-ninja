@@ -159,7 +159,8 @@ export function buildDrillYard(level: Level, lowLanding = true): Solid[] {
   b.block(w2.x0, w2.z0, w2.x1, w2.z1, deck, 'stone', 'walk-deck');
   b.stair('+z', w2.z0 - 5.3, w2.z0, w2.ramp - 1.25, w2.ramp + 1.25, deck, 'rubble');
   b.stair('+z', w2.z0 - 4.2, w2.z0, w2.stair - 1.25, w2.stair + 1.25, deck, 'walk-stair');
-  b.merlons(true, w2.x0, w2.x1, w2.z0, w2.z0 + 0.4, deck, [[w2.ramp - 1.25, w2.ramp + 1.25], [w2.stair - 1.25, w2.stair + 1.25]]);
+  // (0.8 m, not 1.2: the drill yard's archers stand up there, and over 1.2 m two of the eight had a line to the middle of the yard)
+  b.merlons(true, w2.x0, w2.x1, w2.z0, w2.z0 + 0.4, deck, [[w2.ramp - 1.25, w2.ramp + 1.25], [w2.stair - 1.25, w2.stair + 1.25]], 2.5, 1.5, 0.8);
 
   // THE STABLE FRONT: pitched roof in 4 stepped courses (1.375 m each <= SLIDE_TOP_MAX_WIDTH, falling +x toward the yard with slideTop) over the covered passage; footprint and 5 posts stay.
   const St = D.stable;

@@ -125,3 +125,18 @@ it('up to a player on a walk, round a hole in the yard’s ground: they stand be
     expect(play(men, false).beside).toBe(0);
   }
 });
+
+it('a marked bandit of the yard has his class\u2019s health and keeps his mark; in a battle without `yard` he still has 20 (the control); the lieutenant keeps his own', () => {
+  say(undefined);
+  const born = (yard: boolean, extra: Partial<EnemySpawn>) => {
+    const level: Level = { ...stub.flatLevel([]), battles: [{ groupId: 84, gap: 0.4, ground: [box3(-30, -2, -30, 30, 12, 30)], ...(yard ? { yard: { blocks: [{ leader: 8501, ranks: [8502] }], raiseSec: 0, waysPerStep: 0 } } : {}) }] };
+    const w = stub.arena([{ id: 8502, kind: 'ninja', class: 'bandit', pos: at(0, 0, 9), yaw: PI, groupId: 84, ...extra }], at(0, 0, 0), { level, player: 'stub' });
+    const b = w.enemies[0] as unknown as BanditActor;
+    return [b.hp(), b.maxHp(), b.fodder];
+  };
+  const [full] = born(false, {}) as [number];
+  expect(full).toBeGreaterThan(20); // (or the cap would show nothing)
+  expect(born(true, { fodder: true })).toEqual([full, full, true]);
+  expect(born(false, { fodder: true })).toEqual([20, 20, true]);
+  expect(born(true, { fodder: true, class: 'lieutenant' })).toEqual([...born(false, { class: 'lieutenant' })]);
+});

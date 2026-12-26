@@ -621,7 +621,10 @@ export class NinjaActor implements EnemyActor {
     this.groupId = spawn.groupId;
     this.fodder = !!spawn.fodder;
     // (a red has never read `debugHp`, the bosses' own; where one is set it is a test's, and his health is left alone)
-    if ((spawn as EnemySpawn & { fodder?: boolean }).fodder && spawn.debugHp === undefined) this.health.hp = this.health.max = Math.min(this.health.max, FODDER_HP);
+    // The yard keeps the crowd's warning rules but fights at ordinary class health.
+    if (this.fodder && spawn.debugHp === undefined && !(level && battleOf(level, this.groupId)?.yard)) {
+      this.health.hp = this.health.max = Math.min(this.health.max, FODDER_HP);
+    }
     this.pos = { ...spawn.pos };
     this.post = { ...spawn.pos };
     this.spawnPos = { ...spawn.pos };

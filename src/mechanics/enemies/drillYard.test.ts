@@ -22,7 +22,7 @@ import { squadFor } from './squad';
 import { chestOf } from '../shared/targeting';
 import { LockOn } from '../combat/lockOn';
 
-const G = 501, RED = 3004, BOW = 3401, T = 600_000;
+const G = 501, RED = 3004, BOW = 3405, T = 600_000;
 let built: Level;
 beforeAll(() => { built = buildJourney(1); }, T);
 
@@ -166,9 +166,10 @@ function enter(f:Yard,x:number,z=798,y=80) {
   f.put(x,z,y);
   for(let i=0;i<8;i++) { f.battles.prepare(f.ctx()); f.sim.step(emptyInput(),FIXED_DT); f.battles.step(f.ctx()); }
 }
-it.each([[3411,20],[3401,24]])('doorstep first star at %i from %i m, second sparks', (id,d) => {
+// The seventh bow on the south walk is 24 m from a point still on the doorstep (x 25.79).
+it.each([[3411,20],[3407,24]])('doorstep first star at %i from %i m, second sparks', (id,d) => {
   const f=fixture(), a=f.get(id);
-  enter(f,a.pos.x+(id===3401?-1:1)*Math.sqrt(d*d-(a.pos.z-798)**2));
+  enter(f,a.pos.x+(id===3407?-1:1)*Math.sqrt(d*d-(a.pos.z-798)**2));
   const first=castStar(f,id);
   // Check the original target's guard, then throw at the nearest white. The bow moves clear
   // of a second straight throw during its flight: a miss would prove nothing about sparks.
