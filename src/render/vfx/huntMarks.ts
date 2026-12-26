@@ -9,8 +9,6 @@ import { silent } from './whiteAmbush';
 const SLOTS = 6;
 /** Lift above the sampled ground (m): the outline lies on the floor, not in it. */
 const LIFT = 0.03;
-/** The cut's outline on screen (px): its colour, over a wider ink underlay — a FIXED width, so it reads ten metres off. */
-const CUT_PX = 6, CUT_INK_PX = 10;
 /** His silhouette's half-width as a share of his height (the capsule cut from marks behind him). */
 const BODY_R = 0.2;
 
@@ -18,9 +16,9 @@ const BODY_R = 0.2;
 const SPOT_R = 0.6;
 /** The cut's hit volume (#478 `strikeAim`): a 2 m XZ sector, ±60° about its yaw, from the cutter's feet. */
 const CUT_R = 2, CUT_HALF = Math.PI / 3;
-/** Its ground warning is the sector grown by this all round (as `cutWedge`'s `pad`): the player box's half-diagonal. */
+/** The offscreen cue includes the player box's half-diagonal in its reach check. */
 const CUT_PAD = Math.SQRT2 * BODY_SIZE.player.radius;
-/** Points round a ring (the spot's, the cut's). */
+/** Points round an arrival spot. */
 const RING = 72;
 
 /** Where a cut stands and which way it faces. */
@@ -60,8 +58,6 @@ export function cutDistance(cut: { x: number; z: number; yaw: number }, x: numbe
  *  so half a metre of pad showing at the edge counted as a quarter of it.) */
 const AREA: readonly (readonly [number, number])[] = [[0.3, 0], ...[0.8, 1.4, 1.9].flatMap(r => [-0.9, -0.45, 0, 0.45, 0.9].map(b => [r, b * CUT_HALF] as const))];
 const IN_FRAME = 0.25;
-/** The line to a cut, and back to a whole one (the canvas copies them). */
-const DASHED = [6, 5], SOLID: number[] = [];
 /** A strike's length when its telegraph was not seen (s): its whole tell and leap, so its cue errs on the early side. */
 const FULL_TELL = 0.8;
 /** s a strike's cut time is kept after it: its `strikeAim` is long closed by then. */
@@ -88,8 +84,6 @@ export class HuntMarks {
   private hunts = new Set<number>();
   private arrivals = Array.from({ length: SLOTS }, () => new Arrival());
   private sample?: GroundSampler;
-  /** The cut's outline this frame, sampled on the floor: [x, y, z] × RING. */
-  private cutRing = new Float64Array(RING * 3);
   private p: Vec3 = { x: 0, y: 0, z: 0 };
   /** The cut in hand (one at a time). */
   private readonly cut: Cut = { x: 0, y: 0, z: 0, yaw: 0 };
@@ -109,7 +103,7 @@ export class HuntMarks {
   get cutsKept() { return this.cutsAt.size; }
   /** THE CUTS HE COULD STILL RUN INTO BUT CANNOT SEE (the Lead's rule): for every hunter's cut whose area is not in
    *  frame while his feet are within `reachIn` (its time left) of it, `fn` gets the middle of its area and whether it is
-   *  committed. In frame its outline warns; out of frame and out of his reach nothing more is needed. */
+   *  committed. In frame the hunter's flash warns; no cut area is painted on the ground. */
   eachHiddenCut(views: readonly CharacterView[], feet: Vec3, now: number, w: number, h: number, project: ScreenProjector,
     fn: (middle: Vec3, committed: boolean) => void) {
     if (!this.active) return;
@@ -187,34 +181,13 @@ export class HuntMarks {
 
   /** Draw every live mark over the scene. `player` (his feet and height) and `eye` (the camera): a mark farther from the
    *  camera than he is has his silhouette (a capsule, feet to head) cut out of it, so he reads in front of it. */
-  draw(c: CanvasRenderingContext2D, project: ScreenProjector, actor?: (id: number) => CharacterView | undefined,
-    player?: { pos: Vec3; height: number }, eye?: Vec3, views?: readonly CharacterView[]) {
-    // Every hunter's cut with a published `strikeAim` (its arrival tracked or not: a strike opened on foot has no
-    // 'appear'), drawn even at presence 0; its lifetime is the field's.
-    if (views && this.active) for (const v of views) {
-      if (v.ninjaClass !== 'phantom' || v.hp <= 0 || !v.strikeAim || silent(v.id)) continue;
-      const cut = cutOf(v, this.cut)!;
-      c.save(); c.lineJoin = 'round';
-      if (player && eye) this.behind(c, project, player, eye, cut.x, cut.y, cut.z);
-      this.sectorOn(this.cutRing, cut.x, cut.y, cut.z, cut.yaw);
-      this.cutPath(c, project, !!v.telegraphCommitted);
-      c.restore();
-    }
+  draw(c: CanvasRenderingContext2D, project: ScreenProjector, player?: { pos: Vec3; height: number }, eye?: Vec3) {
     for (const a of this.arrivals) {
       if (!a.live || silent(a.owner)) continue;
       c.save(); c.lineJoin = 'round';
       if (player && eye) this.behind(c, project, player, eye, a.x, a.y, a.z);
       // its spot: a small ink ring with a red heart
-      this.ringPath(c, a.ring, project, 0.3, P.enemyRed, true);
-      // a thin line from its spot to its cut; the cut itself from `leapTo` only when no `strikeAim` is published (drawn above)
-      const v = actor?.(a.owner), cut = cutOf(v, this.cut);
-      if (cut) {
-        if (!v?.strikeAim || !views) {
-          this.sectorOn(this.cutRing, cut.x, cut.y, cut.z, cut.yaw);
-          this.cutPath(c, project, !!v?.telegraphCommitted);
-        }
-        this.groundLine(c, a, cut, project);
-      }
+      this.ringPath(c, a.ring, project);
       c.restore();
     }
   }
@@ -239,24 +212,6 @@ export class HuntMarks {
     c.closePath();
     c.clip('evenodd');
   }
-  /** The cut's ground warning: its sector (CUT_R, ±CUT_HALF about `yaw`, apex at (x, z)) grown by CUT_PAD all round,
-   *  as RING points on the floor. The sector is convex, so its grown outline in each direction n is the sector's
-   *  furthest point that way plus CUT_PAD · n: the outer arc, both sides and the rounded apex, exactly. */
-  private sectorOn(out: Float64Array, x: number, y: number, z: number, yaw: number) {
-    for (let i = 0; i < RING; i++) {
-      const t = i / RING * Math.PI * 2, nx = Math.sin(t), nz = Math.cos(t); // (direction at bearing t, yaw convention)
-      let d = t - yaw; d = Math.atan2(Math.sin(d), Math.cos(d));
-      let sx = 0, sz = 0;
-      if (Math.abs(d) <= CUT_HALF) { sx = CUT_R * nx; sz = CUT_R * nz; } // (on its arc)
-      else {
-        const b = d > 0 ? CUT_HALF : -CUT_HALF;
-        if (CUT_R * Math.cos(d - b) > 0) { sx = CUT_R * Math.sin(yaw + b); sz = CUT_R * Math.cos(yaw + b); } // (its nearer corner, if it reaches out that way, else the apex)
-      }
-      const px = x + sx + CUT_PAD * nx, pz = z + sz + CUT_PAD * nz;
-      const g = this.sample?.(px, pz, y + 1)?.y;
-      out[i * 3] = px; out[i * 3 + 1] = (Number.isFinite(g) ? g! : y) + LIFT; out[i * 3 + 2] = pz;
-    }
-  }
   /** A ring of RING ground points round (x, z) at radius r, each on the floor under it. */
   private ringOn(out: Float64Array, x: number, y: number, z: number, r: number) {
     for (let i = 0; i < RING; i++) {
@@ -265,14 +220,9 @@ export class HuntMarks {
       out[i * 3] = px; out[i * 3 + 1] = (Number.isFinite(g) ? g! : y) + LIFT; out[i * 3 + 2] = pz;
     }
   }
-  /** The cut's area, LOUD for its whole tell: amber while its aim can still move, solid red once the hunter has committed
-   *  to the leap (its landing fixed). */
-  private cutPath(c: CanvasRenderingContext2D, project: ScreenProjector, committed: boolean) {
-    this.ringPath(c, this.cutRing, project, committed ? 0.5 : 0.4, committed ? P.scarfRed : P.gold, false, CUT_PX, CUT_INK_PX);
-  }
   /** Fill (translucent) and ink-rim a ground ring, segment by segment wherever both ends are in front of the camera. */
-  private ringPath(c: CanvasRenderingContext2D, ring: Float64Array, project: ScreenProjector, fillAlpha: number, red: string, heavy: boolean,
-    width = heavy ? 1.6 : 1.3, inkWidth = heavy ? 3.4 : 3) {
+  private ringPath(c: CanvasRenderingContext2D, ring: Float64Array, project: ScreenProjector) {
+    const width = 1.6, inkWidth = 3.4, fillAlpha = 0.3, red = P.enemyRed;
     // the fill: the polygon of its visible points (only when the whole ring is in front)
     let all = true;
     for (let i = 0; i < RING && all; i++) all = this.at(ring, i, project, 0);
@@ -288,21 +238,6 @@ export class HuntMarks {
     }
     c.globalAlpha = 0.85; c.strokeStyle = P.ink; c.lineWidth = inkWidth; c.stroke();
     c.globalAlpha = 0.95; c.strokeStyle = red; c.lineWidth = width; c.stroke();
-  }
-  /** A thin ground line from the arrival spot to where its cut lands (sampled on the floor). */
-  private groundLine(c: CanvasRenderingContext2D, a: Arrival, cut: { x: number; y: number; z: number }, project: ScreenProjector) {
-    const p = this.p, n = 10;
-    c.beginPath();
-    let prev = false;
-    for (let i = 0; i <= n; i++) {
-      const t = i / n; p.x = a.x + (cut.x - a.x) * t; p.z = a.z + (cut.z - a.z) * t;
-      const g = this.sample?.(p.x, p.z, a.y + (cut.y - a.y) * t + 1)?.y;
-      p.y = (Number.isFinite(g) ? g! : a.y + (cut.y - a.y) * t) + LIFT;
-      const s = project(p);
-      if (s.visible) { if (prev) c.lineTo(s.x, s.y); else c.moveTo(s.x, s.y); }
-      prev = s.visible;
-    }
-    c.globalAlpha = 0.7; c.strokeStyle = P.ink; c.lineWidth = 2; c.setLineDash(DASHED); c.stroke(); c.setLineDash(SOLID);
   }
   /** Project ground point `i` of `buf` into corner `k`; false when it is behind the camera. */
   private at(buf: Float64Array, i: number, project: ScreenProjector, k: number) {
