@@ -93,40 +93,6 @@ export function winterSpur({ box: { min: a, max: b }, id, tag }: Solid) {
     index.push(mid,q[n],p[n]);
   }
 
-  // A votive light set into the top lip, off the run and landing. Bed its
-  // casing in the cliff. Only the snow-covered finial breaks the skyline.
-  if (tag === 'winter-find-top') {
-    const z = b.z-.67;
-    function slab(y: number, top: number, half: number, crown: number, x: number, ink: number) {
-      const v = xyz.length/3;
-      for (const edge of [b.x+x,b.x-.18]) {
-        vertex(edge, b.y+y, z+half, ink, .57);
-        vertex(edge, b.y+y, z-half, ink, .72);
-        vertex(edge, b.y+top, z-crown, ink);
-        vertex(edge, b.y+top, z+crown, ink);
-      }
-      index.push(v,v+1,v+2, v,v+2,v+3, v+4,v+6,v+5, v+4,v+7,v+6);
-      for (let i = 0; i < 4; i++) {
-        const p = v+i, q = v+(i+1)%4;
-        index.push(p,p+4,q+4, p,q+4,q);
-      }
-    }
-    slab(-.88,-.75,.29,.33,.137,0x55545b);
-    slab(-.75,-.36,.221,.221,.126,0x232634);
-    for (let i = -1; i <= 1; i++) {
-      const center = z+i*.125, v = xyz.length/3;
-      for (const sign of [1,-1]) {
-        vertex(b.x+.129, b.y-.696, center+.047*sign, 0xe17933);
-        vertex(b.x+.129, b.y-.413, center+.047*sign, 0xffdd86);
-      }
-      index.push(v,v+2,v+3, v,v+3,v+1);
-    }
-    slab(-.4,-.32,.387,.316,.144,0x292936);
-    slab(-.32,-.102,.357,.079,.134,0xf6faff);
-    slab(-.102,.018,.068,.056,.128,0x393a46);
-    slab(.016,.072,.105,.086,.096,0x474958);
-    slab(.071,.127,.093,.058,.064,0xffffff);
-  }
   const g = new T.BufferGeometry();
   g.setAttribute('position', new T.Float32BufferAttribute(xyz, 3));
   g.setAttribute('color', new T.Float32BufferAttribute(rgb, 3));

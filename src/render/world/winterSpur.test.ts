@@ -19,7 +19,7 @@ function painted(i: number) {
 }
 
 describe('the winter shuriken spur', () => {
-  it('carries powder to each landing and keeps the lamp and slate within 15 cm of the real rock', () => {
+  it('carries powder to each landing and keeps the slate within 15 cm of the real rock', () => {
     let triangles = 0, proud = 0;
     for (let i=0; i<spur.blocks.length; i++) {
       const { mesh, box: { min, max }, tag } = painted(i);
@@ -45,13 +45,13 @@ describe('the winter shuriken spur', () => {
     expect(triangles).toBeLessThan(9000);
   });
 
-  it('shows the glint above the cornice from both trail cameras until pickup', () => {
+  it('leaves no glint on the lookout; the only glint follows 704 inside D5 until pickup', () => {
     const blocks = spur.blocks.map((_,i)=>painted(i));
-    const top = blocks.find(b=>b.tag==='winter-find-top')!;
     const [x,z] = spur.findXZ;
-    const star: Find = { id: spur.id, pos: v3(x,top.box.max.y,z), kind: 'shuriken' };
+    const star: Find = { id: spur.id, pos: v3(x,67.39,z), kind: 'shuriken' };
+    const plinth: Solid = {id:-3475,tag:'winter-cave-stone',box:box3(-56.42,66.3,670.34,-54.65,67.39,672.06),material:'rock'};
     const events = new EventBus<GameEvents>(), root = new T.Group(), f = new Forms();
-    const art = new FindStones({ finds: [star], solids: blocks.map(b=>b.solid), decor: [] }, events);
+    const art = new FindStones({ finds: [star], solids: [...blocks.map(b=>b.solid),plinth], decor: [] }, events);
     art.queue((_,draw)=>draw(f),root);
     const blade = f.mesh(new T.MeshBasicMaterial());
     art.bind(blade.geometry);
@@ -59,12 +59,12 @@ describe('the winter shuriken spur', () => {
     for (const eye of [v3(9.57,80.73,671.93), v3(14.68,80.12,669.95)]) {
       camera.position.copy(eye);
       art.update(camera,1.88);
-      expect(glow.visible).toBe(true);
-      expect(glow.scale.x).toBeGreaterThan(.33);
-      const tip = glow.position.clone().sub(camera.position);
-      const ray = new T.Raycaster(camera.position,tip.clone().normalize(),0,tip.length());
-      expect(ray.intersectObjects([...blocks.map(b=>b.mesh),blade])).toHaveLength(0);
+      expect(glow.visible).toBe(false);
     }
+    camera.position.set(-49,68.5,666);
+    art.update(camera,1.88);
+    expect(glow.visible).toBe(true);
+    expect(glow.position.distanceTo(star.pos)).toBeLessThan(.4);
     events.emit('findTaken',star);
     expect(glow.visible || art.any).toBe(false);
     expect(blade.geometry.index!.array.every(n=>!n)).toBe(true);
