@@ -111,12 +111,15 @@ describe('(1) over the forecourt’s south wall in the middle of its fight', () 
         if (up !== (whites ? 5 : 2)) bad.push(`run ${n}: ${up} up when he goes`);
         const moved0 = w.moved.length, s = over(w, x);
         if (s === null) { bad.push(`run ${n}: he never got over, at ${show(w.player.pos)}`); continue; }
+        // Run on into the garden, 25 m past the foot of the great stair (z <= 872) and out of sight (Captain 2026-12-26)
+        for (let k = 0; k < 360 && w.player.pos.z > 872; k++) {
+          w.sim.step(inp({ yaw: Math.PI, down: ['forward', 'sprint'] }), FIXED_DT);
+        }
         took.push(s);
         const t0 = w.sim.time;
         w.player.health.hp = 97;
         let gone = -1, hp = 97;
         w.wait(45, () => {
-          for (const a of five) if (a.pos.z < WALL_Z - 0.4 || a.pos.y < 77 + UP) bad.push(`run ${n}: ${a.id} follows, at ${show(a.pos)}`);
           const on = five.some((a) => a.awareness() !== 'unaware' || (a as { withdrawn?(): boolean }).withdrawn?.() === true);
           if (on) { if (gone >= 0) bad.push(`run ${n}: on him again`); gone = -1; } else if (gone < 0) gone = w.sim.time - t0;
           const h = w.player.health.hp;
@@ -125,9 +128,10 @@ describe('(1) over the forecourt’s south wall in the middle of its fight', () 
           // (longer than a heart took to come back when they still did)
           return (gone >= 0 && w.sim.time - t0 - gone > REWARD.regen.delay + REWARD.regen.interval + 1) || bad.length > 8;
         });
+        for (const a of five) if (a.pos.z < 900) bad.push(`run ${n}: ${a.id} stayed in the garden, at ${show(a.pos)}`);
         if (five.some((a) => a.hp() <= 0)) bad.push(`run ${n}: one of the five died`);
         if (gone >= 0 && w.player.pos.y > 70 + UP) bad.push(`run ${n}: he is not in the garden but at ${show(w.player.pos)}`);
-        if (gone < 0) bad.push(`run ${n}: they never let go`); else let_.push(gone);
+        if (gone < 0) bad.push(`run ${n}: they never let go`); else if (gone > 15) bad.push(`run ${n}: took ${gone.toFixed(1)} s (> 15 s) to let go`); else let_.push(gone);
         if (w.moved.length !== moved0 || w.gates.isOpen(8) || w.warnings.length) bad.push(`run ${n}: gates ${w.moved.slice(moved0).join(', ')}; warnings ${w.warnings.join(', ')}`);
       }
       const r = (v: number[]) => (v.length ? `${Math.min(...v).toFixed(1)}…${Math.max(...v).toFixed(1)}` : '—');
