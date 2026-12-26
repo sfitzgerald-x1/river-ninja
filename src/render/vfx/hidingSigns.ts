@@ -77,7 +77,8 @@ export class HidingSigns {
       else if (s.sign === 'ice') this.ice(s, age, power, decals);
       else {
         if (s.sign === 'bridge') this.bridge(s, age, power);
-        continue; // No emergence swish on the open bridge. Unknown signs get only the edge cue.
+        else if (s.sign === 'wall') this.wall(s, age, power);
+        continue; // Open approaches have no emergence swish. Unknown signs get only the edge cue.
       }
       // A single low swish through the last metre ties the hidden fighters to the exit.
       const step = unit((0.62 - left) / (0.62 + tail));
@@ -289,6 +290,34 @@ export class HidingSigns {
     }
     this.plume(s, t, k, snow);
   }
+  // The sign ends at takeoff. Each fighter's land event supplies the impact dust.
+  private wall(s: Sign, age: number, power: number) {
+    const { at } = s;
+    const { x, z } = this.alongWall(s);
+    for (let i = 0; i < s.count; i++) {
+      const offset = (i - (s.count - 1) / 2) * 1.5;
+      for (let j = 0; j < 6; j++) {
+        const a = 2.4 * j + i * 4.7,
+          u = (age * 0.85 + j / 6 + i * 0.13) % 1,
+          side = offset + sin(a) * (0.2 + u * 0.5),
+          out = 0.24 + u * (0.9 + 0.4 * cos(a)),
+          px = at.x + side * x + out * z,
+          py = at.y + 0.12 - 6.7 * u * u,
+          pz = at.z + side * z - out * x,
+          k = power * sin(Math.PI * u);
+        this.stroke(px, py, pz, 0.31, 0.45, a + u * 7, j % 2 ? ink : earth, k);
+        if (j % 2 === 0) this.stroke(px, py + u, pz, 1.1 + u, 1.3 + u, a, dust, k * 0.8, Stamp.Mist);
+      }
+    }
+  }
+
+  private tangent = new T.Vector3();
+  private wallCentre = new T.Vector3();
+  private alongWall({ at, exit }: Sign) {
+    this.tangent.set(at.z - exit.z, 0, exit.x - at.x);
+    return this.tangent.lengthSq() ? this.tangent.normalize() : this.tangent.set(1, 0, 0);
+  }
+
   private viewFlat = new T.Matrix4().makeRotationX(-Math.PI / 2);
   private plume(s: Sign, t: number, k: number, c: T.Color) {
     for (let i = 0; i < 14; i++) {
@@ -319,33 +348,50 @@ export class HidingSigns {
   ) {
     const right = camera.matrixWorld.elements;
     for (const { sign: s, start, end } of this.live.values()) {
-      if (s.sign !== 'wood' && s.sign !== 'bamboo') continue;
+      const wall = s.sign === 'wall';
+      if (!wall && s.sign !== 'wood' && s.sign !== 'bamboo') continue;
       const age = now - start,
         left = end - now;
       if (left <= 0 || age <= 0) continue;
-      const x = s.at.x + (s.exit.x - s.at.x) * 0.48,
-        z = s.at.z + (s.exit.z - s.at.z) * 0.48;
+      const x = wall ? s.at.x : s.at.x + (s.exit.x - s.at.x) * 0.48,
+        z = wall ? s.at.z : s.at.z + (s.exit.z - s.at.z) * 0.48;
+      const along = wall ? this.alongWall(s) : null;
       const depth = -this.p.set(x, s.at.y + 1.6, z).applyMatrix4(camera.matrixWorldInverse).z;
       if (depth < 0.8) continue;
       const ppm = (h * camera.projectionMatrix.elements[5]) / (2 * depth);
-      if (age < 3 && visible(camera.position, this.p.set(x, s.at.y + 3.2, z))) this.flock(c, w, h, camera, s, age, left, ppm);
+      if (!wall && age < 3 && visible(camera.position, this.p.set(x, s.at.y + 3.2, z))) this.flock(c, w, h, camera, s, age, left, ppm);
       const scale = Math.min(2.4, Math.max(h / 720, ppm / 32));
+      // Viewed down the wall, adjacent faces can overlap. Keep the real sight tests,
+      // but spread the marks along the projected coping just enough to count them.
+      let spreadX = 0,
+        spreadY = 0;
+      if (along) {
+        const centre = this.wallCentre.set(x, s.at.y + 1, z).project(camera);
+        const next = this.p.set(x + along.x * 1.5, s.at.y + 1, z + along.z * 1.5).project(camera);
+        const dx = (next.x - centre.x) * w * 0.5,
+          dy = (centre.y - next.y) * h * 0.5;
+        const distance = Math.hypot(dx, dy);
+        const extra = Math.max(0, 39 * scale - distance);
+        spreadX = distance ? (extra * dx) / distance : extra;
+        spreadY = distance ? (extra * dy) / distance : 0;
+      }
       for (let i = 0; i < s.count; i++) {
         const show = unit((age - i * Math.min(0.19, (s.seconds * 0.45) / s.count)) * 7);
         if (!show) continue;
         const duck = unit(1 - left * 4),
           a = i * 2.4;
-        const offset = (i - (s.count - 1) / 2) * Math.max(1.35, (39 * scale) / ppm);
+        const offset = (i - (s.count - 1) / 2) * (wall ? 1.5 : Math.max(1.35, (39 * scale) / ppm));
         const p = this.p.set(
-          x + offset * right[0],
-          s.at.y + 1.6 + 0.32 * cos(a) + 0.06 * sin(6 * age + a) - duck * 0.82,
-          z + offset * right[2],
+          x + offset * (along?.x ?? right[0]),
+          s.at.y + (wall ? 1 : 1.6 + 0.32 * cos(a)) + 0.06 * sin(6 * age + a) - duck * 0.82,
+          z + offset * (along?.z ?? right[2]),
         );
         if (!visible(camera.position, p)) continue;
         p.project(camera);
         if (Math.abs(p.x) > 1.1 || Math.abs(p.y) > 1.1) continue;
         c.save();
-        c.translate((w * (1 + p.x)) / 2, (h * (1 - p.y)) / 2);
+        const slot = i - (s.count - 1) / 2;
+        c.translate((w * (1 + p.x)) / 2 + spreadX * slot, (h * (1 - p.y)) / 2 + spreadY * slot);
         c.scale(scale, scale);
         c.globalAlpha = show * (1 - duck * duck);
         const shade = c.createRadialGradient(0, 0, 8, 0, 0, 24);
