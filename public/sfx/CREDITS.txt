@@ -7,18 +7,6 @@ All recordings are CC0 1.0 (https://creativecommons.org/publicdomain/zero/1.0/);
   Licence: CC0 1.0
   Used in: blade-on-blade/a
 
-"RPG Audio"
-  Author:  Kenney Vleugels (www.kenney.nl)
-  Address: https://kenney.nl/assets/rpg-audio
-  Licence: CC0 1.0
-  Used in: phase-out/a, phase-in/a
-
-"100 CC0 SFX"
-  Author:  rubberduck
-  Address: https://opengameart.org/content/100-cc0-sfx
-  Licence: CC0 1.0
-  Used in: phase-out/a, phase-in/a
-
 The voices of real men (cut and levelled, nothing else)
 "MaleAttacks_Medium"
   Author:  BaggoNotes

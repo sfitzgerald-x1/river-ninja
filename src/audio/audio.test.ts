@@ -745,15 +745,15 @@ describe('public/sfx', () => {
     }
   });
 
-  it.skipIf(!made)('the credits name what is made with OpenAI, and never among the CC0 recordings, but for the warp: it is mixed of both, and that is said', () => {
+  it.skipIf(!made)('the credits name what is made with OpenAI, and never among the CC0 recordings; of the warp they say that it is so only in part', () => {
     const text = readFileSync(new URL('../../public/sfx/CREDITS.txt', import.meta.url), 'utf8'), [cc0, rest] = text.split('Made with OpenAI'), MIXED = ['phase-out/a', 'phase-in/a'];
     const theirs = SOUND_NAMES.filter((n) => SOUNDS[n].openai).flatMap((n) => VERSIONS.slice(0, SOUNDS[n].versions).map((v) => `${n}/${v}`));
     expect(theirs).toHaveLength(61);
     for (const key of theirs) {
-      if (!MIXED.includes(key)) expect(cc0.split(/[\s,]+/), key).not.toContain(key);
+      expect(cc0.split(/[\s,]+/), key).not.toContain(key);
       expect(rest.split(/[\s,]+/), key).toContain(key);
     }
-    for (const pack of ['"RPG Audio"', '"100 CC0 SFX"']) for (const key of MIXED) expect(cc0.split(pack)[1]?.split('\n\n')[0], pack).toContain(key);
+    expect(text, 'the wood is out of the warp').not.toMatch(/RPG Audio|100 CC0 SFX/);
     expect(rest).toContain(`Only in part: ${MIXED.join(', ')}`);
   });
 
