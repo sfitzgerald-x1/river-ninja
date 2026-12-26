@@ -4,7 +4,7 @@ import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js
 import type { CharacterView, GameEvents, Level, Solid, Zone } from '../../core/contract';
 import type { EventBus } from '../../core/events';
 import { Stretches } from './stretches';
-import { Stem } from './stems';
+import { inSun, SHADOW_LAYER, Stem } from './stems';
 import { BodyCover } from './bodyCover';
 import { trunkBaseRadius } from '../../world/trunks';
 import { chaseSight, pack, type Sight } from '../ink/sight';
@@ -127,13 +127,15 @@ class Stand {
   private transforms: T.Matrix4[] = [];
   private near!: T.InstancedMesh;
   private far!: T.InstancedMesh;
+  private shadow?: T.InstancedMesh;
+  private readonly caster = new T.Sphere();
   private tips?: T.Matrix4[];
   private tipCount=0;
   private tipReach=0;
   snow?: Set<T.Matrix4>;
   readonly nearRadius:number;
   readonly farRadius:number;
-  constructor(readonly kind: Plant, readonly variant: number, horizon:number, readonly slope?: Zone, readonly autumn=false, readonly broad=false) {
+  constructor(readonly kind: Plant, readonly variant: number, horizon:number, readonly slope?: Zone, readonly autumn=false, readonly broad=false, private readonly sun?:T.Vector3) {
     this.nearRadius = brush(kind) ? BRUSH.end+1 : small(kind) ? COVER_NEAR : TREE_NEAR;
     this.farRadius = brush(kind) ? BRUSH.far : small(kind) ? COVER_FAR : variant === 3 ? horizon : TREE_FAR;
   }
@@ -212,6 +214,20 @@ class Stand {
       this.tipReach=sphere.center.length()+sphere.radius;
     }
     if(this.kind==='thicket') sight?.instances(this.near,this.transforms,strength);
+    // The low sun throws sprays onto the road many metres before the
+    // 15 m paint switch. Keep the close silhouette for the entire light
+    // footprint, even for trees behind us. Share its geometry and stamp.
+    if(this.sun) {
+      const shadow=this.shadow=new T.InstancedMesh(this.near.geometry,material,this.transforms.length);
+      shadow.name=this.near.name.replace(/-near$/, '-shadow');
+      shadow.layers.set(SHADOW_LAYER);
+      shadow.instanceMatrix.setUsage(T.DynamicDrawUsage);
+      shadow.frustumCulled=false;
+      shadow.castShadow=true;
+      shadow.count=0;
+      this.near.castShadow=false;
+      return [this.near,this.far,shadow];
+    }
     return [this.near, this.far];
   }
 
@@ -219,12 +235,22 @@ class Stand {
     for(const m of this.transforms) range.add({stand:this,m},m.elements[12],m.elements[14]);
   }
 
-  reset() { this.tipCount=this.near.count=this.far.count=0; }
+  reset() {
+    this.tipCount=this.near.count=this.far.count=0;
+    if(this.shadow) this.shadow.count=0;
+  }
   stamp(eye:T.Vector3,m:T.Matrix4) {
     const near = this.nearRadius, far = this.farRadius;
     const e=m.elements;
     const d2 = (e[12] - eye.x) ** 2 + (e[13] - eye.y) ** 2 + (e[14] - eye.z) ** 2;
     if(d2 > far * far) return;
+    if(this.shadow) {
+      const src=this.shadow.geometry.boundingSphere!;
+      const bounds=this.caster.copy(src).applyMatrix4(m);
+      // A cane's Y column also leans: bound diagonal scale plus shear.
+      if(this.kind==='bamboo') bounds.radius+=src.radius*Math.hypot(e[4],e[6]);
+      if(inSun(bounds,eye,this.sun!,1)) pack(this.shadow,m);
+    }
     const reach=this.broad ? 15 : near;
     const mesh = d2 <= reach * reach ? this.near : this.far;
     // Sight owns green. Blue follows the compacted crown, including when
@@ -237,7 +263,13 @@ class Stand {
       pack(this.far,m);
     }
   }
-  finish() { this.refresh(this.near); this.refresh(this.far); }
+  finish() {
+    this.refresh(this.near); this.refresh(this.far);
+    if(this.shadow) {
+      this.shadow.visible=this.shadow.count>0;
+      if(this.shadow.visible) sendUsed(this.shadow.instanceMatrix,this.shadow.count);
+    }
+  }
 
   // The near strokes never cast. Recheck the cached candidates on turns too.
   // Each clump has uniform scale and yaw; allow the full ground-cover bend.
@@ -254,7 +286,10 @@ class Stand {
     if(this.near.visible) sendUsed(this.near.instanceMatrix,this.near.count);
   }
 
-  hide() { this.near.visible = this.far.visible = false; }
+  hide() {
+    this.near.visible = this.far.visible = false;
+    if(this.shadow) this.shadow.visible=false;
+  }
 
   private refresh(mesh: T.InstancedMesh) {
     mesh.visible = mesh.count > 0;
@@ -420,7 +455,10 @@ export class Grove {
       const group = `${broad?'opening':autumn?'autumn':kind}-${variant}`;
       const key = level.chunks?.length && !slope ? group :
         `${group}:${slope?.id}:${Math.floor(p.x / span)}:${Math.floor(p.z / span)}`;
-      if (!this.stands.has(key)) this.stands.set(key, new Stand(kind, variant, this.fade.horizon, slope, autumn, broad));
+      if (!this.stands.has(key)) {
+        const sun=morning() && !small(kind) && kind!=='thicket' ? this.sun : undefined;
+        this.stands.set(key, new Stand(kind, variant, this.fade.horizon, slope, autumn, broad, sun));
+      }
       const stand=this.stands.get(key)!;
       const matrix = stand.place(p, scale, yaw);
       if(kind==='thicket') this.bodyCover.screens.add(matrix,p.x,p.z);

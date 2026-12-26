@@ -8,6 +8,7 @@ import { inSun, SHADOW_LAYER, type Stem } from './stems';
 import type { Backdrop, Solid } from '../../core/contract';
 import { fitTree, hardwood, WallGrid } from './treeFit';
 import { frost } from './snow';
+import { morning } from './dawn';
 import { sprig } from './sprig';
 import { sakura, sakuraFork } from './sakura';
 import { planted, Stretches } from './stretches';
@@ -416,8 +417,11 @@ export class Forest {
       // Grafts use two visible tiers plus a light-only batch instead of
       // sending the whole 63 m caster disc through both full-detail passes.
       const separate=parts.every(p=>p.shadow && p.reduced);
+      // Pine kits (including their twig and leader meshes) have no reduced
+      // proxy. Give the light its own list but keep the two paint tiers.
+      const lightOnly=separate || (morning() && !!this.sun);
       const batch = (tier:'near'|'mid'|'far'|'shadow') => new Tier(parts.map(({ geometry, material, reduced, shadow }) => {
-        const shape=tier==='shadow' ? shadow! : tier==='far' ? reduced! : geometry;
+        const shape=tier==='shadow' ? shadow ?? geometry : tier==='far' ? reduced! : geometry;
         const mesh = new T.InstancedMesh(shape, material, rows.length);
         mesh.instanceMatrix.setUsage(T.DynamicDrawUsage);
         mesh.name = `${key}-${tier}`;
@@ -427,7 +431,7 @@ export class Forest {
           sight?.instances(mesh,rows.filter(row=>!row.stem.collidable).map(row=>row.matrix));
         mesh.visible = false; mesh.count = 0;
         mesh.receiveShadow = tier==='near' || (separate && tier==='far');
-        mesh.castShadow = separate ? tier==='shadow' : tier==='near';
+        mesh.castShadow = lightOnly ? tier==='shadow' : tier==='near';
         if(tier==='shadow') mesh.layers.set(SHADOW_LAYER);
         if (mesh.castShadow && !material.alphaTest) {
           let depth = barkDepth.get(material);
@@ -445,7 +449,7 @@ export class Forest {
       }),rows.length);
       const near=batch('near');
       const group={rows,near,mid:separate?near:batch('mid'),far:parts.every(p=>p.reduced)?batch('far'):undefined,
-        shadow:separate?batch('shadow'):undefined};
+        shadow:lightOnly?batch('shadow'):undefined};
       this.batches.push(group);
       this.tiers.push(near);
       if(!separate) this.tiers.push(group.mid);
