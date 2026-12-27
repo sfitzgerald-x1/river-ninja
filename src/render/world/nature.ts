@@ -16,6 +16,7 @@ import { forestReach, surveyView } from './range';
 import { FoliageFade, TREE_NEAR } from './foliageFade';
 import { crownCut, crownEnd, crownShadow, crownWidth, reduceCrown, summerCards, thinMaple } from './crown';
 import type { Heightfield } from '../../core/terrain';
+import { tuckPine } from './treeLeader';
 
 export interface Sapling {
   kind: 'pine' | 'blossom' | 'maple' | 'summer';
@@ -405,6 +406,9 @@ export class Forest {
       const reach = !pine && (stem.top - matrix.elements[13]) / height < .55 ? 1.28 : 1;
       const transform = matrix.clone().scale(new T.Vector3(8.6, 8.6 * reach, 8.6));
       transform.elements[13] -= height * (reach - 1);
+      // Pine placements also use the common and twisted cultivars. All
+      // three have a narrowed model socket; none is a forked sapling.
+      stem.leader=Math.max(0,transform.elements[13]+.88*transform.elements[5]-stem.top);
       groups.get(key)!.push({ matrix: transform, anchor: matrix, stem, kind });
     }
     if(leaders.length) groups.set('Leader',leaders);
@@ -413,7 +417,15 @@ export class Forest {
     const barkDepth = new Map<T.Material, T.MeshDepthMaterial>();
     for (const [key, rows] of groups) {
       if (!rows.length) continue;
-      const parts = kit.variants.get(key)!;
+      // Leave the original mesh to the distant rim (it has no planted
+      // bole) and to the garden, which fits its wood in local metres.
+      const source = kit.variants.get(key)!;
+      const parts=rows[0].kind==='pine' ? source.map(part=>{
+        if(part.material.alphaTest) return part;
+        const geometry=tuckPine(part.geometry.clone());
+        part.geometry.addEventListener('dispose',()=>geometry.dispose());
+        return {...part,geometry};
+      }) : source;
       // Grafts use two visible tiers plus a light-only batch instead of
       // sending the whole 63 m caster disc through both full-detail passes.
       const separate=parts.every(p=>p.shadow && p.reduced);

@@ -77,10 +77,10 @@ export function campfireCherry({stem,matrix}:Sapling, ground:Heightfield) {
       // Keep the contact surface within a finger of the cylinder, even above
       // the usual 1.8 m post. Only the timber beyond its top bends away.
       const flare=.31*Math.max(0,Math.cos(a*7-h))**4*(1-T.MathUtils.smoothstep(h,0,.32));
-      // Break the join into rising flutes; there is no horizontal cut across
-      // the grain. All of the extra width starts above the last solid ring.
+      // Cut flutes into the taper. Adding them on top of the full radius
+      // made the first free ring wider than the column below it.
       const shoulder=T.MathUtils.smoothstep(h,top,top+1.1);
-      const rib=(.15+.14*Math.cos(7*u)+.04*channel)*Math.sin(Math.PI*shoulder);
+      const rib=(-.09+.07*Math.cos(7*u)+.02*channel)*Math.sin(Math.PI*shoulder);
       const r=(radius-.005*(1-channel)+flare)*(1-.97*fork)+rib;
       xyz.push(x+r*Math.cos(a)+fork*3.56,y+h,z+r*Math.sin(a)+.24*shoulder);
     }
