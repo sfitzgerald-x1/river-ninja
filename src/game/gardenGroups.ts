@@ -228,7 +228,7 @@ const BUTCHER_FLIGHT_S = 1.3;
 const BUTCHER_LAND_S = BUTCHER_CROUCH_S + BUTCHER_FLIGHT_S; // 1.85 s
 const BUTCHER_HOLD_S = 1.75;
 const BUTCHER_TOTAL_S = BUTCHER_LAND_S + BUTCHER_HOLD_S; // 3.60 s
-interface Shown { act: Season; keeper?: Member; wait: number; secs: number; t: number; watches?: true; amid?: true; /** Butcher's mid-fight hold: faces the chosen camera from landing to end of hold (never his back). */ faceYaw?: number; /** Butcher's re-staged 3.60 s leap clock (scales BerserkerActor.enter()'s 0.35 / 0.85 / 1.20 s phases cleanly). */ butcherElapsed?: number; /** Lead-in seconds before Butcher begins crouching/leaping inside the unified Spring opening (2.50 s). */ butcherStart?: number; /** Timed audio/VFX cues fired on the entrance's own clock (never on load/reset). */ cues?: EntranceCue[]; cueSkipped?: boolean; /** Lord of the Tower 4-shot entrance (Captain 14d0f6e8 / cbbf2486): 4.80 s total, no climbing. */ towerLord?: { start: Vec3; edge: Vec3; g2Edge: Vec3; guardsUp: boolean; yaw: number; elapsed: number; gateOpened: boolean; pendingCalls: readonly { ids: readonly number[]; caster?: number }[] }; /** Lady of Leaves gate-glide + rise + show leaf wave + pagoda archer pan (Captain d0a8a1f1 / a9bef4ac): 5.70 s total. */ autumnLady?: { elapsed: number; gateOpened: boolean; fightersCalled: boolean; start: Vec3; lowOut: Vec3; highOut: Vec3; yaw: number; pendingCalls: readonly { ids: readonly number[]; caster?: number }[] }; /** Snowbound Blades slide-cut entrance (Captain cbbf2486 / a9bef4ac): 4.00 s total, both Ronins (3080, 3115) cross 11 m out of Winter's stone gate. */ snowBlades?: { elapsed: number; gateOpened: boolean; r1: { id: number; start: Vec3; end: Vec3; slideYaw: number; faceYaw: number; at: number }; r2: { id: number; start: Vec3; end: Vec3; slideYaw: number; faceYaw: number; at: number } }; }
+interface Shown { act: Season; keeper?: Member; wait: number; secs: number; t: number; watches?: true; amid?: true; /** Butcher's mid-fight hold: faces the chosen camera from landing to end of hold (never his back). */ faceYaw?: number; /** Butcher's re-staged 3.60 s leap clock (scales BerserkerActor.enter()'s 0.35 / 0.85 / 1.20 s phases cleanly). */ butcherElapsed?: number; /** Lead-in seconds before Butcher begins crouching/leaping inside the unified Spring opening (2.50 s). */ butcherStart?: number; /** Timed audio/VFX cues fired on the entrance's own clock (never on load/reset). */ cues?: EntranceCue[]; cueSkipped?: boolean; /** Lord of the Tower 4-shot entrance (Captain 14d0f6e8 / cbbf2486): 4.80 s total, no climbing. */ towerLord?: { start: Vec3; edge: Vec3; fight: Vec3; inFight: boolean; yaw: number; elapsed: number; gateOpened: boolean; pendingCalls: readonly { ids: readonly number[]; caster?: number }[] }; /** Lady of Leaves gate-glide + rise + show leaf wave + pagoda archer pan (Captain d0a8a1f1 / a9bef4ac): 5.70 s total. */ autumnLady?: { elapsed: number; gateOpened: boolean; fightersCalled: boolean; start: Vec3; lowOut: Vec3; highOut: Vec3; yaw: number; pendingCalls: readonly { ids: readonly number[]; caster?: number }[] }; /** Snowbound Blades slide-cut entrance (Captain cbbf2486 / a9bef4ac): 4.00 s total, both Ronins (3080, 3115) cross 11 m out of Winter's stone gate. */ snowBlades?: { elapsed: number; gateOpened: boolean; r1: { id: number; start: Vec3; end: Vec3; slideYaw: number; faceYaw: number; at: number }; r2: { id: number; start: Vec3; end: Vec3; slideYaw: number; faceYaw: number; at: number } }; }
 /** A white on its way down a wall; `t`: for how many s. */
 interface Drop { man: Actor; from: Vec3; to: Vec3; t: number }
 /** A door that says somebody is about to come out of it. */
@@ -1158,8 +1158,21 @@ export function createGardenGroupsBattle(opts: GardenGroupsOptions): GardenGroup
       return false;
     });
   }
+  /** Summer's knight and his two guards go from where the scene shows them to where the fight begins: at the cut to the gate, or as the scene ends before it. */
+  function leaveScene(): void {
+    const tl = shown?.towerLord, keeper = shown?.keeper;
+    if (!tl || !keeper || tl.inFight) return;
+    tl.inFight = true;
+    put(keeper, tl.fight);
+    opts.placed?.(keeper.id);
+    for (const c of comers(2)) {
+      const man = c.id === 3222 || c.id === 3223 ? inSim(c.id) : undefined;
+      if (man) { put(man, c.to); opts.placed?.(c.id); }
+    }
+  }
   /** A SCENE THAT CALLS ITS PEOPLE IN THE MIDDLE (summer's, autumn's) AND ENDS BEFORE THAT, skipped or without a shot for them: they are in the fight all the same, each at his post, and their gate stays as it is. */
   function handOver(): void {
+    leaveScene();
     const tl = shown?.towerLord, al = shown?.autumnLady, calls = tl && !tl.gateOpened ? tl.pendingCalls : al && !al.fightersCalled ? al.pendingCalls : null;
     if (!shown || !calls) return;
     if (tl) tl.gateOpened = true;
@@ -1189,12 +1202,8 @@ export function createGardenGroupsBattle(opts: GardenGroupsOptions): GardenGroup
           tl.elapsed += dt;
           if (tl.elapsed < 0.6) put(shown.keeper, tl.start);
           else if (tl.elapsed < 1.25) put(shown.keeper, lerp3(tl.start, tl.edge, (tl.elapsed - 0.6) / 0.65));
-          else put(shown.keeper, tl.edge);
-          if (!tl.guardsUp && tl.elapsed >= 2.15 - 1e-9) {
-            tl.guardsUp = true;
-            const g2 = inSim(3223);
-            if (g2) { put(g2, tl.g2Edge); opts.placed?.(3223); }
-          }
+          else if (!tl.inFight) put(shown.keeper, tl.edge);
+          if (tl.elapsed >= 3.1 - 1e-9) leaveScene(); // (0.1 s after the cut to the gate, so that no picture shows him jump)
           if (!tl.gateOpened && tl.elapsed >= 3.15 - 1e-9) {
             tl.gateOpened = true;
             openDoor(2);
@@ -1610,23 +1619,32 @@ export function createGardenGroupsBattle(opts: GardenGroupsOptions): GardenGroup
       const up = palaceLift(sim.level), L = (x: number, y: number, z: number): Vec3 => ({ x, y: y + up, z });
       // `dy`: offset from the 78.5 m top height the entrance shots were originally framed at
       const topY = GARDEN_PLAN.tower.platforms[2].top, dy = topY - 78.5;
-      const start = L(95.5, topY, 843.5), edge = L(88.4, topY, 847.9);
+      // (`edge`: where the battlement is open since the tower's collapse, 20 to 122 degrees round, so that the lens sees him whole; `fight`: where the fight has always found him, behind the battlement. He is there from the cut to the gate on)
+      const start = L(95.5, topY, 843.5), edge = L(90.98, topY, 849.74), fight = L(88.4, topY, 847.9);
       const faceYaw = yawOf({ x: 31 - edge.x, y: 0, z: 866 - edge.z });
       const swipePos: Vec3 = { x: edge.x + Math.sin(faceYaw) * 1.0, y: edge.y + 1.5, z: edge.z + Math.cos(faceYaw) * 1.0 };
-      const g1 = inSim(3222), g2 = inSim(3223);
-      const g2Edge = L(86.6, topY, 845.0);
-      if (g1) { put(g1, L(91.2, topY, 849.0)); opts.placed?.(3222); }
-      // Hold guard 3223 further back during Shot 2 so no helmet floats behind the rim to the Lord's right; moves up on cut to Shot 3 (Captain 2b5c5132).
-      if (g2) { put(g2, L(94.2, topY, 841.6)); opts.placed?.(3223); }
+      // THE TWO GUARDS stand beside him from the first picture on (they are called with the season like the gate's eight, and were on the tower only at 3.15 s): made at their posts, as after a skipped scene, and set out to his left and right.
+      const beside = [{ id: 3222, at: L(93.6, topY, 849.6) }, { id: 3223, at: L(86.6, topY, 845.0) }], isGuard = (who: number): boolean => beside.some((g) => g.id === who);
+      atPosts = true;
+      try {
+        for (const { ids } of deferredCalls) arrive(2, ids.filter(isGuard), undefined, undefined, true);
+      } finally {
+        atPosts = false;
+      }
+      const pendingCalls = deferredCalls.map((c) => ({ ...c, ids: c.ids.filter((who) => !isGuard(who)) })).filter((c) => c.ids.length);
+      for (const g of beside) {
+        const man = inSim(g.id);
+        if (man) { put(man, g.at); opts.placed?.(g.id); }
+      }
       put(keeper, start);
       opts.placed?.(id);
       const shots = [
         // Shot 1 (0.00..0.60 s): shorter wide rising shot of all 3 tower platforms & guards (Captain 73fb8298)
         { until: 0.6, camPos: [L(62, 71.0 + dy, 862), L(64, 75.5 + dy, 860)], lookAt: [L(81.5, 73.5 + dy, 850.5), L(83.5, 77.5 + dy, 849.5)], fov: 52 },
         // Shot 2 (0.60..2.15 s): above the top stone rim so he is seen WHOLE from frame 1 as he rushes forward, plants, and cuts wide (Captain 73fb8298)
-        { until: 2.15, camPos: [L(84.2, topY + 1.1, 851.6), L(85.0, topY + 0.6, 850.6)], lookAt: [L(89.8, topY + 1.4, 847.0), L(88.6, topY + 1.6, 847.8)], fov: 44 },
-        // Shot 3 (2.15..3.00 s): wider low shot showing Lord + all 3 ledges as gust runs down the tower
-        { until: 3.0, camPos: [L(72, 75.5 + dy, 858), L(74, 77.0 + dy, 856.5)], lookAt: [L(87.2, topY + 1.3, 848.8)], fov: 50 },
+        { until: 2.15, camPos: [L(86.8, topY + 1.1, 853.4), L(87.6, topY + 0.6, 852.4)], lookAt: [L(92.4, topY + 1.4, 848.8), L(91.2, topY + 1.6, 849.6)], fov: 44 },
+        // Shot 3 (2.15..3.00 s): the Lord and his two guards against the light wall, not before the tree's dark trunk, as the gust runs down the tower. (From 75, 864 the coping pulls the lens in, onto the tower: `clearCamera`)
+        { until: 3.0, camPos: [L(82, 76.0 + dy, 867), L(83, 77.4 + dy, 865)], lookAt: [L(90.3, topY + 0.9, 848.6)], fov: 46 },
         // Shot 4 (3.00..6.15 s): bamboo-free elevated path (y 71.3..72.0, z 845.6..848.0, fov 48) so all 8 SUMMER_ROW red ninjas stay clear & large without bamboo leaves (Garrison 5e3f4191)
         { until: 6.15, camPos: [L(52.9, 71.3, 845.6), L(53.2, 71.7, 846.6), L(53.7, 72.0, 848.0)], lookAt: [L(54, 70.2, 834), L(54, 70.1, 836), L(54, 69.7, 838)], fov: 48 },
       ];
@@ -1639,7 +1657,7 @@ export function createGardenGroupsBattle(opts: GardenGroupsOptions): GardenGroup
         { at: 1.55, cue: 'swipe', seconds: 0.45, pos: swipePos },
         { at: 1.55, cue: 'roar', seconds: 0.75, pos: swipePos },
       ];
-      shown = { act: 2, keeper, wait: duration, secs: 0, t: 0, cues, towerLord: { start, edge, g2Edge, guardsUp: false, yaw: faceYaw, elapsed: 0, gateOpened: false, pendingCalls: deferredCalls } };
+      shown = { act: 2, keeper, wait: duration, secs: 0, t: 0, cues, towerLord: { start, edge, fight, inFight: false, yaw: faceYaw, elapsed: 0, gateOpened: false, pendingCalls } };
       const spec: BossEntranceSpec = { id: shot.id, keeperId: id, camPos: shots[0].camPos[0], lookAt: shots[0].lookAt[0], duration, shots };
       entrance.trigger(spec, { jolt: { at: 1.6 / duration, duration: 0.1, amount: 0.2 }, title: { ...shot.title, from: 1.55 / duration, to: 3.0 / duration } });
       sim.events.emit('bossEntrance', spec);
