@@ -183,14 +183,18 @@ export function groupStage(level: Level): GardenGroups | null {
     const { at: [cx, cz], r } = P.tower.platforms[i ? 1 : 0], a = Math.atan2(z - cz, x - cx) + 1.8 / r, d = Math.hypot(x - cx, z - cz);
     return { from: at([cx + d * Math.cos(a), cz + d * Math.sin(a)], top), by: [], to: at([x, z], top) };
   });
-  // THE PAGODA's stand on its balcony, on the sides toward the garden's middle
-  const sill = HER[1], [ax, az] = P.pagoda, high = (x: number, z: number): Vec3 => at([x, z], sill);
-  const stands: readonly P2[] = [[ax + 4, az + 7.3], [ax + 6.4, az + 7.3], [ax + 8.7, az + 5], [ax + 8.7, az + 1.6]];
-  /** AND FROM THERE EACH GOES TO HER OWN PIECE OF IT as the fight begins, and never leaves it (the Mechanics Lead 85573158; `stands` is the entrance's picture and stays): the north side with its western corner, the north-east corner, the
-   *  east side, the south-east corner over the gate [x0, z0, x1, z1 from the pagoda's middle] (the south side looks at the wall since the pagoda stands against it, and to the west side nobody finds the way: the upper room has no door there). All four used to crowd at the railing nearest to him, 0.1 to 3.4 m apart, and lowered four bows in ten for each other. The long
-   *  one is what still shoots at one west of the pagoda */
-  const pieces: readonly (readonly [number, number, number, number])[] = [[-9.1, 4.7, 5, 7.7], [7.4, 4.9, 9.1, 7.7], [5.7, -1.5, 9.1, 0.4], [5.9, -7.7, 9.1, -3]];
-  const piece = ([x0, z0, x1, z1]: readonly [number, number, number, number]): Box3 => ({ min: high(ax + x0, az + z0), max: { ...high(ax + x1, az + z1), y: high(ax, az).y + 4 } });
+  // THE FOUR ARCHERS: two on the pagoda's balcony, on the sides toward the garden's middle, and two on the bow stand at the lawn's far edge (`GARDEN_PLAN.bowStand`)
+  const sill = HER[1], [ax, az] = P.pagoda, F = P.bowStand, high = (x: number, z: number): Vec3 => at([x, z], sill), low = (x: number, z: number): Vec3 => at([x, z], P.floor + F.high);
+  /** `to`: where each stands from the start, the entrance's picture. `keeps`: AND FROM THERE EACH KEEPS TO HER OWN PIECE as the fight begins and never leaves it (the Mechanics Lead 85573158): all four used to crowd at the railing nearest to him, 0.1 to
+   *  3.4 m apart, and lowered four bows in ten for each other. Up there one has the whole north side and one the whole east side, down here each a half of the stand: room to look for a clear shot (the captain, 26 Dec). (The balcony's south side looks
+   *  at the wall since the pagoda stands against it, and to its west side nobody finds the way: the upper room has no door there) */
+  const over = (a: Vec3, b: Vec3): Box3 => ({ min: a, max: { ...b, y: a.y + 4 } }), half = (F.x0 + F.x1) / 2, across = (F.z0 + F.z1) / 2;
+  const bows: Record<number, { to: Vec3; keeps: Box3 }> = {
+    3085: { to: high(ax + 6.4, az + 7.3), keeps: over(high(ax - 9.1, az + 4.7), high(ax + 9.1, az + 7.7)) },
+    3086: { to: low(half + 1.2, across), keeps: over(low(half + 0.2, F.z0 + 0.3), low(F.x1 - 0.3, F.z1 - 0.3)) },
+    3087: { to: high(ax + 8.7, az + 3.3), keeps: over(high(ax + 5.9, az - 7.7), high(ax + 9.1, az + 3.6)) },
+    3114: { to: low(half - 1.2, across), keeps: over(low(F.x0 + 0.3, F.z0 + 0.3), low(half - 0.2, F.z1 - 0.3)) },
+  };
 
   const pagodaLeaves = level.solids.filter((s) => s.tag === PAGODA.door.tag).map((s) => s.box);
   if (pagodaLeaves.length !== 2) throw new Error(`the garden's groups: ${pagodaLeaves.length} leaves in the pagoda's door, not 2`);
@@ -227,8 +231,8 @@ export function groupStage(level: Level): GardenGroups | null {
       ],
       3: [
         // (out from behind her wave, in two rows behind the leaves: the two in the middle first)
-        // (they stand on the pagoda from the start: the entrance's last look goes to them (the user, 25 Dec: "we should pan to the archers on the pagoda before cutting"))
-        ...C[3].posted.map((id, i) => come(id, high(...stands[i]), high(...stands[i]), EAST, 0, { guardBox: piece(pieces[i]) })),
+        // (they stand there from the start: the entrance's last look goes to the two on the pagoda (the user, 25 Dec: "we should pan to the archers on the pagoda before cutting"))
+        ...C[3].posted.map((id) => come(id, bows[id].to, bows[id].to, EAST, 0, { guardBox: bows[id].keeps })),
       ],
       // (nobody: whoever is called with the entrance runs through its picture, and that is the two blades' alone)
       4: [],
