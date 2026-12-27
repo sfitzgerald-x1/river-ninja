@@ -2,7 +2,7 @@ import { expect, it } from 'vitest';
 import * as T from 'three';
 import type { Level } from '../../core/contract';
 import type { Heightfield } from '../../core/terrain';
-import { plantBanks, windowBank, type Copse } from './hillsideWood';
+import { canopy, plantBanks, windowBank, type Copse } from './hillsideWood';
 import { hillsideCull, hillsideEnd, woodsMode } from './mountainside';
 
 it('loads the light slopes on touch, preserving the meter and off switches',()=>{
@@ -10,6 +10,15 @@ it('loads the light slopes on touch, preserving the meter and off switches',()=>
   expect(woodsMode('',false)).toBe('full');
   expect(woodsMode('?woods=1',true)).toBe('full');
   expect(woodsMode('?woods=0',false)).toBe('off');
+});
+
+it('scatters snow trees among maples over 30 m at the pass',()=>{
+  const maple=canopy(500,0),snow=canopy(560,1);
+  expect(snow).not.toEqual(maple);
+  expect(canopy(510,0)).toBe(maple);
+  expect(canopy(525,.2)).toBe(snow);
+  expect(canopy(525,.8)).toBe(maple);
+  expect(canopy(541,1)).toBe(snow);
 });
 
 function plant(angle:number) {

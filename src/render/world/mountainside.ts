@@ -122,6 +122,61 @@ class Stand {
       this.dab(x+Math.cos(a)*d,cy+h*(t-.14),z+Math.sin(a)*d,a,span,.75*h,-.24*h,.65+1.27*t,this.light);
     }
   }
+  // A wind-bent leader splits into three or four tapered limbs. These
+  // begin inside the bole, not on the ground like the main stem.
+  winterFork(r:Rng,x:number,y:number,z:number,h:number) {
+    const dx=r.range(-.16,.16)*h,dz=r.range(-.12,.12)*h,a=r.range(0,tau);
+    this.stem(x,y-1,z,dx,h+1,dz,.029*h,0x2e3438);
+    for(let k=0;k<(this.light?3:5);k++) {
+      const t=.38+k*.107,u=a+2.4*k,span=h*(.44-.32*t),b=this.xyz.length/3;
+      const cx=x+dx*t,cz=z+dz*t,cy=y+(1+h)*t-1;
+      for(let i=0;i<3;i++) {
+        const angle=tau*i/3;
+        this.pt(cx+.019*h*Math.cos(angle),cy,cz+.019*h*Math.sin(angle),.75);
+        this.tris.push(b+i,b+(i+1)%3,b+3);
+      }
+      this.pt(cx+span*Math.cos(u),cy+span*1.45,cz+span*Math.sin(u),1.7);
+    }
+  }
+  // Deep, closed whorls on the near slope. Each needle skirt has its own
+  // underside, irregular drooping tips and a separate overhanging snow cap.
+  fir(r:Rng,x:number,y:number,z:number,h:number) {
+    const dx=r.range(-.06,.06)*h,dz=r.range(-.06,.06)*h,width=r.range(.23,.32)*h;
+    this.stem(x,y-.7,z,dx,h+.5,dz,.026*h);
+    const green=r.pick(pine),spin=r.next()*tau;
+    // Both hunting trails look straight up into the lower whorls.
+    // Separate the spokes there: the sky must show between boughs,
+    // rather than one dark disc from the trunk to the tips.
+    const overhead=z>557&&z<699&&y<112&&(x>95||x< -52);
+    for(let j=0;j<4;j++) {
+      const n=12-2*j,t=.22+j*.173,w=width*(1-.21*j),a=spin+j*2.4;
+      const cx=x+dx*t,cy=y+h*t,cz=z+dz*t,b=this.xyz.length/3;
+      this.tint.setHex(green);
+      this.pt(cx,cy+(overhead?-.036:.06)*h,cz,.34);
+      this.tint.setHex(0xf1f8ff);
+      this.pt(cx+dx*.29,cy+h*(j===3?.31:.34),cz+dz*.29,1.46);
+      for(let k=0;k<n;k++) {
+        const angle=a+(k+r.range(-.22,.22))*tau/n;
+        const span=k%2 ? w*(overhead?r.range(.11,.26):r.range(.39,.73)) : w*r.range(.81,1.26);
+        const px=Math.cos(angle)*span,pz=Math.sin(angle)*span;
+        const py=cy-.34*span+r.range(-.032,.032)*h;
+        this.tint.setHex(green);
+        this.pt(cx+px,py,cz+pz,k%2?.51:1.14);
+        this.tint.setHex(0xe2eff9);
+        this.pt(cx+.94*px,py+h*r.range(.026,.094),cz+.94*pz,k%2?.38:1.06);
+        // Broken brush edge over the solid whorl, not an uninterrupted
+        // white cone. Keep the spine UV in the opaque gutter.
+        if(!(k%2)) {
+          const tip=this.xyz.length/3;
+          this.pt(cx+px*1.2,py-.039*h,cz+pz*1.2,.76,.9,.74);
+          this.pt(cx+px*.79-pz*.46,py+.13*h,cz+pz*.79+px*.46,1.17,.18,.13);
+          this.tris.push(b+3+3*k,tip,tip+1);
+        }
+        const i=b+2+3*k+k%2,l=k+1===n?b+2:i+(k%2?2:4);
+        this.tris.push(b,i,l,b+1,l+1,i+1,i,i+1,l,l,i+1,l+1);
+      }
+    }
+  }
   evergreen(r:Rng,x:number,y:number,z:number,h:number,snow=false) {
     const dx=r.range(-.13,.13)*h,dz=r.range(-.08,.08)*h,w=h*r.range(.18,.29);
     this.stem(x,y-1.3,z,dx,h+1,dz,.024*h);
@@ -312,16 +367,63 @@ export function mountainside(level:Level,terrain:Heightfield,paths:WalkingPaths,
   // marks on phones except in cells now covered by a crown.
   const banks=new Map<boolean,Stand>(),cells=new Set<number>();
   const blocked=(x:number,y:number,z:number)=>nearPath(x,z)||!!occupied(x,z)||!aboveShelf(x,y,z)||!clear(x,y,z);
-  plantBanks(level,terrain,blocked,({x,y,z,w,ink,frost,height,pine})=>{
+  plantBanks(level,terrain,blocked,({x,y,z,w,ink,frost,height,pine,snowy})=>{
     const east=x>0;
     let s=banks.get(east);
     if(!s)banks.set(east,s=new Stand(terrain,light));
     const r=new Rng(Math.round(x*773+z*34917));
     cells.add(key(x,z));
+    if(snowy) {
+      // Dwarf trees on the near lip. The bare forks need no floating
+      // tuft at their roots when silhouetted against the sky.
+      const lip=z>557&&z<699&&y<99&&(x>95||x< -52);
+      if(pine)s.fir(r,x,y,z,lip?Math.min(height,6.2+(y-78)*.29):height);
+      else {
+        s.winterFork(r,x,y,z,height*.85);
+        if(!lip)s.copse(r,x,y-.6,z,w*.83,ink,1);
+      }
+      return;
+    }
     s.copse(r,x+(east?-.48:.48),y-.8,z,w,ink,frost);
     if(pine)s.evergreen(r,x,y,z,height,frost>.61);
     else if(height)s.copse(r,x,y+w*.3,z,w*.88,ink,frost);
   });
+  // Three pockets on the lip above the lantern road. The wall beneath
+  // them is intentionally bare and the trail's archers keep their view.
+  const eastBank=banks.get(true);
+  if(eastBank)for(const [x,z,h] of [[116,659,4.4],[114.1,664,3.6],[115.7,671,5.6]]) {
+    const y=terrain.height(x,z),r=new Rng(31*z);
+    if(y<77||terrain.slopeDeg(x,z)<53||paths.overlaps(x,z,6)||!clear(x,y,z)||occupied(x,z))continue;
+    eastBank.fir(r,x,y,z,h);
+    for(const offset of [-1.1,1.3]) {
+      const v=z+offset;
+      eastBank.fir(r,x,terrain.height(x,v),v,1.65);
+    }
+  }
+  // From the stables the west escarpment is seen in profile. The crest
+  // is a high, cut-off shelf. The lower trees root in the rock above the
+  // bamboo, not on the yard floor or in its four lines of sight.
+  const westBank=banks.get(false);
+  if(westBank) {
+    const r=new Rng(718054);
+    const fir=(x:number,z:number,h:number,low:number)=>{
+      const y=terrain.height(x,z);
+      if(y<low||blocked(x,y,z))return;
+      westBank.fir(r,x,y,z,h);
+    };
+    for(let row=0;row<3;row++)for(let z=713+row;z<750;z+=3.9) {
+      fir(-40.5-row*3.1+r.range(-.55,.55),z+r.range(-.91,.91),r.range(8,14),102);
+    }
+    for(let z=714;z<746;z+=2.65) {
+      fir(-38.65+r.range(-.13,.07),z+r.range(-.7,.7),r.range(7.8,13.5),83);
+    }
+    // The opposite wing rises behind the cave. Stagger the rows up the
+    // slope so successive skirts cover the gaps when seen from the turn.
+    for(let row=0;row<5;row++)for(let z=669;z<711;z+=3.8) {
+      const x=-57-row*3.4+r.range(-1,1);
+      fir(x,z+row%2*1.8+r.range(-.86,.86),r.range(12,17),90);
+    }
+  }
   // On the lower bank, tie the isolated marks together with low, soft
   // brush. No boles or collision on the fringe below the timber line.
   for(const d of level.decor) {
