@@ -143,9 +143,29 @@ class ActorInk {
   private lastAnim?: CharacterView['anim'];
   private lastYaw = 0;
   private coverage = 1;
+  private tucked = false;
+  private rootShown = true;
+  private scarfShown = true;
+  // Behind a hill he is posed as ever, only not drawn. What showed before is put
+  // back ahead of the next pose, for not every pose decides it anew.
+  tuck() {
+    this.tucked = true;
+    this.rootShown = this.root.visible;
+    this.root.visible = false;
+    if (!this.scarf) return;
+    this.scarfShown = this.scarf.mesh.visible;
+    this.scarf.mesh.visible = false;
+  }
+  private untuck() {
+    if (!this.tucked) return;
+    this.tucked = false;
+    this.root.visible = this.rootShown;
+    if (this.scarf) this.scarf.mesh.visible = this.scarfShown;
+  }
   // Use horizontal player range so a camera orbit or collision pull-in
   // cannot toggle a whole squad. Nested phases stay aligned across bands.
   cadence(v: CharacterView, player: CharacterView | undefined, outside = false) {
+    this.untuck();
     const d2 = player ? (v.pos.x - player.pos.x) ** 2 + (v.pos.z - player.pos.z) ** 2 : 0;
     // A searching enemy (including the blind master) can have no target.
     // Both sides of a lock need a live pose, even before the first tell.
@@ -509,7 +529,7 @@ class ActorInk {
     this.plants = this.empressCut = this.lastAnim = undefined;
     this.hitAt = this.spawnThrough = -Infinity;
     this.ghost = this.previousPresence = this.glowHold = this.pending = this.clothDebt = this.lastYaw = 0;
-    this.recoveringCover = this.blinking = this.kingRush = this.resting = false;
+    this.recoveringCover = this.blinking = this.kingRush = this.resting = this.tucked = false;
     const w = this.wash;
     w.fade.value = w.presence.value = w.lineWeight.value = 1;
     w.stealth.value = w.ghost.value = w.charge.value = w.tension.value = w.fury.value = w.secondHalf.value = 0;
@@ -1294,6 +1314,13 @@ export class InkCharacterRenderer implements CharacterRenderer {
           (v.anim === 'rush' || (v.anim === 'windup' && v.telegraph === 'rush')) &&
           actor.cleavers.sample(actor, time)) this.cleaverTips.set(v.id, actor.cleavers);
     }
+    // Last, so that lights and marks taken from the poses above stay as they were.
+    const behind = this.scene?.userData.behindHill as ((id: number, pos: CharacterView['pos'], eye: T.Vector3) => boolean) | undefined;
+    if (behind && eye && !eye.userData.overview)
+      for (const v of views) {
+        const actor = v.kind === 'player' ? undefined : this.actors.get(v.id);
+        if (actor?.root.visible && behind(v.id, v.pos, eye.position)) actor.tuck();
+      }
     this.publishScarf(scarf);
     if (this.actors.size > views.length) this.actors.forEach(this.retire);
   }
