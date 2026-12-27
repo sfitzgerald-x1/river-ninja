@@ -35,6 +35,7 @@ import { boxInWedge, facingWedge, hostileTo, swipePlaneNormal, targetsInWedge, t
 import { inPicture, stealthOf } from '../shared/perception';
 import { yawToward } from '../shared/targeting';
 import { TURN, type SharedTurn } from '../shared/turn';
+import { cemeteryLock } from './cemeteryWisps';
 import { BLOCKED_GATE, chargeIsClear, ghostMove, ghostSpotOk, WISP, wedgesProvablyApart, type WispHost } from './wisp';
 import { StallClock } from '../shared/stallClock';
 import { findLevelRiseSpot, GhostWallRouter } from './wallRoute';
@@ -70,6 +71,9 @@ const NO_BODY: Box3 = { min: { x: 0, y: -1e6, z: 0 }, max: { x: 0, y: -1e6, z: 0
 type WraithSeq = 'buried' | 'idle' | 'rise' | 'hover' | 'windup' | 'dash' | 'cut' | 'recover' | 'dissolve' | 'return' | 'gone';
 
 let wraithTellSeq = 500_000;
+
+/** Dedicated enemy groupId of the standalone mausoleum wraith (`MAUSOLEUM.wraithGroup` in `world/journey/mausoleum.ts`). */
+const MAUSOLEUM_WRAITH_GROUP = 4010;
 
 export class WraithActor implements EnemyActor {
   readonly id: number;
@@ -118,6 +122,7 @@ export class WraithActor implements EnemyActor {
 
   // ---- in a heart battle (null / unused without one)
   private readonly battle: Battle | null;
+  private readonly usesCemeteryLock: boolean;
   private squad: Squad | null = null;
   private retired = false;
   /** (buried) it knows of the player; it rises a step later at the soonest, when the battle's runner has said who waits */
@@ -155,6 +160,7 @@ export class WraithActor implements EnemyActor {
     this.pos = { ...spawn.pos };
     this.yaw = spawn.yaw;
     this.battle = battleOf(level, spawn.groupId) ?? null;
+    this.usesCemeteryLock = spawn.groupId === MAUSOLEUM_WRAITH_GROUP;
     this.ground = (this.battle && ownGround(level, this)) ?? spawn.ground ?? [];
     this.graves = spawn.patrol ?? [];
     this.orbitDir = spawn.id % 2 ? 1 : -1;
@@ -335,6 +341,7 @@ export class WraithActor implements EnemyActor {
 
   private endTurn(ctx: SimContext): void {
     this.turn(ctx)?.end(this.id, ctx.time);
+    if (this.usesCemeteryLock) cemeteryLock(ctx)?.release(this.id);
   }
 
   /** The battle's edge lies between it and the player (or the battle sleeps). */
@@ -486,6 +493,7 @@ export class WraithActor implements EnemyActor {
     this.vel.z = 0;
 
     const p = ctx.player;
+    if (this.usesCemeteryLock && (this.seq === 'windup' || this.seq === 'dash' || (this.seq === 'cut' && !this.struck))) cemeteryLock(ctx)?.claim(this.id);
     switch (this.seq) {
       case 'buried':
         this.runBuried(ctx, p);
@@ -924,6 +932,11 @@ export class WraithActor implements EnemyActor {
       const last = dangerStart + 2 * TICK;
       if (!turn.ask(this.id, ctx.time, false, dangerStart, last)) return false;
       turn.begin(this.id, ctx.time, ctx.time + last);
+    } else if (this.usesCemeteryLock) {
+      const lock = cemeteryLock(ctx);
+      if (lock) {
+        if (!lock.free() || lock.claim(this.id) === false) return false;
+      }
     }
 
     this.stats.charges++;

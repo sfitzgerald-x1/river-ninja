@@ -10,7 +10,7 @@
 //  - cleared with 0 enemies within 40 m, before the wraith: RE-FLY IT once the wraith is placed.
 // Their ids are their own, below 0, and they lie beside the cemetery's wall in the list, not at its end (as ./bridgePosts.ts): no other id moves
 // and the level's last solid stays the last. What grows in the cove goes, a tree together with its trunk: a trunk alone would be an unseen pillar.
-import type { DecorKind, Level, Solid } from '../../core/contract';
+import type { DecorKind, EnemySpawn, Level, Solid } from '../../core/contract';
 import { box3, type Box3 } from '../../core/math';
 import { Heightfield } from '../../core/terrain';
 import type { PostStretchJob } from '../ascent/journey';
@@ -21,8 +21,12 @@ export const MAUSOLEUM_ON = { on: true };
 export const MAUSOLEUM = {
   /** the first piece's id; the others count down from it, to -2359 (-2300 … -2307 are the pond's slabs, -2320 … -2327 the bridges' posts) */
   firstId: -2340,
-  /** right after the cemetery's own, 400 */
+  /** right after the cemetery's own, 400 (solids group) */
   group: 401,
+  /** dedicated enemy group for the mausoleum's standalone 3-life wraith (no company, isolated from Hollow Ronin 400) */
+  wraithGroup: 4010,
+  /** unique enemy id for the mausoleum's standalone 3-life wraith */
+  wraithId: 4010,
   leg: 3,
   by: 'the mausoleum',
   centreX: -9,
@@ -103,7 +107,8 @@ export const mausoleumAfterStretch: PostStretchJob = (level, _parts, stretch) =>
   const beside = tags.includes('cemetery-wall') ? tags.lastIndexOf('cemetery-wall') : tags.lastIndexOf('haka');
   if (beside < 0) return; // (a level without the cemetery has no mausoleum either)
   const M = MAUSOLEUM;
-  const { list, terraceY, ridgeY } = pieces(new Heightfield(level.terrain));
+  const hf = new Heightfield(level.terrain);
+  const { list, terraceY, ridgeY } = pieces(hf);
   const replaced = (stretch.replaced ??= []);
 
   const taken = new Set(level.solids.map((s) => s.id));
@@ -124,5 +129,26 @@ export const mausoleumAfterStretch: PostStretchJob = (level, _parts, stretch) =>
   if (gone.size) level.decor = level.decor.filter((d) => !gone.has(d));
   if (felled.size) level.solids = level.solids.filter((s) => !felled.has(s));
 
-  MAUSOLEUM_OF.set(level, { ids: built.map((s) => s.id), terraceY, ridgeY, wraith: { x: M.wraith.x, y: terraceY, z: M.wraith.z } });
+  const wraithPos = { x: M.wraith.x, y: terraceY, z: M.wraith.z };
+  if (level.spawns.enemies.some((e) => e.id === M.wraithId)) throw new Error(`mausoleum: enemy id ${M.wraithId} is taken`);
+  const { x0: gx0, x1: gx1, z0: gz0, z1: gz1 } = M.coveGround;
+  const wraithSpawn: EnemySpawn = {
+    id: M.wraithId,
+    leg: M.leg as EnemySpawn['leg'],
+    kind: 'ninja',
+    class: 'wisp',
+    pos: { ...wraithPos },
+    yaw: Math.PI,
+    groupId: M.wraithGroup,
+    ground: [box3(gx0, r3(terraceY - 6), gz0, gx1, r3(terraceY + 8), gz1)],
+    patrol: [
+      { x: -11.5, y: r3(hf.height(-11.5, 526.2)), z: 526.2 },
+      { x: -6.5, y: r3(hf.height(-6.5, 526.2)), z: 526.2 },
+      { ...wraithPos },
+    ],
+  };
+  level.spawns.enemies.push(wraithSpawn);
+  replaced.push({ kind: 'enemy', id: M.wraithId, by: M.by, added: true });
+
+  MAUSOLEUM_OF.set(level, { ids: built.map((s) => s.id), terraceY, ridgeY, wraith: wraithPos });
 };

@@ -178,6 +178,12 @@ export const MAP_EDITIONS: readonly MapEdition[] = [
     // he is new (2438); whoever has the shuriken (find 704) keeps it
     changed: { ids: [[2438, 2438]] },
   },
+  {
+    edition: 25,
+    news: "A wraith guards the mausoleum in the Hollow Ronin's graveyard now.",
+    // it is new (4010), with its three lives, on the terrace before the door
+    changed: { ids: [[4010, 4010]] },
+  },
 ];
 
 /** The editions of the level a page loads: only the journey has any beyond the first. */
