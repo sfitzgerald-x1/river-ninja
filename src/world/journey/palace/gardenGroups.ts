@@ -335,7 +335,8 @@ export function placeGardenGroups(level: Level): Battle {
       // (SPRING: the Butcher leaps in as the opening's end (the user, 25 Dec) and fights from the first second; the lieutenant comes as he falls, and his fall restores the crowd once)
       // (THE TIDES, as in summer: `gardenWaves.ts`, SPRING_TIDES. `whitesUp`: a white of the tide before may still stand as the next one comes)
       // (`leaves`: spring's walk, whoever comes back for it and the tides' archers never keep it open; summer waits for every blade, only its archers break off, the Mechanics Lead)
-      ...(g === 1 ? { mains: W.mains, ends: 'all' as const, leaves: [...W.refill.for, ...W.refill.members.map((m) => m.id), ...W.bows], maxAlive: W.maxAlive, whitesUp: 2, tides: W.tides, refill: { ids: W.refill.members.map((m) => m.id), for: W.refill.for, to: W.refill.members.length, from: W.refill.from, batch: W.batch, own: W.refill.members.filter((m) => m.class === 'archer').map((m) => m.id) }, later: [
+      // (`roams`: the fight goes with him over the whole garden, the user: no "Return to the fight" between the seasons)
+      ...(g === 1 ? { roams: true as const, mains: W.mains, ends: 'all' as const, leaves: [...W.refill.for, ...W.refill.members.map((m) => m.id), ...W.bows], maxAlive: W.maxAlive, whitesUp: 2, tides: W.tides, refill: { ids: W.refill.members.map((m) => m.id), for: W.refill.for, to: W.refill.members.length, from: W.refill.from, batch: W.batch, own: W.refill.members.filter((m) => m.class === 'archer').map((m) => m.id) }, later: [
         // (THE LIEUTENANT comes as the Butcher falls, by the gate's own 3 s sign, which is the breath between the halves: with the first tide of the second half, for its sign begins then too. WITHOUT `after`: with one the runner knows
         // no direct handing over, and the walk's eighteen never come back)
         { ids: [W.mains[1]], from: ['spring-door'], when: { kind: 'allFallen' as const, ids: [W.mains[0]] } },

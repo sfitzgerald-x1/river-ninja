@@ -20,7 +20,7 @@ export const tideForm = ({ apart = 1.6, pairs }: Pick<CrowdHide, 'apart' | 'pair
  *  lieutenant, who comes as he falls */
 /** ... `storm`: the three reds who burst out of the gate with the first three bandits, over and above all other reds. `company`: everybody of the first crowd and they, in the order they are called: whoever is behind the first fifteen comes as there is room.
  *  `late`: the bows among those: they come over the north wall, as the ones who return do */
-export interface GardenCrowd { storm: CrowdMember[]; company: number[]; late: number[]; refill: { members: CrowdMember[]; for: number[]; from: string[] }; bandits: number[]; mains: number[]; crowd: CrowdMember[]; hides: CrowdHide[]; maxAlive: number; /** the seven tides (SPRING_TIDES), and their archers */ tides: { of: number[][]; from: string[]; or: (string | null)[]; opening: number; entrance: true; lastManSec: number; half: { from: number; allFallen: number[] } }; bows: number[]; batch: number }
+export interface GardenCrowd { storm: CrowdMember[]; company: number[]; late: number[]; refill: { members: CrowdMember[]; for: number[]; from: string[] }; bandits: number[]; mains: number[]; crowd: CrowdMember[]; hides: CrowdHide[]; maxAlive: number; /** the seven tides (SPRING_TIDES), and their archers */ tides: { of: number[][]; from: string[]; or: (string | null)[]; opening: number; entrance: true; lastManSec: number; breathSec: number; half: { from: number; allFallen: number[] } }; bows: number[]; batch: number }
 
 const HIGH = P.tiers.high, MID = P.tiers.mid, G = P.berserkerGate, WEST = -Math.PI / 2;
 /** SPRING's NINE BOWS, each with a post of her own: five on the high stage and at the heads of its steps, four on the lower arms. One arrow in the air at a time; what nine of them change is that the lawn has no corner without
@@ -106,8 +106,9 @@ export function springCrowd(level: Level): GardenCrowd | null {
   return {
     mains: [3081, 3098], crowd, bandits, storm, company, late,
     refill: { members: back, for: crowd.map((m) => m.id), from: ['spring-door'] },
+    // (`breathSec`, the captain, 27 Dec, as in autumn: a tide falls, then for 3 s nobody new shows a sign or comes, from any source)
     // (THE BUTCHER is there from the first second: the opening ends with his leap (the user, 25 Dec: "his card should show at the end of the shogun to gate opening sequence, it ends with him leaping"))
-    tides: { of: SPRING_TIDES.map((t) => [...t.reds, t.fourth]), from: SPRING_TIDES.map((t) => t.from), or: SPRING_TIDES.map((t) => t.or ?? null), opening: 1, entrance: true, lastManSec: 3, half: { from: SPRING_HALF, allFallen: [3081] } }, bows: [...SPRING_IDS.bows],
+    tides: { of: SPRING_TIDES.map((t) => [...t.reds, t.fourth]), from: SPRING_TIDES.map((t) => t.from), or: SPRING_TIDES.map((t) => t.or ?? null), opening: 1, entrance: true, lastManSec: 3, breathSec: 3, half: { from: SPRING_HALF, allFallen: [3081] } }, bows: [...SPRING_IDS.bows],
     hides: [{ id: 'spring-door', at: { ...door.inside }, exit: { ...door.out }, maxAtOnce: 4, sign: 'door' }],
     maxAlive: 16, batch: 3,
   };
