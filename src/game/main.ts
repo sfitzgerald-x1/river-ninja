@@ -1360,11 +1360,11 @@ void Promise.all([bounded(charsReady), bounded(worldReady), sceneCompile])
   )
   .finally(() => compileTarget?.dispose()) // its last use was the warm-up's compile
   .catch((e) => console.warn('GPU warm-up skipped:', e))
-  // the garden: the first figure of a kind costs 30 to 45 ms on a phone, so each kind is built once here, and those who open the next season are kept. The leaders who stand in the level have theirs already
+  // the garden: the first figure of a kind costs 30 to 45 ms on a phone, so each kind is built once here, and those who open the next season are kept. (The leaders of whom one stands in the level as well: once he has fallen, his kind's programs are gone)
   .then(() => {
     if (!gardenChunk || !court || !seasons || gardenSeasons >= 4) return;
-    const cast = chars as Partial<InkCharacterRenderer>, inLevel = new Set<string>(['berserker', 'heavy', 'sorceress']);
-    const kinds = [...new Set(court.GARDEN_IDS.map((id) => court.classOfGroups(id)))].filter((c) => !!c && !inLevel.has(c)).map((variant): UpcomingCharacter => ({ kind: 'ninja', variant, armoured: false, guardian: variant === 'wisp' }));
+    const cast = chars as Partial<InkCharacterRenderer>;
+    const kinds = [...new Set(court.GARDEN_IDS.map((id) => court.classOfGroups(id)))].filter((c) => !!c).map((variant): UpcomingCharacter => ({ kind: 'ninja', variant, armoured: false, guardian: variant === 'wisp' }));
     cast.warmFirstOfKind?.([...kinds, { kind: 'ninja', variant: 'wisp', armoured: false, guardian: false }], stage.renderer); // (the last: the ghosts the Lady calls herself)
     cast.prepare?.(seasons.openers(), stage.renderer);
   })
