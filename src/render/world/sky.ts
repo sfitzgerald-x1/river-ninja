@@ -185,9 +185,11 @@ export function mountains(level: Level, ridge?: {x:number;y:number}) {
     material.customProgramCacheKey=()=>layered ? 'wash' : 'mountains';
     material.onBeforeCompile = shader => {
       if(layered) {
-        // One program for the three belts; only this uniform tells them apart.
-        shader.uniforms.beltTint={value:Number((.61+.094*layer).toFixed(3))};
-        shader.fragmentShader=`uniform float beltTint;\n${shader.fragmentShader}`;
+        // The belts are untextured. Bake their former uniform into the
+        // spare UV so a single submission keeps all three washes.
+        shader.vertexShader='varying float beltTint;\n'+shader.vertexShader.replace('#include <begin_vertex>',
+          '#include <begin_vertex>\n beltTint=uv.x;');
+        shader.fragmentShader='varying float beltTint;\n'+shader.fragmentShader;
       }
       shader.fragmentShader = shader.fragmentShader.replace('#include <opaque_fragment>', `
         // At higher eye levels let distant summits dissolve into the
@@ -206,7 +208,22 @@ export function mountains(level: Level, ridge?: {x:number;y:number}) {
     const rear=layer===0 && rearValley(level);
     const belt = new T.Mesh(rear ? valleyFolds(g,rear.x,t.originZ) : g, material);
     belt.renderOrder = 100;
+    if(layered) {
+      const uv=belt.geometry.attributes.uv;
+      for(let i=0;i<uv.count;i++)uv.setX(i,.61+.094*layer);
+    }
     bands.push(belt);
+  }
+  if(level.farTerrain?.length) {
+    // All encircle the camera. Same depth order and triangles; the two
+    // released calls carry the nearer west and east hillside woods.
+    const joined=mergeGeometries(bands.map(b=>b.geometry));
+    for(const band of bands) {
+      band.geometry.dispose();
+      if(band!==bands[0])band.material.dispose();
+    }
+    bands[0].geometry=joined;
+    return [bands[0]];
   }
   return bands;
 }

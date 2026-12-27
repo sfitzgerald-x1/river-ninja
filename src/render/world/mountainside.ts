@@ -4,13 +4,14 @@ import { nibPass } from '../ink/nib';
 import type { WalkingPaths } from './paths';
 import { groundLimit } from './treeFit';
 import { onCrag } from './cragHill';
+import { plantBanks, windowBank } from './hillsideWood';
 import { Rng } from '../../core/math';
 import type { Heightfield } from '../../core/terrain';
 import { createInkMaterial } from '../ink/material';
 
-// Read once when building the world. The public phone meter can opt in
-// with ?woods=1; ?woods=0 gives the unmodified hills on any device.
-export function woodsOn(search=globalThis.location?.search,coarse=globalThis.matchMedia?.('(pointer: coarse)').matches,
+// Read once on load. The meter can force desktop detail on touch with
+// ?woods=1; ?woods=0 still gives the unmodified hills on any device.
+export function woodsMode(search=globalThis.location?.search,coarse=globalThis.matchMedia?.('(pointer: coarse)').matches,
   visit:()=>Pick<Storage,'getItem'|'setItem'|'removeItem'>=()=>sessionStorage) {
   // New run reloads without query parameters. Keep either explicit choice
   // in this tab, as with ?stats. ?woods=auto restores the device default.
@@ -22,7 +23,7 @@ export function woodsOn(search=globalThis.location?.search,coarse=globalThis.mat
     else if(override==='0'||override==='1')store.setItem(key,override);
     else store.removeItem(key);
   } catch { /* Storage denied: the address still works for this load. */ }
-  return override==='1'||(override!=='0'&&!coarse);
+  return override==='0'?'off':override==='1'||!coarse?'full':'light';
 }
 
 // One loaded brush tip, not a tree image. Overlapping daubs leave a dark,
@@ -57,7 +58,7 @@ const hardwood=[0x547355,0x728e51,0x476d4e,0x8d9c55,0x336052];
 const tau=Math.PI*2;
 
 class Stand {
-  constructor(private terrain:Heightfield) {}
+  constructor(private terrain:Heightfield,private light=false) {}
   private xyz:number[]=[];
   private color:number[]=[];
   private uv:number[]=[];
@@ -93,6 +94,34 @@ class Stand {
       if(!this.fold)this.tris.push(b,b+1+i,b+1+(i+1)%4);
     }
   }
+  // The slope is too steep to see these stands from underneath. A dark,
+  // closed core holds the shadow between sprays, even viewed end-on.
+  private mass(r:Rng,x:number,y:number,z:number,w:number,h:number,col:number,light:number) {
+    this.tint.setHex(col);
+    const base=this.xyz.length/3,turn=r.range(0,tau);
+    this.pt(x,y-h,z,light*.34);
+    this.pt(x+.08*w,y+h,z,light*1.26);
+    const sides=this.light?4:6;
+    for(let j=0;j<sides;j++) {
+      const a=turn+j*tau/sides,span=w*r.range(.85,1.12);
+      this.pt(x+Math.cos(a)*span,y+r.range(-.25,.25)*h,z+Math.sin(a)*span,light*r.range(.58,.88));
+      const i=base+2+j,k=base+2+(j+1)%sides;
+      this.tris.push(base,i,k,base+1,k,i);
+    }
+  }
+  // Let foliage on the lower shoulder grow into the feet of taller trees.
+  // The dark part is one volume per clump; smaller ink folds catch light
+  // only around the outside. No separate material, shadow or collision.
+  copse(r:Rng,x:number,y:number,z:number,w:number,col:number,frost:number) {
+    const h=w*r.range(.65,.9),cy=y+.54*h,turn=r.next()*tau;
+    this.mass(r,x,cy+.32*h,z,w*.76,h*.58,col,.66);
+    const count=this.light?5:9;
+    for(let j=0;j<count;j++) {
+      const a=turn+j*2.4,t=j/count,d=w*(.82-.58*t),span=r.range(.45,.73)*w;
+      this.tint.setHex(t>.68&&r.next()<frost?0xc4d0cf:col);
+      this.dab(x+Math.cos(a)*d,cy+h*(t-.14),z+Math.sin(a)*d,a,span,.75*h,-.24*h,.65+1.27*t,this.light);
+    }
+  }
   evergreen(r:Rng,x:number,y:number,z:number,h:number,snow=false) {
     const dx=r.range(-.13,.13)*h,dz=r.range(-.08,.08)*h,w=h*r.range(.18,.29);
     this.stem(x,y-1.3,z,dx,h+1,dz,.024*h);
@@ -101,10 +130,11 @@ class Stand {
     const needles=snow?this.tint.getHex():0;
     for(let j=0;j<5;j++) {
       const t=start+(.96-start)*j/4,span=w*(1.21-t)*r.range(.85,1.2),roll=r.next()*tau;
-      for(let k=0;k<4;k++) {
-        const a=roll+k*tau/4,d=span*r.range(.31,.68);
+      const boughs=this.light?3:4;
+      for(let k=0;k<boughs;k++) {
+        const a=roll+k*tau/boughs,d=span*r.range(.31,.68);
         if(snow)this.tint.setHex(k%3!==0||j===4?0xeff6fc:needles);
-        this.dab(x+dx*t+Math.cos(a)*d,y+h*(t+r.range(-.025,.025)),z+dz*t+Math.sin(a)*d,a,span*.79,h*(j<4?.164:.12),-span*(snow?.32:.17),.64+t);
+        this.dab(x+dx*t+Math.cos(a)*d,y+h*(t+r.range(-.025,.025)),z+dz*t+Math.sin(a)*d,a,span*.79,h*(j<4?.164:.12),-span*(snow?.32:.17),.64+t,this.light);
       }
     }
   }
@@ -195,7 +225,7 @@ export function looseSlope(d:Decor) {
   return reaches.some(b=>z>b.lo&&z<b.hi&&x>b.left&&x<b.right&&y>=b.foot&&y<=b.crest+19);
 }
 
-export function mountainside(level:Level,terrain:Heightfield,paths:WalkingPaths) {
+export function mountainside(level:Level,terrain:Heightfield,paths:WalkingPaths,light=false,covered=new Set<Decor>()) {
   if(!level.paths?.some(p=>p.id==='sakura-maze'))return [];
   const keep=level.solids.filter(s=>s.tag!=='trunk'&&(s.climbable||s.runSide||s.runLineId||s.tag==='king-wall')).map(s=>s.box);
   for(const zone of level.zones) if(zone.kind==='climb')keep.push(zone.box);
@@ -237,7 +267,7 @@ export function mountainside(level:Level,terrain:Heightfield,paths:WalkingPaths)
   // trunk wins a spot, consume that tuft offstage so later trees don't move.
   const omitted=new Stand(terrain);
   const original=new Rng(60609),sin=Math.sin;
-  for(const {lo,hi,left,right,foot,crest,season,seed,spacing=2.9,maxSlope=season==='snow'?80:73} of reaches) {
+  if(!light)for(const {lo,hi,left,right,foot,crest,season,seed,spacing=2.9,maxSlope=season==='snow'?80:73} of reaches) {
     const r=seed?new Rng(seed):original;
     for(let row=lo;row<hi;row+=spacing)for(let col=left;col<right;col+=spacing) {
       const x=col+r.range(-1.22,1.22),z=row+r.range(-1.22,1.22),y=terrain.height(x,z);
@@ -277,16 +307,33 @@ export function mountainside(level:Level,terrain:Heightfield,paths:WalkingPaths)
       if(!ridge&&!seed) s.cloud(r,x,y,z,h*.51,hardwood,false);
     }
   }
+  // A second, independent planting fills the holes without disturbing
+  // existing landmarks or their tile bounds. Preserve standalone slope
+  // marks on phones except in cells now covered by a crown.
+  const banks=new Map<boolean,Stand>(),cells=new Set<number>();
+  const blocked=(x:number,y:number,z:number)=>nearPath(x,z)||!!occupied(x,z)||!aboveShelf(x,y,z)||!clear(x,y,z);
+  plantBanks(level,terrain,blocked,({x,y,z,w,ink,frost,height,pine})=>{
+    const east=x>0;
+    let s=banks.get(east);
+    if(!s)banks.set(east,s=new Stand(terrain,light));
+    const r=new Rng(Math.round(x*773+z*34917));
+    cells.add(key(x,z));
+    s.copse(r,x+(east?-.48:.48),y-.8,z,w,ink,frost);
+    if(pine)s.evergreen(r,x,y,z,height,frost>.61);
+    else if(height)s.copse(r,x,y+w*.3,z,w*.88,ink,frost);
+  });
   // On the lower bank, tie the isolated marks together with low, soft
   // brush. No boles or collision on the fringe below the timber line.
   for(const d of level.decor) {
     if(d.tag!=='slope')continue;
     const {x,z}=d.pos,y=terrain.height(x,z);
+    if((d.kind==='bamboo'||d.kind==='maple')&&cells.has(key(x,z)))covered.add(d);
+    if(light)continue;
     if(!reaches.some(b=>!b.seed&&z>b.lo&&z<b.hi&&x>b.left&&x<b.right&&y>b.foot-8&&y<b.foot+9))continue;
     if(terrain.slopeDeg(x,z)<54||paths.overlaps(x,z,5)||!clear(x,y,z))continue;
     stand(x,z).cloud(original,x,y-.45,z,original.range(1.6,3.6),hardwood,false);
   }
-  if(!stands.size)return [];
+  if(!stands.size&&!banks.size)return [];
   const ink=createInkMaterial({color:0xffffff,vertexColors:true,side:T.DoubleSide,foliage:true,scale:.52});
   const stamp=ink.map=stipple();ink.alphaTest=.38;
   ink.addEventListener('dispose',()=>stamp.dispose());
@@ -324,5 +371,10 @@ export function mountainside(level:Level,terrain:Heightfield,paths:WalkingPaths)
       }
     `);
   };
-  return Array.from(stands.values(),s=>s.mesh(ink));
+  const meshes=Array.from(stands.values(),s=>s.mesh(ink));
+  for(const s of banks.values()) {
+    const bank=s.mesh(ink);
+    windowBank(bank,hillsideCull);meshes.push(bank);
+  }
+  return meshes;
 }
