@@ -1,0 +1,100 @@
+import * as T from 'three';
+import type { Level } from '../../core/contract';
+import { Rng } from '../../core/math';
+import type { Heightfield } from '../../core/terrain';
+import { onCrag } from './cragHill';
+
+// The high faces as seen from the road, not the playable woods on the
+// benches below. Opposite banks have separate streams. The Y floor is
+// above the highest playable shelf along each section, not the river.
+interface Bank {
+  x0:number; x1:number; z0:number; z1:number; low:number; high:number;
+  seed:number; step:number;
+}
+const banks:Bank[]=[
+  // From the thousand gates, the far trail and the three switchbacks.
+  {x0:-112,x1:-12,z0:230,z1:315,low:58,high:100,seed:817,step:2.24},
+  {x0:-68,x1:-12,z0:315,z1:425,low:66,high:103,seed:818,step:2.18},
+  {x0:-64,x1:9,z0:425,z1:532,low:75,high:110,seed:819,step:2.06},
+  {x0:85,x1:149,z0:230,z1:312,low:60,high:112,seed:8191,step:2.31},
+  {x0:111,x1:149,z0:312,z1:423,low:61,high:119,seed:820,step:2.14},
+  // The slope looking downriver from the watch roof.
+  {x0:126,x1:147,z0:423,z1:532,low:62,high:114,seed:27384,step:1.92},
+];
+
+const maple=[0xb43220,0xc94425,0xe66d23,0xe19a2d,0x9c2621];
+const umber=[0x38523d,0x824229,0x91441c,0x58442e];
+const green=[0x375e40,0x547355,0x36584a,0x678044];
+
+// Stagger whole crowns across 30 m instead of tinting opposite sides of
+// one tree differently. Keep the same scatter on touch and desktop.
+function canopy(z:number,draw:number) {
+  if(z<245+(draw-.5)*30)return green;
+  return maple;
+}
+
+export interface Copse {
+  x:number; y:number; z:number; w:number; ink:number; frost:number;
+  height:number; pine:boolean;
+}
+
+export function plantBanks(level:Level,terrain:Heightfield,blocked:(x:number,y:number,z:number)=>boolean,
+  plant:(tree:Copse)=>void) {
+  const protectedSpots=level.spawns.enemies.flatMap(e=>[e.pos,...e.patrol??[]]);
+  for(const p of level.checkpoints??[])if(p.shrine)protectedSpots.push(p.pos);
+  for(const bank of banks) {
+    const {x0,x1,z0,z1,low,high,step}=bank,r=new Rng(bank.seed);
+    for(let v=z0;v<z1;v+=step*1.33)for(let u=x0;u<x1;u+=step*.76) {
+      const x=u+r.range(-.32,.32)*step,z=v+r.range(-.54,.54)*step,y=terrain.height(x,z);
+      if(y<low||y>high||onCrag(x,z))continue;
+      const slope=terrain.slopeDeg(x,z);
+      // Neither the walkable shelf nor a sheer wall. The root itself
+      // sits in the steep band, not on a tower, ramp or garden wall.
+      if(slope<53||slope>77||blocked(x,y,z))continue;
+      if(protectedSpots.some(p=>(x-p.x)**2+(z-p.z)**2<12*12))continue;
+      const fold=Math.sin(.36*z-.2*x)+.65*Math.sin(.42*x+.14*z)+.3*Math.sin(.88*z);
+      const frost=T.MathUtils.clamp((y-90)/25,0,1);
+      if(fold+r.range(-.4,.45)<-1.33+frost*.75)continue;
+      const w=r.range(2.14,3.4)*(1+.08*fold-.18*frost);
+      const swale=Math.sin(.15*z-.11*x)+.43*Math.sin(.46*z+.32*x);
+      const colors=canopy(z,r.next());
+      const ink=r.pick(swale<-.87&&colors===maple?umber:colors);
+      const pine=r.chance(.15),height=pine?w*r.range(2.5,4.2):r.chance(.25)?w*r.range(2.1,3.1):0;
+      plant({x,y,z,w,ink,frost,height,pine});
+    }
+  }
+}
+
+// One submission per bank. Sort its immutable triangles into short
+// reaches at load. At draw time only move the two ends of the index
+// window; nothing is uploaded or rebuilt. Bounds include complete faces,
+// and the shader has already dissolved them before the distance cut.
+export function windowBank(mesh:T.Mesh,reach:number) {
+  const g=mesh.geometry,index=g.index!,p=g.attributes.position,point=new T.Vector3();
+  const strips=new Map<number,{bounds:T.Box3;indices:number[]}>();
+  for(let j=0;j<index.count;j+=3) {
+    const z=Math.floor(p.getZ(index.getX(j))/12);
+    let strip=strips.get(z);
+    if(!strip)strips.set(z,strip={bounds:new T.Box3(),indices:[]});
+    for(let k=j;k<j+3;k++) {
+      const i=index.getX(k);
+      strip.bounds.expandByPoint(point.fromBufferAttribute(p,i));strip.indices.push(i);
+    }
+  }
+  let end=0;
+  const windows=[...strips.keys()].sort((a,b)=>a-b).map(z=>{
+    const {bounds,indices}=strips.get(z)!,start=end;
+    index.array.set(indices,start);end+=indices.length;
+    return {bounds,start,end};
+  });
+  const view=new T.Frustum(),matrix=new T.Matrix4();
+  mesh.onBeforeRender=(_renderer,_scene,camera)=>{
+    view.setFromProjectionMatrix(matrix.multiplyMatrices(camera.projectionMatrix,camera.matrixWorldInverse));
+    let lo=index.count,hi=0;
+    for(const w of windows) {
+      if(w.bounds.distanceToPoint(camera.position)>reach||!view.intersectsBox(w.bounds))continue;
+      lo=Math.min(lo,w.start);hi=w.end;
+    }
+    g.setDrawRange(lo,Math.max(0,hi-lo));
+  };
+}

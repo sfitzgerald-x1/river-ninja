@@ -34,7 +34,7 @@ import { screenD5 } from './caveCanes';
 import { winterCave } from './winterCave';
 import { keepRooms } from './keepRooms';
 import { gardenTunnel } from './gardenTunnel';
-import { hillsideCull, hillsideEnd, looseSlope, mountainside, woodsOn } from './mountainside';
+import { hillsideCull, hillsideEnd, looseSlope, mountainside, woodsMode } from './mountainside';
 import { trodden } from './trodden';
 import { forestWay } from './furrow';
 import { snowBanks } from './snowBanks';
@@ -323,10 +323,10 @@ export class InkWorldRenderer implements WorldRenderer {
     if (mountainLeg) wash.defines.DRIFT_LEDGE = 1;
     if (level.paths?.some(p => p.id === 'thousand-gates-paving')) wash.defines.AUTUMN_BANK = 1;
     if (level.farTerrain?.length) wash.defines.VALLEY_RIM = 1;
-    const woods=woodsOn();
+    const woods=woodsMode();
     if (level.paths?.some(p=>p.id==='sakura-maze')) {
       wash.defines.SAKURA_MAZE=1;
-      if(woods)wash.defines.WOODED_BANK=1;
+      if(woods==='full')wash.defines.WOODED_BANK=1;
       const wood=new T.Box2();
       for(const d of level.decor) if(d.kind==='blossom' && (d.tag==='sakura-trail'||d.tag==='sakura-wall')) {
         const {x,z}=d.pos,r=6*d.scale;
@@ -687,7 +687,8 @@ export class InkWorldRenderer implements WorldRenderer {
     for(const d of shoots) batch(d.pos,f=>f.litter(youngCane(d,terrain),true),true);
     if(shoots.length) for(const drift of mixedDrifts(level.decor,terrain,paths))
       batch(drift.pos,f=>f.litter(drift.geometry,true),true);
-    const slopes=woods?mountainside(level,terrain,paths):[];
+    const covered=new Set<Level['decor'][number]>();
+    const slopes=woods==='full'?mountainside(level,terrain,paths,false,covered):[];
     for(const stand of slopes) {
       // Leave the mesh's own visibility to terrain occlusion.
       const group=new T.Group();
@@ -696,7 +697,7 @@ export class InkWorldRenderer implements WorldRenderer {
       this.slopes.push({group,bounds:stand.geometry.boundingBox!});
     }
     const planted=court||shoots.length||slopes.length?{...level,decor:level.decor.filter(d=>
-      !(slopes.length&&looseSlope(d)) && !isShoot(d) && (d.kind!=='grass'||d.tag||!paved(d.pos)))}:level;
+      !covered.has(d) && !(woods==='full'&&slopes.length&&looseSlope(d)) && !isShoot(d) && (d.kind!=='grass'||d.tag||!paved(d.pos)))}:level;
     // The dedicated trees include their own trunks. Exclude the elder only
     // from generic planting; leave the shared well and weather cover intact.
     const forest=memorials||memorial ? {...planted,

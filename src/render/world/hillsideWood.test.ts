@@ -1,0 +1,51 @@
+import { expect, it } from 'vitest';
+import * as T from 'three';
+import type { Level } from '../../core/contract';
+import type { Heightfield } from '../../core/terrain';
+import { plantBanks, windowBank, type Copse } from './hillsideWood';
+import { hillsideCull, hillsideEnd, woodsMode } from './mountainside';
+
+it('loads the light slopes on touch, preserving the meter and off switches',()=>{
+  expect(woodsMode('',true)).toBe('light');
+  expect(woodsMode('',false)).toBe('full');
+  expect(woodsMode('?woods=1',true)).toBe('full');
+  expect(woodsMode('?woods=0',false)).toBe('off');
+});
+
+function plant(angle:number) {
+  const high={height:()=>83,slopeDeg:()=>angle} as unknown as Heightfield;
+  const level={spawns:{enemies:[{pos:{x:130,z:480},patrol:[{x:130,z:430}]}]},
+    checkpoints:[{shrine:true,pos:{x:130,z:460}}]} as unknown as Level;
+  const out:Copse[]=[];
+  plantBanks(level,high,(_x,_y,z)=>z<423||z>510,t=>out.push(t));
+  return out;
+}
+
+it('plants the watch slope, never the road, sheer wall, archers, patrol or shrine',()=>{
+  for(const angle of [0,45,80,89])expect(plant(angle)).toHaveLength(0);
+  const wood=plant(60);
+  expect(wood.length).toBeGreaterThan(80);
+  expect(wood.some(t=>t.pine)).toBe(true);
+  expect(wood.some(t=>!t.pine)).toBe(true);
+  expect(wood.every(t=>t.z>=423&&t.z<=510&&[430,460,480].every(z=>Math.hypot(t.x-130,t.z-z)>=12))).toBe(true);
+  expect(plant(60)).toEqual(wood);
+});
+
+it('only cuts fully faded reaches, including triangles that straddle a strip boundary',()=>{
+  const g=new T.BufferGeometry(),mesh=new T.Mesh(g,new T.MeshBasicMaterial());
+  g.setAttribute('position',new T.Float32BufferAttribute([
+    -1,-1,-400,1,-1,-400,0,1,-400, -1,-1,-150,1,-1,-137,0,1,-137,
+  ],3));g.setIndex([0,1,2,3,4,5]);
+  windowBank(mesh,hillsideCull);
+  const camera=new T.PerspectiveCamera(60,1,.1,500);
+  const draw=(z:number)=>{
+    camera.position.z=z;camera.updateMatrixWorld();
+    mesh.onBeforeRender({} as T.WebGLRenderer,new T.Scene(),camera,g,mesh.material,new T.Group());
+    return Array.from(g.index!.array.slice(g.drawRange.start,g.drawRange.start+g.drawRange.count));
+  };
+  expect(hillsideCull).toBeGreaterThan(hillsideEnd);
+  expect(draw(0)).toEqual([3,4,5]);
+  expect(draw(-300)).toEqual([0,1,2]);
+  expect(draw(50)).toEqual([]);
+  expect(draw(0)).toEqual([3,4,5]);
+});
