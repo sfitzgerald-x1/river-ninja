@@ -32,6 +32,8 @@ export function gateLine(k: Pick<Keepers, 'total' | 'fallen' | 'open' | 'says'>,
 /** The bandit lieutenant takes no more shurikens until the sword has cut him (`deflect.swordOnly`): the spark is any guard's, so the line says it, for so
  *  long (s), in the place of the gate's if that is there. Read once it has stood for `HINT_READ`: whoever falls before that is told again. */
 export const SWORD_HINT = ['His guard turns your shurikens.', 'Use your sword.'];
+/** The same of a sorceress (the user: it says "his" when it should say "her"). */
+export const HER_SWORD_HINT = ['Her shield turns your shurikens.', 'Use your sword.'];
 export const HINT_TIME = 5, HINT_READ = 2;
 const NO_GATE: Keepers = { gateId: -1, total: 0, fallen: 0, living: [], open: false };
 /** A kind without its text does not pass the type check; should one come all the same, nothing is said rather than something wrong. */
@@ -117,8 +119,8 @@ export class KeeperMarks {
   /** 1 while the power card is drawn (the line stands under it), then back up to its own place in RISE s. */
   private low = 0; private touch = false;
   /** s since the sword's hint was called for; and whether the line shows it (also as it fades). */
-  private hintAge = Infinity; private hint = false;
-  tellSword() { if (this.hintAge >= HINT_TIME) { this.hintAge = 0; this.count = 0; } }
+  private hintAge = Infinity; private hint = false; private her = false;
+  tellSword(her = false) { if (this.hintAge >= HINT_TIME) { this.hintAge = 0; this.count = 0; this.her = her; } }
   /** It has stood long enough to be read. */
   get swordRead() { return this.hint && this.hintAge >= HINT_READ; }
   /** Measured once: each text's width, and the layouts, until the line, the screen, the scale or the buttons change. */
@@ -126,7 +128,7 @@ export class KeeperMarks {
   /** Where the line goes, whole: all of its rows on the screen, clear of the buttons (and under `foot`, the power card's, while that is there). If it
    *  does not fit in letters as large as it has without the court's name, that name goes first; only then do the letters get smaller. */
   private lay(c: Ctx, k: Keepers | undefined, w: number, h: number, top: number, foot?: number, target?: Vec3): Block | null {
-    const parts = !k ? [target ? SEAL_LINE : AWAY_LINE] : this.hint ? SWORD_HINT : gateLine(k, this.touch);
+    const parts = !k ? [target ? SEAL_LINE : AWAY_LINE] : this.hint ? (this.her ? HER_SWORD_HINT : SWORD_HINT) : gateLine(k, this.touch);
     if (!parts.length || parts.some(t => !t.trim())) return null;
     const screen = `${w}x${h}*${top}/${this.room.all.join()}/${this.room.bar}`, id = `${parts.join('|')}@${foot ?? ''}`;
     if (screen !== this.laid || this.blocks.size > 12) { this.laid = screen; this.blocks.clear(); this.widths.clear(); }
