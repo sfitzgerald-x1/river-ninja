@@ -35,7 +35,8 @@ import { angleDiff, clamp, distXZ, forwardFromYaw, Rng, wrapAngle } from '../../
 import { type Body } from '../../core/physics';
 import { hazardAt, Squad, squadFor, Steering } from '../enemies';
 import { cancelInterval, claimTeleportLock, isPhantom, purgePredecessor, releaseClaimsOf, releaseTeleportLock, reserveInterval, teleportLockFree, wantTeleportLock } from '../phantom';
-import { WispCoven, type Escort, type WispHost } from '../wisp';
+import { WISP, WispCoven, type Escort, type WispHost } from '../wisp';
+import { takeCemeteryWisps } from '../wisp/cemeteryWisps';
 import { blinkSpotOk, findEvadePoint, findPortal, gateSideOf, handoffGapFor, handoffPoint, portalCandidates, safePointNear, type Blinker, type PortalPass } from './blink';
 import { DELIBERATE_EVADES, deliverHit, EVADED, Health, isThrownHit, makeHit, NO_HIT, poiseOf, type HitResultEx } from '../shared/damage';
 import { fortOf, isEnemyActor, type AlertReason, type BossActor, type EnemyDeps } from '../shared/enemy';
@@ -324,6 +325,13 @@ export class HollowRonin implements BossActor, WispHost {
     this.post = { ...spawn.pos };
     this.yaw = this.wantYaw = this.postYaw = spawn.yaw;
     this.fort = fortOf(level, spawn);
+    const gs = this.coven.gravesOf(level);
+    if (gs.length) {
+      let x0 = Infinity, x1 = -Infinity, z0 = Infinity, z1 = -Infinity;
+      for (const g of gs) { x0 = Math.min(x0, g.x); x1 = Math.max(x1, g.x); z0 = Math.min(z0, g.z); z1 = Math.max(z1, g.z); }
+      this.cemeteryBox = { min: { x: x0 - 2, y: -100, z: z0 - 2 }, max: { x: x1 + 2, y: 200, z: z1 + 2 } };
+    } else this.cemeteryBox = null;
+    this.coven.warmCourtProps(level);
     this.rng = new Rng((Math.imul(spawn.id, 2654435761) ^ 0x6a09) >>> 0);
     this.steer = new Steering(this.rng.chance(0.5) ? 1 : -1);
     // TEST BUILDS ONLY (`?bosshp=N`, a practice run): EnemySpawn.debugHp is his starting AND max health; his phase-2
@@ -366,6 +374,7 @@ export class HollowRonin implements BossActor, WispHost {
   // ---------------------------------------------------------------- WispHost (src/mechanics/wisp)
   /** His string or feint is live (first mark to last cut), or the beat: no wisp starts a windup. */
   wispQuiet(): boolean {
+    if (!this.engaged) return true;
     if (this.state === 'beat') return true;
     return (this.state === 'stepVanish' || this.state === 'stepTell') && (this.attack === 'step' || this.attack === 'feint');
   }
@@ -377,9 +386,11 @@ export class HollowRonin implements BossActor, WispHost {
     for (let k = this.stringIdx + 1; this.stringIdx > 0 && k <= this.stringMax; k++) out.push(this.cutAt + (k - this.stringIdx) * per);
     return out;
   }
-  /** Inside his court, and ≥ 2 m clear of his gate box: where a wisp may be. */
+  private readonly cemeteryBox: Box3 | null;
+  /** Inside his court (or the adjoining cemetery graves when authored on the level), and ≥ 2 m clear of his gate box. */
   wispInCourt(p: Vec3): boolean {
-    if (!this.inArena(p)) return false;
+    const inCem = !!this.cemeteryBox && p.x >= this.cemeteryBox.min.x && p.x <= this.cemeteryBox.max.x && p.z >= this.cemeteryBox.min.z && p.z <= this.cemeteryBox.max.z;
+    if (!this.inArena(p) && !inCem) return false;
     const g = this.fort?.gate;
     if (g && p.x > g.min.x - 2 && p.x < g.max.x + 2 && p.z > g.min.z - 2 && p.z < g.max.z + 2) return false;
     return true;
@@ -653,6 +664,8 @@ export class HollowRonin implements BossActor, WispHost {
   private engage(ctx: SimContext): void {
     if (this.engaged || !this.alive() || this.state === 'limbo') return; // re-engagement only once he stands physical
     this.engaged = true;
+    this.coven.adopt(takeCemeteryWisps(ctx), ctx);
+    this.coven.armGraves(ctx.time + 2.0);
     if (this.state === 'dormant' || this.state === 'waiting' || this.state === 'return') this.setState('idle');
     this.cooldown = 0.8;
     this.leashOut = 0;
@@ -1029,8 +1042,16 @@ export class HollowRonin implements BossActor, WispHost {
         if (this.leashOut >= RONIN_AI.leashTime) this.disengage(ctx);
       }
     }
+    const pl = ctx.player;
+    if (pl && !this.engaged && this.alive() && this.inRing(pl.pos)) this.coven.adopt(takeCemeteryWisps(ctx), ctx);
     this.run(ctx);
-    if (this.engaged && this.phase >= 2) this.coven.update(ctx, this.escorts(ctx), this.state !== 'beat' && this.state !== 'limbo');
+    if (this.engaged) {
+      const hasG = this.coven.hasGraves(ctx.level);
+      const cap = hasG
+        ? (this.phase >= 2 ? (this.coven.maxAlive === WISP.coven.maxAlive ? 3 : this.coven.maxAlive) : Math.min(this.coven.maxAlive, 2))
+        : this.coven.maxAlive;
+      this.coven.update(ctx, this.escorts(ctx), this.state !== 'beat' && this.state !== 'limbo', cap, hasG);
+    }
     this.integrate(ctx);
     this.updateAnim(dt);
     // the safe-return anchor: where he stands physical and valid (checked every few steps)
