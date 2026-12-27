@@ -7,7 +7,7 @@
 // 6. Walking to a `planBand` goal: sets off blocked, line opens halfway -> pauses and draws immediately (no shooting on the run).
 // 7. Inside a battle with a far lane: blade blocks lane for 3 s on a narrow perch -> `couldDraw` opens at 2 s, gets turn, draws & looses.
 import { describe, expect, it } from 'vitest';
-import { FIXED_DT, type Solid } from '../../core/contract';
+import { FIXED_DT, type Level, type Solid } from '../../core/contract';
 import { box3, distXZ } from '../../core/math';
 import { BanditActor } from '../bandit/bandit';
 import { squadFor } from '../enemies';
@@ -151,5 +151,28 @@ describe('Step B — archer aggression & maneuvering (Lead 85d743f5 / b6f555c6)'
     expect(couldDrawTrue, 'couldDraw opened after 2.0 s fallback inside battle').toBe(true);
     expect(w.events('enemyTelegraph').length, 'drew via far lane after 2.0 s').toBeGreaterThanOrEqual(1);
     expect(w.releases(9861).length, 'loosed arrow after 2.0 s in battle').toBeGreaterThanOrEqual(1);
+  });
+
+  it('8. far-lane front (Lead c9419562 / zzLaneFront): beside an arc-blocked first archer the second looses as many as alone (within 1)', () => {
+    const G = 9900, A = 9901, B = 9902;
+    const lintel: Solid = { id: 98902, box: box3(-4, 1.45, 10.5, 4, 3.0, 11.5), material: 'stone', tag: 'lintel' };
+    const play = (withA: boolean, withLintel: boolean) => {
+      const spawns = [archerSpawn(B, at(15, 0, 15), Math.PI, { groupId: G })];
+      if (withA) spawns.unshift(archerSpawn(A, at(0, 0, 22), Math.PI, { groupId: G }));
+      const bat = { groupId: G, gap: 0.4, lanes: { far: [A, B], gap: 1.0 }, ground: [box3(-40, -1, -40, 40, 20, 40)] };
+      const L: Level = { ...flatLevel(withLintel ? [lintel] : []), battles: [bat] };
+      const w = arena(spawns, at(0, 0, 0), { level: L, player: 'stub' });
+      squadFor(w.sim.physics, G).turn = new SharedTurn({ gap: 0.4, lanes: { far: [A, B], gap: 1.0 } });
+      w.run(0.05);
+      w.alertAll();
+      w.run(12, undefined, () => w.alertAll());
+      const warns = w.events('enemyTelegraph');
+      return { a: withA ? w.releases(A).length : 0, b: w.releases(B).length, warnsA: warns.filter((e) => e.p.enemyId === A).length, warnsB: warns.filter((e) => e.p.enemyId === B).length };
+    };
+    const alone = play(false, true), clear = play(true, false), blocked = play(true, true);
+    console.log(`[lane-front] 12 s: B alone looses ${alone.b}; beside a CLEAR A: A ${clear.a}, B ${clear.b}; beside an ARC-BLOCKED A (straight line free): A ${blocked.a} (warnings ${blocked.warnsA}), B ${blocked.b} (warnings ${blocked.warnsB})`);
+    expect(alone.b).toBeGreaterThan(0);
+    expect(blocked.a, 'arc-blocked first archer looses 0').toBe(0);
+    expect(blocked.b, 'second beside arc-blocked first looses as many as alone (within 1)').toBeGreaterThanOrEqual(alone.b - 1);
   });
 });
