@@ -7,6 +7,7 @@
 //       &yaw=<degrees>            optional facing override
 //       &skip=<n>                 skip the first n forts (boss + garrison) (default: bossN / arenaN skip the forts before them;
 //                                 authored sections use their `skip`; checkpoints and raw coordinates skip nothing)
+//       &autumn=1&wave=last       (with &skip=3) the temple garden's autumn with only its last wave still to come, out of the maple hall
 // In-game: press ` (backquote) to open the section list (dev server, or any build with ?debug).
 // A debug start skips the forts before the chosen section: each skipped fort's whole garrison (its boss, the boss's group
 // and every enemy inside the fort) is not spawned and its exit seal opens. The run is marked as practice: the end screen
@@ -169,4 +170,13 @@ function inGarrison(level: Level, f: Level['forts'][number], e: Level['spawns'][
   if (boss && e.groupId === boss.groupId) return true;
   const b = f.bounds;
   return e.pos.x >= b.min.x && e.pos.x <= b.max.x && e.pos.z >= b.min.z && e.pos.z <= b.max.z && e.pos.y >= b.min.y - 1 && e.pos.y <= b.max.y + 1;
+}
+
+/** PRACTICE ONLY (`&autumn=1&wave=last`): of an act's waves only the last is left, as its opening and without the entrance's film, so that its sign shows as the fight begins; and the act's leader does not wait for a wave that never comes. */
+export function onlyLastWave(level: Level, groupId: number, act: number): void {
+  level.battles = level.battles?.map((b) => (b.groupId !== groupId ? b : { ...b, acts: b.acts?.map((a, i) => {
+    if (i !== act - 1 || !a.tides) return a;
+    const { of, from, or, entrance: _film, lastAlways: _always, ...rest } = a.tides, k = of.length - 1;
+    return { ...a, leaderHold: undefined, tides: { ...rest, of: [of[k]], from: [from[k]], ...(or ? { or: [or[k]] } : {}), opening: 1 } };
+  }) }));
 }

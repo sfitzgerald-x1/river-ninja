@@ -1,6 +1,8 @@
 // THE SORCERESS: her own rules only. The real player and combat kit, the game's camera on her. One printed line a test, tagged [sorceress].
 import { describe, expect, it } from 'vitest';
 import type { Action, HitKind, SimContext } from '../../core/contract';
+import { scriptedInput } from '../../core/input';
+import { yawOf } from '../../core/math';
 import { FIXED_DT } from '../../core/contract';
 import { emptyInput } from '../../core/input';
 import type { Vec3 } from '../../core/math';
@@ -1324,5 +1326,76 @@ describe('the Sorceress', { timeout: 40_000 }, () => {
       expect(d2.she.hp()).toBe(expected);
       expect(d2.she.maxHp()).toBe(expected);
     });
+  });
+});
+
+
+describe('maple hall gallery flight (`sorceressGallery`, Sakura coder 263793b6)', () => {
+  const GAL_AT = at(-41, 3.4, 0);
+  const GAL_BOX = box3(-42, 3.0, -7, -40, 9.0, 7);
+  const deckLevel = () => flat({
+    extra: { bounds: box3(-60, -5, -40, 40, 30, 40) },
+    solids: [{ id: 901, box: box3(-43, 0, -8, -39, 3.4, 8), tag: 'maple-gallery', material: 'wood' }],
+  });
+
+  it('1. at half health she flies visibly (never vanishes) to the gallery within a few seconds and warns from there', () => {
+    const d = duel(at(-22, 0, 0), at(-20, 0, 0), {
+      level: deckLevel(),
+      hearts: 5000,
+      extra: { sorceressGallery: { at: GAL_AT, box: GAL_BOX } },
+    });
+    d.she.notice(d.w.ctx(), at(-22, 0, 0), 'hit');
+    (d.she as unknown as { health: { hp: number; max: number } }).health.hp = Math.floor(d.she.maxHp() * 0.5);
+    let maxStepJump = 0, prev = { ...d.she.pos }, arrivedAt = -1, warnsOnGallery = 0;
+    d.w.sim.events.on('enemyTelegraph', (e) => {
+      if (e.enemyId === d.she.id && d.she.pos.x <= -39.5 && d.she.pos.y >= 4.0 && d.she.pos.y <= 4.35) warnsOnGallery++;
+    });
+    for (let k = 0; k < Math.round(10 / FIXED_DT); k++) {
+      const yaw = yawOf({ x: d.she.pos.x - d.w.player.pos.x, y: 0, z: d.she.pos.z - d.w.player.pos.z });
+      const inp = scriptedInput([], [], [], yaw);
+      inp.cameraPos = { x: d.w.player.pos.x - Math.sin(yaw) * 6.5, y: d.w.player.pos.y + 2.5, z: d.w.player.pos.z - Math.cos(yaw) * 6.5 };
+      inp.fovY = Math.PI / 3; inp.aspect = 16 / 9;
+      d.w.step(inp);
+      const stepD = Math.hypot(d.she.pos.x - prev.x, d.she.pos.y - prev.y, d.she.pos.z - prev.z);
+      if (stepD > maxStepJump) maxStepJump = stepD;
+      prev = { ...d.she.pos };
+      if (arrivedAt < 0 && Math.hypot(d.she.pos.x - GAL_AT.x, d.she.pos.z - GAL_AT.z) < 0.5 && d.she.pos.y >= 4.0 && d.she.pos.y <= 4.35) arrivedAt = d.w.sim.time;
+    }
+    console.log(`[mapleGallery] 1. half-HP flight: arrivedAt=${arrivedAt.toFixed(2)}s, maxStepJump=${maxStepJump.toFixed(2)}m, warnsOnGallery=${warnsOnGallery}, wait=${d.she.debug().waiting}`);
+    expect(arrivedAt, 'arrives on gallery within 4 s').toBeGreaterThan(0);
+    expect(arrivedAt).toBeLessThanOrEqual(4.0);
+    expect(maxStepJump, 'visible continuous flight (never warps/vanishes)').toBeLessThan(1.5);
+    expect(warnsOnGallery, 'warns from the gallery').toBeGreaterThanOrEqual(1);
+  });
+
+  it('2. with player 55 m away she returns after 6 s, casts, flies back up once more (at most twice), then stays down', () => {
+    const d = duel(at(14, 0, 0), at(4, 0, 0), {
+      level: deckLevel(),
+      hearts: 5000,
+      extra: { sorceressGallery: { at: GAL_AT, box: GAL_BOX } },
+    });
+    d.she.notice(d.w.ctx(), at(14, 0, 0), 'hit');
+    (d.she as unknown as { health: { hp: number; max: number } }).health.hp = Math.floor(d.she.maxHp() * 0.5);
+    let backDownAt = -1, castsDown = 0;
+    d.w.sim.events.on('enemyTelegraph', (e) => {
+      if (e.enemyId === d.she.id && d.she.pos.x > -20 && backDownAt > 0) castsDown++;
+    });
+    let wasOnGallery = false;
+    for (let k = 0; k < Math.round(45 / FIXED_DT); k++) {
+      const yaw = yawOf({ x: d.she.pos.x - d.w.player.pos.x, y: 0, z: d.she.pos.z - d.w.player.pos.z });
+      const inp = scriptedInput([], [], [], yaw);
+      inp.cameraPos = { x: d.w.player.pos.x - Math.sin(yaw) * 6.5, y: d.w.player.pos.y + 2.5, z: d.w.player.pos.z - Math.cos(yaw) * 6.5 };
+      inp.fovY = Math.PI / 3; inp.aspect = 16 / 9;
+      d.w.step(inp);
+      if (d.she.pos.x <= -39.5) wasOnGallery = true;
+      if (wasOnGallery && backDownAt < 0 && d.she.pos.x > -20) backDownAt = d.w.sim.time;
+    }
+    const trips = (d.she as unknown as { galleryTrips: number }).galleryTrips;
+    console.log(`[mapleGallery] 2. 55m away return: backDownAt=${backDownAt.toFixed(2)}s, castsDown=${castsDown}, totalTrips=${trips}, endX=${d.she.pos.x.toFixed(1)}`);
+    expect(backDownAt, 'returns after ~6 s out of reach').toBeGreaterThan(7.5);
+    expect(backDownAt).toBeLessThan(14.0);
+    expect(castsDown, 'casts after returning').toBeGreaterThanOrEqual(1);
+    expect(trips, 'at most 2 gallery trips').toBe(2);
+    expect(d.she.pos.x, 'stays down after 2nd return').toBeGreaterThan(-20);
   });
 });

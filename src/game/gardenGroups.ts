@@ -129,6 +129,8 @@ export interface GardenGroupsSetup {
   shutterSolids: Solid[];
   /** Autumn's pagoda door leaves + balcony shutters (taken out of level.solids before Sim; shut in spring and summer, open from autumn on; Garrison 45caba5c, the user 27 Dec). */
   pagodaSolids: Solid[];
+  /** The maple hall's two sliding screens (taken out of level.solids before Sim; shut until autumn's last wave comes out, open from then on). */
+  hallSolids: Solid[];
 }
 
 /** AFTER `placeGardenGroups(level)` and BEFORE `new HeartBattles` and `new Sim(level)`: takes the leaves of all four doors (plus Spring's niche shutter and Autumn's pagoda door/shutters) out of the level, and posts the Butcher in his niche. Null: it has no such garden, and nothing is touched. */
@@ -142,7 +144,8 @@ export function prepareGardenGroupDoors(level: Level): GardenGroupsSetup | null 
   const pagodaSolids = stage.pagoda
     ? [...level.solids.filter((s) => s.tag === stage.pagoda.tag), ...level.solids.filter((s) => s.tag === stage.pagoda.shutters.tag)]
     : [];
-  const all = new Set([...SEASONS.flatMap((g) => doorSolids[g]), ...shutterSolids, ...pagodaSolids]);
+  const hallSolids = level.solids.filter((s) => s.tag === stage.hall.tag);
+  const all = new Set([...SEASONS.flatMap((g) => doorSolids[g]), ...shutterSolids, ...pagodaSolids, ...hallSolids]);
   level.solids = level.solids.filter((s) => !all.has(s));
   // THE BUTCHER's POST IS HIS NICHE (the level has him in the yard behind the gate): there he stands at a load, after a death and as the battle starts over, and he would walk off to any other
   const butcher = stage.entrances[1][0];
@@ -153,7 +156,7 @@ export function prepareGardenGroupDoors(level: Level): GardenGroupsSetup | null 
     const { min: a, max: b } = battle.starts, { min: c, max: d } = openingFromPlan(level).trigger;
     battle.starts = box3(Math.min(a.x, c.x), Math.min(a.y, c.y), Math.min(a.z, c.z), Math.max(b.x, d.x), Math.max(b.y, d.y), Math.max(b.z, d.z));
   }
-  return { stage, doorSolids, shutterSolids, pagodaSolids };
+  return { stage, doorSolids, shutterSolids, pagodaSolids, hallSolids };
 }
 
 /** THE OPENING SCENE's CONTROLLER IN A GARDEN WITHOUT A BATTLE: no season follows the Shogun's scene, so its last shot leads nowhere. The camera glides back behind the player, and no gate opens.
@@ -178,6 +181,8 @@ export interface GardenGroupsOptions {
   onShutterChange?(state: boolean | 'closing'): void;
   /** What the picture shows of the pagoda's door & balcony shutters (open from autumn on, through winter and after the win, the user: "when autumn ends, dont close up the pagoda"). */
   onPagodaOpen?(state: boolean | 'closing'): void;
+  /** The maple hall's screens: true as the last wave comes out of it, and stays; false as autumn starts over. */
+  onMapleHallOpen?(open: boolean): void;
   /** The pagoda's lights: out once all of autumn's archers on its balcony have fallen. */
   onPagodaLit?(lit: boolean): void;
   /** Seasons won before (RunSave.gardenSeasons). */
@@ -233,11 +238,12 @@ interface Leaving { man: Actor; act: Season; goal: Vec3; path?: Vec3[]; wp: numb
 interface Doorway { x0: number; x1: number; z0: number; z1: number; top: number; f: Vec3; back: number; front: number; out: number }
 
 export function createGardenGroupsBattle(opts: GardenGroupsOptions): GardenGroupsBattle {
-  const { sim, battles } = opts, { stage, doorSolids, shutterSolids, pagodaSolids } = opts.setup, { groupId } = stage;
+  const { sim, battles } = opts, { stage, doorSolids, shutterSolids, pagodaSolids, hallSolids } = opts.setup, { groupId } = stage;
   /** The pagoda's door & balcony shutters: shut in spring and summer, open from autumn on. They only shut again, in 1.2 s, if the garden starts over from before autumn while he stands in there, and never on him: once he is outside. */
   const PAGODA_CLOSE_S = 1.2;
   let pagodaState: boolean | 'closing' = false;
   let pagodaWanted = false;
+  let hallOpen = false, hallWanted = false;
   let pagodaCloseLeft = 0;
   /** Seal center for `HudView.battleReturn` ("Return to the seal") after a live restart while alive (Garrison deb03081). */
   const sealPos: Vec3 = {
@@ -405,9 +411,10 @@ export function createGardenGroupsBattle(opts: GardenGroupsOptions): GardenGroup
     ...SEASONS.flatMap((g) => (doors[g] === false || doors[g] === 'waiting' ? doorSolids[g] : openStands[g] ? openSolids[g] : [])),
     ...(shutterDown ? shutterSolids : []),
     ...(pagodaState === false ? pagodaSolids : []),
+    ...(hallOpen ? [] : hallSolids),
   ];
   function composeSolids(): void {
-    const mine = new Set([...SEASONS.flatMap((g) => [...doorSolids[g], ...openSolids[g]]), ...shutterSolids, ...pagodaSolids]);
+    const mine = new Set([...SEASONS.flatMap((g) => [...doorSolids[g], ...openSolids[g]]), ...shutterSolids, ...pagodaSolids, ...hallSolids]);
     sim.physics.setDynamicSolids([...sim.physics.dynamicSolids().filter((s) => !mine.has(s)), ...solids()]);
   }
   function playerInPagoda(): boolean {
@@ -418,6 +425,18 @@ export function createGardenGroupsBattle(opts: GardenGroupsOptions): GardenGroup
       if (he.max.x > b.min.x - m && he.min.x < b.max.x + m && he.max.y > b.min.y - 0.1 && he.min.y < b.max.y + 0.1 && he.max.z > b.min.z - m && he.min.z < b.max.z + m) return true;
     }
     return pagodaSolids.some((s) => boxesOverlap(he, s.box));
+  }
+  /** THE MAPLE HALL's SCREENS: solids and picture in the same step. They shut again only as autumn starts over, and never on him: then once he is out of the hall. */
+  function setHall(open: boolean): void {
+    hallWanted = open;
+    if (hallOpen === open || !hallSolids.length || (!open && playerInHall())) return;
+    hallOpen = open;
+    composeSolids();
+    opts.onMapleHallOpen?.(open);
+  }
+  function playerInHall(): boolean {
+    const he = sim.player?.alive() ? sim.player.bounds() : null;
+    return !!he && stage.hall.places.some((b) => boxesOverlap(he, b));
   }
   function setPagoda(state: boolean | 'closing', forceNotify = false): void {
     const changed = pagodaState !== state;
@@ -1032,6 +1051,7 @@ export function createGardenGroupsBattle(opts: GardenGroupsOptions): GardenGroup
     if (sim.player) heal(sim.player.maxHp(), ctx);
     if (act <= wonSeasons) return;
     wonSeasons = act;
+    if (act === 3) setHall(true); // (won before the wave came out of it: it stands open all the same)
     if (wonSeasons >= SEASONS.length) needReturn = false;
     battles.setClearedActs(groupId, wonSeasons);
     opts.onSeasonWon?.(act);
@@ -1754,6 +1774,7 @@ export function createGardenGroupsBattle(opts: GardenGroupsOptions): GardenGroup
     shutterDropLeft = 0;
     setShutter(shutterWanted ? false : true, shutterSolids.length > 0 && shutterWanted);
     pagodaWanted = wonSeasons >= 2;
+    setHall(wonSeasons >= 3);
     pagodaCloseLeft = 0;
     setPagoda(pagodaWanted || (pagodaState !== false && playerInPagoda()) ? true : false);
     setDoors();
@@ -1766,6 +1787,8 @@ export function createGardenGroupsBattle(opts: GardenGroupsOptions): GardenGroup
   pagodaWanted = wonSeasons >= 2;
   pagodaState = pagodaWanted ? true : false;
   if (pagodaSolids.length) opts.onPagodaOpen?.(pagodaState);
+  hallOpen = hallWanted = wonSeasons >= 3;
+  if (hallSolids.length) opts.onMapleHallOpen?.(hallOpen);
   setDoors();
   stepLamps();
   return {
@@ -1821,12 +1844,14 @@ export function createGardenGroupsBattle(opts: GardenGroupsOptions): GardenGroup
       if (leaps) butcherLeaps(spring, doorSigns.filter((h) => h.ids.every((id) => seasonOf.get(id) === 1)), ctx);
       else if (opens) openSpring(spring);
       for (const a of direct) if (!((leaps || opens) && spring.includes(a))) {
+        if (a.hideId === stage.hall.hide) setHall(true);
         if (a.tide?.spots) {
           if (a.tide.opening && entrance.active) shore.push(a);
           else covered(a);
         } else arrive(asSeason(a.act), a.ids, a.caster, a.hideId, false);
       }
-      for (const { ids, forSec } of doorSigns) {
+      for (const { ids, forSec, hideId } of doorSigns) {
+        if (hideId === stage.hall.hide) continue; // (its own screens, not the season's gate)
         const act = seasonOf.get(ids[0]);
         if (act) signs.push({ act, left: forSec });
       }
@@ -1836,6 +1861,7 @@ export function createGardenGroupsBattle(opts: GardenGroupsOptions): GardenGroup
       stepWisps(ctx);
       stepShutter(ctx.dt);
       stepPagoda(ctx.dt);
+      if (hallOpen && !hallWanted) setHall(false);
       stepDoors(ctx.dt); // (last: whoever has come or gone in this step has)
       stepLamps();
     },

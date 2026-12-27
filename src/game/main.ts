@@ -53,7 +53,7 @@ import { waitBootVideo, yieldFrame } from './bootYield';
 /** Prebuilt level assets by level id (vite.config.ts prebuiltLevels; absent in the dev server and tests). */
 declare const __PREBUILT_LEVELS__: Record<string, string> | undefined;
 const PREBUILT_LEVELS: Record<string, string> = typeof __PREBUILT_LEVELS__ === 'undefined' ? {} : __PREBUILT_LEVELS__;
-import { applyDebugStart, debugSections, resolveDebugStart } from './debugStart';
+import { applyDebugStart, debugSections, onlyLastWave, resolveDebugStart } from './debugStart';
 import { Pickups } from './pickups';
 import { Finds } from './finds';
 import { ThresholdHeal } from './threshold';
@@ -135,9 +135,11 @@ const gardenPeople = !!court && level.spawns.enemies.some((e) => e.groupId === c
 const inSeasons = !!court && court.GARDEN_GROUPS_ON.on && gardenPeople;
 if (openingSkipped && !inSeasons) console.warn(`[debug start] &${gardenStart}=1: the garden is not fought in seasons here (GARDEN_GROUPS_ON); no season opens`);
 if (court && inSeasons) court.placeGardenGroups(level);
+// &wave=last beside &autumn=1: only autumn's last wave is still to come, and its sign shows at once
+if (court && inSeasons && gardenStart === 'autumn' && params.get('wave') === 'last') onlyLastWave(level, court.GARDEN_BATTLE_GROUP, 3);
 const seasonsSetup = court && inSeasons ? court.prepareGardenGroupDoors(level) : null;
 /** The leaves that stand shut until the battle is made; null: this level has none. */
-const gardenLeaves: Solid[] | null = seasonsSetup ? [...Object.values(seasonsSetup.doorSolids).flat(), ...seasonsSetup.shutterSolids, ...seasonsSetup.pagodaSolids] : null;
+const gardenLeaves: Solid[] | null = seasonsSetup ? [...Object.values(seasonsSetup.doorSolids).flat(), ...seasonsSetup.shutterSolids, ...seasonsSetup.pagodaSolids, ...seasonsSetup.hallSolids] : null;
 let garden: GardenBattle | null = null; // (made once the world is there to show its gate)
 let seasons: GardenGroupsBattle | null = null; // (the same one, where it is fought in seasons)
 const sim = new Sim(level, { activation: true });
@@ -394,6 +396,7 @@ if (court && seasonsSetup) {
     onDoorChange: (group, state) => world.setGardenDoorOpen?.(group, state),
     onShutterChange: (state) => world.setGardenShutterOpen?.(state),
     onPagodaOpen: (state) => world.setPagodaOpen?.(state),
+    onMapleHallOpen: (open) => world.setMapleHallOpen?.(open),
     onPagodaLit: (lit) => world.setPagodaLit?.(lit),
     wonSeasons: gardenSeasons,
     onSeasonWon: (won) => {
