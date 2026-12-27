@@ -134,6 +134,34 @@ describe('fast crouch', () => {
   });
 });
 
+it('keeps the sorceress’s white eyes clear of the veil from below and tapers the cloth to her chin', () => {
+  const g = model('ninja', 'sorceress');
+  try {
+    const { position, swatch } = g.attributes;
+    const eyes = new T.Box3(), veil = new T.Box3(), chin = new T.Box3();
+    // From the autumn entrance the camera looks up about 34° at her face.
+    let lowerLid = Infinity, hem = -Infinity;
+    for (let i = 0; i < position.count; i++) {
+      if (swatch.getX(i) !== joints.indexOf('hood')) continue;
+      const p = new T.Vector3().fromBufferAttribute(position, i);
+      const height = p.y + .67 * p.z;
+      if (swatch.getY(i) === 111) {
+        eyes.expandByPoint(p);
+        lowerLid = Math.min(lowerLid, height);
+      } else if (swatch.getY(i) === 122) {
+        veil.expandByPoint(p);
+        if (p.y < -.14) chin.expandByPoint(p);
+        hem = Math.max(hem, height);
+      }
+    }
+    expect(eyes.max.x).toBeCloseTo(.083, 2);
+    expect(eyes.min.x).toBeCloseTo(-.083, 2);
+    expect(veil.min.y).toBeCloseTo(-.150, 3);
+    expect(chin.getSize(new T.Vector3()).x).toBeLessThan(.03);
+    expect(lowerLid - hem).toBeGreaterThan(0);
+  } finally { g.dispose(); }
+});
+
 describe('ahead of the next wave', () => {
   const arrivals: CharacterView[] = [
     hero(),
