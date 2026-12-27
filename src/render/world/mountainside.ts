@@ -388,10 +388,14 @@ export function mountainside(level:Level,terrain:Heightfield,paths:WalkingPaths,
   // marks on phones except in cells now covered by a crown.
   const banks=new Map<boolean,Stand>(),cells=new Set<number>();
   const blocked=(x:number,y:number,z:number)=>nearPath(x,z)||!!occupied(x,z)||!aboveShelf(x,y,z)||!clear(x,y,z);
+  // Sample whole trees, not individual faces. Keep the desktop random
+  // streams independent and the touch silhouettes fixed at every range.
+  const touch=new Rng(40731);
   plantBanks(level,terrain,blocked,({x,y,z,w,ink,frost,height,pine,snowy})=>{
+    if(light&&!touch.chance(snowy?.63:.52))return;
     const east=x>0;
     let s=banks.get(east);
-    if(!s)banks.set(east,s=new Stand(terrain,light));
+    if(!s)banks.set(east,s=new Stand(terrain));
     const r=new Rng(Math.round(x*773+z*34917));
     cells.add(key(x,z));
     if(snowy) {
@@ -403,6 +407,14 @@ export function mountainside(level:Level,terrain:Heightfield,paths:WalkingPaths,
         s.winterFork(r,x,y,z,height*.85);
         if(!lip)s.copse(r,x,y-.6,z,w*.83,ink,1);
       }
+      return;
+    }
+    if(light) {
+      // At the watch, the near shoulder lies just above the roof. Large
+      // individual crowns there, joined three-crest groups above the lip.
+      const far=y>(z<230?56:96);
+      if(pine)s.evergreen(r,x,y,z,height*1.15,frost>.61);
+      else s.broadleaf(r,x,y,z,w*(far?1.12:1.26),ink,far);
       return;
     }
     if(z<230) {
@@ -434,7 +446,7 @@ export function mountainside(level:Level,terrain:Heightfield,paths:WalkingPaths,
     const r=new Rng(718054);
     const fir=(x:number,z:number,h:number,low:number)=>{
       const y=terrain.height(x,z);
-      if(y<low||blocked(x,y,z))return;
+      if(y<low||blocked(x,y,z)||(light&&!touch.chance(.65)))return;
       westBank.fir(r,x,y,z,h);
     };
     for(let row=0;row<3;row++)for(let z=713+row;z<750;z+=3.9) {
