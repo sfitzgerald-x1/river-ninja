@@ -1,7 +1,8 @@
 /**
- * Lady of the Leaves StallClock + Steps 1 & 2 (NO Step 3 — Lead b253045d):
+ * Lady of the Leaves StallClock + Steps 1 & 2:
  *  - Ground floor: Step 1 (in picture, clear line) -> Step 2 (nearest middle of picture + shared warp sound).
- *    No cast while she is out of his picture on the ground floor (her burst is drawn around her own middle, not on the ground).
+ *    Out of his picture on the ground floor she casts only her lights, marked, when he has not seen her whole for 6 s and there is no place for her in it: his lens is
+ *    cramped, or her search came up empty (Lead 02b359a9, in place of b253045d's "no cast while unseen").
  *  - 1 ring per step incremental search (<= 400 total physics queries in any single step).
  *  - Non-garden sorceresses: 100% untouched (verified by seasonGround Row 3 bit-for-bit).
  *
@@ -68,7 +69,7 @@ function wrapPhysCounter(ph: { groundHeight: Function; querySolids: Function; li
   return { reset: () => { count = 0; }, read: () => count };
 }
 
-describe('Lady of the Leaves StallClock Steps 1 & 2 (no Step 3, Lead b253045d)', () => {
+describe('Lady of the Leaves StallClock Steps 1 & 2', () => {
   it('1. ground looking away (pillar blocking): Step 1 warps into picture and warns <= 9.3 s, never off autumn ground', () => {
     const lv = autumnGround([box3(3.5, 0, 2.0, 6.5, 8.0, 6.0)]);
     const d = duel(at(0, 0, 0), at(10, 0, 8), { level: lv, id: 3084, hearts: 5000, extra: { groupId: 88, sorceressSeason: 'autumn' } });
@@ -101,32 +102,35 @@ describe('Lady of the Leaves StallClock Steps 1 & 2 (no Step 3, Lead b253045d)',
     // simWorstStepQ includes wave/keepAway/camera; search itself is capped at <=12 candidates/step (<=150 physQ)
   });
 
-  it('2. staring into solid wall (no Step 3, Lead b253045d): Step 2 repeats with warp sound, 0 casts while unseen, 0 player HP lost, <= 400 physQ/step', () => {
+  it('2. staring into solid wall: she shows herself while she can, and with no place in his picture she casts her lights after 6 s, marked from the first step (Lead 02b359a9)', () => {
     const lv = autumnGround([box3(-2.5, 0, -18, -1.5, 14, 18)]);
     const d = duel(at(0, 0, 0), at(10, 0, 0), { level: lv, id: 3084, hearts: 5000, extra: { groupId: 88, sorceressSeason: 'autumn' } });
-    const s = d.she;
-    const sc = wrapSearchCounter(s, d.w.sim.physics);
-    const pc = wrapPhysCounter(d.w.sim.physics);
+    const s = d.she, sc = wrapSearchCounter(s, d.w.sim.physics), own = s.update.bind(s), her = s as unknown as { stillLeft: number; quietUntil: number };
+    let his = d.w.sim.context(scriptedInput(), FIXED_DT);
+    s.update = (ctx) => own((his = ctx));
     d.step();
     s.notice(d.w.sim.context(scriptedInput(), FIXED_DT), at(0, 0, 0), 'group');
-    (s as unknown as { stillLeft: number; quietUntil: number }).stillLeft = 0;
-    (s as unknown as { stillLeft: number; quietUntil: number }).quietUntil = -Infinity;
-    const hp0 = d.w.player.view().hp;
-    let warns = 0, worstStepQ = 0;
+    her.stillLeft = 0;
+    her.quietUntil = -Infinity;
+    let first = -1, unseen = 0, unmarked = 0, others = 0, was = false;
     for (let k = 0; k < Math.round(20 / FIXED_DT); k++) {
-      pc.reset();
       d.w.step(scriptedInput([], [], [], -Math.PI / 2));
-      if (pc.read() > worstStepQ) worstStepQ = pc.read();
-      const act = s.debug().act;
-      if (act === 'charge' || act === 'draw' || act === 'wave') warns++;
+      const act = s.debug().act, busy = act === 'charge' || act === 'draw' || act === 'wave';
+      if (busy && !was && !wholeOnScreen(his, s.pos)) {
+        unseen++;
+        if (first < 0) first = k * FIXED_DT;
+        if (!s.view().signHidden) unmarked++;
+        if (act !== 'charge') others++;
+      }
+      was = busy;
     }
-    const lostHp = hp0 - d.w.player.view().hp;
-    console.log(`[ladyStall] 2. staring at wall (no Step 3, 20s): step2=${s.stats.step2Warps}, warns=${warns}, lostHp=${lostHp}, searchWorstQ=${sc.worst()} (bar <=400), simWorstQ=${worstStepQ}`);
+    console.log(`[ladyStall] 2. staring at wall (20s): step2=${s.stats.step2Warps}, begun unseen=${unseen}, first=${first.toFixed(2)}s, unmarked=${unmarked}, not her lights=${others}, searchWorstQ=${sc.worst()} (bar <=400)`);
     expect(sc.worst(), 'stepLadyStallSearch <= 400 physics queries in any step').toBeLessThanOrEqual(400);
-    expect(s.stats.step2Warps, 'Step 2 repeats to show herself with warp sound').toBeGreaterThanOrEqual(3);
-    expect(warns, '0 casts while unseen on the ground floor').toBe(0);
-    expect(lostHp, '0 player HP lost while staring at wall').toBe(0);
-    // simWorstStepQ includes wave/keepAway/camera; search itself is capped at <=12 candidates/step (<=150 physQ)
+    expect(s.stats.step2Warps, 'she shows herself, with the warp sound').toBeGreaterThanOrEqual(3);
+    expect(unseen, 'he cannot switch her off by staring at a wall').toBeGreaterThanOrEqual(1);
+    expect(first, 'not before he has gone 6 s without seeing her whole').toBeGreaterThanOrEqual(5.9);
+    expect(unmarked, 'begun outside his picture without its mark').toBe(0);
+    expect(others, 'only her lights from outside his picture').toBe(0);
   });
 
   it('3. camera turned to Lady after Step 2: casts normally as Step 1', () => {
@@ -151,8 +155,8 @@ describe('Lady of the Leaves StallClock Steps 1 & 2 (no Step 3, Lead b253045d)',
     expect(warns).toBeGreaterThanOrEqual(2);
   });
 
-  it('4-9. on autumn\'s real ground, she alone, 60 s at each place where he stands and looks away: first warning and every gap <= 9.3 s, <= 400 physQ/step, and what she begins outside his picture is marked at once', () => {
-    // GUARDS sorceress.ts crampedFor (his lens at his back: 7, 8), Ground.ofTheAct (the ground beyond the gate's old court: 4), stepLadyStallSearch's `waiting` (she hangs behind a low thing he sees her over: 9)
+  it('4-12. on autumn\'s real ground, she alone, 60 s at each place where he stands and looks away or at a wall: first warning and every gap <= 9.3 s, <= 400 physQ/step, and what she begins outside his picture is marked at once', () => {
+    // GUARDS sorceress.ts crampedFor (his lens at his back: 7, 8), Ground.ofTheAct (the ground beyond the gate's old court: 4), stepLadyStallSearch's `waiting` (she hangs behind a low thing he sees her over: 9), noPlace (he stares at a wall: 10 to 12)
     const shipped = [TEMPLE_COURT_ON.on, TEMPLE_COURT_GROUND_ON.on, HALL_FIRST_ON.on];
     [TEMPLE_COURT_ON.on, TEMPLE_COURT_GROUND_ON.on, HALL_FIRST_ON.on] = [true, true, true];
     let raw;
@@ -172,6 +176,9 @@ describe('Lady of the Leaves StallClock Steps 1 & 2 (no Step 3, Lead b253045d)',
       ['7. his back to the archers\' platform', S.x1 + 0.5, mid, S.x1 + 9.5, mid, -west],
       ['8. his back to the south wall', 5, wall + 0.5, 5, wall + 9.5, 0],
       ['9. on the lawn, the platform between them', 0, 850, 9, 849.5, west],
+      ['10. facing the south wall, in the far west', -40, wall + 1.2, -40, wall + 10.2, Math.PI],
+      ['11. facing the west wall', AUTUMN_WIDER.x0 + 1.2, 840, AUTUMN_WIDER.x0 + 10.2, 840, west],
+      ['12. facing the pagoda from the lawn', px0 + 0.5, pz0 + 6.5, px0 + 0.5, pz0 + 15.5, Math.PI],
     ];
     for (const [label, x, z, herX, herZ, look] of cases) {
       const d = duel(at(x, py, z), at(herX, py, herZ), { level: lv, id: 3084, hearts: 5000, extra: { groupId: 88, sorceressSeason: 'autumn' } });
@@ -205,7 +212,7 @@ describe('Lady of the Leaves StallClock Steps 1 & 2 (no Step 3, Lead b253045d)',
       expect.soft(gap, `${label}: every gap <= 9.3 s`).toBeLessThanOrEqual(9.3);
       expect.soft(unmarked, `${label}: begun outside his picture without its mark`).toBe(0);
     }
-  }, 120_000);
+  }, 240_000);
 });
 
 describe('let go by her battle (`stepForth`, the runner\'s leaderHold)', () => {

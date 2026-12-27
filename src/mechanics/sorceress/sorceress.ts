@@ -170,6 +170,8 @@ export class SorceressActor implements EnemyActor, PressureArcher {
   private stallClock = new StallClock();
   /** s on end that she has not been whole in his picture while his lens is at his back (`SORCERESS.cramped`) */
   private crampedFor = 0;
+  /** no place in his picture for her: his lens is cramped, or her search came up empty often enough */
+  private noPlace = false;
   /** (stepForth) she has still to show herself: until she sets off, or casts where he sees her */
   private forth = false;
   private stallSearch: { cands: Array<{ r: number; a: number }>; idx: number; step1: { pos: Vec3; score: number; plan?: { spell: SorceressSpell; warning: number; longest: number } } | null; step2: { pos: Vec3; score: number } | null } | null = null;
@@ -1058,10 +1060,12 @@ export class SorceressActor implements EnemyActor, PressureArcher {
     } else if (!this.balcony || this.act === 'charge') {
       this.balconyLineLostFor = 0;
     }
-    // (on the ground, his lens at his back: a wall behind him, or in the stone of it. No place near him shows her whole then, and she would wait for ever)
+    // (on the ground, and he does not see her whole. `noPlace`: his lens is at his back, a wall behind him or in the stone of it, or her search has found no place in his picture, as when he stares
+    // at a wall. She would wait for ever: after `cramped.after` she may begin her lights from outside it. ONE clock for both, the Lead 02b359a9)
     const lens = p ? Math.hypot(ctx.input.cameraPos.x - p.pos.x, ctx.input.cameraPos.y - p.pos.y - 1.5, ctx.input.cameraPos.z - p.pos.z) : Infinity;
-    if (this.stage !== 'ground' || upNow || this.aware !== 'alert' || lens > SORCERESS.cramped.lens || wholeOnScreen(ctx, this.pos)) this.crampedFor = 0;
+    if (this.stage !== 'ground' || upNow || this.aware !== 'alert' || wholeOnScreen(ctx, this.pos)) this.crampedFor = 0;
     else this.crampedFor += dt;
+    this.noPlace = lens <= SORCERESS.cramped.lens || (!this.stallSearch && this.stallClock.attempt >= SORCERESS.cramped.tries);
     const seekBalc = this.balcony && (this.balconyLineLostFor >= 1.5 || this.upPicLostFor >= 3.0);
     if (!this.indoors && !seekBalc) {
       this.indoorSpots = [];
@@ -1400,7 +1404,7 @@ export class SorceressActor implements EnemyActor, PressureArcher {
     if (sheltered && !this.answers.length) return no('shrine');
     if (!ctx.physics.lineOfSight(this.mirror(), chestOf(p)) || !ctx.physics.lineOfSight(chestOf(p), { x: this.pos.x, y: this.pos.y + SORCERESS.mirror.up, z: this.pos.z })) return no('line');
     const inPic = up && this.indoors ? inFrame(ctx.input, { ...this.pos, y: this.pos.y + 1.2 }) : wholeOnScreen(ctx, this.pos);
-    const blind = !up && !inPic && this.stage === 'ground' && this.crampedFor >= SORCERESS.cramped.after - 1e-9;
+    const blind = !up && !inPic && this.stage === 'ground' && this.noPlace && this.crampedFor >= SORCERESS.cramped.after - 1e-9;
     if (!(up && (this.balcony || this.indoors) && ctx.time - this.outsideSince >= 3 - 1e-9) && !inPic && !blind) return no('his picture');
     const W = SORCERESS.wave;
     const L = SORCERESS.lights;
