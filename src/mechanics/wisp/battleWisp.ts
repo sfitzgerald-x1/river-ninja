@@ -97,7 +97,9 @@ export class GardenWisps implements WispFlock {
       if (first.some((b, k) => k < i && distXZ(a, b) < GARDEN_WISP.spotGap)) throw new Error(`${name}: spot ${i + 1} is nearer than ${GARDEN_WISP.spotGap} m to another`);
     });
     this.ground = ground;
-    this.members = new Set(members);
+    // Autumn owes only the three waiting for the Lady's release, never another for a fallen member.
+    const autumn = keeper !== undefined && level.spawns.enemies.some(e => e.id === keeper && e.sorceressSeason === 'autumn');
+    this.members = new Set(autumn ? [] : members);
     this.host = {
       id: keeper ?? members[0] ?? -1, // (whose they are: only that there is someone is ever read)
       battleGroup: groupId,

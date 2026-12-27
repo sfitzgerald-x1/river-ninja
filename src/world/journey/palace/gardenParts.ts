@@ -65,6 +65,13 @@ function stones(S: Site): void {
   GARDEN_PLAN.stones.forEach((at, i) => boulder(S, at, i % 2 === 1, 0, 0, K.long, K.deep, K.high, 'garden-stone'));
 }
 
+/** autumn's stone platform for two of its archers (`GARDEN_PLAN.bowStand`), solid down into the ground */
+function bowStand({ b }: Site): void {
+  const { x0, z0, x1, z1, high } = GARDEN_PLAN.bowStand;
+  b.clearAround(x0, z0, x1, z1, 1, 1);
+  b.solid(box3(x0, r3(GARDEN_PLAN.floor - 0.6), z0, x1, r3(GARDEN_PLAN.floor + high), z1), 'stone', 'court-platform');
+}
+
 // ---------------------------------------------------------------------------------------------- the lanterns
 /** Is it inside the garden's outer walls? Its south-west corner is not: the audience hall stands there, and what is the hall's stays. */
 const inGarden = (x: number, z: number): boolean => {
@@ -117,6 +124,7 @@ export function gardenParts(S: Site): void {
   rocks(S);
   stones(S);
   lanterns(S, drawn);
+  bowStand(S);
 }
 
 // ---------------------------------------------------------------------------------------------- drawn only

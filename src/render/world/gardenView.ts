@@ -1,21 +1,29 @@
 import * as T from 'three';
 import type { Level } from '../../core/contract';
 import type { Planted } from './sealedRoom';
+import { AUTUMN_WIDER as autumn, AUTUMN_WIDER_ON } from '../../world/journey/palace/autumnWider';
+import { ARROW_WALK } from '../../world/journey/palace/courtData';
 
 // THE VALLEY BEHIND THE TEMPLE GARDEN's SOUTH WALL. Seen from the garden it was half of every picture's triangles, and hidden by that wall
 // nearly everywhere. A mesh that lies wholly south of the lane leaves the picture exactly while the wall hides its whole box from the lens:
 // from the tower's top the valley is there again, wherever he can look over.
 
-/** as built: x and z are the finished level's too, heights come from the solids */
-const WALL={z0:831.5,z1:833,x0:-62,x1:113.5}, SOUTH=820, INSIDE=837.5;
+// The two runs meet at the tunnel but sit on different planes. Never
+// project the western pagoda (or a tree) as though it were the wall.
+const south={...ARROW_WALK.gardenWall,x1:113.5,behind:820};
+const runs=AUTUMN_WIDER_ON.on ? [
+  {x0:autumn.west.x0,x1:autumn.x1,z0:autumn.ground.footZ,z1:autumn.z0,behind:autumn.gate.z0},
+  {...south,x0:autumn.x1},
+] : [south];
+type Run=typeof runs[number];
 /** m under the wall's solid top: its drawn coping is a little uneven */
 const UNDER=.5;
 
 /** The south wall's top, metre by metre from `x0` on. Where a gate opens in it the wall above the opening counts, for behind each
  * opening a closed room or the lane's other wall stands (gardenView.test.ts asks the built level). */
-export function wallTops({solids}:Pick<Level,'solids'>):Float32Array {
-  const n=Math.ceil(WALL.x1-WALL.x0), tops=new Float32Array(n).fill(-Infinity);
-  const wall=solids.filter(({shape,box:{min,max}})=>shape!=='cylinder' && min.z<WALL.z1-.01 && max.z>WALL.z0+.01 && max.x>WALL.x0 && min.x<WALL.x1)
+function profile({solids}:Pick<Level,'solids'>,run:Run) {
+  const n=Math.ceil(run.x1-run.x0), tops=new Float32Array(n).fill(-Infinity);
+  const wall=solids.filter(({shape,box:{min,max}})=>shape!=='cylinder' && min.z<run.z1-.01 && max.z>run.z0+.01 && max.x>run.x0 && min.x<run.x1)
     .sort((a,b)=>a.box.min.y-b.box.min.y);
   for(let i=0;i<n;i++) {
     // Both edges of the metre: no gap between two pieces is taken for wall.
@@ -25,25 +33,36 @@ export function wallTops({solids}:Pick<Level,'solids'>):Float32Array {
         else if(min.x<=x && max.x>=x && min.y<top+5) top=Math.max(top,max.y);
       return top;
     };
-    tops[i]=Math.min(rise(WALL.x0+i+.01),rise(WALL.x0+i+.5),rise(WALL.x0+i+.99));
+    const a=run.x0+i,b=Math.min(a+1,run.x1);
+    tops[i]=Math.min(rise(a+.01),rise((a+b)/2),rise(b-.01));
   }
-  return tops;
+  return {...run,tops};
+}
+
+export function wallTops(level:Pick<Level,'solids'>) {
+  return runs.map(run=>profile(level,run));
 }
 
 /** Does the wall hide this whole box from an eye in the garden? Every line to it crosses the wall's inner face within the lines to its
  * eight corners. */
-export function hides(tops:Float32Array,eye:{x:number;y:number;z:number},{min,max}:T.Box3):boolean {
-  if(eye.z<INSIDE || max.z>SOUTH) return false;
+function behindWall(run:ReturnType<typeof profile>,eye:{x:number;y:number;z:number},{min,max}:T.Box3):boolean {
+  if(eye.z<run.z1+4.5 || max.z>run.behind) return false;
   let x0=Infinity,x1=-Infinity,high=-Infinity;
   for(const z of [min.z,max.z]) {
-    const t=(eye.z-WALL.z1)/(eye.z-z);
+    const t=(eye.z-run.z1)/(eye.z-z);
     for(const x of [min.x,max.x]) { const at=eye.x+(x-eye.x)*t; if(at<x0) x0=at; if(at>x1) x1=at; }
     const y=eye.y+(max.y-eye.y)*t; if(y>high) high=y;
   }
-  const from=Math.floor(x0-WALL.x0), to=Math.floor(x1-WALL.x0);
-  if(from<0 || to>=tops.length) return false;
-  for(let i=from;i<=to;i++) if(high>tops[i]-UNDER) return false;
+  if(x0<run.x0 || x1>=run.x1) return false;
+  const from=Math.floor(x0-run.x0), to=Math.floor(x1-run.x0);
+  for(let i=from;i<=to;i++) if(high>run.tops[i]-UNDER) return false;
   return true;
+}
+
+export function hides(walls:ReturnType<typeof wallTops>,eye:{x:number;y:number;z:number},box:T.Box3):boolean {
+  // A box crossing the step stays visible unless a single wall covers it.
+  for(const run of walls) if(behindWall(run,eye,box)) return true;
+  return false;
 }
 
 /** Whoever refills its batches while the camera moves is asked for its planting lists: the instances are only what the last camera needed. */
@@ -89,7 +108,7 @@ function still(mesh:T.Mesh):T.Box3|undefined {
 
 /** Only layer 0 changes hands, as in the closed halls (sealedRoom.ts). */
 export class GardenView {
-  private readonly tops:Float32Array;
+  private readonly tops:ReturnType<typeof wallTops>;
   private far:{mesh:T.Mesh;box:T.Box3;out:boolean}[]=[];
   constructor(level:Pick<Level,'solids'>) { this.tops=wallTops(level); }
 
@@ -102,7 +121,7 @@ export class GardenView {
     root.traverse(o=>{
       if(!(o instanceof T.Mesh) || !o.layers.isEnabled(0) || o===planted.sky) return;
       const box=grown.has(o)?boxes.get(o):still(o);
-      if(box && box.max.z<=SOUTH) this.far.push({mesh:o,box,out:false});
+      if(box && box.max.z<=south.behind) this.far.push({mesh:o,box,out:false});
     });
   }
 

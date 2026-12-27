@@ -161,6 +161,12 @@ export const MAP_EDITIONS: readonly MapEdition[] = [
     // Whoever was saved in there comes to at his shrine
     changed: { groups: [503, 504, 508, 521], rebuilt: [box3(-42, 70, 818, 36, 110, 833), box3(-42, 70, 833, -27, 110, 854)] },
   },
+  {
+    edition: 22,
+    news: "Autumn in the temple's garden is more than twice as wide, and there is a breath between its waves.",
+    // the Lady (3084) and her archers (3085-3087) went with the pagoda, one of them onto the platform by the lake; the old hall and lane are garden now
+    changed: { ids: [[3084, 3087]], rebuilt: [box3(-58, 70, 818, 29, 110, 854)] },
+  },
 ];
 
 /** The editions of the level a page loads: only the journey has any beyond the first. */

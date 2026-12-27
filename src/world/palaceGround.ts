@@ -25,6 +25,7 @@ import { applyPalaceBank } from './palaceBank';
 import { applyGardenValley, dressGardenValley } from './gardenValley';
 import { GARDEN_BIG } from './journey/palace/gardenBig';
 import { GARDEN_PLAN } from './journey/palace/gardenPlan';
+import { AUTUMN_WIDER, AUTUMN_WIDER_ON } from './journey/palace/autumnWider';
 import { WATER_BOX, waterCalm, waterEdge } from './journey/palace/gardenWaters';
 import { innerMazeHeight, innerMazeWaits } from './journey/palace/innerMaze';
 import { palaceRimVertex, shapePalaceRim } from './palaceRim';
@@ -60,11 +61,12 @@ export const PALACE_GROUND = {
 export const TEMPLE_COURT_GROUND_ON = { on: true };
 const GARDEN_EAST = Math.max(112, GARDEN_BIG.bounds.x1);
 export const TEMPLE_COURT_GROUND = {
-  /** level at `GARDEN_PLAN.floor` (68) over `x -57..112, z 833..897` (south of `hallCorner.z = 853` ends at `x = -28`), snapped to 2 m grid */
+  /** level at `GARDEN_PLAN.floor` (68) over `x -57..112, z 833..897`, snapped to 2 m grid. With `AUTUMN_WIDER_ON` from z 823.5 on, there only up to x 28 (the tunnel and the brook lie east of it);
+   *  without it the ground south of `hallCorner.z = 853` ends at `x = -28` */
   court: {
     x0: Math.floor(GARDEN_BIG.bounds.x0 / 2) * 2,
     x1: Math.ceil(GARDEN_EAST / 2) * 2,
-    z0: Math.floor(GARDEN_BIG.bounds.z0 / 2) * 2,
+    get z0(): number { return AUTUMN_WIDER_ON.on ? AUTUMN_WIDER.ground.z0 : Math.floor(GARDEN_BIG.bounds.z0 / 2) * 2; },
     z1: Math.ceil(GARDEN_BIG.bounds.z1 / 2) * 2,
     y: GARDEN_PLAN.floor,
   },
@@ -132,9 +134,13 @@ export function templeCourtHeight(x: number, z: number, was: number): number | n
       return Stm.surface + (Q.y - Stm.surface) * smooth(-0.05, 0.35, d);
     }
   }
-  // Level garden floor over x -58..112, z 832..898 (south of hallCorner.z snapped down to 2 m grid = z 852 ends at x = -28, so z = 853 is flat at 68 under the wall)
-  const minX = z < Math.floor(HC.z / 2) * 2 ? HC.x : Q.x0;
-  if (x >= minX && x <= Q.x1 && z >= Q.z0 && z <= Q.z1) return Q.y;
+  // Level garden floor over x -58..112, z 832..898, and with the wider autumn over x -58..28 from z 824 on.
+  // (without it: south of hallCorner.z snapped down to 2 m grid = z 852 ends at x = -28, so z = 853 is flat at 68 under the wall)
+  const wider = AUTUMN_WIDER_ON.on, A = AUTUMN_WIDER.ground;
+  const minX = !wider && z < Math.floor(HC.z / 2) * 2 ? HC.x : Q.x0, maxX = z < Math.floor(GARDEN_BIG.bounds.z0 / 2) * 2 ? A.x1 : Q.x1;
+  // (the row under the yard's north wall, west of the yard: left on the hill it came up to 68.5 and more at the wall's garden face, half a metre before the first level row)
+  if (wider && z === A.footZ && x >= Q.x0 && x <= A.footX1) return Q.y;
+  if (x >= minX && x <= maxX && z >= Q.z0 && z <= Q.z1) return Q.y;
   // Lower the leftover 89-91 m rock stump behind the inner wall (x 42..62, z 898..914) below the 79 m inner wall
   if (inside(St)) return was > St.cap ? St.cap : null;
   return null;
@@ -381,7 +387,7 @@ export function applyPalaceGround(level: Level, rec: StretchRecord): void {
     spawnsOnEdited: spawnsOnEdited.map(String),
     checkpointsOnEdited: checkpointsOnEdited.map(String),
   });
-  applyPalaceSlope(level, rec); // (the hillside outside the west walls: `palaceSlope.ts`)
+  applyPalaceSlope(level, rec, TEMPLE_COURT_GROUND_ON.on && AUTUMN_WIDER_ON.on); // (the hillside outside the west walls: `palaceSlope.ts`)
   applyPalaceBank(level, rec); // (the bank outside the east walls and the brook beside it: `palaceBank.ts`)
   if (TEMPLE_COURT_GROUND_ON.on) dressGardenValley(level); // (their paint, pines and boulders, on the finished ground)
 }

@@ -1,7 +1,8 @@
 // THE GARDEN's FOUR GATES (the user, 2026-12-24: "each section has a door where an enemy group pops out to battle"), one to a season, its leaves shut until its group's turn. ALL FOUR LIE FLUSH IN THE GARDEN's
 // OUTER WALL (the user: "make sure all spawn gates are flush with walls"): the wall runs on beside and above the opening, and the passage goes straight back behind it into a closed room. Spring's is the
-// berserker's (`berserkerGate` in the plan), between two cherries: he leaps down from a niche over it. Summer's is a cave with a stone door at its end, winter's a round stone that rolls aside. Round autumn's the south
-// wall itself steps forward over a broad stretch, in its full height (`stretch`), for right behind that wall runs the lane's gallery; its passage has a double door at its end.
+// berserker's (`berserkerGate` in the plan), between two cherries: he leaps down from a niche over it. Summer's is a cave with a stone door at its end, winter's a round stone that rolls aside. Autumn's
+// lies in the drill yard's north wall, and its room in a closed mass of stone behind it, built with the yard (`autumnWider.ts`); its passage has a double door at its end. (With that switch off the south wall itself
+// steps forward round it over a broad stretch, in its full height: `stretch`.)
 // Every place comes from `gardenPlan.ts` and is read when the garden is built, never while the modules load.
 //
 // Two parts of `buildTempleCourt`, called from there: `gateOpenings` cuts the walls, `gardenDoors` builds what lies behind and before them. The two files import each other, so nothing of templeCourt.ts may be read here
@@ -44,10 +45,10 @@ function wallOf(into: DoorPlace['into']): { thick: number; keeps: 'low' | 'high'
   const { south, east, west } = COURT;
   return into === '+z' ? { thick: r3(south.z1 - south.z0), keeps: 'high' } : into === '-x' ? { thick: r3(east.x1 - east.x0), keeps: 'high' } : { thick: r3(west.x1 - west.x0), keeps: 'low' };
 }
-/** the same gate seen from the outer wall it is cut into: its face there is the garden's own edge, whether the wall steps forward before it or not */
+/** the same gate seen from the outer wall it is cut into: its face there is the garden's own edge, whether the wall steps forward before it or not. Autumn's own, the drill yard's north wall, lies further south: its gate is flush with it */
 function atWall(D: DoorPlace): DoorPlace {
   const { x0, x1, z0 } = GARDEN_PLAN.bounds;
-  return { ...D, face: D.into === '+z' ? z0 : D.into === '+x' ? x0 : x1 };
+  return { ...D, face: D.into === '+z' ? (D.forward ? z0 : D.face) : D.into === '+x' ? x0 : x1 };
 }
 /** Takes the opening's whole width out of the wall, from its foot to its top; returns that top. The south wall and the west wall are older pieces that have their coping already: it is cut with them. The new end gets its own
  *  (`S.coped`). */
@@ -120,12 +121,12 @@ function clearFor({ b }: Site, r: Rect): void {
   b.removeDecor((d) => d.kind !== 'mist' && d.pos.x > r.x0 && d.pos.x < r.x1 && d.pos.z > r.z0 && d.pos.z < r.z1);
 }
 
-/** THE ROOM behind a gate, closed on every side and from above; its floor is the ground. (Where the wall steps forward its mass is the room's walls and ceiling.) Its shut leaves, and an edge he catches on either side of it: over that the wall goes on smoothly, for it is an outer one. */
+/** THE ROOM behind a gate, closed on every side and from above; its floor is the ground. (Autumn's walls and ceiling are the mass of stone it lies in.) Its shut leaves, and an edge he catches on either side of it: over that the wall goes on smoothly, for it is an outer one. */
 function room(S: Site, D: DoorPlace): void {
   const { b } = S, { shell, ledges } = GARDEN_PLAN.doors, K = DOOR_PARTS, E = SCENE_PARTS.edge, floor = GARDEN_PLAN.floor, { half, high } = mouthOf(D), { thick } = wallOf(D.into), head = r3(floor + high);
   const a = D.mid - half, c = D.mid + half, deep = D.into === '+z' ? D.room.z1 - D.room.z0 : D.room.x1 - D.room.x0;
   clearFor(S, D.house);
-  if (!D.forward) {
+  if (D.group !== 3) {
     for (const [u0, u1, w0] of [[a - shell, a, thick], [c, c + shell, thick], [a, c, deep]]) standing(S, behind(D, u0, u1, w0, deep + shell), head, 'stone', K.tag);
     // (spring's ceiling is the niche's floor too)
     const lid = behind(D, a - shell, c + shell, thick, deep + shell);

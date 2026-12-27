@@ -11,6 +11,7 @@
 import type { Level } from '../core/contract';
 import { Heightfield } from '../core/terrain';
 import { RELIEF_OF } from './ascent/build';
+import { AUTUMN_WIDER_ON } from './journey/palace/autumnWider';
 import type { StretchRecord } from './stretch';
 
 export const PALACE_SLOPE_ON = { on: true };
@@ -33,8 +34,8 @@ export const PALACE_SLOPE = {
   z0: 794,
   z1: 910,
   ease: 8,
-  /** where a row starts, just outside the walls: south of `z`, and from there on (winter's west wall begins at z 853) */
-  from: { south: -42, z: 853, north: -60 },
+  /** where a row starts, just outside the walls: south of `z`, and from there on (winter's west wall begins at z 853; with the wider autumn the garden's west wall begins at `wider`) */
+  from: { south: -42, z: 853, wider: 823.5, north: -60 },
   limit: -98,
   /** what stands over `base` keeps `keep` of what it rises over it */
   base: 68.8,
@@ -57,9 +58,10 @@ export const PALACE_SLOPE_OF = new WeakMap<Level, PalaceSlopeRecord>();
 
 type Grid = { heights: { [i: number]: number; length: number }; originX: number; originZ: number; cellSize: number; cols: number; rows: number };
 /** the ground alone, in place: the vertices it changed, each row's last floor vertex, and rows with no hill steep enough inside `limit` */
-export function shapePalaceSlope(t: Grid, opts?: { fallback?: boolean }): { changed: Uint8Array; floor: [number, number][]; open: number[] } {
+export function shapePalaceSlope(t: Grid, opts?: { fallback?: boolean; wider?: boolean }): { changed: Uint8Array; floor: [number, number][]; open: number[] } {
   const S = PALACE_SLOPE;
   const fallback = opts?.fallback ?? true;
+  const north = opts?.wider ?? AUTUMN_WIDER_ON.on ? S.from.wider : S.from.z;
   const cs = t.cellSize;
   const was = Float64Array.from(t.heights as ArrayLike<number>);
   const changed = new Uint8Array(was.length);
@@ -69,7 +71,7 @@ export function shapePalaceSlope(t: Grid, opts?: { fallback?: boolean }): { chan
   // Two-pass floor edge `f(z)`: first find each row's natural steep face, then limit adjacent-row jumps to 1 cell (`cs`) so no step between two rows leaves a standable saddle (e.g. z 884/886 or 896/898).
   const zs: number[] = [];
   for (let z = S.z0; z < S.z1 + S.ease; z += cs) zs.push(z);
-  const x0s = zs.map((z) => (z >= S.from.z ? S.from.north : S.from.south));
+  const x0s = zs.map((z) => (z >= north ? S.from.north : S.from.south));
   const fs = zs.map((z, idx) => {
     const x0 = x0s[idx];
     const h = (x: number) => was[at(x, z)];
@@ -115,10 +117,11 @@ export function shapePalaceSlope(t: Grid, opts?: { fallback?: boolean }): { chan
   return { changed, floor, open };
 }
 
-export function applyPalaceSlope(level: Level, rec: StretchRecord): void {
+/** `wider`: the garden's west wall stands from z 823.5 on (`AUTUMN_WIDER_ON`; not in a comparison build without the garden) */
+export function applyPalaceSlope(level: Level, rec: StretchRecord, wider = AUTUMN_WIDER_ON.on): void {
   if (!PALACE_SLOPE_ON.on) return;
   const t = level.terrain;
-  const { changed, floor, open } = shapePalaceSlope(t);
+  const { changed, floor, open } = shapePalaceSlope(t, { wider });
   const cs = t.cellSize;
   const C = t.cols;
   const hf = new Heightfield(t);

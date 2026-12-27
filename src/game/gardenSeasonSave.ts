@@ -17,7 +17,7 @@ export const GARDEN_SEAL_XZ = { x: 31, z: 866 } as const;
 /** By seasons won: the point he looks at from the seal. */
 export const GARDEN_SEASON_LOOK: Readonly<Record<GardenSeason, { x: number; z: number }>> = {
   1: { x: 54, z: 833 }, // summer's door
-  2: { x: 15.5, z: 839 }, // autumn's
+  2: { x: 15.5, z: 823.5 }, // autumn's
   3: { x: -57, z: 873 }, // winter's
   4: { x: 0, z: 895 }, // the temple's gate
 };

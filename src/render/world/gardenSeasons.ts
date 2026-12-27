@@ -2,6 +2,7 @@ import * as T from 'three';
 import type { Level } from '../../core/contract';
 import { Rng } from '../../core/math';
 import { GARDEN_PLAN } from '../../world/journey/palace/gardenPlan';
+import { AUTUMN_WIDER as autumn, AUTUMN_WIDER_ON } from '../../world/journey/palace/autumnWider';
 import { courtStands, MAINS, palaceLift } from '../../world/journey/palace/courtData';
 
 /** One static field shared by both ink washes, the grove, contacts and VFX.
@@ -10,11 +11,14 @@ export interface GardenSeasons { texture: T.DataTexture; bounds: T.Vector4 }
 
 // The face now contains two non-winter openings. Keep a snow texel
 // beyond the walls, so filtering never stretches those colours outside.
-const {x0:left,x1:right,z0:near,z1:far}=GARDEN_PLAN.bounds;
-const hall=GARDEN_PLAN.hallCorner;
-// The audience hall cuts a rectangular notch out of the south-west corner.
+const {x0:left,x1:right,z0:south,z1:far}=GARDEN_PLAN.bounds;
+const hall=GARDEN_PLAN.hallCorner, wide=AUTUMN_WIDER_ON.on;
+// The missing corner used to be the hall in the west. With the hall gone
+// it is the lane EAST of the tunnel. Positive distances face the garden.
+const near=wide?autumn.z0:south;
+const corner=wide?{x:autumn.x1,z:south,side:-1}:{...hall,side:1};
 function wallDistance(x:number,z:number) {
-  return Math.min(x-left,right-x,z-near,far-z,Math.max(x-hall.x,z-hall.z));
+  return Math.min(x-left,right-x,z-near,far-z,Math.max(corner.side*(x-corner.x),z-corner.z));
 }
 const step=.5;
 const x0=left-step,z0=near-step;
@@ -63,7 +67,10 @@ export function gardenSeasons(level:Level):GardenSeasons|undefined {
     }
     for(let j=0;j<height;j++) {
       const z=z0+j*step;
-      const rim=Math.max(smooth(wallDistance(x,z),0,1.25),mouth(x-sx,z-sz),mouth(z-berserkerGate.z,berserkerGate.x-x));
+      // The expanded court has masonry immediately outside the face. Fade
+      // under that stone, not on the walkable floor (including the gate).
+      const court=wide && x>=left && x<=autumn.x1 && z>=near && z<=autumn.west.z1;
+      const rim=court?1:Math.max(smooth(wallDistance(x,z),0,1.25),mouth(x-sx,z-sz),mouth(z-berserkerGate.z,berserkerGate.x-x));
       const north=smooth(z,divide-band,divide+band);
       const k=4*(i+j*width);
       // Quantize cumulative weights so that the four bytes sum to exactly 255.
@@ -161,11 +168,13 @@ export const gardenGLSL=`
       // powder turns that filter guard into a white stripe. On the inside
       // face only, carry the adjoining turf all the way to the masonry.
       const vec2 lo=vec2(${left.toFixed(1)},${near.toFixed(1)}),hi=vec2(${right.toFixed(1)},${far.toFixed(1)});
-      const vec2 notch=vec2(${hall.x.toFixed(1)},${hall.z.toFixed(1)});
-      if(newLook && all(greaterThanEqual(xz,lo)) && all(lessThanEqual(xz,hi)) && any(greaterThanEqual(xz,notch))) {
+      const vec2 notch=vec2(${corner.x.toFixed(1)},${corner.z.toFixed(1)});
+      const float side=${corner.side.toFixed(1)};
+      vec2 inset=(xz-notch)*vec2(side,1.);
+      if(newLook && all(greaterThanEqual(xz,lo)) && all(lessThanEqual(xz,hi)) && max(inset.x,inset.y)>=0.) {
         xz=clamp(xz,lo+1.5,hi-1.5);
-        if(all(lessThan(xz,notch+1.5))) {
-          if(xz.x-notch.x>xz.y-notch.y) xz.x=notch.x+1.5;
+        if(max(inset.x,inset.y)<1.5) {
+          if(inset.x>inset.y) xz.x=notch.x+side*1.5;
           else xz.y=notch.y+1.5;
         }
       }

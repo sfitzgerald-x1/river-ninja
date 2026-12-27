@@ -9,7 +9,7 @@ import { bowInside, fanRun, footPlace, forgetFan, spread, tideFan } from './tide
 import { TideChain } from './tides';
 import { DrillYard } from './drillYard';
 import { passes, spots } from './tidePlaces';
-import { isPhantom } from '../phantom';
+import { isPhantom, PHANTOM_AI } from '../phantom';
 import { battleOf, companiesOf, edgeBetween, setBridgeFight, groundParts, inPassage, onActiveGround, onGround, setActiveActGround, setArrivedInAct, setBattleAsleep, setBattleWon, setCompanyFallen, setCompanyWaits, setGroundPartOff, setStandsBy, setYardAlarm, tellAcrossYard, standsBy, struckStandingBy, type BattleCompany, type BattlePassageV2, type GardenActV2, type GardenBattleV2 } from '../shared/battle';
 import type { HitResultEx } from '../shared/damage';
 import { isBossActor } from '../shared/enemy';
@@ -20,7 +20,8 @@ import { isSorcerer } from '../sorcerer';
 import { isWisp, WispCoven, type Escort } from '../wisp';
 import { AheadOfBattle, type AheadAct } from './aheadOfBattle';
 import { cutOffFor, setCutOff } from './cutOff';
-import { isNinja } from './ninja';
+import { isNinja, NINJA_AI } from './ninja';
+import { slashReach } from './tactics';
 import { squadFor } from './squad';
 // (imported by its own path, not through ./index: the other classes import that)
 export { cutOffFor };
@@ -141,8 +142,9 @@ export interface ActLater {
 /** Holds `caster` (far-lane turn.hold) while `whileAlive` lives and the player's last grounded floor lies inside `box`. */
 export interface ActCasterHold { readonly caster: number; readonly whileAlive: number; readonly box: Box3 }
 /** A LEADER WHO STANDS BY AT FIRST: until `count` of `fallen` are down, `id`, a main of the act, begins nothing and turns every blow and star of the player's as whoever stands by
- *  does (setStandsBy: a parry). Unlike Battle.standBy no blow makes them join. Free from the step in which the last of the `count` falls. */
-export interface ActLeaderHold { readonly id: number; readonly fallen: readonly number[]; readonly count: number }
+ *  does (setStandsBy: a parry). Unlike Battle.standBy no blow makes them join. Free from the step in which the last of the `count` falls,
+ *  or, with `withTide`, as soon as that tide of the act (1 the first) comes out of its place, whichever is first. */
+export interface ActLeaderHold { readonly id: number; readonly fallen: readonly number[]; readonly count: number; readonly withTide?: number }
 /** `mains`: the act is over when all of these have fallen, not its keeper alone; whoever else is left then runs. `maxAlive`: how many of the acts' people are up at once.
  *  `holds`: stair heads, bridges and feet of climbs (each a feet position) that fodder off its turn takes and holds in his view (Battles.cutOffs). Absent: nobody does. */
 export type GardenActV3 = GardenActV2 & { holds?: readonly Vec3[]; mains?: readonly number[]; maxAlive?: number; swell?: ActSwell; refill?: ActRefill; later?: readonly ActLater[]; casterHold?: ActCasterHold; leaderHold?: ActLeaderHold; whitesUp?: number; /** (`mains` with `ends: 'all'`) these never keep the act open: once it ends they break off with the stragglers (archers left at their posts). Absent = everybody counts. */ leaves?: readonly number[] };
@@ -222,6 +224,7 @@ export function gardenProblems(b: Battle, spawned: Iterable<number> = [], whites
     const wall = waves[i]?.ids.length ?? 0, all = wall + (a.company?.length ?? 0) + (a.keeper === undefined ? 0 : 1) + (a.second === undefined ? 0 : 1);
     if (a.second !== undefined && a.keeper === undefined) out.push(`${name}: act ${i + 1} has a second but no keeper.`);
     if (a.press !== undefined && !(a.press >= 1)) out.push(`${name}: act ${i + 1} lets ${a.press} press him.`);
+    if (a.laneGap !== undefined && (!Number.isFinite(a.laneGap) || a.laneGap < 0)) out.push(`${name}: act ${i + 1} needs a finite, non-negative laneGap.`);
     if (a.laneSep !== undefined && (!Number.isFinite(a.laneSep) || a.laneSep < (b.lanes?.sep ?? TURN.laneSepSec))) out.push(`${name}: act ${i + 1} needs a finite laneSep at least as long as the battle's.`);
     if (isV3(a)) out.push(...wavesProblems(b as GardenBattleV3, a, `${name}: act ${i + 1}`, [...(waves[i]?.ids ?? []), ...(a.company ?? [])], outsiders));
     else {
@@ -249,6 +252,7 @@ export function gardenProblems(b: Battle, spawned: Iterable<number> = [], whites
       if (!mustsOf(a).includes(lh.id)) out.push(`${its} holds ${lh.id}, who is not a main of the act.`);
       for (const id of lh.fallen) if (id === lh.id || !theirs.has(id)) out.push(`${its} counts ${id}, who is ${id === lh.id ? 'the held one' : 'not in the act'}.`);
       if (!Number.isInteger(lh.count) || lh.count < 1 || lh.count > new Set(lh.fallen).size) out.push(`${its} waits for ${lh.count} fallen, but it must be 1 to ${new Set(lh.fallen).size}.`);
+      if (lh.withTide !== undefined && !(Number.isInteger(lh.withTide) && lh.withTide >= 1 && lh.withTide <= (a.tides?.of.length ?? 0))) out.push(`${its} waits for tide ${lh.withTide}, but the act has ${a.tides?.of.length ?? 0}.`);
     }
     if (a.whitesUp !== undefined) {
       const nonMains = [...new Set([a.keeper, a.second, ...(a.company ?? []), ...reservesOf(a), ...(waves[i]?.ids ?? [])].filter((id): id is number => id !== undefined && !(a.mains ?? []).includes(id)))];
@@ -318,6 +322,8 @@ function wavesProblems(b: GardenBattleV3, a: GardenActV3, its: string, stock: re
     const { of, from, opening = 1, half, halfFirst, lastManSec = 3 } = a.tides;
     if (from.length !== of.length || !Number.isInteger(opening) || opening < 1 || opening > of.length || new Set(from.slice(0, opening)).size !== opening ||
         !Number.isFinite(lastManSec) || lastManSec < 0 || (maxAlive ?? GARDEN.maxAlive) < 4) out.push(`${its}: invalid tide count, opening, timeout or cap.`);
+    if (a.tides.breathSec !== undefined && (!Number.isFinite(a.tides.breathSec) || a.tides.breathSec < 0)) out.push(`${its}: breathSec must be finite and non-negative.`);
+    if (a.tides.endWithMains && a.tides.afterMains) out.push(`${its}: endWithMains and afterMains cannot be used together.`);
     if (a.tides.clear !== undefined && !(Number.isFinite(a.tides.clear) && a.tides.clear >= 0)) out.push(`${its}: invalid tide clearance.`);
     of.forEach((ids, i) => {
       const other = a.tides!.or?.[i];
@@ -656,6 +662,8 @@ class Garden {
     const soon = new Set((a.later ?? []).filter((l) => !this.setOff.has(l) && this.setOffByFall(l, fallen)).flatMap((l) => l.ids));
     // (`leaves`: the captain, 25 Dec, of spring: "won when the last blade of the second half is down"; summer: every blade and the sorcerer, the archers break off)
     const left = this.people(k).filter((id) => !a.leaves?.includes(id) && !fallen.has(id) && !this.broken.has(id) && (soon.has(id) || this.queued(id) || this.coming(id, fallen) || (up.has(id) && (this.called.has(id) || !this.actOf.has(id)))));
+    // No new tide after the mains: fight everyone already here except the named leavers and lost pursuers.
+    if (a.tides?.endWithMains) return !left.some(id => this.tides?.counts(id));
     return left.length <= GARDEN.stragglers;
   }
   private areDown(ids: readonly number[], fallen: ReadonlySet<number>): boolean {
@@ -720,6 +728,7 @@ class Garden {
     this.bindTideTurn(null);
     this.warnedAt.clear();
     squadFor(world, this.groupId).turn?.setLaneSep(null);
+    squadFor(world, this.groupId).turn?.setLaneGap(null);
     if (this.moves) {
       this.arrived.clear();
       setArrivedInAct(world, this.groupId, null);
@@ -808,6 +817,20 @@ class Garden {
       this.holdTo(turn, id, joinAt);
       this.rouse(ctx, a);
     }
+    if (this.tides && this.fellT === null) {
+      this.tides.stopIfWon(fallen);
+      if (this.tides.spec.breathSec !== undefined && ctx.player) {
+        const p = ctx.player.pos;
+        for (const ids of this.tides.spec.of) for (const id of ids) {
+          const admitted = this.called.get(id);
+          if (admitted === undefined || fallen.has(id)) continue;
+          const a = up.get(id), d = a ? distXZ(a.pos, p) : Infinity;
+          // Bows use the lane's own draw check below, not another ray or a guess from distance.
+          const near = !!a && !isArcher(a) && Math.abs(a.pos.y - p.y) <= NINJA_AI.meleeLevel && d <= (isPhantom(a) ? PHANTOM_AI.groundLeapMax : slashReach());
+          this.tides.track(id, this.t, admitted, d, near, this.led.has(id));
+        }
+      }
+    }
     // THE ACTS
     if (this.act === 0) {
       this.leaveOut(ctx, up, fallen, turn, out);
@@ -843,6 +866,7 @@ class Garden {
     const big = isV3(this.acts[this.act - 1]);
     if (big) {
       for (const id of this.roster(this.act - 1)) if (up.has(id) && !this.called.has(id) && !this.broken.has(id)) this.wait(ctx, id, turn);
+      if (this.actT === 0) this.tides?.stopIfWon(fallen);
       if (this.tides?.pending() && this.fellT === null) {
         // A main takes his place before the four, even on the step their sign expires.
         // A door main reserves it by starting his own sign; living() counts both forms.
@@ -880,6 +904,7 @@ class Garden {
     if (big && (now === undefined || !up.has(now))) now = this.acts[this.act - 1].mains?.find((id) => up.has(id) && !watching(id) && !this.stands.has(id) && !this.waiting.has(id) && !this.broken.has(id) && !this.far.has(id));
     turn?.stage(now !== undefined && up.has(now) ? now : null, new Set([...this.called.keys()].filter((id) => id !== now && !watching(id) && !this.broken.has(id) && !this.far.has(id) && (!up.has(id) || onFoot(up.get(id)!)))), this.acts[this.act - 1]?.press);
     turn?.setLaneSep(this.fellT === null ? this.acts[this.act - 1]?.laneSep ?? null : null);
+    turn?.setLaneGap(this.fellT === null ? this.acts[this.act - 1]?.laneGap ?? null : null);
     let share = caster !== undefined && this.casterHeld !== caster && up.has(caster) && this.landed.has(caster) && !this.broken.has(caster) && !this.stands.has(caster) ? caster : null;
     // Autumn's Sorceress is placed, not called, so she never enters `landed`. Only the act's own keeper can inherit the share, not a second or another main.
     if (caster === undefined && this.fellT === null) {
@@ -910,7 +935,7 @@ class Garden {
   /** THE LEADER WAITS (act.leaderHold). The mark is set anew in every step: a blow marks whoever stands by as struck, and this one must not join for it. */
   private holdLeader(ctx: SimContext, up: ReadonlyMap<number, Member>, fallen: ReadonlySet<number>, turn: SharedTurn | null): void {
     const h = this.act > 0 && this.fellT === null ? this.acts[this.act - 1].leaderHold : undefined;
-    if (h && up.has(h.id) && !this.waiting.has(h.id) && !this.broken.has(h.id) && h.fallen.filter((id) => fallen.has(id)).length < h.count) {
+    if (h && up.has(h.id) && !this.waiting.has(h.id) && !this.broken.has(h.id) && h.fallen.filter((id) => fallen.has(id)).length < h.count && !(h.withTide && this.tides?.spec.of[h.withTide - 1]?.some((id) => this.called.has(id)))) {
       this.leaderHeld = h.id;
       setStandsBy(ctx.physics, h.id, true);
       turn?.hold(h.id, ctx.time + GARDEN.leaderGathers);
@@ -992,7 +1017,11 @@ class Garden {
         const i = b ? order.indexOf(b.id) + 1 : 0;
         next = keep ? b.id : [...order.slice(i), ...order.slice(0, i)].find((id) => landed.includes(id));
       } else {
-        const could = (id: number) => up.get(id)!.couldDraw?.(ctx) ?? true;
+        const could = (id: number) => {
+          const ready = up.get(id)!.couldDraw?.(ctx) ?? true;
+          if (ready) this.tides?.inReach(id, this.t);
+          return ready;
+        };
         const visible = (id: number) => inMemberPicture(ctx, up.get(id)!);
         // A visible nominee keeps her turn. Reconsider an unseen one as soon as another comes into view.
         const incumbent = keep && could(b.id) ? b.id : undefined;
@@ -1181,6 +1210,7 @@ class Garden {
         this.bridgeActivity(enemyId);
         this.warnedAt.set(enemyId, this.t);
         this.tides?.activity(enemyId, this.t);
+        if (this.far.has(enemyId)) this.tides?.inReach(enemyId, this.t);
       }
     }));
     if (this.hides.size || waves?.length) offs.push(ctx.events.on('hit', ({ attackerId, targetId, damage }) => {

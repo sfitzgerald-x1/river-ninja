@@ -109,15 +109,23 @@ const maple = [[1,0],[.34,.22],[.53,.79],[.04,.41],[-.34,.73],
   [-.29,0],[-.34,-.73],[.04,-.41],[.53,-.79],[.34,-.22]];
 const ginkgo = [[.66,-.72],[.96,-.42],[1,-.1],[.64,0],[.98,.32],[.68,.72]];
 
-function drift(g:Foliage, r:Rng) {
+export function deckMaples() {
+  const g=new Foliage();
+  drift(g,new Rng(367),true);
+  const leaves=g.finish();
+  return leaves.setAttribute('patina',leaves.attributes.color);
+}
+
+function drift(g:Foliage, r:Rng, deck=false) {
   const phase = r.next()*tau;
-  for (let i=0;i<36;i++) {
-    const fan = i%3!==0, edge = fan ? ginkgo : maple;
+  const count=deck?3:12;
+  for (let i=0;i<3*count;i++) {
+    const fan = !deck && i%3!==0, edge = fan ? ginkgo : maple;
     const tint = new Color(r.pick(fan?amber:scarlet));
     // Three loose pools with stray leaves trailing downwind.
-    const x = (Math.floor(i/12)-1)*.91+r.range(-.48,.48);
+    const x = (Math.floor(i/count)-1)*.91+r.range(-.48,.48);
     const z = .15*Math.sin(4*x+phase)+r.range(-.245,.245);
-    const p = new V(x,r.range(.015,.057),z);
+    const p = new V(x,deck?.006:r.range(.015,.057),z);
     const a = r.range(-1.1,1.1)+(r.chance(.23)?Math.PI:0);
     const length = r.range(.124,.212), curl = r.range(.014,.035);
     const root = g.point(p,tint,.56);

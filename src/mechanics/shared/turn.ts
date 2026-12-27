@@ -277,6 +277,17 @@ export class SharedTurn {
     this.there = on;
     this.thereRun = 0;
   }
+  /** Does he hold one of the pressing places now, and is he not on his way out of it? READ-ONLY, for a count or a row that wants to tell a man with a place from
+   *  one who merely stands near (`mayPress` asks FOR a place and may grant one or make room; this never changes anything). One who is leaving still takes up
+   *  room but may no longer press: false. An act's keeper has one whenever `mayPress` would let him (not in an opening that is one man's alone).
+   *  With no pressing limit in force nobody holds a place: false. Ask it of the living only: an abandoned entry lasts two steps. */
+  hasPlace(id: number, now: number): boolean {
+    const P = this.limit(now);
+    if (!P) return false;
+    if (this.keeper !== null && id === this.keeper && P !== TURN.alone) return true;
+    const p = this.places.get(id);
+    return !!p && Number.isNaN(p.leaving);
+  }
   private isThere(id: number, now: number): boolean {
     const p = this.places.get(id), P = this.limit(now);
     return !!p && !!P && Number.isNaN(p.leaving) && p.dist <= P.within + EPS;
@@ -467,6 +478,10 @@ export class SharedTurn {
    *  goes on as it was let. Does nothing in a battle without a far lane, and nothing where nobody calls it: the Watch and spring keep their second. */
   setLaneSep(sep: number | null): void {
     if (this.far) this.far.sep = sep ?? this.spec.lanes?.sep ?? TURN.laneSepSec;
+  }
+  /** THE FAR LANE's PAUSE, FOR A PART OF A BATTLE (as setLaneSep, and called where that is): s after an attack of the far lane that was let go before its next one. null: the battle's own `lanes.gap` again. */
+  setLaneGap(gap: number | null): void {
+    if (this.far) this.far.gap = gap ?? this.spec.lanes?.gap ?? this.spec.gap;
   }
   /** (setLaneSep) s between any two hits of different enemies as it stands; null: one lane. */
   get laneSep(): number | null {

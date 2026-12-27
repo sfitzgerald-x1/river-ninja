@@ -74,6 +74,9 @@ export const SORCERESS = {
   perch: { range: 40 }, // m: from up there she casts no farther
   flees: { beyond: 40, after: 2.0 }, // m, s: whom she lets go
   whole: 6.0, // s off her ground, and she is whole again
+  // HIS LENS AT HIS BACK (the captain, 26 Dec: "the camera has no room" must never mean that he is left in peace): nearer than so many m to his shoulder (6.5 in the
+  // open), and she not whole in his picture for so many s: then her three lights may begin outside it, with their whole warning and the mark at her place
+  cramped: { lens: 3.0, after: 6.0 },
   under: 0.3, // * s a spell is due while he is so far under her that he does not see her whole: then she dashes out (CLOSE.leave)
   stray: 0.05, // m short of her height at which a spell may begin
 } as const;
