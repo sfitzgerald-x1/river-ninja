@@ -110,4 +110,10 @@ describe("the garden's gates in its scenes", () => {
     for (const at of [0.9, 3.8]) all[`skipped at ${at} s`] = scene(page(g), g, at);
     expect(all).toEqual({ seen: [], 'after a death': [], 'skipped at 0.9 s': [], 'skipped at 3.8 s': [] });
   });
+
+  it("summer's eight come out of its gate in the scene", T, () => {
+    const p = page(2);
+    scene(p, 2);
+    expect([3090, 3091, 3092, 3093, 3279, 3280, 3281, 3282].filter((id) => !p.sim.actors.some((a) => a.id === id))).toEqual([]);
+  });
 });
