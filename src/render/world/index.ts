@@ -688,7 +688,7 @@ export class InkWorldRenderer implements WorldRenderer {
     if(shoots.length) for(const drift of mixedDrifts(level.decor,terrain,paths))
       batch(drift.pos,f=>f.litter(drift.geometry,true),true);
     const covered=new Set<Level['decor'][number]>();
-    const slopes=woods==='full'?mountainside(level,terrain,paths,false,covered):[];
+    const slopes=woods==='off'?[]:mountainside(level,terrain,paths,woods==='light',covered);
     for(const stand of slopes) {
       // Leave the mesh's own visibility to terrain occlusion.
       const group=new T.Group();
