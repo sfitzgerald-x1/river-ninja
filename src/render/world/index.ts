@@ -10,6 +10,7 @@ import { FindStones } from './hiddenStar';
 import { tributaries } from './tributary';
 import { alarmPapers } from './alarmPapers';
 import { BehindHills } from './behindHills';
+import { CoarseGround } from './coarseGround';
 import { drinkingWells } from './drinkingWell';
 import type { BattleView, CharacterView, GameEvents, Level, ProjectileView, Solid, WorldRenderer } from '../../core/contract';
 import type { EventBus } from '../../core/events';
@@ -170,6 +171,7 @@ export class InkWorldRenderer implements WorldRenderer {
   /** The building batches no hill may hide are drawn, the others not. */
   private hills?: BehindHills;
   private valleys?: BehindHills;
+  private coarse?: CoarseGround;
   /** The figures ask it (characters/index.ts), through the scene. */
   private standing?: BehindHills;
   private ponds: Pond[] = [];
@@ -878,6 +880,7 @@ export class InkWorldRenderer implements WorldRenderer {
     // The ground itself: whole valleys lie behind the next ridge.
     this.valleys = new BehindHills(level.terrain, [], hills);
     for (const { mesh } of blocks) this.valleys.add(mesh);
+    this.coarse = new CoarseGround(blocks.map(b => b.mesh));
     const standing = this.standing = new BehindHills(level.terrain, [], hills);
     scene.userData.behindHill = standing.hides.bind(standing);
     // The two heaviest single pieces beside the building batches. The furrows' shape comes from a worker.
@@ -1134,6 +1137,7 @@ export class InkWorldRenderer implements WorldRenderer {
     const simDt=this.rustle?.update(time);
     this.hills?.update(camera.position, !!camera.userData.overview);
     this.valleys?.update(camera.position, !!camera.userData.overview);
+    this.coarse?.update(camera, this.renderer?.domElement.height ?? 1080);
     this.standing?.update(camera.position);
     for (const mesh of this.rubble) mesh.visible = mesh.geometry.boundingSphere!.distanceToPoint(camera.position) < 55;
     // Beyond the shadow receivers' range a crease is subpixel. Hysteresis
@@ -1234,7 +1238,7 @@ export class InkWorldRenderer implements WorldRenderer {
     this.sun?.shadow.dispose(); this.sun = undefined; this.grove = undefined; this.stems = undefined;
     this.cover = [];
     this.keepVisible = undefined;
-    this.gates.clear(); this.root.clear(); this.animated = []; this.rubble = []; this.hills = this.valleys = this.standing = undefined; this.opening=undefined; this.detailPairs = [];
+    this.gates.clear(); this.root.clear(); this.animated = []; this.rubble = []; this.hills = this.valleys = this.standing = undefined; this.coarse?.dispose(); this.coarse = undefined; this.opening=undefined; this.detailPairs = [];
     this.wheel=undefined;
     this.snowBanks=undefined;
     this.hearth = undefined; this.village=undefined; this.stables=[]; this.slopes=[]; this.tracks=undefined;
