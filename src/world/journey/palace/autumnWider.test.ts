@@ -93,7 +93,7 @@ describe('the wider autumn', () => {
   it('a red finds his way from the lawn into the pagoda\'s upper room, onto its balcony and down again, also to somebody in the far west', T, () => {
     // GUARDS AUTUMN_PAGODA_X: off the planner's grid the stairs are no way (two reds stood in the upper room for a whole season, and the next tides never came)
     const [x, z] = GARDEN_PLAN.pagoda, inside = new PhysicsWorld({ ...L, solids: L.solids.filter((s) => !/pagoda-(door|shutter)/.test(s.tag ?? '')) });
-    const on = (px: number, pz: number, y: number) => ({ x: px, y: inside.groundHeight(px, pz, y + up).y, z: pz }), room = on(x - 4, z + 0.3, 73.5), lawn = on(x + 14, z + 9, 69), west = on(-45, 838, 69);
+    const on = (px: number, pz: number, y: number) => ({ x: px, y: inside.groundHeight(px, pz, y + up).y, z: pz }), room = on(x - 4, z + 0.3, 73.5), lawn = on(x + 14, z + 9, 69), west = on(-52, 838, 69);
     expect(room.y - up, 'the upper room').toBeGreaterThan(72);
     const balcony = [[0, 6.4], [7.6, 6.4], [7.6, 0], [-7.6, 0], [0, -6.4]].map(([a, b]) => on(x + a, z + b, 73.5));
     expect(balcony.every((q) => Math.abs(q.y - room.y) < 0.1), 'the balcony lies level with the room').toBe(true);
@@ -107,7 +107,7 @@ describe('the wider autumn', () => {
 
   it('the real player walks from the maples through the old lane and hall to the west wall and back', T, () => {
     // (south between the maples first, then along the old lane)
-    const way = [[20, 845], [22, 838], [20, 829], [-20, 829], [-55, 840], [-50, 825], [10, 825]].map(([x, z]) => ({ x, z }));
+    const way = [[20, 845], [22, 838], [20, 829], [-20, 829], [-30, 827.3], [-52, 827.3], [-54, 836], [-52, 827.3], [-30, 827.3], [10, 825]].map(([x, z]) => ({ x, z }));
     const sim = new Sim(structuredClone(L)), p = createPlayer({ spawn: { x: 20, y: 68 + up + 0.02, z: 845 }, yaw: Math.PI });
     sim.add(p);
     let low = Infinity, high = -Infinity;

@@ -10,8 +10,8 @@ export const AUTUMN_WIDER_ON = { on: true };
 export const AUTUMN_WIDER = {
   /** the court's faces: its west wall's, the drill yard's north wall's and the tunnel's */
   x0: -57, z0: 823.5, x1: 28.5,
-  /** THE NEW WEST WALL, flush with winter's (`WEST.west`), up to where that one begins. South of `z0` its corner is the yard's north wall */
-  west: { x0: -58, x1: -57, z1: 853, top: 81 },
+  /** THE NEW WEST WALL, flush with winter's (`WEST.west`), up to where that one begins. 82.5 = 11.1 m over the maple hall's 71.4 gallery (≥ 10.8 Phase rule). South of `z0` its corner is the yard's north wall */
+  west: { x0: -58, x1: -57, z1: 853, top: 82.5 },
   /** THE DRILL YARD's NORTH WALL, z 822 to 823.5, from the west wall's outer face to the tunnel; the masses before it (G-D's old house, autumn's gate) are as high */
   northTop: 84,
   /** AUTUMN's GATE stands in the yard's north rampart (W2), which it cuts in two: closed stone from the yard's floor up. `open`: its passage, up to `head`; `back`: the inner face of the wall behind the room */
