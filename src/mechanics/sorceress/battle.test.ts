@@ -184,6 +184,20 @@ describe('the shared turn', { timeout: 180_000 }, () => {
       vi.restoreAllMocks();
     }
   });
+
+  it('on the blades\' lane (outside lanes.far), the archers\' budget does not refuse her even without caster\'s share', () => {
+    const had = PRESSURE.k;
+    PRESSURE.k = 0;
+    try {
+      const d = battling({ lanes: { far: [999], sep: 1 } });
+      vi.spyOn(turnOf(d), 'farDue').mockReturnValue(false);
+      d.until(() => false, 6);
+      expect(casts(d.she)).toBeGreaterThan(0);
+    } finally {
+      PRESSURE.k = had;
+      vi.restoreAllMocks();
+    }
+  });
 });
 
 // ---------------------------------------------------------------- she alone in a battle
