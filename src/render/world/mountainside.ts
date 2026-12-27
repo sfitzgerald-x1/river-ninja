@@ -144,16 +144,20 @@ class Stand {
     const dx=r.range(-.06,.06)*h,dz=r.range(-.06,.06)*h,width=r.range(.23,.32)*h;
     this.stem(x,y-.7,z,dx,h+.5,dz,.026*h);
     const green=r.pick(pine),spin=r.next()*tau;
+    // Both hunting trails look straight up into the lower whorls.
+    // Separate the spokes there: the sky must show between boughs,
+    // rather than one dark disc from the trunk to the tips.
+    const overhead=z>557&&z<699&&y<112&&(x>95||x< -52);
     for(let j=0;j<4;j++) {
       const n=12-2*j,t=.22+j*.173,w=width*(1-.21*j),a=spin+j*2.4;
       const cx=x+dx*t,cy=y+h*t,cz=z+dz*t,b=this.xyz.length/3;
       this.tint.setHex(green);
-      this.pt(cx,cy+.06*h,cz,.34);
+      this.pt(cx,cy+(overhead?-.036:.06)*h,cz,.34);
       this.tint.setHex(0xf1f8ff);
       this.pt(cx+dx*.29,cy+h*(j===3?.31:.34),cz+dz*.29,1.46);
       for(let k=0;k<n;k++) {
         const angle=a+(k+r.range(-.22,.22))*tau/n;
-        const span=w*(k%2?r.range(.39,.73):r.range(.81,1.26));
+        const span=k%2 ? w*(overhead?r.range(.11,.26):r.range(.39,.73)) : w*r.range(.81,1.26);
         const px=Math.cos(angle)*span,pz=Math.sin(angle)*span;
         const py=cy-.34*span+r.range(-.032,.032)*h;
         this.tint.setHex(green);
@@ -370,10 +374,13 @@ export function mountainside(level:Level,terrain:Heightfield,paths:WalkingPaths,
     const r=new Rng(Math.round(x*773+z*34917));
     cells.add(key(x,z));
     if(snowy) {
-      if(pine)s.fir(r,x,y,z,height);
+      // Dwarf trees on the near lip. The bare forks need no floating
+      // tuft at their roots when silhouetted against the sky.
+      const lip=z>557&&z<699&&y<99&&(x>95||x< -52);
+      if(pine)s.fir(r,x,y,z,lip?Math.min(height,6.2+(y-78)*.29):height);
       else {
         s.winterFork(r,x,y,z,height*.85);
-        s.copse(r,x,y-.6,z,w*.83,ink,1);
+        if(!lip)s.copse(r,x,y-.6,z,w*.83,ink,1);
       }
       return;
     }
@@ -390,7 +397,7 @@ export function mountainside(level:Level,terrain:Heightfield,paths:WalkingPaths,
     eastBank.fir(r,x,y,z,h);
     for(const offset of [-1.1,1.3]) {
       const v=z+offset;
-      eastBank.copse(r,x,terrain.height(x,v),v,1.15,0x2a4540,1);
+      eastBank.fir(r,x,terrain.height(x,v),v,1.65);
     }
   }
   // From the stables the west escarpment is seen in profile. The crest

@@ -32,6 +32,7 @@ import { intervalAllows } from '../phantom';
 import { battleOf, closedGround, edgeBetween, inArena, nearestInArena, standsBy } from '../shared/battle';
 import { StallClock } from '../shared/stallClock';
 import { findLevelRiseSpot, GhostWallRouter } from './wallRoute';
+import { cemeteryGraves } from './cemeteryGraves';
 import { deliverHit, makeHit } from '../shared/damage';
 import { boxInWedge, facingWedge, hostileTo, swipePlaneNormal, targetsInWedge, type Wedge } from '../shared/hitbox';
 import { isUnstandableTop, onCapAt } from '../shared/kinematics';
@@ -396,7 +397,7 @@ export function wedgesProvablyApart(w1: Wedge, w2: Wedge, r: number, h: number, 
 export class WispActor implements Actor {
   readonly kind = 'ninja' as const;
   readonly faction = 'enemy' as const;
-  readonly groupId: number | undefined;
+  groupId: number | undefined;
   readonly pos: Vec3;
   readonly vel: Vec3 = { x: 0, y: 0, z: 0 };
   yaw: number;
@@ -457,9 +458,9 @@ export class WispActor implements Actor {
 
   constructor(
     readonly id: number,
-    readonly host: WispHost,
+    public host: WispHost,
     at: Vec3,
-    private readonly coven: WispFlock,
+    private coven: WispFlock,
     /** the phantom it rose from (null: the free wisp) */
     readonly fromPhantom: number | null,
     faceTo: Vec3,
@@ -524,6 +525,28 @@ export class WispActor implements Actor {
   }
 
   /** Fade out now (a hit, the fight's end): harmless and untargetable from this tick; a charge not yet lit is called off. */
+  /** Handover from ambient cemetery ghosts into the Hollow Ronin's fight: preserves an active rise,
+   *  cancels any open windup/dash/cut, releases old flock/turn bindings, and rebinds host + coven. */
+  rebind(host: WispHost, coven: WispFlock, ctx: SimContext): void {
+    if (this.seq === 'dissolve' || this.seq === 'gone') return;
+    if (this.seq === 'windup' || this.seq === 'dash' || this.seq === 'cut') {
+      this.callOffTell(ctx);
+      this.cancelMarks(ctx);
+      this.coven.releaseCharge(this, ctx.time);
+      this.a = this.b = null;
+      this.seq = 'hover';
+      this.t = 0;
+      this.cooldown = Math.max(this.cooldown, WISP.charge.first);
+    } else {
+      this.coven.releaseCharge(this, ctx.time);
+    }
+    this.host.wispSquad()?.leave(this.id);
+    this.host = host;
+    this.coven = coven;
+    this.groupId = host.battleGroup;
+    host.wispSquad()?.join(this);
+  }
+
   dissolve(ctx: SimContext): void {
     if (this.seq === 'dissolve' || this.seq === 'gone') return;
     this.callOffTell(ctx);
@@ -1219,11 +1242,28 @@ export class WispCoven implements WispFlock {
   private freeUsed = false;
   private riseFrom = Infinity;
   private lastRise = -Infinity;
+  /** Next continuous grave rise time (Hollow Ronin's cemetery fight, 8..10 s cadence). */
+  private nextGraveAt = Infinity;
+  private graveCursor = 0;
+  private gravesCache: { level: unknown; list: Vec3[] } | null = null;
+  /** Configurable grave-rise interval (s); default 8..10 s (Captain b8048888: raise to 8..12 s if too hard). */
+  graveGapMin = 8;
+  graveGapMax = 10;
   private chargeOwner: WispActor | null = null;
   /** sim time of the last update (the wisps' animation clock) */
   now = 0;
   /** Bench counters for the fight. */
-  readonly stats = { risen: 0, free: 0 };
+  readonly stats = { risen: 0, free: 0, adopted: 0, graveRisen: 0 };
+  /** Pending grave-scan remaining budget across ticks (strictly <= 8 probes per step, matching CemeteryWisps). */
+  private graveScanLeft = 0;
+  private gravePhase: 'graves' | 'props' | 'court' = 'graves';
+  private graveFallback: Vec3 | null = null;
+  private repeatVis: Vec3 | null = null;
+  private noVisibleSince = NaN;
+  private lastGraveSpot: Vec3 | null = null;
+  private propsCache: { level: SimContext['level']; list: readonly { x: number; y: number; z: number; r: number }[] } | null = null;
+  /** Whether continuous grave rises are active on this coven (also gates in-picture windup check behind stones). */
+  private graveMode = false;
 
   /** `from` (a battle's wisps): one always rises as it begins, and each fallen member's rises there, not where he fell.
    *  `shown` (Battle.opening): the first one rises at a distance, in the player's view, if there is such a place. */
@@ -1245,8 +1285,12 @@ export class WispCoven implements WispFlock {
     return this.riseFrom !== Infinity;
   }
   chargeFree(w: WispActor): boolean {
-    return this.chargeOwner === null || this.chargeOwner === w;
+    if (this.chargeOwner !== null && this.chargeOwner !== w) return false;
+    // In grave-wisp fights (cemetery stones), never begin an unseen charge behind a haka or out of picture
+    if (this.graveMode && this.lastCtx && !inPicture(this.lastCtx, { x: w.pos.x, y: w.pos.y + WISP.chest, z: w.pos.z })) return false;
+    return true;
   }
+  private lastCtx: SimContext | null = null;
   claimCharge(w: WispActor): void {
     this.chargeOwner = w;
   }
@@ -1259,16 +1303,58 @@ export class WispCoven implements WispFlock {
     return this.wisps.filter((w) => w.active());
   }
 
-  /** Every step (his second half, alive and engaged): note escort deaths, raise the next wisp when it is due. */
-  update(ctx: SimContext, escorts: readonly Escort[], canRise: boolean): void {
+  /** Cached authored cemetery graves (`haka`) for `level`. */
+  gravesOf(level: SimContext['level']): readonly Vec3[] {
+    if (!this.gravesCache || this.gravesCache.level !== level) {
+      this.gravesCache = { level, list: cemeteryGraves(level) };
+    }
+    return this.gravesCache.list;
+  }
+  /** Whether this level has authored cemetery graves (`haka`). */
+  hasGraves(level: SimContext['level']): boolean {
+    return this.gravesOf(level).length > 0;
+  }
+  /** Begin continuous grave rises from the start of the Hollow Ronin's fight. */
+  armGraves(at: number): void {
+    if (this.nextGraveAt === Infinity) this.nextGraveAt = at;
+  }
+  /** Adopt live ambient cemetery ghosts into this fight's coven (capped at 2) so they count against its cap and share its turn. */
+  adopt(wisps: readonly WispActor[], ctx: SimContext): void {
+    for (const w of wisps) {
+      if (w.gone() || this.wisps.includes(w)) continue;
+      if (this.active().length >= 2) { w.dissolve(ctx); continue; }
+      w.rebind(this.host, this, ctx);
+      this.wisps.push(w);
+      this.stats.adopted++;
+    }
+  }
+  /** Every step (alive and engaged): note escort deaths, raise the next wisp when it is due. */
+  update(ctx: SimContext, escorts: readonly Escort[], canRise: boolean, cap = this.maxAlive, graves = false): void {
     this.now = ctx.time;
+    this.lastCtx = ctx;
+    this.graveMode = graves;
     for (let i = this.wisps.length - 1; i >= 0; i--) if (this.wisps[i].gone()) this.wisps.splice(i, 1);
     for (const e of escorts) if (e.isDead() && !this.deathAt.has(e.id)) this.deathAt.set(e.id, ctx.time);
-    if (!this.on || !canRise || ctx.time < this.riseFrom - 1e-9) return;
-    if (ctx.time - this.lastRise < WISP.coven.spacing - 1e-9) return;
-    if (this.active().length >= this.maxAlive) return;
+    if (!this.on || !canRise) return;
+    if (this.active().length >= cap) return;
     const p = ctx.player;
     if (!p || !p.alive()) return;
+    // Continuous grave rises throughout the Hollow Ronin's fight (both halves, 8..10 s, 5..16 m from player, <= 8 probes/step)
+    if (graves && ctx.time >= this.nextGraveAt - 1e-9 && ctx.time - this.lastRise >= WISP.coven.spacing - 1e-9) {
+      const res = this.pickGraveSpot(ctx, p);
+      if (res === 'pending') return;
+      if (res) {
+        this.raise(ctx, res, null);
+        this.stats.graveRisen++;
+        const span = Math.max(0, this.graveGapMax - this.graveGapMin);
+        const frac = ((this.stats.graveRisen * 37) % 21) / 20;
+        this.nextGraveAt = ctx.time + this.graveGapMin + span * frac;
+        return;
+      }
+      this.nextGraveAt = ctx.time + 0.5;
+    }
+    if (ctx.time < this.riseFrom - 1e-9) return;
+    if (ctx.time - this.lastRise < WISP.coven.spacing - 1e-9) return;
     // the fallback (the user's rule: one rises even if none had fallen): decided once a fight, when the rises begin — it
     // rises only if no escort had been killed by then, and it never uses up a kill's rise (every killed escort rises)
     const dead = escorts.filter((e) => e.isDead() && !this.risen.has(e.id));
@@ -1277,7 +1363,7 @@ export class WispCoven implements WispFlock {
       this.freeDue = this.from !== null || !escorts.some((e) => e.isDead());
     }
     if (this.freeDue && !this.freeUsed) {
-      const at = this.from ? ((this.shown && ctx.time >= this.placeAskAt - 1e-9 ? this.shownSpot(ctx, this.from, p) : null) ?? this.placeFor(ctx, this.from, p.pos)) : this.farthestSpot(ctx, p.pos);
+      const at = this.from ? ((this.shown && ctx.time >= this.placeAskAt - 1e-9 ? this.shownSpot(ctx, this.from, p) : null) ?? this.placeFor(ctx, this.from, p.pos)) : this.farthestSpot(ctx, p.pos, graves ? 5 : undefined);
       if (at) {
         this.freeUsed = true;
         if (at !== 'struck') this.raise(ctx, at, null);
@@ -1290,13 +1376,156 @@ export class WispCoven implements WispFlock {
       const died = this.deathAt.get(e.id)!;
       const due = died < this.riseFrom ? this.riseFrom : died + WISP.coven.laterDelay;
       if (ctx.time < due - 1e-9) continue;
-      const at = this.from ? this.placeFor(ctx, this.from, p.pos) : this.spotNear(ctx, e.pos, p.pos);
+      const at = this.from ? this.placeFor(ctx, this.from, p.pos) : this.spotNear(ctx, e.pos, p.pos, graves ? 5 : undefined);
       if (!at) continue;
       this.risen.add(e.id);
       if (at !== 'struck') this.raise(ctx, at, e.id);
       return;
     }
   }
+  /** Warm the courtyard props cache at construction time (after host's court/cemetery box is set) so fight steps never scan level.solids/decor. */
+  warmCourtProps(level: SimContext['level']): void {
+    this.courtPropsOf(level);
+  }
+  /** Cached courtyard low grave slabs & stone lanterns (8..14 m beside-prop rises preferred over open ground). */
+  private courtPropsOf(level: SimContext['level']): readonly { x: number; y: number; z: number; r: number }[] {
+    if (!this.propsCache || this.propsCache.level !== level) {
+      const list: { x: number; y: number; z: number; r: number }[] = [];
+      for (const s of level.solids) {
+        if (s.tag === 'haka' || s.climbable === false) continue;
+        const dx = s.box.max.x - s.box.min.x, dz = s.box.max.z - s.box.min.z, dy = s.box.max.y - s.box.min.y;
+        if (dx > 4 || dz > 4 || dy < 0.25 || dy > 5) continue;
+        const pt = { x: (s.box.min.x + s.box.max.x) * 0.5, y: s.box.min.y, z: (s.box.min.z + s.box.max.z) * 0.5 };
+        if (this.host.wispInCourt(pt)) list.push({ ...pt, r: Math.max(dx, dz) * 0.5 + 0.9 });
+      }
+      for (const d of level.decor) {
+        if (!d.kind.toLowerCase().includes('lantern')) continue;
+        if (this.host.wispInCourt(d.pos)) list.push({ x: d.pos.x, y: d.pos.y, z: d.pos.z, r: 1.1 });
+      }
+      this.propsCache = { level, list };
+    }
+    return this.propsCache.list;
+  }
+  private sameLastSpot(q: Vec3): boolean {
+    return this.lastGraveSpot !== null && distXZ(q, this.lastGraveSpot) < 2.0;
+  }
+  private commitGraveSpot(q: Vec3): Vec3 {
+    this.lastGraveSpot = { ...q };
+    this.noVisibleSince = NaN;
+    this.graveScanLeft = 0;
+    this.gravePhase = 'graves';
+    this.graveFallback = null;
+    this.repeatVis = null;
+    return q;
+  }
+  /** Visible-first rise search, strictly <= 8 probes per tick:
+   *  1) cemetery graves (5..16 m) in player's picture;
+   *  2) courtyard low grave slabs & stone lanterns (8..14 m) in player's picture;
+   *  3) open courtyard mist (8..14 m) in player's picture;
+   *  4) only after 3 s with no visible spot, a revalidated unseen grave/court fallback (with its mark).
+   *  Avoids repeating the previous rise spot (< 2 m) whenever another valid spot exists. */
+  private pickGraveSpot(ctx: SimContext, p: Actor): Vec3 | 'pending' | null {
+    const list = this.gravesOf(ctx.level);
+    const n = list.length;
+    if (this.gravePhase === 'graves') {
+      if (n > 0) {
+        if (this.graveScanLeft <= 0) {
+          this.graveScanLeft = n;
+          this.graveFallback = null;
+          this.repeatVis = null;
+        }
+        const budget = Math.min(8, this.graveScanLeft);
+        for (let i = 0; i < budget; i++) {
+          const idx = this.graveCursor % n;
+          this.graveCursor = (idx + 1) % n;
+          this.graveScanLeft--;
+          const g = list[idx];
+          const d = distXZ(g, p.pos);
+          if (d < 5 || d > 16) continue;
+          if (!ghostSpotOk(ctx, this.host, g)) continue;
+          if (inPicture(ctx, { x: g.x, y: g.y + WISP.chest, z: g.z })) {
+            if (!this.sameLastSpot(g)) return this.commitGraveSpot(g);
+            if (!this.repeatVis) this.repeatVis = g;
+            continue;
+          }
+          if (!this.graveFallback && !this.sameLastSpot(g)) this.graveFallback = g;
+        }
+        if (this.graveScanLeft > 0) return 'pending';
+      }
+      this.gravePhase = 'props';
+      this.graveScanLeft = 0;
+      return 'pending';
+    }
+    if (this.gravePhase === 'props') {
+      const props = this.courtPropsOf(ctx.level);
+      const pn = props.length;
+      if (pn > 0) {
+        if (this.graveScanLeft <= 0) this.graveScanLeft = pn;
+        const budget = Math.min(8, this.graveScanLeft);
+        for (let i = 0; i < budget; i++) {
+          const idx = this.graveCursor % pn;
+          this.graveCursor = (idx + 1) % pn;
+          this.graveScanLeft--;
+          const pr = props[idx];
+          const pd = distXZ(pr, p.pos);
+          if (pd < 8 || pd > 14) continue;
+          const inv = 1 / Math.max(0.01, pd);
+          const q = this.ground(ctx, pr.x + (p.pos.x - pr.x) * inv * pr.r, pr.z + (p.pos.z - pr.z) * inv * pr.r, pr.y);
+          if (!q) continue;
+          const d = distXZ(q, p.pos);
+          if (d < 5 || d > 16 || !ghostSpotOk(ctx, this.host, q)) continue;
+          if (inPicture(ctx, { x: q.x, y: q.y + WISP.chest, z: q.z })) {
+            if (!this.sameLastSpot(q)) return this.commitGraveSpot(q);
+            if (!this.repeatVis) this.repeatVis = q;
+          }
+        }
+        if (this.graveScanLeft > 0) return 'pending';
+      }
+      this.gravePhase = 'court';
+      this.graveScanLeft = 0;
+      return 'pending';
+    }
+    // Phase 3 ('court'): <= 6 open mist spots (reserving 2 slots for repeatVis + fb so total probes per tick is strictly <= 8)
+    this.gravePhase = 'graves';
+    this.graveScanLeft = 0;
+    const baseYaw = ctx.input.aimDir && Math.hypot(ctx.input.aimDir.x, ctx.input.aimDir.z) > 0.05
+      ? Math.atan2(ctx.input.aimDir.x, ctx.input.aimDir.z)
+      : (ctx.input.cameraYaw ?? 0);
+    let courtUnseen: Vec3 | null = null;
+    for (let i = 0; i < 6; i++) {
+      const ang = baseYaw + (((this.graveCursor + i) % 6) - 2.5) * 0.34;
+      const r = 8 + ((this.graveCursor + i) % 3) * 3; // 8, 11, 14 m
+      const q = this.ground(ctx, p.pos.x + Math.sin(ang) * r, p.pos.z + Math.cos(ang) * r, p.pos.y);
+      if (!q || distXZ(q, p.pos) < 5 || distXZ(q, p.pos) > 16 || !ghostSpotOk(ctx, this.host, q)) continue;
+      if (inPicture(ctx, { x: q.x, y: q.y + WISP.chest, z: q.z })) {
+        this.graveCursor = (this.graveCursor + i + 1) % 64;
+        if (!this.sameLastSpot(q)) return this.commitGraveSpot(q);
+        if (!this.repeatVis) this.repeatVis = q;
+        continue;
+      }
+      if (!courtUnseen && !this.sameLastSpot(q)) courtUnseen = q;
+    }
+    this.graveCursor = (this.graveCursor + 6) % 64;
+    if (this.repeatVis) {
+      const rv = this.repeatVis;
+      this.repeatVis = null;
+      const d = distXZ(rv, p.pos);
+      if (d >= 5 && d <= 16 && ghostSpotOk(ctx, this.host, rv) && inPicture(ctx, { x: rv.x, y: rv.y + WISP.chest, z: rv.z })) {
+        return this.commitGraveSpot(rv);
+      }
+    }
+    // No visible spot anywhere this cycle: wait 3 s before falling back to an unseen grave or court spot
+    if (Number.isNaN(this.noVisibleSince)) this.noVisibleSince = ctx.time;
+    if (ctx.time - this.noVisibleSince < 3.0 - 1e-9) return null;
+    const fb = this.graveFallback ?? courtUnseen;
+    this.graveFallback = null;
+    if (fb) {
+      const d = distXZ(fb, p.pos);
+      if (d >= 5 && d <= 16 && ghostSpotOk(ctx, this.host, fb)) return this.commitGraveSpot(fb);
+    }
+    return null;
+  }
+
   private raise(ctx: SimContext, at: Vec3, from: number | null): void {
     const p = ctx.player!;
     const w = new WispActor(ctx.nextId(), this.host, at, this, from, p.pos);
@@ -1406,6 +1635,13 @@ export class WispCoven implements WispFlock {
     this.freeDue = false;
     this.freeUsed = false;
     this.riseFrom = Infinity;
+    this.nextGraveAt = Infinity;
+    this.graveScanLeft = 0;
+    this.gravePhase = 'graves';
+    this.graveFallback = null;
+    this.repeatVis = null;
+    this.noVisibleSince = NaN;
+    this.lastGraveSpot = null;
     this.lastRise = -Infinity;
   }
   /** (a battle that starts over) As new, whoever takes its wisps out of the sim: it waits for none of them. */
