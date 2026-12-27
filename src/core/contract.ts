@@ -1522,6 +1522,8 @@ export interface Pickup {
 
 /** A hidden thing that is his for the rest of the run once he has it: saved at once, kept through deaths, never refilled. */
 export interface Find {
+  /** While this enemy lives the find stays on its stone. A kill kept by a save removes the guard. */
+  guardId?: number;
   /** Fixed for good and unique among all finds of the level (a range of their own, apart from pickups, spawns and shrines): the
    *  save keeps it. The id of a find that is removed is never used again. */
   id: number;

@@ -172,6 +172,12 @@ export const MAP_EDITIONS: readonly MapEdition[] = [
     // she took the sorcerer's place among the four who hold the main gate (gate 20). Whoever is past the gate stays past it
     changed: { ids: [[2251, 2251]] },
   },
+  {
+    edition: 24,
+    news: 'A blue knight guards the shuriken in the hidden winter cave now.',
+    // he is new (2438); whoever has the shuriken (find 704) keeps it
+    changed: { ids: [[2438, 2438]] },
+  },
 ];
 
 /** The editions of the level a page loads: only the journey has any beyond the first. */

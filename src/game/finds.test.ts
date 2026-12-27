@@ -443,11 +443,37 @@ describe('the pause menu\u2019s count', () => {
     expect(page(p.disk(), makeLevel([])).finds.secrets()).toEqual([]);
   });
 
+  it('winter cave: no guard loaded is not a kill; a fallen guardian releases the shuriken once', () => {
+    const level = makeLevel([{ ...find(704, HOME), guardId: 2438 }]);
+    const finds = Finds.of(level, null, 1), p = stand(HOME);
+    const hints: string[] = [], killed = new Set([2437]);
+    const touch = () => finds.step(p, FREE, quiet, killed, text => hints.push(text));
+    expect([touch(), touch(), finds.takenIds()]).toEqual([false, false, []]);
+    expect(hints).toEqual(['Defeat the knight first']);
+    killed.add(2438);
+    expect([touch(), touch(), finds.takenIds()]).toEqual([true, false, [704]]);
+  });
+
+  it('winter cave: the guard and the lock rewind together; an old find is never taken twice', () => {
+    for (const [killed, owned] of [[false, false], [true, false], [false, true]]) {
+      const level = makeLevel([{ ...find(704, HOME), guardId: 2438 }]);
+      level.spawns.enemies.push({ kind: 'ninja', class: 'heavy', id: 2438, groupId: 2611, pos: PLACES[1], yaw: 0 });
+      const saved = parseSave(save({ killed: killed ? [2438] : [], finds: owned ? [704] : [] }), KEY)!;
+      applySaveToLevel(level, saved);
+      const finds = Finds.of(level, saved, 1);
+      expect(level.spawns.enemies.length).toBe(killed ? 0 : 1);
+      expect(finds.step(stand(HOME), FREE, quiet, new Set(pointOf(saved).killed))).toBe(killed && !owned);
+      expect(finds.takenIds()).toEqual(killed || owned ? [704] : []);
+    }
+  });
+
   it('the journey never hides more than the count says (once all are placed: exactly as many)', { timeout: 120_000 }, () => {
     expect((buildJourney(1).finds ?? []).length).toBeLessThanOrEqual(JOURNEY_SECRETS.shuriken);
   });
 
   it('on the finished journey, after every lift and stretch, each find lies on something', { timeout: 120_000 }, () => {
-    expect(findProblems(buildJourney(1))).toEqual([]);
+    const level = buildJourney(1);
+    expect(findProblems(level)).toEqual([]);
+    expect(level.finds?.find(f => f.id === 704)?.guardId).toBe(2438);
   });
 });
