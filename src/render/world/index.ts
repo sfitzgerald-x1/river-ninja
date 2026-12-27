@@ -594,6 +594,11 @@ export class InkWorldRenderer implements WorldRenderer {
       }
       if(gardenArt && s.tag?.startsWith('garden-hall-')) { mapleParts.push(s); continue; }
       if(s.tag?.startsWith('garden-tree-')) { garden=true; continue; }
+      // The tower tree's main silhouette goes through solid() below. Only
+      // its fine sprays fall away with the other close garden detail.
+      if(gardenArt && s.tag==='summer-tower-tree') {
+        batch(s.box.min,f=>f.markProp(()=>f.litter(gardenArt.summerNeedles(s),true)),true);
+      }
       if(gardenArt && s.tag==='garden-set-rock') {
         if(!curb) batch(s.box.min,f=>f.litter(gardenArt.gravelCurb(terrain),true));
         curb=true;

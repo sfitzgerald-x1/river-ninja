@@ -18,6 +18,7 @@ export { cherryWalk, drawWalk } from './cherryWalk';
 export { TempleKit } from './templeCourtArt';
 export { summerRuin } from './summerRuin';
 export { summerTower } from './summerTower';
+export { summerNeedles } from './summerTree';
 export { gardenWater, joinedCourses, joinedWash } from './gardenWater';
 export { gardenSurface } from './gardenSurface';
 export { plantCourt } from './gardenPlants';

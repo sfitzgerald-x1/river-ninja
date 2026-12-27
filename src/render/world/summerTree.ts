@@ -1,70 +1,116 @@
 import type { Solid } from '../../core/contract';
-import { type Point, type WatchBrush, turn } from './watchBrush';
+import { GARDEN_PLAN } from '../../world/journey/palace/gardenPlan';
+import { WatchBrush, type Point, turn } from './watchBrush';
 
-/** Split the cedar above its solid stump. The first forks lean away from
- * the fighting deck; only the thin sprays and leaves return over the lip. */
-export function summerTree(b:WatchBrush,s:Solid) {
-  const {min,max}=s.box,r=(max.x-min.x)/2,x=min.x+r,z=min.z+r,y=max.y;
-  const rng=b.random;
-  const at=(a:number,h:number,d:number):Point=>[x+Math.cos(a)*d,h,z+Math.sin(a)*d];
-  const count=19;
-  // Spiral flutes and raised bark seams continue up to the live fork.
-  const ring=(h:number,twist:number)=>Array.from({length:count},(_,j)=>at(turn*j/count+twist,h,r+.069*Math.cos(j*2.62)+rng.range(-.04,.04)));
-  let foot=ring(min.y,0);
-  for(let i=1;i<=13;i++) {
-    const next=ring(min.y+i*(max.y-min.y)/13,.38*Math.sin(i*.69)+.096*i);
-    for(let j=0;j<count;j++) {
-      const k=(j+1)%count;
-      b.face(j%4===0?'#2b2123':j%3?'#483022':'#795334',rng.range(.72,1.12),foot[j],next[j],next[k],foot[k]);
-      if(i===13) b.face('#896745',.9,[x,y,z],next[k],next[j]);
+// Metres from the top of the solid cylinder. The archers are on the
+// terraces below it. Keep the first elbows out over the breach (+X,+Z).
+type Knot = [x:number, y:number, z:number, radius:number];
+// Ash and umber rather than the high-red timber tint of the ramparts.
+const bark = ['#393433','#584f43','#463e39','#796b59','#51483f'];
+
+/** One continuous fluted stroke per limb. Carry the seam through the crooks
+ * so that bark follows the grain, and bury each fork in its parent stroke. */
+function limb(b:WatchBrush,origin:Point,path:Knot[],sides=8) {
+  let prev:Point[]=[];
+  const angle=b.random.range(0,turn);
+  const grain=Array.from({length:sides},(_,j)=>bark[(j*3+Math.floor(j/4))%bark.length]);
+  // A fixed transverse vector keeps adjacent rings from rolling over.
+  const dx=path[path.length-1][0]-path[0][0],dz=path[path.length-1][2]-path[0][2];
+  const a=Math.atan2(dz,dx),u=Math.cos(a),v=Math.sin(a);
+  for(const [i,[x,y,z,r]] of path.entries()) {
+    const p=path[Math.max(0,i-1)],q=path[Math.min(path.length-1,i+1)];
+    const tilt=Math.atan2((q[0]-p[0])*u+(q[2]-p[2])*v,q[1]-p[1]);
+    const ring:Point[]=Array.from({length:sides},(_,j)=>{
+      const t=turn*(j+(j%3===1?-.38:0))/sides+angle+.11*i+.072*Math.sin(j*3+i);
+      const w=r*(1+.055*Math.sin(8*j+.3*i)+.026*Math.cos(3*j-i));
+      const along=w*Math.cos(t)*Math.cos(tilt),across=w*Math.sin(t);
+      return [origin[0]+x+along*u-across*v,origin[1]+y-w*Math.cos(t)*Math.sin(tilt),origin[2]+z+along*v+across*u];
+    });
+    if(i) for(let j=0;j<sides;j++) {
+      const k=(j+1)%sides;
+      b.face(j%3===0?'#282525':grain[j],b.random.range(.81,1.15),prev[j],ring[j],ring[k],prev[k]);
     }
-    foot=next;
-  }
-  const branch=(a:Point,d:Point,w:number)=>{
-    const profile=(p:Point,h:number):Point[]=>Array.from({length:6},(_,i)=>[p[0]+h*Math.sin(turn*i/6),p[1],p[2]+h*Math.cos(turn*i/6)]);
-    b.prism('#493427',profile(a,w),profile(d,w*.59),1,'none');
-  };
-  // The stone parts around the tree's west side. Wind roots out of the
-  // masonry and around the shaft; under the deck keep the radial relief.
-  for(let j=0;j<8;j++) {
-    const side=j%2?1:-1;
-    const node=(t:number)=>at(Math.PI+side*(.13+t*2.2+.32*Math.sin(j+8*t)),min.y+(y-min.y)*(.051+.16*Math.floor(j/2)+.4*t),r+.036);
-    for(let k=0;k<9;k++) branch(node(k/9),node((k+1)/9),.098-.043*k/9);
-  }
-  for(let i=0;i<7;i++) {
-    // The deck turns south beside the trunk. Stay in the open quadrant
-    // until a runner standing on the rail clears the lowest branches.
-    const a=-.19+i*.255,root=at(a,y-.081,.58),fork=at(a+.12,y+1.3+rng.next(),1.64);
-    branch(root,fork,.205);
-    const shoulder=at(a,y+3.62+rng.range(0,.85),rng.range(1.7,2.8));
-    branch(fork,shoulder,.137);
-    for(const side of [-1,0,1]) {
-      const tip=at((i-3)*.64+side*.61,shoulder[1]+rng.range(.72,2.2),side===0?rng.range(.59,1.63):rng.range(2.91,4.24));
-      branch(shoulder,tip,.089);
-      crown(b,tip,rng.range(1.48,2.33));
-    }
+    prev=ring;
   }
 }
 
-// Scallop the silhouettes with small overlapping leaves picked out of a
-// shaded mass. A broken line of yellow-green follows the sunward edge.
-function crown(b:WatchBrush,[x,y,z]:Point,w:number) {
-  const rng=b.random,n=11,palette=['#364d30','#435d35','#4b6837','#567338','#627c3a'];
-  const base=rng.pick(palette),d=w*rng.range(.69,.99);
-  const p=(a:number,r:number,h:number):Point=>[x+Math.cos(a)*w*r,y+h,z+d*Math.sin(a)*r];
-  const mid=Array.from({length:n},(_,i)=>p(turn*i/n,rng.range(.78,1.13),rng.range(-.24,.14)));
-  const top=Array.from({length:n},(_,i)=>p(turn*(i+.34)/n,rng.range(.41,.74),rng.range(.32,.63)));
+// The encounter reserves a box for the needles (tower.crown): 3.6–6.6 m
+// above the solid, not a place where the sorcerer can hover or charge.
+// Leave air between the two low wings, the back tier and the rising leader.
+const pads:Knot[]=[
+  [-1.55,4.34,3.54,1.93], [.63,4.48,3.69,1.68], [-3.53,4.56,1.72,1.54],
+  [3.78,4.37,-1.83,1.81], [2.96,4.48,-3.51,1.67], [.85,4.32,-3.98,1.47],
+  [4.06,5.02,1.02,1.64], [2.47,5.28,2.62,1.88],
+  [-3.63,5.22,-.82,1.66], [-2.59,5.52,-2.59,1.91], [-.73,5.26,-2.95,1.64],
+  [2.17,5.45,-.74,2.02], [-1.2,5.62,1.04,1.94], [.32,5.91,-.41,2.05],
+  [-3.36,4.32,3.59,1.98], [4.18,4.39,-3.78,1.58],
+  [-2.18,4.87,.05,1.73], [.52,4.67,-1.82,1.8],
+];
+
+export function summerTree(b:WatchBrush,s:Solid) {
+  const {min,max}=s.box,r=(max.x-min.x)/2;
+  const o:Point=[min.x+r,max.y,min.z+r];
+  // Match the column all the way up the climb. Above the battlement
+  // the same ridges turn into a twisting leader, with no cut end at y=0.
+  limb(b,o,[[0,min.y-max.y-.05,0,r*1.05],[.015,-7.9,0,r],[0,-6.2,.036,r*.99],[-.04,-4.3,.01,r],
+    [0,-2.4,-.04,r*.97],[.04,-1.3,.015,r*.95],[.04,-.5,.06,r*.9],[.08,.26,.08,r*.84],
+    [.36,1.1,.17,.62],[.68,1.89,.08,.49],[.73,2.6,-.22,.42],[.5,3.53,-.54,.33],
+    [-.05,4.12,-.38,.26],[-.23,5.04,-.26,.18],[.32,5.91,-.41,.08]],18);
+  const fork=(...knots:Knot[])=>limb(b,o,knots);
+  fork([.06,.12,.09,.53],[.17,1.03,.86,.46],[.06,1.64,1.49,.37],[-.46,2.38,1.98,.32],[-1.39,3.01,2.32,.245],[-1.76,3.61,2.7,.18],[-1.55,4.34,3.54,.09]);
+  fork([-.43,2.36,1.94,.245],[.3,2.92,2.8,.17],[.65,3.34,3,.14],[.63,4.48,3.69,.07]);
+  fork([-1.38,3.02,2.32,.22],[-2.87,3.48,1.97,.13],[-3.53,4.56,1.72,.065]);
+  fork([.35,.9,.08,.43],[1.15,1.61,-.29,.36],[1.62,2.21,-1.03,.31],[2.45,2.65,-1.72,.24],[3.31,3.04,-1.8,.18],[3.78,4.37,-1.83,.08]);
+  fork([2.41,2.64,-1.72,.19],[2.47,3.25,-2.79,.14],[2.96,4.48,-3.51,.07]);
+  fork([1.62,2.2,-1,.21],[1.24,2.91,-2.58,.16],[.94,3.09,-3.27,.11],[.85,4.32,-3.98,.065]);
+  fork([.71,2.48,-.13,.29],[1.61,3.12,.51,.235],[2.39,3.38,1.18,.18],[3.57,4.09,1.03,.125],[4.06,5.02,1.02,.06]);
+  fork([2.31,3.4,1.12,.16],[2.08,4.39,1.87,.105],[2.47,5.28,2.62,.07]);
+  fork([.57,3.23,-.46,.26],[-.72,3.66,-1.05,.215],[-1.96,4.01,-1.05,.17],[-3.12,4.42,-1.01,.12],[-3.63,5.22,-.82,.055]);
+  fork([-1.92,4,-1.06,.16],[-2.46,4.72,-1.79,.12],[-2.59,5.52,-2.59,.066]);
+  fork([-.64,3.65,-1,.17],[-.83,4.17,-2.4,.12],[-.73,5.26,-2.95,.07]);
+  fork([.5,3.45,-.54,.22],[1.65,4.35,-.7,.14],[2.17,5.45,-.74,.055]);
+  fork([-.05,4.1,-.38,.2],[-.96,4.74,.14,.135],[-1.2,5.62,1.04,.06]);
+  fork([-2.86,3.48,1.97,.13],[-3.06,3.76,2.92,.085],[-3.36,4.32,3.59,.05]);
+  fork([3.29,3.04,-1.8,.14],[3.55,3.54,-3.01,.09],[4.18,4.39,-3.78,.06]);
+  for(const pad of pads) cloud(b,o,pad,10);
+}
+
+/** Irregular domes: dark skirt, turned rim, then a lighter crest. */
+function cloud(b:WatchBrush,o:Point,[x,y,z,w]:Knot,n:number) {
+  const d=w*.86,h=Math.min(.68,w*.53),a=b.random.range(0,turn);
+  const p=(t:number,r:number,k:number):Point=>[o[0]+x+w*r*Math.cos(t),o[1]+y+h*k,o[2]+z+d*r*Math.sin(t)];
+  const ring=(r:number,k:number)=>Array.from({length:n},(_,j)=>p(a+j*turn/n,r*b.random.range(.85,1.05),k+b.random.range(-.16,.14)));
+  const skirt=ring(.61,-.62),rim=ring(1,-.1),sun=ring(.68,.57);
+  const c=b.random.pick(['#4c693b','#426038','#506e3d','#41623b']);
   for(let j=0;j<n;j++) {
     const k=(j+1)%n;
-    const low=p(turn*(j+.5)/n,.56,rng.range(-.57,-.29));
-    b.face(base,.63,mid[j],mid[k],low);
-    b.face(base,.58,low,mid[k],[x,y-.68,z],mid[j]);
-    b.face(base,rng.range(.81,1.15),mid[j],top[j],top[k],mid[k]);
-    b.face(base,rng.range(1.12,1.47),top[k],top[j],[x,y+.82,z]);
-    for(let t=0;t<2;t++) {
-      const a=turn*(j+rng.next())/n,h=rng.range(-.44,.44),r=1.06-.61*Math.abs(h)+rng.range(-.09,.07);
-      const c=t===0&&h>.09?'#9cac46':rng.pick(palette);
-      b.face(c,h<0?.82:1.18,p(a-.14,r-.12,h),p(a,r-.21,h+.23),p(a+.14,r,h+.07),p(a+.027,r+.08,h-.15));
+    b.face('#324831',1,skirt[j],skirt[k],p(0,0,-.88));
+    b.face(c,.66,skirt[j],rim[j],rim[k],skirt[k]);
+    b.face(c,b.random.range(.91,1.19),rim[j],sun[j],sun[k],rim[k]);
+    b.face('#749043',b.random.range(.91,1.24),sun[j],p(a,.1,.99),sun[k]);
+  }
+}
+
+/** Small knots of needles share the garden's near-only detail batch. */
+export function summerNeedles(s:Solid) {
+  const {min,max}=s.box,b=new WatchBrush(true);
+  const o:Point=[(min.x+max.x)/2,max.y,(min.z+max.z)/2];
+  const {crown:{rect},trunk:{at:[cx,cz]}}=GARDEN_PLAN.tower;
+  for(const [x,y,z,w] of pads) for(let j=0;j<9;j++) {
+    const a=turn*j/9+b.random.range(-.15,.15);
+    const u=Math.cos(a),v=Math.sin(a),d=b.random.range(.78,.94)*w;
+    const px=x+d*u,pz=z+d*.86*v,py=y+b.random.range(-.31,.24);
+    // Shorten only the outermost tips, rather than cutting a straight
+    // edge at the flight box. The longest tip reaches 1.3 times size.
+    const room=Math.min(cx+px-rect.x0,rect.x1-cx-px,cz+pz-rect.z0,rect.z1-cz-pz);
+    const size=Math.min(b.random.range(.39,.65),(room-.03)/1.3);
+    cloud(b,o,[px,py,pz,size],5);
+    // Broken brush tips catch light on the edge of each scallop.
+    const tip=(r:number,h:number,t:number):Point=>[o[0]+px+size*(r*u-t*v),o[1]+py+h,o[2]+pz+size*(r*v+t*u)];
+    for(const side of [-1,1]) {
+      const h=b.random.range(-.12,.08);
+      b.face(side===1?'#89a34f':'#53753a',1,tip(.28,h,-.18),tip(.7,h+.16,.34*side),tip(1.18,h+.035,.54*side),tip(.62,h-.05,.04));
     }
   }
+  return b.geometry();
 }

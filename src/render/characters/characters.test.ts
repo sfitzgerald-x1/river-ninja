@@ -20,7 +20,8 @@ afterAll(() => {
   vi.restoreAllMocks();
 });
 import * as T from 'three';
-import { BODY_SIZE, CROUCH_HEIGHT, FIXED_DT, type CharacterView, type GameEvents } from '../../core/contract';
+import { BODY_SIZE, CROUCH_HEIGHT, FIXED_DT, type CharacterView, type GameEvents, type ProjectileView } from '../../core/contract';
+import { GARDEN_IDS, classOfGroups } from '../../world/journey/palace/gardenGroups';
 import { EventBus } from '../../core/events';
 import { rightFromYaw } from '../../core/math';
 import { CHARACTER_DRAW_DISTANCE, InkCharacterRenderer, type UpcomingCharacter } from './index';
@@ -291,6 +292,45 @@ describe('ahead of the next wave', () => {
       expect(game['actors'].get(1)).toBe(blade);
       expect(game['actors'].get(2)).toBe(archer);
       expect(clone).toHaveBeenCalledTimes(8);
+    } finally { game.dispose(); }
+  });
+
+  // THE GUARD: what is built in the middle of a fight costs a long picture. There is no graphics chip here, so it compares what picks a program.
+  it('draws nobody and nothing a fight in the garden brings in with a program the loading screen has not built', async () => {
+    const game = new InkCharacterRenderer(), scene = new T.Scene(), built = new Set<string>();
+    const program = (o: T.Mesh): string => {
+      const m = o.material as T.ShaderMaterial;
+      return JSON.stringify([o instanceof T.SkinnedMesh, m.type, m.side, m.transparent, m.vertexColors, m.alphaTest > 0, m.defines, m.vertexShader, m.fragmentShader]);
+    };
+    const meshes = (root: T.Object3D) => {
+      const out: T.Mesh[] = [];
+      root.traverse(o => { if (o instanceof T.Mesh) out.push(o); });
+      return out;
+    };
+    const gpu = {
+      info: { autoReset: true }, getRenderTarget: () => null, getActiveCubeFace: () => 0, getActiveMipmapLevel: () => 0, setRenderTarget: vi.fn(), render: vi.fn(),
+      compile: (held: T.Object3D) => meshes(held).forEach(o => built.add(program(o))),
+    } as unknown as T.WebGLRenderer;
+    const classes = [...new Set(GARDEN_IDS.map(classOfGroups))].filter(c => !!c);
+    // (a new kind of projectile has to be listed here: the type check asks for it)
+    const thrown: Record<ProjectileView['kind'], true> = { shuriken: true, kunai: true, arrow: true, fireBolt: true, cleaver: true, light: true };
+    game.init(scene);
+    await game.ready;
+    try {
+      game.sync([hero()], 0, 0);
+      game.warmFirstOfKind(classes.map(variant => ({ kind: 'ninja' as const, variant, guardian: variant === 'wisp' })), gpu);
+      game.warmFirstOfKind([{ kind: 'ninja', variant: 'wisp' }], gpu);
+      meshes(scene).forEach(o => built.add(program(o))); // (the warm-up draws the hidden ones as well)
+      game.prepare([], gpu);
+      game.sync([hero(), ...classes.map((ninjaClass, i) => ({ ...hero(), kind: 'ninja' as const, ninjaClass, id: 10 + i, awareness: 'alert' as const })),
+        // (and the ghost with three hearts, a costume of its own. Winter's leader has one too, his shadow on the snow: he stands in the level while it loads)
+        { ...hero(), kind: 'ninja', ninjaClass: 'wisp', id: 60, hp: 3, maxHp: 3 }], FIXED_DT, FIXED_DT);
+      const kinds = Object.keys(thrown) as ProjectileView['kind'][];
+      game.syncProjectiles((['player', 'enemy'] as const).flatMap((owner, j) => kinds.map((kind, i) => (
+        { id: 100 * (j + 1) + i, kind, owner, pos: { x: 0, y: 1, z: 0 }, vel: { x: 0, y: 0, z: 9 }, spin: 0, stuck: false }))), FIXED_DT, FIXED_DT);
+      const path = (o: T.Object3D): string => (o.parent && o.parent !== scene ? path(o.parent) + ' > ' : '') + (o.name || o.type);
+      expect(meshes(scene).length).toBeGreaterThan(2 * classes.length);
+      expect([...new Set(meshes(scene).filter(o => !built.has(program(o))).map(o => `${path(o)}: ${JSON.stringify((o.material as T.ShaderMaterial).defines)}`))]).toEqual([]);
     } finally { game.dispose(); }
   });
 
