@@ -6,6 +6,7 @@ export { gardenGrass } from './gardenGrass';
 export { borderFall } from './gardenBorder';
 export { gardenSeal } from './gardenSeal';
 export { GardenCues } from './gardenCues';
+export { mapleHall } from './mapleHall';
 export { waterGuardian } from './waterGuardian';
 export { leafGroup } from './gardenLeaves';
 export { GardenView } from './gardenView';

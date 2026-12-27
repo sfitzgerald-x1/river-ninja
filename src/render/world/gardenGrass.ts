@@ -7,6 +7,7 @@ import { gardenPaths } from '../../world/journey/palace/gardenPartsData';
 import type { WalkingPaths } from './paths';
 import { Strokes } from './trees';
 import { sealPaving } from './gardenPath';
+import { MAPLE_HALL as hall } from '../../world/journey/palace/mapleHallData';
 
 /** Low broken bands of grass in the existing detail batch. Leave bare earth
  * on the paths, both stairs, the pagoda, and the shores planted with reeds. */
@@ -52,7 +53,7 @@ export function gardenGrass(field:GardenSeasons,terrain:Heightfield,paths:Walkin
       // The drift smothers about half the shoots, leaving muted tips.
       // Consume the same placements outside it, even when a tuft is hidden.
       const petals=x<gate.x && x>gate.x-12 && Math.abs(z-gate.z)<7-.2*(gate.x-x);
-      const hidden=petals&&drift.chance(.5);
+      const hidden=(petals&&drift.chance(.5)) || (x>hall.x0-.4 && x<hall.x1+.4 && z>hall.z0-.4 && z<hall.z1+.4);
       for(let j=0;j<5;j++) {
         const a=j*2.4+x, tip=root.clone().add(new Vector3(.43+.66*Math.cos(a),r.range(.5,1),.66*Math.sin(a)).multiplyScalar(h));
         const tone=r.pick(petals?throughPetals:tones);
