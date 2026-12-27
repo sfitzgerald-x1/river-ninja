@@ -29,7 +29,7 @@ export const STABLES = {
   /** the village's houses by their bodies' centres (the stretched map) */
   gone: { lodging: [45, 699], watchtower: [53.25, 697.25], 'village storehouse': [16, 690] } as Record<string, [number, number]>,
   kept: { teahouse: { at: [42, 713], tag: 'stable-long' }, farmhouse: { at: [16, 716], tag: 'stable-barn', lower: 0.7, to: [7, 718] } } as Record<string, { at: [number, number]; tag: string; lower?: number; to?: [number, number] }>,
-  // (`to`: THE HAY BARN STANDS 9 m WEST of the farmhouse it was: there it hid the gate and the sorcerer from the road, and whoever comes in
+  // (`to`: THE HAY BARN STANDS 9 m WEST of the farmhouse it was: there it hid the gate and the sorceress from the road, and whoever comes in
   // is to see all four gatekeepers, the gate and its lock in one picture before the first blow (the forest owner, 2026-12-22); and 2 m
   // north, or its roof's edge just covers the lock from the road)
   // (`lower`: the barn's walls 2.7 m, not 3.4: the rock face's crest, 89.3, must stand 9.5 m over every place he can stand within 50 m
@@ -47,7 +47,7 @@ export const STABLES = {
     ['stable-cart', 31, 704, 32.8, 707, 1.3],
     ['stable-cart', 34.4, 724, 36.2, 727, 1.3],
     ['stable-hay', 14, 707.6, 17, 709.6, 1.6],
-    // THE GATEKEEPERS' COVER against the sorcerer's bolts (gatekeepers.ts): each a line of its own, to be moved as the fights ask
+    // THE GATEKEEPERS' COVER against the sorceress's lights (gatekeepers.ts): each a line of its own, to be moved as the fights ask
     ['stable-crates', 20, 709, 21.8, 710.8, 1.6],
     ['stable-crates', 18, 727, 19.8, 728.8, 1.6],
     ['stable-hay', 30, 729.5, 32.5, 731, 1.6],

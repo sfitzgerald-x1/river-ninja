@@ -1,13 +1,18 @@
 // THE GATEKEEPERS' YARD as built (gatekeepers.ts, stables.ts): what the captain and the lead asked of the plan, on the level alone — the
-// fights come with the ronin's and the sorcerer's classes. Seeds 1–3.
+// fights come with the ronin's and the sorceress's classes. Seeds 1–3.
 import { beforeAll, describe, expect, it } from 'vitest';
-import { barredGateProblems, memberIds } from '../../core/barredGates';
+import { BarredGates, barredGateProblems, memberIds } from '../../core/barredGates';
 import { FIXED_DT, type Level } from '../../core/contract';
 import { emptyInput } from '../../core/input';
 import { PhysicsWorld } from '../../core/physics';
 import { Sim } from '../../core/sim';
 import { Heightfield } from '../../core/terrain';
+import { createCombatKit } from '../../mechanics/combat';
+import { createNinja } from '../../mechanics/enemies';
 import { createPlayer } from '../../mechanics/player';
+import { byClass, spawnEnemies } from '../../mechanics/shared/enemy';
+import { createSorceress } from '../../mechanics/sorceress';
+import { createWanderer } from '../../mechanics/wanderer';
 import { buildJourney } from '../ascent/journey';
 import { KIT_PHASE } from '../relief';
 import { slideTopProblems } from '../slideTop';
@@ -333,4 +338,64 @@ for (const seed of [1, 2, 3])
       expect(n).toBeGreaterThan(100);
       expect(held).toEqual([]);
     }, T);
+
+    if (seed === 1)
+      it('all four gatekeepers felled -> gate 20 opens; while any one lives (including #2251 airborne, warding, or mid-warp), gate 20 stays shut (Lead b3a29a55)', () => {
+        const ids = [2250, 2251, 2252, 2253];
+        const sub: Level = {
+          ...L,
+          spawns: { ...L.spawns, enemies: L.spawns.enemies.filter((e) => ids.includes(e.id)) },
+          barredGates: L.barredGates?.filter((g) => g.id === G.gate.id),
+          battles: [],
+        };
+        const runOrder = (survivor: number) => {
+          const sim = new Sim(sub);
+          const kit = createCombatKit();
+          const p = createPlayer({ spawn: { x: 20, y: y(20, 710), z: 710 }, yaw: 0, combat: kit.combat, maxHp: 6 });
+          sim.add(p);
+          const actors = spawnEnemies(sub, { ninja: byClass({ blade: createNinja, sorceress: createSorceress, wanderer: createWanderer }) }, { shuriken: kit.shuriken }, (a) => sim.add(a));
+          const gates = new BarredGates(sim);
+          const fell = (a: (typeof actors)[number]) => {
+            Object.assign(p.pos, { x: a.pos.x, y: y(a.pos.x, a.pos.z), z: a.pos.z });
+            const ctx = sim.context(emptyInput(), FIXED_DT);
+            const h = (a as unknown as { health: { hp: number } }).health;
+            h.hp = 1;
+            a.receiveHit({ attackerId: p.id, kind: 'swipe', damage: 500, heavy: true, knockback: { x: 0, y: 0, z: 0 }, pos: a.pos }, ctx);
+            if (a.alive()) a.receiveHit({ attackerId: p.id, kind: 'swipe', damage: 500, heavy: true, knockback: { x: 0, y: 0, z: 0 }, pos: a.pos }, ctx);
+          };
+          sim.step(emptyInput(), FIXED_DT);
+          gates.step();
+          for (const a of actors) if (a.id !== survivor) fell(a);
+          for (let k = 0; k < 20; k++) { sim.step(emptyInput(), FIXED_DT); gates.step(); }
+          const shutWhileAlive = !gates.openedIds().includes(G.gate.id);
+          let shutMidWarp = true;
+          const last = actors.find((a) => a.id === survivor)!;
+          if (survivor === 2251) {
+            // Wake her so she hovers airborne with ward up, break ward with a blade blow, then strike to trigger a warp and verify gate 20 stays shut mid-warp!
+            Object.assign(p.pos, { x: last.pos.x, y: y(last.pos.x, last.pos.z), z: last.pos.z - 2 });
+            last.notice(sim.context(emptyInput(), FIXED_DT), p.pos, 'hit');
+            for (let k = 0; k < 20; k++) { sim.step(emptyInput(), FIXED_DT); gates.step(); }
+            expect(gates.openedIds().includes(G.gate.id), 'shut while #2251 airborne & warding').toBe(false);
+            const ctx = sim.context(emptyInput(), FIXED_DT);
+            last.receiveHit({ attackerId: p.id, kind: 'swipe', damage: 10, heavy: false, knockback: { x: 0, y: 0, z: 0 }, pos: last.pos }, ctx);
+            last.receiveHit({ attackerId: p.id, kind: 'swipe', damage: 10, heavy: false, knockback: { x: 0, y: 0, z: 0 }, pos: last.pos }, ctx);
+            for (let k = 0; k < 10; k++) {
+              sim.step(emptyInput(), FIXED_DT);
+              gates.step();
+              if (gates.openedIds().includes(G.gate.id)) shutMidWarp = false;
+            }
+          }
+          fell(last);
+          for (let k = 0; k < Math.round(2.0 / FIXED_DT); k++) { sim.step(emptyInput(), FIXED_DT); gates.step(); }
+          const openAfterAll = gates.openedIds().includes(G.gate.id);
+          return { survivor, shutWhileAlive, shutMidWarp, openAfterAll };
+        };
+        const results = ids.map(runOrder);
+        console.log(`KEEPERS gate 20 count: ${results.map((r) => `#${r.survivor}(shut=${r.shutWhileAlive},warpShut=${r.shutMidWarp},open=${r.openAfterAll})`).join(' ')}`);
+        for (const r of results) {
+          expect(r.shutWhileAlive, `gate 20 shut while #${r.survivor} lives`).toBe(true);
+          expect(r.shutMidWarp, `gate 20 shut while #${r.survivor} mid-warp`).toBe(true);
+          expect(r.openAfterAll, `gate 20 opens once #${r.survivor} falls`).toBe(true);
+        }
+      }, T);
   });
