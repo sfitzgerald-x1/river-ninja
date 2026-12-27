@@ -1137,7 +1137,7 @@ export class InkWorldRenderer implements WorldRenderer {
     const simDt=this.rustle?.update(time);
     this.hills?.update(camera.position, !!camera.userData.overview);
     this.valleys?.update(camera.position, !!camera.userData.overview);
-    this.coarse?.update(camera, this.renderer?.domElement.height ?? 1080);
+    this.coarse?.update(camera, this.renderer?.domElement?.height ?? 1080);
     this.standing?.update(camera.position);
     for (const mesh of this.rubble) mesh.visible = mesh.geometry.boundingSphere!.distanceToPoint(camera.position) < 55;
     // Beyond the shadow receivers' range a crease is subpixel. Hysteresis
