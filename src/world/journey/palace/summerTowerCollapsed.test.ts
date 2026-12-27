@@ -12,7 +12,7 @@ import { summerCrowd } from './gardenWaves';
 import { TOWER_PARTS } from './gardenTower';
 
 describe('summer tower option B (collapsed ivy flanks)', () => {
-  it('>= 95% single-jump hop success on both flanks (run & sprint, -30/0/+30 deg), 0 sliding back', 60_000, () => {
+  it('>= 95% single-jump hop success on both flanks (run & sprint, -30/0/+30 deg), 0 sliding back', () => {
     const L = buildJourney(1), ph = new PhysicsWorld(L), up = palaceLift(L);
     const sim = new Sim(L);
     const P = GARDEN_PLAN.tower.platforms;
@@ -134,7 +134,7 @@ describe('summer tower option B (collapsed ivy flanks)', () => {
       expect(topAt, `${flank} full climb`).toBeGreaterThan(0);
       expect(topAt, `${flank} full climb <= 8 s`).toBeLessThanOrEqual(8);
     }
-  });
+  }, 60_000);
 
   it('knight, guards, and archers stand within <= 2 cm of the solid under them (entrance, fight start, and leaps)', () => {
     const L = buildJourney(1), ph = new PhysicsWorld(L), up = palaceLift(L);
