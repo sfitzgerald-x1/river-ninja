@@ -7,7 +7,7 @@ import type * as T from 'three';
 import type { BattleView, GameEvents, GroundSampler, Level } from '../../core/contract';
 import type { EventBus } from '../../core/events';
 import type { Vec3 } from '../../core/math';
-import { type Fall, type PipWell, PipWellLight, SCATTER } from './pipWell';
+import { type Fall, type PipWell, PipWellLight } from './pipWell';
 
 /** Long ago: a well found open. */
 const LONG = 1000;
@@ -64,7 +64,7 @@ export class WellLights {
   update(time: number, chest?: Vec3, feet?: Vec3) {
     for (const w of this.wells) if (w.burn) { w.at.litAt = w.burn === 'up' ? time : time - LONG; w.lid = w.burn = undefined; }
     if (chest) { this.chest.x = chest.x; this.chest.y = chest.y; this.chest.z = chest.z; }
-    for (const { at, light } of this.wells) light?.update(at.litAt === undefined || (at.drunkAt !== undefined && time - at.drunkAt > SCATTER) ? undefined : at, time, this.chest, feet);
+    for (const { at, light } of this.wells) light?.update(at, time, this.chest, feet);
   }
   dispose() { for (const w of this.wells) w.light?.dispose(); this.wells = []; }
   /** For tests: how each well stands. */

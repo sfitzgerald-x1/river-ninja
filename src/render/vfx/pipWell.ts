@@ -17,6 +17,7 @@ export type Fall = 'petal' | 'maple' | 'snow';
 export const WELL = { water: 0.76, inner: 0.79, roof: 3.6 } as const;
 /** s: the glow comes up; the last leaves have joined; the light has run into him; the leaves are gone. */
 export const RISE = 0.9, GATHER = 2.6, DRINK = 1.1, SCATTER = 2.2;
+const SNOW_SCATTER = 2.7, EXTRA_SNOW = 240;
 const LEAVES = 190, MOTES = 44, DROPS = 72, TOP = 9.5;
 const pearl = new T.Color('#fff3df'), rose = new T.Color('#e8687a'), deep = new T.Color('#a83248');
 /** Winter's beacon is ice; only the heart running into him keeps its rose. */
@@ -66,16 +67,28 @@ const LEAF_V = /* glsl */`uniform float time, gather, letgo, big, shape, drinkin
       alpha=smoothstep(0.,.08,gather-seed.y*.92)*smoothstep(0.,.07,h)*(1.-smoothstep(.85,1.,h));
       if(drinking>.5){
         // A coil rather than independent orbits: high snow leads, the tail still brushes his feet.
-        float k=letgo, tail=smoothstep(.46,1.,k), lift=sin(3.14159*pow(k,.8));
-        float angle=9.8*k+7.6*seed.y+(.5-seed.z)*(1.2+4.*tail);
-        float radius=.75+.61*seed.x+.5*(1.-lift)+tail*(seed.z-.3);
-        float up=lift*(.24+2.61*seed.y+.48*(seed.x-.5))+.08;
-        centre=foot+vec3(radius*cos(angle),up,radius*sin(angle));
-        size=mix(.6+.55*seed.x,.095+.18*seed.x*seed.x,shade);
-        alpha=smoothstep(0.,.04,k)*(1.-smoothstep(.67+.18*seed.x,1.,k));
-        // Only individual flakes pass in front of the player. Feather powder into the ground.
-        float behind=-(modelViewMatrix*vec4(centre.x-foot.x,0.,centre.z-foot.z,0.)).z;
-        alpha*=mix(.25*smoothstep(.0,.55,behind)*smoothstep(.0,.38,up),1.,shade);
+        // The crest meets the heart at 0.74 s. Keep the bottom turn loaded with loose snow.
+        float k=letgo, tail=smoothstep(.46,1.,k), crest=sin(3.14159*pow(k,.54));
+        float lift=crest*crest, band=seed.y*seed.y;
+        shade=step(.22,seed.w);
+        float angle=9.8*k+9.6*seed.y+1.36+(.5-seed.z)*(1.2+4.*tail);
+        float radius=.71+.6*seed.x+.5*(1.-lift)+tail*(seed.z-.3)+.36*(1.-band);
+        float up=lift*(.19+2.39*band+.32*(seed.x-.5))+.08;
+        if(shade<.5){
+          // The powder spreads to the edge of the clearing, below the rising flakes.
+          radius=.52+2.5*smoothstep(0.,.68,k+.14*seed.z)+.54*(seed.x-.5);
+          up=.08+lift*(.18+.34*seed.z);
+        }
+        vec3 offset=vec3(radius*cos(angle),up,radius*sin(angle));
+        centre=foot+offset;
+        float behind=-(modelViewMatrix*vec4(offset.x,0.,offset.z,0.)).z;
+        float nearSide=smoothstep(.45,1.5,-behind);
+        size=mix(.62+.54*seed.x,.1+seed.x*seed.x*(.19+.12*nearSide),shade);
+        alpha=smoothstep(0.,.04,k)*(1.-smoothstep(.52+.22*seed.x,1.,k));
+        // Keep powder behind or beside him. Thin the nearest flakes across his silhouette.
+        float side=abs((modelViewMatrix*vec4(offset,0.)).x);
+        float clear=max(smoothstep(.0,.55,behind),smoothstep(.62,1.32,side));
+        alpha*=mix(.21*smoothstep(-.15,.6,behind)*smoothstep(.0,.36,up),mix(.12,1.,clear),shade);
       }
       vec4 p=modelViewMatrix*vec4(centre,1.);
       float twist=seed.w*6.283+time*(.3+.4*fract(seed.w*5.1));
@@ -101,6 +114,10 @@ const LEAF = /* glsl */`uniform vec3 one, two, rim, pearl; uniform float shape; 
         float veil=1.-smoothstep(0.,1.,r);
         gl_FragColor=vec4(two,alpha*veil*veil);
       }
+      // Feather very faint fragments into the snow rather than leaving the quad's footprint.
+      float grain=fract(52.982*fract(dot(gl_FragCoord.xy,vec2(.06711,.00584))));
+      if(gl_FragColor.a<.065*grain) discard;
+      gl_FragColor.a=max(.065,gl_FragColor.a);
       #include <colorspace_fragment>
       return;
     }
@@ -129,8 +146,11 @@ export class PipWellLight {
   private readonly leaf = { foot: { value: new T.Vector3() }, drinking: { value: 0 }, gather: { value: 0 }, letgo: { value: 0 }, big: { value: 0.15 }, one: { value: new T.Color() }, two: { value: new T.Color() }, rim: { value: new T.Color() }, shape: { value: 0 } };
   private readonly rising = { drink: { value: -1 }, to: { value: new T.Vector3() } }; private readonly running = { drink: { value: 0 }, to: { value: new T.Vector3() } };
   private readonly drops: T.Mesh; private readonly light: T.Mesh[];
+  private readonly spray: T.InstancedBufferGeometry;
+  private readonly brush: T.ShaderMaterial;
+  private readonly snowCount: number;
   /** Made at once and hidden, so that its shaders compile while the level loads, not at the end of the fight. */
-  constructor(scene: T.Scene, fall: Fall) {
+  constructor(scene: T.Scene, fall: Fall, phone = typeof matchMedia !== 'undefined' && matchMedia('(pointer: coarse)').matches) {
     const make = (g: T.BufferGeometry, vertexShader: string, fragmentShader: string, more: Record<string, T.IUniform> = {}, order = 6) => {
       const m = new T.Mesh(g, new T.ShaderMaterial({ transparent: true, depthWrite: false, side: T.DoubleSide, toneMapped: false, vertexShader, fragmentShader, uniforms: { ...this.u, ...more } })); m.renderOrder = order; this.root.add(m); return m;
     };
@@ -142,13 +162,20 @@ export class PipWellLight {
     const bottom = WELL.water + 0.02, halo = make(new T.PlaneGeometry(1, 1), HALO_V, HALO, { size: { value: new T.Vector2(8.4, 11) } }, 5); halo.position.y = 3.2; within(halo, 0, Math.hypot(8.4, 11) / 2);
     const shaft = make(new T.CylinderGeometry(1.5, WELL.inner * 0.94, TOP - bottom, 40, 1, true), SHAFT_V, SHAFT); shaft.position.y = (TOP + bottom) / 2;
     const pool = make(new T.CircleGeometry(WELL.inner - 0.015, 40).rotateX(-Math.PI / 2), PLAIN_V, POOL); pool.position.y = bottom;
-    within(make(many(LEAVES, 1.7), LEAF_V, LEAF, this.leaf, 7), 3.4, 9.4); this.light = [halo, shaft, pool, within(make(many(MOTES, 5.1), BEAD_V, BEAD, this.rising, 7), 3.4, 3.3)];
+    this.snowCount = LEAVES + (phone ? EXTRA_SNOW / 2 : EXTRA_SNOW);
+    this.spray = many(this.snowCount, 1.7);
+    this.spray.instanceCount = LEAVES;
+    const spray = within(make(this.spray, LEAF_V, LEAF, this.leaf, 7), 3.4, 9.4);
+    // Camera-facing snow needs only one side. Retain both passes on tumbling leaves.
+    this.brush = spray.material as T.ShaderMaterial;
+    this.light = [halo, shaft, pool, within(make(many(MOTES, 5.1), BEAD_V, BEAD, this.rising, 7), 3.4, 3.3)];
     this.drops = within(make(many(DROPS, 9.3), BEAD_V, BEAD, { ...this.running, glow: { value: 1 }, pearl: { value: pearl }, rose: { value: rose } }, 8), WELL.water, 3);
     this.setFall(fall);
     this.root.name = 'Pip well light'; this.root.visible = false; scene.add(this.root);
   }
   setFall(fall: Fall) {
     const snow = fall === 'snow';
+    this.brush.forceSinglePass = snow;
     this.u.pearl.value = snow ? ice : pearl; this.u.rose.value = snow ? frost : rose;
     this.gain = snow ? 1.15 : 1;
     const width = snow ? .65 : 1;
@@ -162,11 +189,13 @@ export class PipWellLight {
     const lit = well?.litAt === undefined ? -1 : time - well.litAt, drunk = well?.drunkAt === undefined ? -1 : time - well.drunkAt;
     if (drunk >= 0 && !this.leaf.drinking.value && well && feet) this.leaf.foot.value.set(feet.x - well.pos.x, feet.y - well.pos.y, feet.z - well.pos.z);
     this.leaf.drinking.value = drunk >= 0 ? 1 : 0;
-    this.root.visible = lit >= 0 && drunk < SCATTER; if (!well || !this.root.visible) return;
+    const duration = this.leaf.shape.value === 2 ? SNOW_SCATTER : SCATTER;
+    this.spray.instanceCount = drunk >= 0 && this.leaf.shape.value === 2 ? this.snowCount : LEAVES;
+    this.root.visible = lit >= 0 && drunk < duration; if (!well || !this.root.visible) return;
     // It comes up with one swell over its lasting strength: that is what turns his head.
     const swell = 0.35 * Math.exp(-(((lit - RISE) / 0.55) ** 2)), out = drunk < 0 ? 1 : 1 - soft(drunk / (DRINK * 0.8)); this.root.position.set(well.pos.x, well.pos.y, well.pos.z);
     this.u.time.value = time; this.u.glow.value = (soft(lit / RISE) + swell) * out * this.gain; for (const m of this.light) m.visible = out > 0;
-    this.leaf.gather.value = Math.min(1, lit / GATHER); this.leaf.letgo.value = drunk < 0 ? 0 : Math.min(1, drunk / SCATTER);
+    this.leaf.gather.value = Math.min(1, lit / GATHER); this.leaf.letgo.value = drunk < 0 ? 0 : Math.min(1, drunk / duration);
     this.drops.visible = drunk >= 0 && drunk < DRINK; this.running.drink.value = Math.max(0, drunk); if (chest) this.running.to.value.set(chest.x - well.pos.x, chest.y - well.pos.y, chest.z - well.pos.z);
     if (this.drops.visible) { const to = this.running.to.value, b = this.drops.geometry.boundingSphere!; b.center.set(to.x / 2, (to.y + WELL.water) / 2, to.z / 2); b.radius = Math.hypot(to.x, to.y - WELL.water, to.z) / 2 + 2.2; } // (from the water to him, wherever he is, and its bow over both)
   }

@@ -3,8 +3,27 @@ import { expect, it } from 'vitest';
 import type { BattleView, Decor, GameEvents, Level } from '../../core/contract';
 import { EventBus } from '../../core/events';
 import { v3 } from '../../core/math';
-import { RISE, SCATTER } from './pipWell';
+import { PipWellLight, RISE, SCATTER } from './pipWell';
 import { fallAt, WellLights } from './wells';
+
+it('preallocates one denser snow pass, with half the extra instances on a phone', () => {
+  for (const phone of [false, true]) {
+    const light = new PipWellLight(new T.Scene(), 'snow', phone);
+    const mesh = light.root.children[3] as T.Mesh<T.InstancedBufferGeometry, T.ShaderMaterial>;
+    const seeds = mesh.geometry.getAttribute('seed'), count = phone ? 310 : 430;
+    expect(seeds.count).toBe(count);
+    expect(mesh.geometry.instanceCount).toBe(190);
+    const well = { pos: v3(), litAt: 0, drunkAt: 3 };
+    light.update(well, 3.75, v3(), v3(1, 0, 0));
+    expect(mesh.geometry.getAttribute('seed')).toBe(seeds);
+    expect(mesh.geometry.instanceCount).toBe(count);
+    expect(mesh.material.forceSinglePass).toBe(true);
+    light.setFall('maple'); light.update(well, 3.75);
+    expect(mesh.geometry.instanceCount).toBe(190);
+    expect(mesh.material.forceSinglePass).toBe(false);
+    light.dispose();
+  }
+});
 
 const tree = (kind: 'maple' | 'blossom' | 'pine', x: number) => ({ id: 1, kind, pos: v3(x, 0, 0), yaw: 0, scale: 1, seed: 1 }) as Decor;
 function rig() {
@@ -57,7 +76,8 @@ it('looks beside the roof, keeps the same warm meshes, and whirls snow from wher
   wells.update(11.4, v3(12, 2, 2), v3(12, 1, 2));
   expect(spray.uniforms.foot.value.toArray()).toEqual([1, 1.2 - 1, 2]);
   expect(well.children.filter(m => m.visible)).toEqual([before[3]]);
-  wells.update(10.11 + SCATTER); expect(well.visible).toBe(false);
+  wells.update(10.11 + SCATTER); expect(well.visible).toBe(true);
+  wells.update(10.11 + 2.7); expect(well.visible).toBe(false);
   wells.setSurface(() => false); frame(.1, stands('waiting')); frame(.1, stands('won'));
   expect(spray.uniforms.shape.value).toBe(0);
   expect(before[1].scale.x).toBe(1); expect(colour(1)).toEqual(colour(5));
