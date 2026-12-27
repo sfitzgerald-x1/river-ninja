@@ -108,7 +108,19 @@ const vertex = /* glsl */ `
     gl_Position = projectionMatrix * view;
   }`;
 
+// Shared by falling snow and the snow lifted at heart wells.
+export const snowBrush = /* glsl */ `
+  vec2 washEdge(vec2 uv, float a, float seed) {
+    float edge = 0.78 + 0.13 * sin(a * 3.0 + seed * 31.0) + 0.06 * sin(a * 7.0 + seed * 57.0);
+    float dry = 0.72 + 0.28 * smoothstep(-0.2, 0.6, sin(uv.x * 13.0 + uv.y * 4.0 + seed * 90.0));
+    return vec2(edge, dry);
+  }
+  vec4 snowDab(vec2 brush, float r, vec3 core, vec3 rim) {
+    float body = 1.0 - smoothstep(brush.x * 0.55, brush.x, r);
+    return vec4(mix(core, rim, smoothstep(brush.x * 0.25, brush.x * 0.95, r)), body * brush.y * 0.86);
+  }`;
 const fragment = /* glsl */ `
+  ${snowBrush}
   uniform vec3 core, rim, hub, hair;
   varying vec2 vUv;
   varying float vFade, vSeed, vKind, vTwinkle;
@@ -124,17 +136,17 @@ const fragment = /* glsl */ `
     } else {
       // A wash blotch, not a dot: a wobbling edge, a darker bleed at the rim and a few
       // dry-brush bristle gaps across it.
-      float edge = 0.78 + 0.13 * sin(a * 3.0 + vSeed * 31.0) + 0.06 * sin(a * 7.0 + vSeed * 57.0);
-      float dry = 0.72 + 0.28 * smoothstep(-0.2, 0.6, sin(vUv.x * 13.0 + vUv.y * 4.0 + vSeed * 90.0));
+      vec2 brush = washEdge(vUv, a, vSeed);
     #ifdef POLLEN
+      float edge = brush.x, dry = brush.y;
       // A loaded gold dab inside a faint warm bloom, brightening as it turns to the light.
       float dab = 1.0 - smoothstep(edge * 0.28, edge * 0.5, r), bloom = 1.0 - smoothstep(0.2, 1.0, r);
       alpha = max(dab * dry * (0.55 + 0.4 * vTwinkle), bloom * 0.22 * vTwinkle) * vFade;
       color = mix(core, rim, smoothstep(edge * 0.1, edge * 0.5, r));
     #else
-      float body = 1.0 - smoothstep(edge * 0.55, edge, r);
-      alpha = body * dry * vFade * 0.86;
-      color = mix(core, rim, smoothstep(edge * 0.25, edge * 0.95, r));
+      vec4 dab = snowDab(brush, r, core, rim);
+      alpha = dab.a * vFade;
+      color = dab.rgb;
     #endif
     }
     if (alpha < 0.01) discard;

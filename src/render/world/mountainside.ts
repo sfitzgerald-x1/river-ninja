@@ -516,5 +516,6 @@ export function mountainside(level:Level,terrain:Heightfield,paths:WalkingPaths,
     const bank=s.mesh(ink);
     windowBank(bank,hillsideCull);meshes.push(bank);
   }
+  stands.clear();banks.clear();
   return meshes;
 }
