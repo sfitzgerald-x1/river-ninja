@@ -114,16 +114,16 @@ describe('summer tower option B (collapsed ivy flanks)', () => {
         const tier = py < 71.3 ? 0 : py < 74.8 ? 1 : 2;
         const blk = fBlocks[tier];
         // On staggered tiers, step along the terrace to face the next tier's block before hopping up
-        const needW2 = flank === 'west' && tier === 1 && py < 72.0 && pl.pos.z > 845.6;
-        const needW3 = flank === 'west' && tier === 2 && py < 75.5 && pl.pos.z > 843.6;
+        const needW2 = flank === 'west' && tier === 1 && py < 72.0 && pl.pos.z > 845.4;
+        const needW3 = flank === 'west' && tier === 2 && py < 75.4 && pl.pos.z > 843.2;
         const needStage = flank === 'north' && tier === 1 && py < 72.0 && pl.pos.x > 88.8;
         const needStage2 = flank === 'north' && tier === 2 && py < 75.5 && pl.pos.x < 89.8;
         const staging = needW2 || needW3 || needStage || needStage2;
-        const tx = needW2 ? 81.8 : needW3 ? 85.1 : needStage ? 87.3 : needStage2 ? 91.1 : (flank === 'west' ? blk.rect.x1 + 1.0 : (blk.rect.x0 + blk.rect.x1) / 2);
+        const tx = needW2 ? 81.8 : needW3 ? 85.0 : needStage ? 87.3 : needStage2 ? 91.1 : (flank === 'west' ? blk.rect.x1 + 1.0 : (blk.rect.x0 + blk.rect.x1) / 2);
         const tz = needW2 ? 844.7 : needW3 ? 842.4 : needStage ? 853.3 : needStage2 ? 852.6 : (flank === 'west' ? (blk.rect.z0 + blk.rect.z1) / 2 : blk.rect.z0 - 1.0);
         const yaw = Math.atan2(tx - pl.pos.x, tz - pl.pos.z);
         const wantJump = !staging && pl.motor.grounded && py < 78.3 && step % 8 === 0;
-        const down: Action[] = ['forward', 'sprint'];
+        const down: Action[] = staging ? ['forward'] : ['forward', 'sprint'];
         const pressed: Action[] = wantJump ? ['jump'] : [];
         sim.step(scriptedInput(down, pressed, [], yaw), 1 / 60);
         if (pl.pos.y >= 78.4 + up && pl.motor.grounded) { topAt = step / 60; break; }
