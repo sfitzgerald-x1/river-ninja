@@ -405,7 +405,7 @@ export function mountainside(level:Level,terrain:Heightfield,paths:WalkingPaths,
       }
       return;
     }
-    if(z< -10) {
+    if(z<230) {
       if(pine)s.evergreen(r,x,y,z,height);
       else s.broadleaf(r,x,y,z,w,ink,y>55);
       return;
@@ -455,7 +455,7 @@ export function mountainside(level:Level,terrain:Heightfield,paths:WalkingPaths,
   for(const d of level.decor) {
     if(d.tag!=='slope')continue;
     const {x,z}=d.pos,y=terrain.height(x,z);
-    if((d.kind==='bamboo'||d.kind==='maple'||d.kind==='blossom')&&cells.has(key(x,z)))covered.add(d);
+    if(light&&(d.kind==='bamboo'||d.kind==='maple'||d.kind==='blossom')&&cells.has(key(x,z)))covered.add(d);
     if(light)continue;
     if(!reaches.some(b=>!b.seed&&z>b.lo&&z<b.hi&&x>b.left&&x<b.right&&y>b.foot-8&&y<b.foot+9))continue;
     if(terrain.slopeDeg(x,z)<54||paths.overlaps(x,z,5)||!clear(x,y,z))continue;

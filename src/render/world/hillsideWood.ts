@@ -21,6 +21,15 @@ const banks:Bank[]=[
   // their existing pine ledges belong on the lip of the sheer drop.
   {x0:-127,x1:-60,z0:-186,z1:-76,low:23,high:77,seed:623,step:2.42},
   {x0:-129,x1:-81,z0:-76,z1:-12,low:52,high:79,seed:624,step:2.65},
+  // Outside the pond, keep the falls bare. Over the town and ford only
+  // the high shoulders, not the bamboo benches or the walls under them.
+  {x0:21,x1:77,z0:-12,z1:60,low:39,high:75,seed:152,step:2.55},
+  {x0:-108,x1:-50,z0:-12,z1:60,low:45,high:77,seed:153,step:2.62},
+  {x0:47,x1:112,z0:60,z1:141,low:47,high:79,seed:154,step:2.48},
+  {x0:-116,x1:-67,z0:60,z1:141,low:46,high:80,seed:155,step:2.5},
+  // Beyond the brook the ridge turns sharply at the rear of the court.
+  {x0:23,x1:118,z0:141,z1:230,low:47,high:84,seed:156,step:2.48},
+  {x0:-119,x1:-65,z0:141,z1:230,low:47,high:89,seed:157,step:2.48},
   // From the thousand gates, the far trail and the three switchbacks.
   {x0:-112,x1:-12,z0:230,z1:315,low:58,high:100,seed:817,step:2.24},
   {x0:-68,x1:-12,z0:315,z1:425,low:66,high:103,seed:818,step:2.18},
@@ -89,7 +98,7 @@ export function plantBanks(level:Level,terrain:Heightfield,blocked:(x:number,y:n
       // Spend the snow budget on whole trees. Thin placements rather
       // than changing the shape of any whorl as the camera approaches.
       if(snowy&&!density.chance(.256))continue;
-      if(z< -10&&!density.chance(.64))continue;
+      if(z<230&&!density.chance(z< -10?.64:.57))continue;
       plant({x,y,z,w,ink,frost,snowy,height:snowy?w*(4.2+fold*.4):height,pine:snowy?swale>-.95:pine});
     }
   }
