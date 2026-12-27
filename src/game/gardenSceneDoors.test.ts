@@ -111,9 +111,54 @@ describe("the garden's gates in its scenes", () => {
     expect(all).toEqual({ seen: [], 'after a death': [], 'skipped at 0.9 s': [], 'skipped at 3.8 s': [] });
   });
 
-  it("summer's eight come out of its gate in the scene", T, () => {
+  // (the user, 2026-12-27: the eight are to be seen in the gate. The captain: in every way in, also at 20 pictures a second; his two guards on the tower from its first picture on, and the knight from the chest up at least)
+  const EIGHT = [3090, 3091, 3092, 3093, 3279, 3280, 3281, 3282], TOWER = [3110, 3222, 3223];
+  /** Summer's scene through the game's own lens, `every` steps from one picture to the next. */
+  function pictures(p: Page, every: number): string[] {
+    const { sim, garden } = p, ph = sim.physics, bad = new Set<string>(), cam = { position: { ...p.player.pos }, target: { ...p.player.pos }, yaw: 0, fov: 60 };
+    const sees = (q: { x: number; y: number; z: number }): boolean => {
+      const c = cam.position, f = { x: cam.target.x - c.x, y: cam.target.y - c.y, z: cam.target.z - c.z }, l = Math.hypot(f.x, f.y, f.z), h = Math.hypot(f.x, f.z);
+      const d = { x: q.x - c.x, y: q.y - c.y, z: q.z - c.z }, deep = (d.x * f.x + d.y * f.y + d.z * f.z) / l, side = (d.x * f.z - d.z * f.x) / h, high = (d.y * h - ((d.x * f.x + d.z * f.z) / h) * f.y) / l, t = Math.tan((cam.fov * Math.PI) / 360);
+      return deep > 0.1 && Math.abs(high) < deep * t && Math.abs(side) < (deep * t * 16) / 9 && !ph.raycast(c, q);
+    };
+    const man = (id: number) => sim.actors.find((a) => a.id === id && a.hp() > 0);
+    /** is he seen from `low` m over his feet up? */
+    const whole = (id: number, low: number, high: number): boolean => { const a = man(id); return !!a && [0, 0.5, 1].every((u) => sees({ x: a.pos.x, y: a.pos.y + low + (high - low) * u, z: a.pos.z })); };
+    for (let n = 0; !garden.entrance.active && n < 20 / FIXED_DT; n++) p.step();
+    const { duration, shots } = garden.entrance.current!;
+    expect(shots?.length, 'the gate has its shot').toBe(4);
+    let gate = 0;
+    for (let n = 0; garden.entrance.active && n < 20 / FIXED_DT; n++, p.step()) {
+      const t = garden.entrance.progress * duration, sh = shots!.findIndex((q) => t < q.until - 1e-9);
+      for (const id of TOWER) {
+        const a = man(id);
+        if (!a) bad.add(`shot ${sh + 1}: ${id} is not on the tower`);
+        else if (Math.abs(a.pos.y - ph.groundHeight(a.pos.x, a.pos.z, a.pos.y + 0.5).y) > 0.02) bad.add(`shot ${sh + 1}: ${id}'s feet are not on the stone`);
+      }
+      if (n % every) continue;
+      garden.entrance.applyCamera(cam, ph, sim.level.bounds);
+      if (sh === 0) { for (const id of [3222, 3223]) if (!whole(id, 1.1, 1.7)) bad.add(`shot 1: guard ${id} is not seen`); }
+      if ((sh === 1 || sh === 2) && !whole(3110, 0.5, 1.95)) bad.add(`shot ${sh + 1}: the knight is hidden above the knee`);
+      if (sh === 3 && garden.doorState(2) === true) {
+        gate++;
+        const n8 = EIGHT.filter((id) => whole(id, 0.9, 1.7)).length;
+        if (n8 < 8 && t > 5) bad.add(`the gate's shot, ${t.toFixed(2)} s: ${n8} of the eight are seen`);
+        if (!EIGHT.some((id) => whole(id, 0.9, 1.7))) bad.add(`the gate's shot, ${t.toFixed(2)} s: the gate is open and none of the eight is seen`);
+      }
+    }
+    expect(gate * every * FIXED_DT, 's the gate is seen open').toBeGreaterThan(2);
+    return [...bad];
+  }
+
+  it("summer: the guards on the tower from its first picture on, the knight never behind the battlement, all eight in the gate's shot: at 60 and at 20 pictures a second, and after a death", T, () => {
+    const all: Record<string, string[]> = { '20 pictures a second': pictures(page(2), 3) };
     const p = page(2);
-    scene(p, 2);
-    expect([3090, 3091, 3092, 3093, 3279, 3280, 3281, 3282].filter((id) => !p.sim.actors.some((a) => a.id === id))).toEqual([]);
+    all['60 pictures a second'] = pictures(p, 1);
+    p.battles.rewind();
+    p.player.teleport({ ...p.sim.level.spawns.player }, p.sim.context(emptyInput(), FIXED_DT), 0);
+    components.spawnSome(p.sim, p.sim.level, p.sim.level.spawns.enemies.filter((e) => !p.sim.actors.some((a) => a.id === e.id)));
+    p.garden.settle();
+    all['after a death'] = pictures(p, 1);
+    expect(all).toEqual({ '20 pictures a second': [], '60 pictures a second': [], 'after a death': [] });
   });
 });
