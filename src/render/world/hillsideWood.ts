@@ -12,6 +12,24 @@ interface Bank {
   seed:number; step:number;
 }
 const banks:Bank[]=[
+  // High wings of the blossom maze. Not the opening above the bamboo
+  // trail: the first view from the clearing stays open down the middle.
+  {x0:84,x1:143,z0:-195,z1:-104,low:24,high:76,seed:620,step:2.38},
+  {x0:69,x1:129,z0:-104,z1:-55,low:24,high:72,seed:621,step:2.46},
+  {x0:20,x1:93,z0:-55,z1:-12,low:37,high:78,seed:622,step:2.55},
+  // West camp spur and fort approach. Stop short of the falls; only
+  // their existing pine ledges belong on the lip of the sheer drop.
+  {x0:-127,x1:-60,z0:-186,z1:-76,low:23,high:77,seed:623,step:2.42},
+  {x0:-129,x1:-81,z0:-76,z1:-12,low:52,high:79,seed:624,step:2.65},
+  // Outside the pond, keep the falls bare. Over the town and ford only
+  // the high shoulders, not the bamboo benches or the walls under them.
+  {x0:21,x1:77,z0:-12,z1:60,low:39,high:75,seed:152,step:2.55},
+  {x0:-108,x1:-50,z0:-12,z1:60,low:45,high:77,seed:153,step:2.62},
+  {x0:47,x1:112,z0:60,z1:141,low:47,high:79,seed:154,step:2.48},
+  {x0:-116,x1:-67,z0:60,z1:141,low:46,high:80,seed:155,step:2.5},
+  // Beyond the brook the ridge turns sharply at the rear of the court.
+  {x0:23,x1:118,z0:141,z1:230,low:47,high:84,seed:156,step:2.48},
+  {x0:-119,x1:-65,z0:141,z1:230,low:47,high:89,seed:157,step:2.48},
   // From the thousand gates, the far trail and the three switchbacks.
   {x0:-112,x1:-12,z0:230,z1:315,low:58,high:100,seed:817,step:2.24},
   {x0:-68,x1:-12,z0:315,z1:425,low:66,high:103,seed:818,step:2.18},
@@ -35,10 +53,14 @@ const maple=[0xb43220,0xc94425,0xe66d23,0xe19a2d,0x9c2621];
 const umber=[0x38523d,0x824229,0x91441c,0x58442e];
 const green=[0x375e40,0x547355,0x36584a,0x678044];
 
+const cedar=[0x274345,0x476061,0x364a4b];
+const spring=[0x8ea852,0x709453,0x98ba65,0x5f8855,0x9dac56];
+const cherry=[0xf8afa9,0xe98e9d,0xf9c7be,0xdf8296];
+
 // Stagger whole crowns across 30 m instead of tinting opposite sides of
 // one tree differently. Keep the same scatter on touch and desktop.
-const cedar=[0x274345,0x476061,0x364a4b];
 export function canopy(z:number,draw:number) {
+  if(z<-12+(draw-.5)*30)return spring;
   if(z>525+(draw-.5)*30)return cedar;
   if(z<245+(draw-.5)*30)return green;
   return maple;
@@ -54,7 +76,7 @@ export function plantBanks(level:Level,terrain:Heightfield,blocked:(x:number,y:n
   const protectedSpots=level.spawns.enemies.flatMap(e=>[e.pos,...e.patrol??[]]);
   for(const p of level.checkpoints??[])if(p.shrine)protectedSpots.push(p.pos);
   for(const bank of banks) {
-    const {x0,x1,z0,z1,low,high,step}=bank,r=new Rng(bank.seed),winter=new Rng(7919*bank.seed);
+    const {x0,x1,z0,z1,low,high,step}=bank,r=new Rng(bank.seed),density=new Rng(7919*bank.seed);
     for(let v=z0;v<z1;v+=step*1.33)for(let u=x0;u<x1;u+=step*.76) {
       const x=u+r.range(-.32,.32)*step,z=v+r.range(-.54,.54)*step,y=terrain.height(x,z);
       if(y<low||y>high||onCrag(x,z))continue;
@@ -69,12 +91,14 @@ export function plantBanks(level:Level,terrain:Heightfield,blocked:(x:number,y:n
       const w=r.range(2.14,3.4)*(1+.08*fold-.18*frost);
       const swale=Math.sin(.15*z-.11*x)+.43*Math.sin(.46*z+.32*x);
       const colors=canopy(z,r.next());
-      const ink=r.pick(swale<-.87&&colors===maple?umber:colors);
+      const bloom=colors===spring&&swale>.57;
+      const ink=r.pick(bloom?cherry:swale<-.87&&colors===maple?umber:colors);
       const pine=r.chance(.15),height=pine?w*r.range(2.5,4.2):r.chance(.25)?w*r.range(2.1,3.1):0;
       const snowy=colors===cedar;
       // Spend the snow budget on whole trees. Thin placements rather
       // than changing the shape of any whorl as the camera approaches.
-      if(snowy&&!winter.chance(.256))continue;
+      if(snowy&&!density.chance(.256))continue;
+      if(z<230&&!density.chance(z< -10?.64:.57))continue;
       plant({x,y,z,w,ink,frost,snowy,height:snowy?w*(4.2+fold*.4):height,pine:snowy?swale>-.95:pine});
     }
   }
@@ -102,6 +126,7 @@ export function windowBank(mesh:T.Mesh,reach:number) {
     index.array.set(indices,start);end+=indices.length;
     return {bounds,start,end};
   });
+  strips.clear();
   const view=new T.Frustum(),matrix=new T.Matrix4();
   mesh.onBeforeRender=(_renderer,_scene,camera)=>{
     view.setFromProjectionMatrix(matrix.multiplyMatrices(camera.projectionMatrix,camera.matrixWorldInverse));

@@ -21,6 +21,30 @@ it('scatters snow trees among maples over 30 m at the pass',()=>{
   expect(canopy(541,1)).toBe(snow);
 });
 
+it('blends the spring growth across the pond exit without planting the bamboo approach',()=>{
+  expect(canopy(-12,.3)).toBe(canopy(0,0));
+  expect(canopy(-12,.7)).toBe(canopy(-40,1));
+  expect(canopy(-12,.3)).not.toBe(canopy(-12,.7));
+  const bare={height:()=>43,slopeDeg:()=>60} as unknown as Heightfield;
+  const level={spawns:{enemies:[]}} as unknown as Level;
+  const trees:Copse[]=[];
+  plantBanks(level,bare,(_x,_y,z)=>z>-60,t=>trees.push(t));
+  expect(trees.every(t=>t.z>-200&&(t.x< -58||t.x>67))).toBe(true);
+  expect(trees.some(t=>t.ink>=0xd00000)).toBe(true);
+  expect(trees.some(t=>t.ink<0xd00000)).toBe(true);
+});
+
+it('keeps the ford and its bamboo floor clear below the summer woods',()=>{
+  const trees:Copse[]=[];
+  const level={spawns:{enemies:[]}} as unknown as Level;
+  const banks={height:(x:number)=>x<0?52:32,slopeDeg:()=>60} as unknown as Heightfield;
+  plantBanks(level,banks,(_x,_y,z)=>z<60||z>138,t=>trees.push(t));
+  expect(trees.length).toBeGreaterThan(40);
+  expect(trees.every(t=>t.x< -65&&t.ink<0x800000&&!t.snowy)).toBe(true);
+  expect(canopy(245,.1)).not.toBe(canopy(245,.9));
+  expect(canopy(245,.9)).toBe(canopy(70,0));
+});
+
 function plant(angle:number) {
   const high={height:()=>83,slopeDeg:()=>angle} as unknown as Heightfield;
   const level={spawns:{enemies:[{pos:{x:130,z:480},patrol:[{x:130,z:430}]}]},
