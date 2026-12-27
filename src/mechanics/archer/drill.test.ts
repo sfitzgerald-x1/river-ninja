@@ -13,7 +13,6 @@ import { Sim } from '../../core/sim';
 import { HeartBattles } from '../../game/battles';
 import { components } from '../../game/registry';
 import { buildJourney } from '../../world/ascent/journey';
-import { DRILL_YARD } from '../../world/journey/palace/drillYard';
 import { BanditActor } from '../bandit/bandit';
 import { squadFor } from '../enemies';
 import { DrillYard } from '../enemies/drillYard';
@@ -128,7 +127,7 @@ describe('archer drill yard (Lead d1ff1f07)', () => {
   });
 });
 
-describe('drill yard wall-walk: near or far, no shot -> move to find one (Lead 90525999 / d8206e10)', () => {
+describe('drill yard floor archers: practice before alarm, warn on NW-walk after, no deck lock (Lead b8dafc3f)', () => {
   const WALKS = [
     ['NW-walk', -35.8, 82.5, 790.3],
   ] as const;
@@ -137,7 +136,7 @@ describe('drill yard wall-walk: near or far, no shot -> move to find one (Lead 9
   beforeAll(() => { built = buildJourney(1); }, 120_000);
 
   for (const [name, wx, wy, wz] of WALKS) {
-    it(`${name}: at least one arrow warning opens within 12 s`, { timeout: 120_000 }, () => {
+    it(`${name}: four floor bows drill silently before alarm; after alarm warn within 12 s, no overlap, deckY unset`, { timeout: 120_000 }, () => {
       const source = built.battles!.find((b) => b.groupId === 501)!;
       const spec = { ...source, yard: { ...source.yard!, waysPerStep: 4, raiseSec: 0 } };
       const bowIds = new Set(spec.lanes!.far);
@@ -149,12 +148,39 @@ describe('drill yard wall-walk: near or far, no shot -> move to find one (Lead 9
       const p = components.createPlayer(sim, L);
       spawn(enemies);
       const yardActors = sim.actors.filter((a) => a.faction === 'enemy');
-      const initCtx = sim.context(emptyInput(), FIXED_DT);
-      (p as unknown as { teleport: (pos: { x: number; y: number; z: number }, c: typeof initCtx, yaw: number) => void }).teleport({ x: wx, y: wy, z: wz }, initCtx, 0);
-      for (const a of yardActors) {
-        if (!bowIds.has(a.id)) deliverHit(initCtx, a, makeHit(p, a, { kind: 'swipe', damage: 9999, knockback: 0 }));
-      }
       const bows = yardActors.filter((a) => bowIds.has(a.id));
+      expect(bows.length, 'calmer yard has four floor archers').toBe(4);
+      for (const b of bows) {
+        expect(Math.abs(b.pos.y - 80.0), `bow ${b.id} starts on the yard floor (y ~ 80)`).toBeLessThanOrEqual(0.5);
+      }
+
+      // Before the alarm: player outside the yard for 2 s — all four hold their 'drill' pose with 0 arrows and 0 warnings.
+      const initCtx = sim.context(emptyInput(), FIXED_DT);
+      (p as unknown as { teleport: (pos: { x: number; y: number; z: number }, c: typeof initCtx, yaw: number) => void }).teleport({ x: 30, y: 80, z: 740 }, initCtx, 0);
+      let preWarns = 0, preArrows = 0;
+      const offPreW = sim.events.on('enemyTelegraph', (e) => { if (bowIds.has(e.enemyId)) preWarns++; });
+      const offPreA = sim.events.on('throw', (e) => { if (e.kind === 'arrow' && bowIds.has(e.ownerId)) preArrows++; });
+      for (let i = 0; i < Math.round(2.0 / FIXED_DT); i++) {
+        const c = sim.context(emptyInput(), FIXED_DT);
+        runner.prepare(c);
+        sim.step(emptyInput(), FIXED_DT);
+        runner.step(c);
+      }
+      offPreW();
+      offPreA();
+      expect(preWarns, '0 warnings before alarm').toBe(0);
+      expect(preArrows, '0 arrows loosed before alarm').toBe(0);
+      for (const b of bows) {
+        expect(b.view().anim, `bow ${b.id} shows rest:'drill' pose before alarm`).toBe('drill');
+      }
+
+      // Move player onto NW-walk, clear non-bow fighters, trigger alarm, and run 18 s.
+      const alarmStart = sim.time;
+      const teleCtx = sim.context(emptyInput(), FIXED_DT);
+      (p as unknown as { teleport: (pos: { x: number; y: number; z: number }, c: typeof teleCtx, yaw: number) => void }).teleport({ x: wx, y: wy, z: wz }, teleCtx, 0);
+      for (const a of yardActors) {
+        if (!bowIds.has(a.id)) deliverHit(teleCtx, a, makeHit(p, a, { kind: 'swipe', damage: 9999, knockback: 0 }));
+      }
       p.receiveHit = () => ({ applied: false, killed: false, damage: 0 });
       const inp = emptyInput();
       inp.cameraPos = { x: wx, y: wy + 2, z: wz };
@@ -167,7 +193,7 @@ describe('drill yard wall-walk: near or far, no shot -> move to find one (Lead 9
       sim.events.on('enemyTelegraph', (e) => {
         if (e.kind !== 'shoot' || !bowIds.has(e.enemyId)) return;
         warns++;
-        if (sim.time <= 12 + 1e-8) warnsBy12++;
+        if (sim.time - alarmStart <= 12 + 1e-8) warnsBy12++;
       });
 
       deliverHit(sim.context(inp, FIXED_DT), bows[0], makeHit(p, bows[0], { kind: 'shuriken', damage: 1, knockback: 0 }));
@@ -178,7 +204,6 @@ describe('drill yard wall-walk: near or far, no shot -> move to find one (Lead 9
       const hadShotBy6 = new Set<number>();
       const hadShotBy12 = new Set<number>();
       const hadShotBy18 = new Set<number>();
-      const deck = DRILL_YARD.w2, deckY = bows[0].pos.y, leftDeck = new Set<number>();
 
       const steps = Math.round(18 / FIXED_DT);
       for (let i = 0; i < steps; i++) {
@@ -188,18 +213,17 @@ describe('drill yard wall-walk: near or far, no shot -> move to find one (Lead 9
         runner.prepare(c);
         sim.step(inp, FIXED_DT);
         runner.step(c);
+        const dt = sim.time - alarmStart;
         const pChest = { x: wx, y: wy + 1.2, z: wz };
         for (const b of bows) {
-          const { x, y, z } = b.pos;
-          if (x < deck.x0 || x > deck.x1 || z < deck.z0 || z > deck.z1 || y < deckY - 0.1) leftDeck.add(b.id);
-          const from = { x, y: y + 1.3, z };
+          const from = { x: b.pos.x, y: b.pos.y + 1.3, z: b.pos.z };
           const los = sim.physics.lineOfSight(from, pChest) && distXZ(b.pos, p.pos) <= 39.5;
-          if (los && sim.time <= 6.0) hadShotBy6.add(b.id);
-          if (los && sim.time <= 12 + 1e-8) hadShotBy12.add(b.id);
-          if (los && sim.time <= 18.0) hadShotBy18.add(b.id);
+          if (los && dt <= 6.0) hadShotBy6.add(b.id);
+          if (los && dt <= 12 + 1e-8) hadShotBy12.add(b.id);
+          if (los && dt <= 18.0) hadShotBy18.add(b.id);
           const moved = distXZ(b.pos, prevPos.get(b.id)!) > 0.015;
           prevPos.set(b.id, { ...b.pos });
-          if (!los && !moved && sim.time > 1.5) {
+          if (!los && !moved && dt > 1.5) {
             const t = (stillNoShot.get(b.id) ?? 0) + FIXED_DT;
             stillNoShot.set(b.id, t);
             if (t > (maxStillNoShot.get(b.id) ?? 0)) maxStillNoShot.set(b.id, t);
@@ -216,14 +240,13 @@ describe('drill yard wall-walk: near or far, no shot -> move to find one (Lead 9
       }
       const worstStill = Math.max(...maxStillNoShot.values());
       const ratePerMin = (warns / 18) * 60;
-      console.log(`[drill-walk ${name}] bowsWithShot@6s=${hadShotBy6.size}/8 @12s=${hadShotBy12.size}/8 @18s=${hadShotBy18.size}/8 warns12s=${warnsBy12} warns18s=${warns} (${ratePerMin.toFixed(1)}/min) worstStillNoShot=${worstStill.toFixed(2)}s minPairEnd=${minPairEnd.toFixed(2)}m leftDeck=${[...leftDeck].join(',') || 'none'}`);
-      // Lead 7796ce86: all eight stay on the south deck at its height (|y - 82.5| <= 0.1), nobody within 2 m of another, arrow warning within 12 s
+      const deckHeld = bows.filter((b) => (b as unknown as { deckY: number | null }).deckY !== null).map((b) => b.id);
+      console.log(`[drill-walk ${name}] bowsWithShot@6s=${hadShotBy6.size}/${bows.length} @12s=${hadShotBy12.size}/${bows.length} @18s=${hadShotBy18.size}/${bows.length} warns12s=${warnsBy12} warns18s=${warns} (${ratePerMin.toFixed(1)}/min) worstStillNoShot=${worstStill.toFixed(2)}s minPairEnd=${minPairEnd.toFixed(2)}m deckHeld=${deckHeld.length ? deckHeld.join(',') : 'none'}`);
       for (const b of bows) {
-        expect(Math.abs(b.pos.y - 82.5), `bow ${b.id} stayed on the 82.5 m south deck`).toBeLessThanOrEqual(0.15);
-        expect(b.pos.z, `bow ${b.id} stayed inside south deck Z footprint`).toBeGreaterThanOrEqual(818.0);
+        expect((b as unknown as { deckY: number | null }).deckY, `bow ${b.id} is on the floor (deckY unset)`).toBeNull();
       }
-      expect(minPairEnd, `${name}: nobody ends within 2 m of another archer`).toBeGreaterThanOrEqual(2.0);
-      // From the south walk the NW battlements screen the player, so count clear lines but require an actual arrow warning.
+      // Open floor: bows may end shoulder to shoulder (2 * R = 0.70 m), never overlapping; 2 m stays in self-built deck rows.
+      expect(minPairEnd, `${name}: no two bows overlap (>= 2 * R)`).toBeGreaterThanOrEqual(0.68);
       expect(warnsBy12, `${name}: arrow warnings by 12 s`).toBeGreaterThan(0);
     });
   }

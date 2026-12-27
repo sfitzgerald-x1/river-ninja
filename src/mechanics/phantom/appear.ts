@@ -707,12 +707,15 @@ function clearOfPlayer(player: Actor, from: Vec3, point: Vec3): boolean {
 }
 /** The valid arrival point in view (WHITE_ARRIVAL): one that stays (arrivalStays), else any; then the best arrivalRank, then the best ground tier, then nearest the frame's centre;
  *  null: none. */
-export function searchInFrame(ctx: SimContext, self: Actor | null, player: Actor & { yaw?: number }, perceived: Vec3, accept?: AppearFilter): AppearSearch | null {
+export function searchInFrame(ctx: SimContext, self: Actor | null, player: Actor & { yaw?: number }, perceived: Vec3, accept?: AppearFilter, room = false): AppearSearch | null {
+  // Indoor radii replace the ordinary 4.5–7.5 m band, not the clearance or strike checks.
+  const radii = room ? [3, 4, 5, 6] : APPEAR.radii;
+  const options = { allowView: true, atMark: room };
   const view = playerView(player), count = { n: 0 }, candidates: AppearCandidate[] = [];
   let chosen: AppearCandidate | null = null, best = Infinity;
   for (let i = 0; i < 2 * APPEAR.bearings; i++) {
     const f = forwardFromYaw(view.yaw + (i * Math.PI) / APPEAR.bearings); // (twice as fine as the ordinary search: few are in the frame)
-    for (const r of APPEAR.radii) {
+    for (const r of radii) {
       const x = perceived.x + f.x * r, z = perceived.z + f.z * r;
       let last = NaN;
       for (const g of [groundTop(ctx.physics, x, z, perceived.y + APPEAR.topReach), groundTop(ctx.physics, x, z, perceived.y + 1.5)]) {
@@ -724,7 +727,7 @@ export function searchInFrame(ctx: SimContext, self: Actor | null, player: Actor
         if (off === null || off >= best) continue; // (the frame first: it is cheap)
         const cost = arrivalStays(ctx, player, pos) ? off : 1000 + off;
         if (cost >= best) continue;
-        const reason = checkAppear(ctx, self, player, perceived, pos, count, accept, { allowView: true });
+        const reason = checkAppear(ctx, self, player, perceived, pos, count, accept, options);
         const c: AppearCandidate = { pos, ok: reason === null, reason, category: categoryOf(pos, perceived, view) };
         candidates.push(c);
         if (c.ok) {

@@ -26,6 +26,7 @@ import { applyGardenValley, dressGardenValley } from './gardenValley';
 import { GARDEN_BIG } from './journey/palace/gardenBig';
 import { GARDEN_PLAN } from './journey/palace/gardenPlan';
 import { WATER_BOX, waterCalm, waterEdge } from './journey/palace/gardenWaters';
+import { innerMazeHeight, innerMazeWaits } from './journey/palace/innerMaze';
 import { palaceRimVertex, shapePalaceRim } from './palaceRim';
 import { applyPalaceSlope } from './palaceSlope';
 import { PALACE_GROUND_ON } from './relief';
@@ -194,6 +195,14 @@ export function applyPalaceGround(level: Level, rec: StretchRecord): void {
           changed[i] = 1;
         }
       }
+  }
+  // THE INDOOR MAZE's FLOOR south of the drill yard (the old outer court), but for the entry stair's cut: `innerMaze.ts`. The few vertices under
+  // the old stair to W1's door are levelled there, once that stair is gone: the drill yard is built on this ground first, and stays as it was
+  for (let i = 0; i < H.length; i++) {
+    const y = innerMazeHeight(X(i % C), Z(Math.floor(i / C)), H[i]);
+    if (y === null || Math.abs(H[i] - y) <= 1e-6) continue;
+    if (!innerMazeWaits(X(i % C), Z(Math.floor(i / C)))) H[i] = y;
+    changed[i] = 1;
   }
   const at = (x: number, z: number) => Math.round((z - t.originZ) / cs) * C + Math.round((x - t.originX) / cs);
   if (TEMPLE_COURT_GROUND_ON.on) {

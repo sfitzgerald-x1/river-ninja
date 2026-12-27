@@ -142,6 +142,18 @@ export const MAP_EDITIONS: readonly MapEdition[] = [
     // the yard's five of before (3004-3008) stand in new places among 31 new ones (3400-3430); the whites' group 502 is gone, all are 501
     changed: { groups: [501, 502] },
   },
+  {
+    edition: 19,
+    news: 'The drill yard is calmer: 23 men in groups far apart, and its archers practise on targets.',
+    // 13 of the yard's 36 are gone (3007, 3008, 3405-3415: four archers, the ronin, the eight whites); the 23 who stay stand in new places
+    changed: { groups: [501] },
+  },
+  {
+    edition: 20,
+    news: 'The way from the fortress gate to the drill yard leads through five rooms now, and each must be won.',
+    // the rooms' 28 (3500-3515, 3518-3529, groups 541-545); the outer court's guards before the sanmon are gone
+    changed: { groups: [500, 518, 541, 542, 543, 544, 545] },
+  },
 ];
 
 /** The editions of the level a page loads: only the journey has any beyond the first. */

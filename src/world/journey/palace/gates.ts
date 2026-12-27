@@ -17,6 +17,7 @@ import { DRILL_YARD } from './drillYard';
 import { GARDEN } from './garden';
 import { fortGraph, type FortGraph, type FortLink } from './graph';
 import { hallIsFirst } from './hallIsFirst';
+import { INNER_MAZE_ON } from './innerMaze';
 import { gateStands, LADDER } from './kit';
 import { COURT_GATE, courtStands } from './templeCourt';
 
@@ -54,7 +55,7 @@ export const PALACE_GATES: PalaceGateSpec[] = [
   // (across S3's mouth at the stair tower's face; it stands on the flight's treads)
   { id: 5, gate: 'G-H', look: 'barricade', way: '+z', thick: 1, set: 0 },
   { id: 6, gate: 'G6', look: 'portcullis', way: '+x', thick: 0.5, set: 0.5 },
-  { id: 11, gate: 'W1-DOOR', look: 'doors', way: '+z', thick: 0.5, set: 0.5 },
+  ...(INNER_MAZE_ON.on ? [] : [{ id: 11, gate: 'W1-DOOR', look: 'doors' as const, way: '+z' as const, thick: 0.5, set: 0.5 }]),
   { id: 13, gate: 'W2-DOOR', look: 'doors', way: '-x', thick: 0.5, set: 0.5 },
   { id: 14, gate: 'W4-DOOR', look: 'doors', way: '-x', thick: 0.5, set: 0.5 },
   // THE NW YARD's DOOR, flush with the north alley: the optional yard's heavy and blade joined the alleys' fight in 20 of 20 runs (8

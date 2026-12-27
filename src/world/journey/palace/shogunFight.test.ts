@@ -34,8 +34,8 @@ const ALL = { berserk: true, fire: true, phase: true }, NONE = { berserk: false,
 const BUILT = ownGates(buildJourney(1));
 /** the valley's lift: the heights below are the ones the palace is built at */
 const UP = palaceLift(BUILT);
-/** the squads he had to beat to stand at the doors; everyone else on the palace's ground is alive */
-const BEATEN = new Set([500, 501, 502, 503, 504, 505, 506, 507, 508, 509, 510, 511, 513, 514, 521]);
+/** the squads he had to beat to stand at the doors; alive are those no gate waits for: the archers over the Arrow Walk (504) */
+const BEATEN = new Set([500, 501, 502, 503, 505, 506, 507, 508, 509, 510, 511, 513, 514, 521]);
 const at = (p: B) => `(${p.x.toFixed(1)}, ${p.y.toFixed(2)}, ${p.z.toFixed(1)})`;
 
 /** the built journey, wired as the game wires it, every gate lifted, with the player at `from` */
@@ -130,7 +130,7 @@ describe('the Shogun on the palace level', () => {
     expect([r.pool, r.master.stagePool(1), r.master.stagePool(2)], 'his health: 340 and a tenth more, then 420').toEqual([374, 374, 420]);
   };
   const alone = (r: In, byOthers = 0) => {
-    expect(r.others.length, 'palace guards near his hall are alive').toBeGreaterThanOrEqual(2);
+    expect(r.others.length, 'the palace guards he may leave alive on his way').toBeGreaterThanOrEqual(2);
     expect([...r.joined], 'who else woke').toEqual([]);
     expect(byOthers, 'hearts lost to anyone else').toBe(0);
     expect(r.notes, 'warnings from the gates').toEqual([]);

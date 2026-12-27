@@ -100,10 +100,10 @@ export function villageTimber(entry: Box3, exit: Box3, field: T.Texture) {
   return mesh;
 }
 
-/** The shut-behind court is drawn here, never again by the palace kit.
- * Do not rely on a gate number, object identity or the order of records. */
-export function partitionGates(gates: readonly (BarredGate & { shutsBehind?: Box3 })[]) {
-  const entry = gates.find(g => g.shutsBehind);
+/** The village closes on entry. The keep's alarm doors belong to the
+ * palace kit, even if they come first or share a court with an exit. */
+export function partitionGates(gates: readonly BarredGate[]) {
+  const entry = gates.find(g => g.shutsBehind && !g.shutsAtAlarm);
   const exit = entry && gates.find(g => !g.shutsBehind &&
     (['x', 'y', 'z'] as const).every(k => g.court.min[k] === entry.court.min[k] && g.court.max[k] === entry.court.max[k]) &&
     g.groups.length === entry.groups.length && g.groups.every(id => entry.groups.includes(id)));

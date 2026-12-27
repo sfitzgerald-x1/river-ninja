@@ -2,7 +2,7 @@
 // by, and where he shows himself. Real whites and reds against the stub player, who is put on his spot before every step and stays whole.
 // What anybody begins is read from the published events, where he stands from his position. The level check is not asked here (BATTLE_READY).
 import { describe, expect, it } from 'vitest';
-import { FIXED_DT, type Actor, type Battle, type EnemySpawn, type InputState, type Level } from '../../core/contract';
+import { BODY_SIZE, FIXED_DT, type Actor, type Battle, type EnemySpawn, type InputState, type Level } from '../../core/contract';
 import { emptyInput, scriptedInput } from '../../core/input';
 import { angleDiff, box3, boxCenter, clamp, distXZ, type Vec3 } from '../../core/math';
 import { NinjaActor, squadFor } from '../enemies';
@@ -72,6 +72,177 @@ function build(enemies: EnemySpawn[], he: Vec3, battles?: Battle[], runner = fal
   return f;
 }
 type Fight = ReturnType<typeof build>;
+
+it('storeroom rest: all six sleep at 100 m and notice him on the full-rate step through door 1', async () => {
+  const { buildJourney } = await import('../../world/ascent/journey');
+  const { components } = await import('../../game/registry');
+  const { Sim } = await import('../../core/sim');
+  const { isPhantom } = await import('./phantom');
+  const world = buildJourney(1), enemies = world.spawns.enemies.filter(e => e.groupId === 542);
+  const floor = enemies[0].pos.y, far = at(40, floor + 20, 677);
+  function walk(activation: boolean) {
+    // Room 1 is clear and its exit open. Keep the actual walls, posts, player and battle runner.
+    const level: Level = { ...world, spawns: { ...world.spawns, enemies, player: { ...far }, playerYaw: 0 }, battles: world.battles!.filter(b => b.groupId === 542) };
+    const sim = new Sim(level, { activation }), runner = new Battles(level);
+    const player = components.createPlayer(sim, level);
+    components.spawnSome(sim, level, enemies);
+    const guards = sim.actors.filter(isPhantom);
+    expect(guards.map(a => a.id)).toEqual([3506, 3507, 3508, 3509, 3510, 3511]);
+    const input = emptyInput();
+    const step = () => { sim.step(input, FIXED_DT); runner.step(sim.context(input, FIXED_DT)); };
+    let updates = 0;
+    for (const a of guards) {
+      const update = a.update.bind(a);
+      a.update = ctx => { updates++; update(ctx); };
+    }
+    for (let i = 0; i < 660; i++) {
+      if (i === 60) updates = 0; // one second to place and settle
+      Object.assign(player.pos, far);
+      Object.assign(player.vel, at(0, 0, 0));
+      step();
+    }
+    const farUpdates = updates, resting = guards.filter(a => a.atRest()).length;
+    expect(Math.min(...guards.map(a => distXZ(a.pos, player.pos)))).toBeGreaterThanOrEqual(100);
+    Object.assign(player.pos, at(40, floor + 0.02, 766));
+    Object.assign(player.vel, at(0, 0, 0));
+    input.down.forward = true;
+    input.move.y = 0.5;
+    let entered = 0, noticed = 0, alarm = 0;
+    for (let i = 1; i <= 240 && !alarm; i++) {
+      step();
+      if (!entered && player.pos.z >= 771) entered = i;
+      if (!noticed && guards.some(a => a.awareness() !== 'unaware')) noticed = i;
+      if (runner.roomAlarm(542)) alarm = i;
+    }
+    return { farUpdates, resting, steps: { entered, noticed, alarm } };
+  }
+  const full = walk(false), live = walk(true);
+  line('storeroom rest', `100m 10s: ${live.resting}/6 resting; updates ${full.farUpdates}→${live.farUpdates}; door 1 step ${live.steps.entered}; first notice ${full.steps.noticed}→${live.steps.noticed}, alarm ${full.steps.alarm}→${live.steps.alarm}`);
+  expect(full.farUpdates).toBe(6 * 600);
+  expect(full.steps.entered).toBeGreaterThan(0);
+  expect(full.steps.noticed).toBeGreaterThanOrEqual(full.steps.entered);
+  expect(full.steps.alarm).toBeGreaterThanOrEqual(full.steps.noticed);
+  expect(live.steps).toEqual(full.steps);
+  expect(live.resting).toBe(6);
+  expect(live.farUpdates).toBe(0);
+}, 120_000);
+
+function stores(gap = GAP, lanes?: Battle['lanes']) {
+  const floor = [box3(-6, 0, 0, 6, 0, 10), box3(-6, 0, 10, 1, 0, 18)];
+  const crates = [box3(-5, 0, 5, -4, 0.85, 7), box3(2, 0, 1, 4, 0.75, 2), box3(-1, 0, 14, 0, 0.9, 15)];
+  const walls = [box3(-7, 0, -1, -6, 5, 19), box3(-6, 0, -1, 6, 5, 0), box3(6, 0, 0, 7, 5, 10),
+    box3(1, 0, 10, 7, 5, 19), box3(-6, 0, 18, 1, 5, 19), box3(-7, 5, -1, 7, 6, 19)];
+  const spawns = [[-4, 2], [4, 5], [-4, 9], [3, 8], [-4, 14], [-1, 16]].map(([x, z], i) => guard(3506 + i, x, z, { groupId: 542 }));
+  const f = build(spawns, at(-2, 0, 5), [{ groupId: 542, room: true, gap, lanes, ground: floor, pressing: { max: 4, within: 6 } }], true,
+    [...walls, ...crates].map(b => solid(b)));
+  const { w } = f;
+  const eye = at(-2, 2.2, 3);
+  Object.assign(w.player, { camera: () => ({ pos: eye, yaw: f.yaw }) });
+  f.wake();
+  return { f, w, eye, floor };
+}
+
+it('storeroom lanes: a pair can warn together but never hit together; one lane remains serial', () => {
+  for (const blades of [1, 2] as const) {
+    const { f, w, eye } = stores(0.5, { far: [], sep: 0.5, ...(blades === 2 ? { blades } : {}) });
+    const turn = squadFor(w.sim.physics, 542).turn!;
+    const input = { ...scriptedInput(), cameraPos: eye, aspect: 16 / 9, fovY: 1.15, aimDir: at(0, -0.15, 1) };
+    const warned = new Map<number, number>(), marks = new Map<number, { q: Vec3; time: number }>();
+    let cursor = 0, peak = 0, last = -Infinity, gap = Infinity, shortest = Infinity, near = Infinity, pair = Infinity, hits = 0;
+    for (let i = 0; i < 1800; i++) {
+      f.step(input);
+      const ctx = w.sim.context(input, FIXED_DT);
+      const open = f.a.filter(a => turn.mine(a.id) && a.view().telegraph === 'leap');
+      peak = Math.max(peak, open.length);
+      if (f.a.filter(a => a.sequencing()).length > blades) throw Error(`too many sequences at ${i}`);
+      for (; cursor < w.log.length; cursor++) {
+        const { type, p, time } = w.log[cursor];
+        if (type === 'teleport' && p.phase === 'appear') {
+          const q = p.to as Vec3, id = Number(p.actorId);
+          near = Math.min(near, distXZ(q, w.player.pos));
+          for (const [other, mark] of marks) if (other !== id && time - mark.time < 0.8 - 1e-9) pair = Math.min(pair, distXZ(q, mark.q));
+          marks.set(id, { q, time });
+        } else if (type === 'enemyTelegraph') {
+          const q = p.pos as Vec3, id = Number(p.enemyId);
+          expect(inPicture(ctx, { ...q, y: q.y + BODY_SIZE.ninja.height / 2 })).toBe(true);
+          expect(p.duration).toBeCloseTo(0.8);
+          warned.set(id, time);
+          marks.set(id, { q, time });
+        } else if (type === 'hit' && p.targetId === w.player.id) {
+          const id = Number(p.attackerId);
+          shortest = Math.min(shortest, time - (warned.get(id) ?? Infinity));
+          warned.delete(id);
+          gap = Math.min(gap, time - last);
+          last = time;
+          hits++;
+        }
+      }
+    }
+    line('storeroom lanes', `30s blades=${blades} peak=${peak} turns=${turn.stats.turns} hits=${hits} gap=${gap.toFixed(3)}s warning=${shortest.toFixed(3)}s nearest=${near.toFixed(2)}m pair=${Number.isFinite(pair) ? pair.toFixed(2) + 'm' : 'none'}`);
+    expect(turn.stats).toMatchObject({ clashes: 0, overran: 0 });
+    expect(peak).toBe(blades);
+    expect(hits).toBeGreaterThan(1);
+    expect(gap).toBeGreaterThanOrEqual(0.5 - 1e-9);
+    expect(shortest).toBeCloseTo(0.8, 8);
+    expect(near).toBeLessThan(Infinity);
+    expect(near).toBeGreaterThanOrEqual(2.5);
+    if (blades === 2) expect(pair).toBeLessThan(Infinity);
+    expect(pair).toBeGreaterThanOrEqual(2.5);
+  }
+}, 60_000);
+
+it('storeroom: six whites fight for 60 s on an L, with no escape, blind cut or arrival on a crate', () => {
+  const { f, w, eye, floor } = stores();
+  const warned = new Map<number, number>();
+  let cursor = 0, n = 0, blink = 0, hits = 0, least = Infinity, short = Infinity, hurt = 0;
+  for (let i = 0; i < 3600; i++) {
+    // Walk into both arms, looking through the elbow. Keep combatants alive to exercise a full minute.
+    f.he.x = -2 + 4 * Math.max(0, Math.sin(i / 160));
+    f.he.z = 5 + 9 * Math.max(0, -Math.sin(i / 160));
+    f.yaw = f.he.z > 10 ? PI : f.he.x > 0 ? -PI / 2 : 0;
+    eye.x = f.he.x - 2 * Math.sin(f.yaw);
+    eye.z = f.he.z - 2 * Math.cos(f.yaw);
+    const input = { ...scriptedInput([], [], [], f.yaw), cameraPos: eye, aspect: 16 / 9, fovY: 1.15, aimDir: at(Math.sin(f.yaw), -0.15, Math.cos(f.yaw)) };
+    f.step(input);
+    const ctx = w.sim.context(input, FIXED_DT);
+    if (!(i % 18)) {
+      const a = f.a.find(a => a.hp() > 2 && distXZ(a.pos, w.player.pos) < 2.6 && a.alive());
+      if (a && deliverHit(ctx, a, makeHit(w.player, a, { kind: 'swipe', damage: Math.min(5, a.hp() - 2), knockback: 3 })).applied) hurt++;
+    }
+    for (const a of f.a) {
+      if (!onGround(floor, a.pos.x, a.pos.z) || a.pos.y + BODY_SIZE.ninja.height > 5.001 || a.hp() <= 0) throw Error(`lost white ${a.id} step ${i}`);
+    }
+    const seen = (q: Vec3) => inPicture(ctx, { ...q, y: q.y + 0.9 });
+    for (; cursor < w.log.length; cursor++) {
+      const { type, p, time } = w.log[cursor];
+      if (type === 'teleport' && p.phase === 'appear') {
+        const q = p.to as Vec3, d = distXZ(q, w.player.pos);
+        least = Math.min(least, d);
+        n++;
+        if (p.portalId === 1) blink++;
+        expect(d).toBeGreaterThanOrEqual(2.5);
+        expect(d).toBeLessThanOrEqual(6.001);
+        expect(onGround(floor, q.x, q.z) && Math.abs(q.y) < 0.01 && seen(q)).toBe(true);
+        expect(ctx.physics.lineOfSight({ ...q, y: 0.9 }, { ...w.player.pos, y: 0.9 })).toBe(true);
+      } else if (type === 'enemyTelegraph') {
+        expect(seen(p.pos as Vec3)).toBe(true);
+        expect(p.duration).toBeGreaterThanOrEqual(0.8);
+        warned.set(Number(p.enemyId), time);
+      } else if (type === 'hit' && p.targetId === w.player.id) {
+        const id = Number(p.attackerId);
+        short = Math.min(short, time - (warned.get(id) ?? Infinity));
+        warned.delete(id);
+        hits++;
+      }
+    }
+  }
+  line('storeroom', `60s: ${n} arrivals (${blink} blinks), nearest ${least.toFixed(2)}m, ${hits} hits, shortest ${short.toFixed(3)}s, ${hurt} replies; HP ${f.a.map(a => a.hp())}`);
+  expect(n).toBeGreaterThan(blink);
+  expect(blink).toBeGreaterThan(0);
+  expect(hits).toBeGreaterThan(0);
+  expect(short).toBeGreaterThanOrEqual(0.8 - 1e-8);
+  expect(f.a.some(a => a.hp() <= a.maxHp() / 3 && a.awareness() === 'alert')).toBe(true);
+}, 60_000);
 /** Not there at all: as an unseen one waits. */
 const absent = (a: B): boolean => {
   const v = a.view();
