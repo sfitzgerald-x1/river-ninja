@@ -1,5 +1,5 @@
 // THE GATEKEEPERS' YARD as built (gatekeepers.ts, stables.ts): what the captain and the lead asked of the plan, on the level alone — the
-// fights come with the ronin's and the sorcerer's classes. Seeds 1–3.
+// fights come with the ronin's and the sorceress's classes. Seeds 1–3.
 import { beforeAll, describe, expect, it } from 'vitest';
 import { barredGateProblems, memberIds } from '../../core/barredGates';
 import { FIXED_DT, type Level } from '../../core/contract';
