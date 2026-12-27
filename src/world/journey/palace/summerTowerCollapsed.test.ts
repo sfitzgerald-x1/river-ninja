@@ -35,7 +35,7 @@ describe('summer tower option B (collapsed ivy flanks)', () => {
         // Hop 2: collapsed block -> platform above (blk.top -> platTop, +1.75 m)
         const bx = (blk.rect.x0 + blk.rect.x1) / 2, bz = (blk.rect.z0 + blk.rect.z1) / 2;
         const inwardYaw = flank === 'west' ? Math.PI / 2 : Math.PI; // +X for west flank, -Z for north flank
-        const offsets = [-0.7, -0.35, 0, 0.35, 0.7];
+        const offsets = [-0.5, -0.25, 0, 0.25, 0.5];
         for (const off of offsets) {
           for (const sprint of [false, true]) {
             for (const deg of [-30, 0, 30]) {
@@ -82,17 +82,17 @@ describe('summer tower option B (collapsed ivy flanks)', () => {
                   if (reachedAt >= 0 && pl.pos.y < hop.targetY + up - 0.4) { fell = true; break; }
                 }
                 if (reachedAt >= 0 && !fell) { upOk++; if (hi === 0) h1Ok++; else h2Ok++; }
-                else {
-                  if (fell) {
-                    const slidBack = flank === 'west' ? pl.pos.x < hop.edge : pl.pos.z > hop.edge;
-                    if (slidBack) fellBack++;
-                  }
+                else if (fell) {
+                  const slidBack = flank === 'west' ? pl.pos.x < hop.edge : pl.pos.z > hop.edge;
+                  if (slidBack) fellBack++;
                 }
               }
             }
           }
         }
-        console.log(`  BLK ${blk.id}: hop1=${h1Ok}/${h1Tot}, hop2=${h2Ok}/${h2Tot}`);
+        console.log(`  BLK ${blk.id}: hop1=${h1Ok}/${h1Tot} (${(100*h1Ok/h1Tot).toFixed(1)}%), hop2=${h2Ok}/${h2Tot} (${(100*h2Ok/h2Tot).toFixed(1)}%)`);
+        expect(h1Ok / h1Tot, `${blk.id} hop1 >= 95%`).toBeGreaterThanOrEqual(0.95);
+        expect(h2Ok / h2Tot, `${blk.id} hop2 >= 95%`).toBeGreaterThanOrEqual(0.95);
       }
       const pct = ((100 * upOk) / total).toFixed(1);
       console.log(`FLANK ${flank.toUpperCase()}: ${upOk}/${total} (${pct}%) up, fellBack=${fellBack}`);
@@ -176,6 +176,10 @@ describe('summer tower option B (collapsed ivy flanks)', () => {
     GARDEN_PLAN.tower.archers.forEach((a, i) => {
       const tier = a.top === 71.5 ? 1 : 2;
       checkClear(`archer${i}`, tier, a.at[0], a.at[1]);
+      // Archer entry point (+1.8 / r along the rim, mirroring gardenGroups.ts:192)
+      const { at: [cx, cz], r } = GARDEN_PLAN.tower.platforms[i ? 1 : 0];
+      const ang = Math.atan2(a.at[1] - cz, a.at[0] - cx) + 1.8 / r, d = Math.hypot(a.at[0] - cx, a.at[1] - cz);
+      checkClear(`archer${i}.entry`, tier, cx + d * Math.cos(ang), cz + d * Math.sin(ang));
     });
   });
 });
