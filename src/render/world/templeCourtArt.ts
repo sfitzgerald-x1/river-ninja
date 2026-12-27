@@ -2,6 +2,7 @@ import * as T from 'three';
 import type { Solid } from '../../core/contract';
 import { GARDEN_PLAN as plan } from '../../world/journey/palace/gardenPlan';
 import { ARROW_WALK } from '../../world/journey/palace/courtData';
+import { AUTUMN_WIDER as autumn, AUTUMN_WIDER_ON } from '../../world/journey/palace/autumnWider';
 import { courtStone as masonry, limestone, limewash, warm } from './courtPigments';
 import { GardenEdgeKit } from './gardenEdgeArt';
 
@@ -181,18 +182,20 @@ export class TempleKit extends GardenEdgeKit {
 
   private boundary(s:Solid,w:number,h:number,d:number) {
     const {min:a,max:b}=s.box, {x0,x1,z0,z1}=plan.bounds, piers=plan.buttresses;
-    const {x:hallX,z:hallZ}=plan.hallCorner;
+    const {x:hallX,z:hallZ}=plan.hallCorner, wide=AUTUMN_WIDER_ON.on;
     // The hall has moved inside the expanded boundary. Recess its side
     // walls behind the cedar trim instead of drawing over the roof edges.
-    if(a.z>=z0 && b.z<=hallZ && (b.x===hallX-.5 || (a.x===-42 && b.x===-41))) {
+    if(!wide && a.z>=z0 && b.z<=hallZ && (b.x===hallX-.5 || (a.x===-42 && b.x===-41))) {
       this.box(masonry,b.x===hallX-.5?.015:-.015,h/2,0,w-.03,h,d);
       return true;
     }
-    const west=b.x===x0 && a.z>=z0 && b.z<=z1, east=a.x===x1 && a.z>=z0 && b.z<=z1+1;
+    const west=b.x===x0 && a.z>=(wide?autumn.z0:z0) && b.z<=z1, east=a.x===x1 && a.z>=z0 && b.z<=z1+1;
     const north=a.z===z1 && b.z<=z1+1 && a.x>=x0 && b.x<=x1;
     const step=plan.doors.places.find(p=>p.group===3)!;
     const stepped=step.forward && b.z===step.at[1] && a.x>=step.forward.x0 && b.x<=step.forward.x1;
-    const south=(b.z===z0 && b.x>x0 && b.x<=x1)||stepped;
+    // The west span and its gate lintel now share the drill yard's rampart.
+    const rampart=wide && b.z===autumn.z0 && a.x>=autumn.west.x0 && b.x<=autumn.x1;
+    const south=rampart||(b.z===z0 && b.x>x0 && b.x<=x1)||stepped;
     const left=a.x===x0 && b.x===x0+piers.deep && piers.west.includes(a.z);
     const pier=left || (b.x===x1 && a.x===x1-piers.deep && piers.east.includes(a.z));
     if(west||east||north||south||pier) {
@@ -200,9 +203,9 @@ export class TempleKit extends GardenEdgeKit {
       if(east && s.tag==='court-wall' && this.springLintel(s)) {
         // Reserve the outer 7 cm for the flush lacquer face drawn by gateTrim.
         this.box(masonry,0,h/2,-.035,d,h,w-.07);
-      } else if(south && a.x>=-42 && b.x<=hallX) {
+      } else if(!wide && south && a.x>=-42 && b.x<=hallX) {
         this.box(masonry,0,h/2,-.03,w,h,d-.06);
-      } else if(south && a.x<x0) {
+      } else if(!wide && south && a.x<x0) {
         // This single solid continues through the audience hall. Only the
         // garden span gets tiles; recess the rest behind the hall's trim.
         this.box(masonry,(x0-b.x)/2,h/2,-.03,x0-a.x,h,d-.06);
@@ -281,7 +284,7 @@ export class TempleKit extends GardenEdgeKit {
         break;
       case 'pagoda-rail':this.rail(w,h,d);break;
       case 'hall-edge':case 'door-sill':
-        if(b.x>plan.hallCorner.x || a.x<plan.hallCorner.x-2 || b.y>this.gardenFloor || a.z<plan.bounds.z0 || b.z>plan.hallCorner.z) return false;
+        if(AUTUMN_WIDER_ON.on || b.x>plan.hallCorner.x || a.x<plan.hallCorner.x-2 || b.y>this.gardenFloor || a.z<plan.bounds.z0 || b.z>plan.hallCorner.z) return false;
         // Keep the threshold a finger above the snowy hall floor.
         if(s.tag==='door-sill') this.box(masonry,.025,(h+.04)/2,0,w+.05,h+.04,d);
         else this.box(masonry,0,h/2,0,w,h,d);
@@ -312,7 +315,7 @@ export class TempleKit extends GardenEdgeKit {
         this.box(tile,0,h-.14,0,w,.28,d+.26);
         break;
       case 'court-coping':
-        if(a.z>=plan.bounds.z0 && b.z<=plan.hallCorner.z && a.x>=-42 && b.x<=plan.hallCorner.x) {
+        if(!AUTUMN_WIDER_ON.on && a.z>=plan.bounds.z0 && b.z<=plan.hallCorner.z && a.x>=-42 && b.x<=plan.hallCorner.x) {
           this.capBox(tile,0,h/2,0,w,h,d);
           break;
         }

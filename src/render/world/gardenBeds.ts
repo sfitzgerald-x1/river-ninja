@@ -4,7 +4,7 @@ import type { Heightfield } from '../../core/terrain';
 import { GARDEN_PLAN as plan, type P2, type Rect } from '../../world/journey/palace/gardenPlan';
 import { gardenPaths, gardenBamboo, type Season } from '../../world/journey/palace/gardenPartsData';
 import { ARROW_WALK } from '../../world/journey/palace/courtData';
-import { gardenWeight, type GardenSeasons } from './gardenSeasons';
+import { gardenWeight, insideGarden, type GardenSeasons } from './gardenSeasons';
 import { gardenMoss } from './gardenMoss';
 import { summerCanes } from './gardenCanes';
 import type { GardenShake } from './gardenShake';
@@ -18,7 +18,6 @@ const {bounds,open,gate,terrace,stream}=plan;
 // gatehouse clear, including the camera's approach between its jambs.
 const keep:Rect[]=[...clearings,plan.avenue,plan.gravel,ARROW_WALK.g3,terrace.up,terrace.floor,terrace.down,
   {x0:gate.x0,x1:gate.x1,z0:gate.z-8,z1:bounds.z1},
-  {x0:bounds.x0,x1:plan.hallCorner.x,z0:bounds.z0,z1:plan.hallCorner.z},
   {x0:plan.pagoda[0]-9.6,x1:plan.pagoda[0]+9.6,z0:plan.pagoda[1]-8.3,z1:plan.pagoda[1]+8.3},
   ...plan.edge.gates.map(([x,z])=>({x0:x-2,x1:x+2,z0:z-plan.edge.gateWide/2,z1:z+plan.edge.gateWide/2})),
 ];
@@ -37,8 +36,9 @@ function clearances() {
   function clear(x:number,z:number,r:number,tall:boolean) {
     const {at,r:radius}=plan.seal;
     if((x-at[0])**2+(z-at[1])**2<(radius+r)**2) return false;
-    if(x-r<bounds.x0||x+r>bounds.x1||z-r<bounds.z0||z+r>bounds.z1) return false;
-    if(tall&&(overlaps(x,z,r,open)||overlaps(x,z,r,plan.duel))) return false;
+    if(!insideGarden(x,z,r)) return false;
+    // Only leaf litter on the sorceress's landing and its full run-out.
+    if(tall&&(overlaps(x,z,r,open)||overlaps(x,z,r,plan.duel)||Math.hypot(x-9,z-849.5)<10.9+r)) return false;
     if(keep.some(b=>overlaps(x,z,r,b))||plan.lanterns.some(([u,v])=>Math.hypot(u-x,v-z)<r+.4)) return false;
     if([plan.shallow,plan.lake,stream.basin].some(p=>Math.hypot((x-p.x)/(p.rx+r),(z-p.z)/(p.rz+r))<1.03)) return false;
     for(const {u,v,dx,dz,len,half} of lanes) {
@@ -173,7 +173,7 @@ export function plantBeds(ground:Heightfield,tall:Forms,low:Forms,field:GardenSe
   const groups=new Map<number,{season:Season;roots:V[]}>();
   for(const {clump:id,season,x,z} of gardenBamboo()) {
     if(season==='summer') continue;
-    if(Math.min(x-bounds.x0,bounds.x1-x,z-bounds.z0,bounds.z1-z)<3) continue;
+    if(!insideGarden(x,z,3)) continue;
     if(!beds.clear(x,z,season==='spring'?.53:1,true)) continue;
     if(!groups.has(id)) groups.set(id,{season,roots:[]});
     groups.get(id)!.roots.push(new V(x,ground.height(x,z),z));
