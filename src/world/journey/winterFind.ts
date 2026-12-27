@@ -87,5 +87,5 @@ export const winterFindAfterStretch: PostStretchJob = (level: Level, _parts, str
   if (!level.hunts?.some(h => h.id === 1)) return;
   cutWinterCave(level, stretch);
   if ((level.finds ?? []).some((f) => f.id === W.id)) throw new Error(`winter-find: find id ${W.id} is already taken`);
-  level.finds = [...(level.finds ?? []), { id: W.id, kind: 'shuriken', pos: { ...WINTER_CAVE.stone } }];
+  level.finds = [...(level.finds ?? []), { id: W.id, kind: 'shuriken', pos: { ...WINTER_CAVE.stone }, guardId: WINTER_CAVE.guard }];
 };
