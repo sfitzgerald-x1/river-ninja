@@ -5,6 +5,42 @@ import { Battles, gardenProblems } from './battle';
 import { at, flatLevel, setup, spawn } from './testkit';
 import { nearestExits } from './regroup';
 
+function doorCompany() {
+  const of = [[11, 12, 13, 14], [15, 16, 17, 18]];
+  const spec: Battle = { groupId: 1, gap: 0.4, ground: [box3(-50, -1, -10, 50, 8, 10)],
+    hides: ['gate', 'wall'].map((id, i) => ({ id, at: at(30, 0, i * 5), exit: at(27, 0, i * 5), maxAtOnce: 4, sign: i ? 'wall' : 'door' })),
+    acts: [{ keeper: 10, mains: [10], ends: 'all', company: [19, 20], maxAlive: 16,
+      tides: { of, from: ['gate', 'wall'], breathSec: 3 },
+      later: [{ ids: [21], when: { kind: 'allFallen', ids: [15] } }] }] };
+  expect(gardenProblems(spec)).toEqual([]);
+  const level = flatLevel();
+  level.battles = [spec];
+  level.spawns.enemies = Array.from({ length: 12 }, (_, i) => spawn(10 + i, at(1, 0, 0), 0));
+  const w = setup(level.spawns.enemies, at(0, 0, 0), level), runner = new Battles(level);
+  const signs: number[][] = [], calls: number[][] = [];
+  for (let f = 0; f <= 11 * 60; f++) {
+    if (f === 4 * 60) for (const id of of[0]) w.ninjas[id - 10].health.hp = 0;
+    if (f === 8 * 60) w.ninjas[5].health.hp = 0;
+    const out = runner.step({ ...w.ctx(), time: f * FIXED_DT });
+    for (const s of out.hideSigns ?? []) signs.push([f / 60, ...s.ids]);
+    for (const a of out.arrivals ?? []) calls.push([f / 60, ...a.ids]);
+  }
+  return { signs, calls };
+}
+
+it('the door company enters on the first step despite the first tide reserving its sign', () => {
+  const { signs, calls } = doorCompany();
+  expect(signs[0]).toEqual([0, 11, 12, 13, 14]);
+  expect(calls.filter(c => c[1] === 19 || c[1] === 11)).toEqual([[0, 19, 20], [3, 11, 12, 13, 14]]);
+});
+
+it('a later reserved sign still holds back a direct call even with room to spare', () => {
+  // The wall four are already in at 7 s, so only the sign (not a due tide) holds #21 when #15 falls at 8 s.
+  const { signs, calls } = doorCompany();
+  expect(signs[1]).toEqual([7, 15, 16, 17, 18]);
+  expect(calls.filter(c => c[1] === 15 || c[1] === 21)).toEqual([[7, 15, 16, 17, 18], [10, 21]]);
+});
+
 it('spring: the pair due at 62.05 waits through the breath and signs again behind the four', () => {
   for (const wall of [false, true]) check(wall);
 });
