@@ -190,7 +190,7 @@ describe("the palace's shrines", () => {
       // the spaces open to him along the gated ways with that gate still shut, by the graph's own links (the two parkour climbs pass
       // the later gates by design: the terrace face to the TERRACE, the slot gorge to his court)
       // (with the hall before the lane the drawbridge leads to the stair, and so to the TERRACE)
-      const LEADS: Record<string, string[]> = { SANMON: INNER_MAZE_ON.on ? ['G-SANMON'] : ['G-SANMON', 'W1-DOOR'], 'GARDEN GATE': ['G3'], FORECOURT: ['G-COURT'] };
+      const LEADS: Record<string, string[]> = { SANMON: INNER_MAZE_ON.on ? ['G-SANMON'] : ['G-SANMON', 'W1-DOOR'], 'GARDEN GATE': ['G-D'], FORECOURT: ['G-COURT'] };
       for (const s of PALACE_SHRINES.filter((q) => q.key in LEADS)) {
         /** where he can be with these gates shut */
         const before = (gates: string[]) => {

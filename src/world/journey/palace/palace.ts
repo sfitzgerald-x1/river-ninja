@@ -23,12 +23,13 @@ import { buildInnerMaze, INNER_MAZE_ON, repostInnerMaze, routeInnerMaze } from '
 import { placeInnerMazeBattles } from './innerMazeBattle';
 import { placeShrines } from './shrines';
 import { fortressCap } from '../../fortressCap';
-import { capGate1, closeHallRoof, copeBarbicanWalls, copeLowWall, copeWalls, returnFromPocket } from './copings';
+import { capGate1, closeHallRoof, cope, copeBarbicanWalls, copeLowWall, copeWalls, returnFromPocket } from './copings';
 import { returnFromHillside } from './hillsideReturn';
 import { closeGorgeCorner, fillGorge } from './gorgeFill';
 import { moveHall } from './hallFirst';
 import { HALL_FIRST, HALL_FIRST_ON, hallIsFirst } from './hallIsFirst';
 import { buildTempleCourt, courtStands, TEMPLE_COURT_ON } from './templeCourt';
+import { buildYardTunnel, layGardenSouth, tunnelStands, YARD_TUNNEL, YARD_TUNNEL_ON } from './yardTunnel';
 
 export { PALACE_BY };
 
@@ -72,8 +73,10 @@ export function clearK9Rocks(level: Level): number[] {
 export const MAIN_WAY: [number, number][] = [[28, 793], [26, 799.5], [-16, 799.5], [-31, 799.5], [-31.5, 816], [-34, 818], [-34, 825.8], [32, 825.8], [32, 839]];
 /** THE MAIN WAY WITH THE HALL BEFORE THE LANE: out of G-D's passage he turns into the hall, and comes into the lane by its new door */
 export const HALL_WAY: [number, number][] = [...MAIN_WAY.slice(0, -2), ...HALL_FIRST.way.map(([x, z]): [number, number] => [x, z]), ...MAIN_WAY.slice(-2)];
+/** THE MAIN WAY THROUGH THE TUNNEL (`yardTunnel.ts`): past the shrine, straight over the yard to gate 2 and up into the garden */
+export const TUNNEL_WAY: [number, number][] = [[28, 793], [28, 800], [32, 812], [32, YARD_TUNNEL.gateZ0], [32, YARD_TUNNEL.z1]];
 /** the main way of THIS level */
-export const mainWay = (level: Level): readonly [number, number][] => (hallIsFirst(level) ? HALL_WAY : MAIN_WAY);
+export const mainWay = (level: Level): readonly [number, number][] => (tunnelStands(level) ? TUNNEL_WAY : hallIsFirst(level) ? HALL_WAY : MAIN_WAY);
 /** ... and on (I-1 (iv)): west across the garden north of the pagoda, over the bridge into the hall, up S3, round K6's alleys
  *  (south, west, north), through the yard to G6, up S4 and through the west gap into his court, to his door's approach */
 /** THE ISLAND LOOP (I-1 (iii-b); the lead's ruling, the journey coder's crossings): from G3's landing round the frozen lake's east
@@ -186,18 +189,20 @@ export const palaceAfterStretch: PostStretchJob = (level, parts, stretch) => {
   clearK9Rocks(level);
   if (PALACE_STAGES.pagoda) flagPagoda(level);
   if (PALACE_STAGES.drillYard) {
-    buildDrillYard(level, PALACE_STAGES.lowLanding);
-    if (PALACE_STAGES.arrowWalk) buildArrowWalk(level);
+    // (the temple's court stands on all of these: without one of them it is not built)
+    const court = TEMPLE_COURT_ON.on && PALACE_STAGES.arrowWalk && PALACE_STAGES.garden && PALACE_STAGES.westWing && PALACE_STAGES.forecourt && PALACE_STAGES.torii && PALACE_STAGES.pagoda && PALACE_STAGES.copings;
+    // (the tunnel leads onto the court's terrace: without the court, a comparison build, the lane and the hall stand as they were)
+    const tunnel = YARD_TUNNEL_ON.on && court;
+    buildDrillYard(level, PALACE_STAGES.lowLanding, tunnel);
+    if (PALACE_STAGES.arrowWalk && !tunnel) buildArrowWalk(level);
     if (PALACE_STAGES.arrowWalk && PALACE_STAGES.garden) buildGarden(level);
     if (PALACE_STAGES.arrowWalk && PALACE_STAGES.garden && PALACE_STAGES.westWing) buildWestWing(level);
     if (PALACE_STAGES.westWing && PALACE_STAGES.forecourt) buildForecourt(level);
     if (PALACE_STAGES.arrowWalk && PALACE_STAGES.garden && PALACE_STAGES.pagoda) underpinPagoda(level); // (last, so no built id moves)
     if (PALACE_STAGES.arrowWalk && PALACE_STAGES.garden && PALACE_STAGES.westWing) partitionStair(level);
     // (a stage that moves walls at the very end has these placed after it; nothing built in between reads a gate, an enemy, a shrine or a path)
-    // (the temple's court stands on all of these: without one of them it is not built)
-    const court = TEMPLE_COURT_ON.on && PALACE_STAGES.arrowWalk && PALACE_STAGES.garden && PALACE_STAGES.westWing && PALACE_STAGES.forecourt && PALACE_STAGES.torii && PALACE_STAGES.pagoda && PALACE_STAGES.copings;
     // (the garden takes the rooms his way led through with the hall in its old place: it brings the hall's move along)
-    const hallFirst = (HALL_FIRST_ON.on || court) && PALACE_STAGES.arrowWalk && PALACE_STAGES.garden && PALACE_STAGES.westWing && PALACE_STAGES.copings;
+    const hallFirst = !tunnel && (HALL_FIRST_ON.on || court) && PALACE_STAGES.arrowWalk && PALACE_STAGES.garden && PALACE_STAGES.westWing && PALACE_STAGES.copings;
     const placeLast = hallFirst || court;
     if (!placeLast) placeOnWalls(level, parts.legs);
     if (PALACE_STAGES.westWing && PALACE_STAGES.forecourt && PALACE_STAGES.torii) breakTorii(level);
@@ -220,7 +225,9 @@ export const palaceAfterStretch: PostStretchJob = (level, parts, stretch) => {
     // (outside the west walls: the ground there gives him back; its boxes begin at the walls' outer faces)
     if (PALACE_STAGES.arrowWalk && PALACE_STAGES.garden && PALACE_STAGES.westWing && PALACE_STAGES.hillside) returnFromHillside(level);
     if (hallFirst) moveHall(level);
+    if (tunnel) cope(level, layGardenSouth(level));
     if (court) buildTempleCourt(level);
+    if (tunnel) buildYardTunnel(level);
     if (placeLast) placeOnWalls(level, parts.legs);
   }
 };

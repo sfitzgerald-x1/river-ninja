@@ -7,7 +7,6 @@ import { BarredGates, memberIds, STRANDED_S } from '../../../core/barredGates';
 import { emptyInput } from '../../../core/input';
 import type { Vec3 } from '../../../core/math';
 import { Sim } from '../../../core/sim';
-import { WAYS_HOP } from '../../../core/walkAreas';
 import { GateKeepers } from '../../../game/gateKeepers';
 import { components } from '../../../game/registry';
 import { buildJourney } from '../../ascent/journey';
@@ -146,19 +145,8 @@ describe('the ways on foot between the palace\u2019s courts, searched once at th
     b.rebuild();
     const open = pairs();
     console.log(`[ways] search ${took.map((t) => t.toFixed(0)).join(', ')} ms; courts ${courts.map((g) => `${g.def.id} (${g.home.length} areas)`).join(', ')}; joined with every bar down: ${shut.join(', ') || 'none'}; areas beside each gate: ${both.join(', ')}; joined with all lifted: ${open.join(', ')}`);
-    // (gate 13, W2's door: behind it the floor lies more than one jump lower, so nobody walks back up and it joins nothing)
-    const drop = (g: BarredGate) => {
-      const bar = g.bar[0], k = bar.max.x - bar.min.x < bar.max.z - bar.min.z ? 'x' : 'z';
-      const floor = (v: number) => {
-        const p = { x: (bar.min.x + bar.max.x) / 2, z: (bar.min.z + bar.max.z) / 2 };
-        p[k] = v;
-        return sim.physics.groundHeight(p.x, p.z, bar.min.y + WAYS_HOP).y;
-      };
-      return Math.abs(floor(bar.min[k] - 1) - floor(bar.max[k] + 1));
-    };
-    expect(drop(ALL.find((g) => g.id === 13)!), 'm between the floors on either side of gate 13').toBeGreaterThan(WAYS_HOP);
     // (a keepers' gate far from every court is let off: the search doesn't reach its bar, and it has no floor rule to need it)
-    expect(b.gates.filter((g) => g.def.id !== 13 && !(g.def.keepers && !g.sides.length) && new Set(g.sides).size < 2).map((g) => g.def.id), 'a gate that joins nothing').toEqual([]);
+    expect(b.gates.filter((g) => !(g.def.keepers && !g.sides.length) && new Set(g.sides).size < 2).map((g) => g.def.id), 'a gate that joins nothing').toEqual([]);
     // (let off are only gates outside the palace; one of its own must be reached: the palace owner 852c8410. It begins at z 752, its first bar is at z 785.8; the four gatekeepers' gate at z 750 is the valley's)
     const far = b.gates.filter((g) => g.def.keepers && !g.sides.length).map((g) => g.def.id);
     console.log(`[ways] keepers' gates the search doesn't reach: ${far.join(', ') || 'none'}`);
