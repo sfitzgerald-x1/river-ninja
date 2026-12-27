@@ -324,9 +324,9 @@ export class Forms extends TollKit {
 
   // A landing is solid all the way out to its four corners. Inset the lower
   // courses; split the top into flush strips so the tile strokes add no steps.
-  private landing(y: number, w: number, h: number, d: number, measure=true) {
+  private landing(y: number, w: number, h: number, d: number, measure=true, soffit=ink) {
     const start=this.indices.length;
-    this.box(ink, 0, y + .23 * h, 0, w, .46 * h, d);
+    this.box(soffit, 0, y + .23 * h, 0, w, .46 * h, d);
     if(measure) this.recordRoof(start);
     this.box('#293746', 0, y + .6 * h, 0, w * .98, .28 * h, d * .98);
     const count = Math.max(1, Math.ceil(w / .38)), pitch = w / count;
@@ -955,7 +955,7 @@ export class Forms extends TollKit {
         this.stem(0, 0, radius, radius, h, true, r.int(0, 255));
       } else this.stem(0, 0, w / 2, d / 2, h, false, r.int(0, 255));
       return; // No projecting cliff grips on narrow trunks.
-    } else if (s.material === 'roof') this.landing(0, w, h, d, s.tag!=='village-roof');
+    } else if (s.material === 'roof') this.landing(0, w, h, d, s.tag!=='village-roof', s.tag==='watch-bay-roof' ? '#797f81' : ink);
     // The shrine's end piers stand 6 cm proud plus 3 cm of stone relief.
     // Recess the black rails behind that face instead of drawing 9 cm of trim.
     else if (s.tag === 'shrine-wall') this.dwelling(0, w, h, d, .12);
