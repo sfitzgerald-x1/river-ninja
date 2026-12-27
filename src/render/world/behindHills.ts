@@ -1,5 +1,6 @@
 import * as T from 'three';
 import type { TerrainData } from '../../core/contract';
+import type { Vec3 } from '../../core/math';
 import { Heightfield } from '../../core/terrain';
 
 /** m: nearer than this (to the piece's sphere) it is always drawn: its shadow falls into the picture (the sun's map reaches 68 m). */
@@ -29,7 +30,14 @@ const SAMPLES = 6000;
 /** `at`: the place it was, or is being, asked for, and `holds`: m round it; `tops`: the points of its top, `open`: the one last seen past the
  *  hills (asked first, and mostly enough), both for each pass; `pass`, `step`: how far the asking has come;
  *  `hill`: how far along the line of sight (0 to 1) the ground last stood in the way. */
-interface Piece { mesh: T.Mesh; box: T.Box3; sphere: T.Sphere; tops: Float32Array[]; y: number; at: T.Vector3; holds: number; hidden: boolean; pass: number; step: number; done: boolean; open: number[]; hill: number }
+interface Column { box: T.Box3; sphere: T.Sphere; tops: Float32Array[]; y: number; at: T.Vector3; holds: number; hidden: boolean; pass: number; step: number; done: boolean; open: number[]; hill: number }
+interface Piece extends Column { mesh: T.Mesh }
+/** One figure, where he stood when he was asked for. */
+interface Stand extends Column { feet: Vec3 }
+/** m: a figure nearer to the lens than this is always drawn, */
+const FIGURE_NEAR = 60;
+/** and he is asked for anew after a step this long (it is within the box) */
+const STEP = 0.5;
 
 /**
  * WHAT A HILL HIDES IS NOT DRAWN. Whole villages stand behind the hills round the first forest, and were drawn in full on every
@@ -86,14 +94,47 @@ export class BehindHills {
     // (the furrows turn into a coarser shape with distance: both count)
     const coarse = g.attributes.coarse as T.BufferAttribute | undefined, v = new T.Vector3();
     if (coarse) for (let i = 0; i < coarse.count; i++) box.expandByPoint(v.fromBufferAttribute(coarse, i));
-    const { min, max } = box.applyMatrix4(mesh.matrixWorld).expandByScalar(ASIDE), sphere = box.getBoundingSphere(new T.Sphere());
+    const { min, max } = box.applyMatrix4(mesh.matrixWorld).expandByScalar(ASIDE);
     if (!(max.x >= min.x)) return;
+    this.pieces.push({ mesh, ...this.column(box, max.y + ABOVE - ASIDE) });
+  }
+
+  private column(box: T.Box3, y: number): Column {
+    const { min, max } = box, sphere = box.getBoundingSphere(new T.Sphere());
     const tops = PASSES.map(({ top }) => {
       const nx = Math.max(1, Math.ceil((max.x - min.x) / top)), nz = Math.max(1, Math.ceil((max.z - min.z) / top)), out: number[] = [];
       for (let k = 0; k <= nz; k++) for (let i = 0; i <= nx; i++) out.push(min.x + ((max.x - min.x) * i) / nx, min.z + ((max.z - min.z) * k) / nz);
       return new Float32Array(out);
     });
-    this.pieces.push({ mesh, box, sphere, tops, y: max.y + ABOVE - ASIDE, at: new T.Vector3(Infinity, 0, 0), holds: 0, hidden: false, pass: 0, step: 0, done: false, open: PASSES.map(() => 0), hill: 0.5 });
+    return { box, sphere, tops, y, at: new T.Vector3(Infinity, 0, 0), holds: 0, hidden: false, pass: 0, step: 0, done: false, open: PASSES.map(() => 0), hill: 0.5 };
+  }
+
+  private readonly stands = new Map<number, Stand>();
+  private readonly lens = new T.Vector3(Infinity, 0, 0);
+  private blind = false;
+
+  /** Does a hill hide all of whoever stands at `pos`, with his weapon and his scarf? In doubt, and until it is found out: no.
+   *  `update` before or after gives each picture its new budget. */
+  hides(id: number, pos: Vec3, eye: T.Vector3): boolean {
+    if (!this.lens.equals(eye)) this.blind = this.under(this.lens.copy(eye));
+    if (this.blind || eye.distanceToSquared(pos) < FIGURE_NEAR ** 2) {
+      this.stands.delete(id);
+      return false;
+    }
+    let p = this.stands.get(id);
+    if (!p || Math.abs(p.feet.x - pos.x) > STEP || Math.abs(p.feet.y - pos.y) > STEP || Math.abs(p.feet.z - pos.z) > STEP) {
+      const box = new T.Box3(new T.Vector3(pos.x - 3, pos.y - 1, pos.z - 3), new T.Vector3(pos.x + 3, pos.y + 4.5, pos.z + 3));
+      this.stands.set(id, p = { feet: { x: pos.x, y: pos.y, z: pos.z }, ...this.column(box, box.max.y) });
+    }
+    if (!(p.at.distanceToSquared(eye) <= p.holds * p.holds)) {
+      p.at.x = Infinity;
+      p.hidden = p.done = false;
+    }
+    if (!p.done && this.spent < this.budget) {
+      if (p.at.x === Infinity) this.begin(p, eye, 0);
+      this.ask(p, eye);
+    }
+    return p.hidden;
   }
 
   /** Before each picture. `all`: everything is drawn (the map's view from above). */
@@ -183,7 +224,7 @@ export class BehindHills {
     return false;
   }
 
-  private begin(p: Piece, eye: T.Vector3, pass: number): void {
+  private begin(p: Column, eye: T.Vector3, pass: number): void {
     p.at.copy(eye);
     p.holds = PASSES[pass].stray;
     p.pass = pass;
@@ -191,7 +232,7 @@ export class BehindHills {
   }
 
   /** Go on asking for the place it was begun for (`at`), as far as this picture's budget reaches. */
-  private ask(p: Piece, eye: T.Vector3): void {
+  private ask(p: Column, eye: T.Vector3): void {
     for (;;) {
       const top = p.tops[p.pass];
       let seen = false;
@@ -218,7 +259,7 @@ export class BehindHills {
   }
 
   /** Does the ground rise over the line from the eye, wherever within `stray` it is, to this point, and whatever is within half a `top` beside it? */
-  private blocked(p: Piece, x: number, z: number, n: number): boolean {
+  private blocked(p: Column, x: number, z: number, n: number): boolean {
     const eye = p.at, dx = x - eye.x, dy = p.y - eye.y, dz = z - eye.z, low = this.low[p.pass], { stray } = PASSES[p.pass];
     // (from where the ground stood in the way of the last line outwards: the next point's line, a step beside it, mostly ends close by)
     const from = Math.min(n - 1, Math.max(1, Math.round(p.hill * n)));

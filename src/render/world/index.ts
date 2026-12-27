@@ -170,6 +170,8 @@ export class InkWorldRenderer implements WorldRenderer {
   /** The building batches no hill may hide are drawn, the others not. */
   private hills?: BehindHills;
   private valleys?: BehindHills;
+  /** The figures ask it (characters/index.ts), through the scene. */
+  private standing?: BehindHills;
   private ponds: Pond[] = [];
   private mirrorSight?: MirrorSight;
   /** The ground tiles the ponds mirror: views into the drawn blocks. */
@@ -876,6 +878,8 @@ export class InkWorldRenderer implements WorldRenderer {
     // The ground itself: whole valleys lie behind the next ridge.
     this.valleys = new BehindHills(level.terrain, [], hills);
     for (const { mesh } of blocks) this.valleys.add(mesh);
+    const standing = this.standing = new BehindHills(level.terrain, [], hills);
+    scene.userData.behindHill = standing.hides.bind(standing);
     // The two heaviest single pieces beside the building batches. The furrows' shape comes from a worker.
     const elder = memorial?.root.getObjectByName('Snow elder'), lips = this.root.getObjectByName('Snow furrows');
     if (elder instanceof T.Mesh) hills.add(elder);
@@ -1130,6 +1134,7 @@ export class InkWorldRenderer implements WorldRenderer {
     const simDt=this.rustle?.update(time);
     this.hills?.update(camera.position, !!camera.userData.overview);
     this.valleys?.update(camera.position, !!camera.userData.overview);
+    this.standing?.update(camera.position);
     for (const mesh of this.rubble) mesh.visible = mesh.geometry.boundingSphere!.distanceToPoint(camera.position) < 55;
     // Beyond the shadow receivers' range a crease is subpixel. Hysteresis
     // keeps foliage and tower detail steady near the transition radius.
@@ -1229,7 +1234,7 @@ export class InkWorldRenderer implements WorldRenderer {
     this.sun?.shadow.dispose(); this.sun = undefined; this.grove = undefined; this.stems = undefined;
     this.cover = [];
     this.keepVisible = undefined;
-    this.gates.clear(); this.root.clear(); this.animated = []; this.rubble = []; this.hills = this.valleys = undefined; this.opening=undefined; this.detailPairs = [];
+    this.gates.clear(); this.root.clear(); this.animated = []; this.rubble = []; this.hills = this.valleys = this.standing = undefined; this.opening=undefined; this.detailPairs = [];
     this.wheel=undefined;
     this.snowBanks=undefined;
     this.hearth = undefined; this.village=undefined; this.stables=[]; this.slopes=[]; this.tracks=undefined;
