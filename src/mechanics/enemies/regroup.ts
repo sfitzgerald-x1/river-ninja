@@ -9,7 +9,7 @@ import { passes } from './tidePlaces';
 
 /** Keep at most four ordinary exits, without sorting the whole garden or
  * probing any ground here. Already occupied signs can't share an exit. */
-export function nearestExits(hides: Iterable<HidePlace>, p: Vec3, clear: number, busy: (id: string) => boolean): HidePlace[] {
+export function nearestExits(hides: Iterable<HidePlace>, p: Vec3, clear: number, busy: (id: string) => boolean, winter = false): HidePlace[] {
   const best: HidePlace[] = [];
   for (const h of hides) {
     if (h.by || h.cover || !['wood', 'bamboo', 'ice', 'sand'].includes(h.sign)) continue;
@@ -20,6 +20,7 @@ export function nearestExits(hides: Iterable<HidePlace>, p: Vec3, clear: number,
     best.splice(i, 0, h);
     if (best.length > 4) best.pop();
   }
+  if (winter) return best;
   // Only among the four shortlisted exits: prefer ordinary cover to ice within 5 m.
   const cost = (h: HidePlace) => distXZ(h.exit, p) + (h.sign === 'ice' ? 5 : 0);
   return best.sort((a, b) => cost(a) - cost(b) || Number(a.sign === 'ice') - Number(b.sign === 'ice'));

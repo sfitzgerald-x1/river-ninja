@@ -476,6 +476,8 @@ class Garden {
   private readonly watching = new Set<number>();
   private signs: { ids: number[]; hideId: string; at: number }[] = [];
   private tides?: TideChain;
+  /** Winter owns the ice exits. Its later waves keep their deadlines even in a breath. */
+  private lakeLater?: Set<number>;
   // Bind once per act, also if the last member left and a new squad took over.
   private tideTurn: SharedTurn | null = null;
   private bindTideTurn(turn: SharedTurn | null): void {
@@ -625,6 +627,7 @@ class Garden {
     if (world && this.tides) for (const id of this.tides.spec.of.flat()) forgetFan(world, id);
     this.bindTideTurn(null);
     this.tides = undefined;
+    this.lakeLater = undefined;
     this.returnSign = undefined;
     this.tryReturnAt = 0;
     if (world) this.clearBridge(world);
@@ -884,7 +887,7 @@ class Garden {
       // interrupted small batches their full sign again behind the next four.
       const breathing = this.fellT === null && this.tides?.breathing(this.t, fallen);
       if (this.tides && (this.tides.pending() || this.tides.reserved(this.t)) && this.fellT === null) {
-        const main = (id: number) => this.acts[this.act - 1].mains?.includes(id);
+        const main = (id: number) => this.acts[this.act - 1].mains?.includes(id) || this.lakeDue(id);
         if (breathing) for (let i = this.signs.length - 1; i >= 0; i--) {
           const s = this.signs[i], ids = s.ids.filter(id => !main(id));
           if (!ids.length) continue;
@@ -1166,7 +1169,7 @@ class Garden {
       fodder = swell.caps[tier] - this.living(up, fallen).swell;
     }
     const take = (from: readonly number[], most: number): number[] => {
-      const k = this.actOf.get(from[0]), of = from.filter((id) => this.actOf.get(id) === k && (!mainsOnly || mains.includes(id))), ids: number[] = [];
+      const k = this.actOf.get(from[0]), of = from.filter((id) => this.actOf.get(id) === k && (!mainsOnly || mains.includes(id) || this.lakeDue(id))), ids: number[] = [];
       for (const id of [...of.filter((q) => mains.includes(q)), ...of.filter((q) => !mains.includes(q))]) {
         if (ids.length >= most || room <= (mains.includes(id) ? -extra : reserved)) break;
         const main = mains.includes(id), swells = swell?.ids ? swell.ids.includes(id) : stock.has(id) && !main;
@@ -1316,6 +1319,10 @@ class Garden {
       }, (world, actor, x, z, y) => onActiveGround(world, this.spec, x, z, y, false)
         && (!isArcher(actor) || bowInside(this.fightGround(), x, z)), lanes);
   }
+  private lakeDue(id: number): boolean {
+    return !!this.lakeLater?.has(id) && !!this.tides?.reserved(this.t);
+  }
+
   private returnSign?: { place: HidePlace; men: Member[]; until: number };
   private tryReturnAt = 0;
 
@@ -1365,7 +1372,7 @@ class Garden {
     }
     if (!group.length) return;
     const p = ctx.player.pos;
-    for (const place of nearestExits(this.hides.values(), p, clear, id => this.signs.some(s => s.hideId === id))) {
+    for (const place of nearestExits(this.hides.values(), p, clear, id => this.signs.some(s => s.hideId === id), !!this.lakeLater)) {
       const men = group.filter(a => helps(p, place.exit, a)).slice(0, place.maxAtOnce);
       if (!men.length || !returnFeet(ctx, this.spec, place, clear, men)) continue;
       const ids = men.map(a => a.id), forSec = GARDEN.hideSignSec;
@@ -1497,7 +1504,7 @@ class Garden {
     }
     let first = this.streams.find(q => q.whole);
     for (const q of this.streams) for (const id of [...q.from]) {
-      if (mainsOnly ? !q.ids.some(who => mains.includes(who)) : first && first !== q) break;
+      if (mainsOnly ? !q.ids.some(who => mains.includes(who) || this.lakeDue(who)) : first && first !== q) break;
       if (room <= 0 || !q.ids.length) break;
       const place = this.hides.get(id)!;
       if (this.signs.some((s) => s.hideId === id) || [...this.outOf].some(([who, from]) => from === id && this.coming(who, fallen))) continue;
@@ -1507,7 +1514,7 @@ class Garden {
       for (const who of q.ids) {
         const white = this.quarters && !mains.includes(who) && this.isWhite(who, up);
         const swells = !!swell && (!swell.ids || swell.ids.includes(who));
-        if ((!mainsOnly || (q.whole && !this.tides?.reserved(this.t)) || mains.includes(who)) && ids.length < limit && (!swells || swellRoom > 0) && (!white || whiteRoom > 0)) {
+        if ((!mainsOnly || (q.whole && !this.tides?.reserved(this.t)) || mains.includes(who) || this.lakeDue(who)) && ids.length < limit && (!swells || swellRoom > 0) && (!white || whiteRoom > 0)) {
           ids.push(who);
           if (swells) swellRoom--;
           if (white) whiteRoom--;
@@ -1615,6 +1622,8 @@ class Garden {
     if (!act) return;
     this.clearBridge(ctx.physics);
     this.tides = act.tides && new TideChain(act.tides, mustsOf(act));
+    this.lakeLater = act.later?.some(l => l.from?.some(id => this.hides.get(id)?.sign === 'ice'))
+      ? new Set(act.later.flatMap(l => l.ids)) : undefined;
     this.watchEngagement(ctx, act);
     // Only these placed members turn the first blow AND remember it. Ordinary reserves stay immune and unmarked.
     for (const { when } of act.later ?? []) if (when.kind === 'fallenCount' && when.orStruck !== undefined) {

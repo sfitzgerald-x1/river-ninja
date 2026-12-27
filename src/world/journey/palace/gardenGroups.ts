@@ -328,7 +328,7 @@ export function placeGardenGroups(level: Level): Battle {
       ] } : {}),
       ...(g === 1 ? {} : { mains: g === 2 ? M.mains : g === 3 ? [3084] : N.mains, maxAlive: g === 3 ? A.maxAlive : g === 4 ? N.maxAlive : 16 }),
       // (WINTER: the reds after the entrance, a restore as the first blade falls, the lake 3 s after the second, and one more as the wraith has lost a life)
-      ...(g === 4 ? { tides: N.tides, later: N.later, swell: N.swell, leaves: [...WINTER_CLASS.archer] } : {}),
+      ...(g === 4 ? { roams: true as const, tides: N.tides, later: N.later, swell: N.swell, leaves: [...WINTER_CLASS.archer] } : {}),
       // (AUTUMN: her fighters come in five tides, `AUTUMN_TIDES`, the first two with the entrance: out of the gate behind her wave, and from the shore. SHE STANDS BY until nine reds are down or the third tide comes out, `leaderHold`: she begins nothing, no wisp rises, and
       // she parries whatever he strikes or throws at her. No refill. It ends as spring and summer do, when she and every blade are down; the archers break off)
       ...(g === 3 ? { ends: 'all' as const, leaves: [...C[3].posted, ...A.bows], whitesUp: A.whites.length, leaderHold: { id: C[3].keepers[0], fallen: [...A.reds], count: A.ladyAt, withTide: AUTUMN_IDS.ladyWith }, laneGap: 2, tides: A.tides } : {}),
