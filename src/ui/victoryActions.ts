@@ -2,21 +2,22 @@ import type { RunView } from '../core/contract';
 import { actionOpacity, VICTORY_IN, victoryLayout } from './victory';
 import './victory.css';
 
-/** A skip is not a replay. Keep capturing through the frame that actually paints the
- * final score, even when a second event arrives before the browser can redraw. */
+/** Seconds after the last blow in which no key, click or tap counts: whoever is still striking must not click through his victory. */
+export const VICTORY_LOCK = 2;
+
+/** Every press is swallowed until `release`, which comes with the first frame painted after the lock: the final score stands by then. */
 export function victoryReveal(target: EventTarget, reduced: boolean, start: number) {
   const listeners = new AbortController();
-  let skipped = reduced;
-  const finish = (event: Event) => {
+  const swallow = (event: Event) => {
     event.preventDefault();
     event.stopImmediatePropagation();
-    skipped = true;
   };
   for (const type of ['keydown', 'pointerdown', 'click']) {
-    target.addEventListener(type, finish, { capture: true, signal: listeners.signal });
+    target.addEventListener(type, swallow, { capture: true, signal: listeners.signal });
   }
   return {
-    age: (now: number) => skipped ? VICTORY_IN : Math.max(0, (now - start) / 1000),
+    age: (now: number) => reduced ? VICTORY_IN : Math.max(0, (now - start) / 1000),
+    locked: (now: number) => now - start < VICTORY_LOCK * 1000,
     release: () => listeners.abort(),
   };
 }
@@ -39,7 +40,7 @@ export function victoryActions() {
       row.style.top = `${victoryLayout(w, h, run, touch).controls}px`;
       row.classList.toggle('touch', touch);
       row.style.opacity = String(actionOpacity(age));
-      if (age >= VICTORY_IN && row.inert) {
+      if (age >= VICTORY_IN && row.inert && !reveal.locked(performance.now())) {
         row.inert = false;
         reveal.release();
       }
