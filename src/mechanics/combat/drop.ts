@@ -40,10 +40,10 @@ export function airUnder(ctx: SimContext, self: Actor, feet: Vec3): Ground {
   const hit = ctx.physics.raycast(from, { x: feet.x, y: feet.y - 60, z: feet.z });
   let y = hit ? hit.point.y : feet.y - 60;
   for (const a of ctx.actors) {
-    if (a === self || !a.alive() || a.faction === self.faction || bodyless(a)) continue;
+    if (a === self || !a.alive() || a.faction === self.faction) continue;
     const b = a.bounds();
     if (feet.x < b.min.x || feet.x > b.max.x || feet.z < b.min.z || feet.z > b.max.z) continue;
-    if (b.max.y <= feet.y + 0.05 && b.max.y > y) y = b.max.y;
+    if (b.max.y <= feet.y + 0.05 && b.max.y > y && !bodyless(a)) y = b.max.y; // (last: it builds his whole view)
   }
   return { height: Math.max(0, feet.y - y), below: { x: feet.x, y, z: feet.z } };
 }
