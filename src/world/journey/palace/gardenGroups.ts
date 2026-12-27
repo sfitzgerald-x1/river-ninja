@@ -321,21 +321,22 @@ export function placeGardenGroups(level: Level): Battle {
       // (the mains by the Mechanics Lead's table, both ronins at once. Summer's, autumn's and winter's crowds follow; until then these are the companies the user named first)
       // (THE SIEGE: when the knight is engaged, wherever that is, or the player has stood on the top for 5 s. Out of the wood and the bamboo, only the sorcerer by himself; its fodder is restored once, as the first of the two mains falls)
       // (whitesUp: the user asked for the siege "with 2 white ninjas", so both take part while the knight lives; every other act keeps to one)
-      // (casterHold: while the knight lives the sorcerer casts nothing, wherever the player is, the Mechanics Lead)
+      // (casterHold: while the knight lives the sorcerer rests 10 s after a cast and never starts one during the knight's turn)
       // (laneSep: two different attackers' hits keep 1.5 s from each other in this act, where it is 1 s everywhere else: the captain's one change for summer's fourth count. At home 14 and 20 of 20 won where it was 9 and 17)
-      ...(g === 2 ? { laneSep: 1.5, ends: 'all' as const, leaves: [...C[2].posted, ...M.bows], whitesUp: 2, casterHold: { caster: M.caster, whileAlive: M.mains[0], box: M.anywhere }, tides: M.tides, later: [
+      ...(g === 2 ? { roams: true as const, laneSep: 1.5, ends: 'all' as const, leaves: [...C[2].posted, ...M.bows], whitesUp: 2, casterHold: { caster: M.caster, whileAlive: M.mains[0], box: M.anywhere, rest: 10 }, tides: M.tides, later: [
         { ids: [M.caster], when: engaged },
       ] } : {}),
       ...(g === 1 ? {} : { mains: g === 2 ? M.mains : g === 3 ? [3084] : N.mains, maxAlive: g === 3 ? A.maxAlive : g === 4 ? N.maxAlive : 16 }),
       // (WINTER: the reds after the entrance, a restore as the first blade falls, the lake 3 s after the second, and one more as the wraith has lost a life)
-      ...(g === 4 ? { tides: N.tides, later: N.later, swell: N.swell, leaves: [...WINTER_CLASS.archer] } : {}),
+      ...(g === 4 ? { roams: true as const, tides: N.tides, later: N.later, swell: N.swell, leaves: [...WINTER_CLASS.archer] } : {}),
       // (AUTUMN: her fighters come in five tides, `AUTUMN_TIDES`, the first two with the entrance: out of the gate behind her wave, and from the shore. SHE STANDS BY until nine reds are down or the third tide comes out, `leaderHold`: she begins nothing, no wisp rises, and
       // she parries whatever he strikes or throws at her. No refill. It ends as spring and summer do, when she and every blade are down; the archers break off)
       ...(g === 3 ? { ends: 'all' as const, leaves: [...C[3].posted, ...A.bows], whitesUp: A.whites.length, leaderHold: { id: C[3].keepers[0], fallen: [...A.reds], count: A.ladyAt, withTide: AUTUMN_IDS.ladyWith }, laneGap: 2, tides: A.tides } : {}),
       // (SPRING: the Butcher leaps in as the opening's end (the user, 25 Dec) and fights from the first second; the lieutenant comes as he falls, and his fall restores the crowd once)
       // (THE TIDES, as in summer: `gardenWaves.ts`, SPRING_TIDES. `whitesUp`: a white of the tide before may still stand as the next one comes)
       // (`leaves`: spring's walk, whoever comes back for it and the tides' archers never keep it open; summer waits for every blade, only its archers break off, the Mechanics Lead)
-      ...(g === 1 ? { mains: W.mains, ends: 'all' as const, leaves: [...W.refill.for, ...W.refill.members.map((m) => m.id), ...W.bows], maxAlive: W.maxAlive, whitesUp: 2, tides: W.tides, refill: { ids: W.refill.members.map((m) => m.id), for: W.refill.for, to: W.refill.members.length, from: W.refill.from, batch: W.batch, own: W.refill.members.filter((m) => m.class === 'archer').map((m) => m.id) }, later: [
+      // (`roams`: the fight goes with him over the whole garden, the user: no "Return to the fight" between the seasons)
+      ...(g === 1 ? { roams: true as const, mains: W.mains, ends: 'all' as const, leaves: [...W.refill.for, ...W.refill.members.map((m) => m.id), ...W.bows], maxAlive: W.maxAlive, whitesUp: 2, tides: W.tides, refill: { ids: W.refill.members.map((m) => m.id), for: W.refill.for, to: W.refill.members.length, from: W.refill.from, batch: W.batch, own: W.refill.members.filter((m) => m.class === 'archer').map((m) => m.id) }, later: [
         // (THE LIEUTENANT comes as the Butcher falls, by the gate's own 3 s sign, which is the breath between the halves: with the first tide of the second half, for its sign begins then too. WITHOUT `after`: with one the runner knows
         // no direct handing over, and the walk's eighteen never come back)
         { ids: [W.mains[1]], from: ['spring-door'], when: { kind: 'allFallen' as const, ids: [W.mains[0]] } },

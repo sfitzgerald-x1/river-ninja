@@ -508,6 +508,10 @@ export class SorcererActor implements EnemyActor, PressureArcher {
     this.movesOn = this.deckY !== null || Boolean(acts?.length);
     if (this.seasonBattle) {
       this.ground.crossesWater = (c, x, z) => this.inSeasonAct(c) && onActiveGround(c.physics, this.seasonBattle!, x, z, undefined, false);
+      const ownAct = (this.seasonBattle as { acts?: { roams?: boolean; keepers?: readonly number[]; mains?: readonly number[]; members?: readonly number[]; caster?: number }[] }).acts?.find(
+        (a) => a.keepers?.includes(this.id) || a.mains?.includes(this.id) || a.members?.includes(this.id) || a.caster === this.id,
+      );
+      this.ground.ofTheAct = (c, x, z) => Boolean(ownAct?.roams) && onActiveGround(c.physics, this.seasonBattle!, x, z, undefined, false);
     }
     this.fire.deckY = this.deckY;
     (this.fire as unknown as { balls: { deckY: number | null } }).balls.deckY = this.deckY;

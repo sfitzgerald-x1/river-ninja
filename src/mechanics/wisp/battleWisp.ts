@@ -87,13 +87,14 @@ export class GardenWisps implements WispFlock {
   constructor(level: Level, private readonly spec: GardenWispSpec) {
     const { groupId, spots, members, keeper } = spec, name = `[wisps] battle ${groupId}`;
     const battle = battleOf(level, groupId);
-    const actGround = keeper === undefined ? undefined : battle?.acts?.find((a) => a.keeper === keeper)?.ground;
+    const act = keeper === undefined ? undefined : battle?.acts?.find((a) => a.keeper === keeper);
+    const actGround = act?.roams ? battle?.ground : act?.ground;
     const ground = actGround ?? battle?.ground;
     if (!ground) throw new Error(`${name} has no ground for its wisps`);
     const first = spots.slice(0, GARDEN_WISP.initialCount);
     if (first.length < GARDEN_WISP.initialCount) throw new Error(`${name}: ${first.length} spots for its first ${GARDEN_WISP.initialCount} wisps`);
     first.forEach((a, i) => {
-      if (!onGround(ground, a.x, a.z)) throw new Error(`${name}: spot ${i + 1} is outside its ground`);
+      if (!onGround(act?.ground ?? ground, a.x, a.z)) throw new Error(`${name}: spot ${i + 1} is outside its ground`);
       if (first.some((b, k) => k < i && distXZ(a, b) < GARDEN_WISP.spotGap)) throw new Error(`${name}: spot ${i + 1} is nearer than ${GARDEN_WISP.spotGap} m to another`);
     });
     this.ground = ground;

@@ -20,7 +20,9 @@ export class TideChain {
   private signAt?: number;
   private beforeFinal?: number[];
   private readonly pursuit = new Map<number, Pursuit>();
-  private readonly lost = new Set<number>();
+  private readonly lost = new Map<number, number>();
+  // A second entrance never puts a pursuer back on the tide's books.
+  private readonly returns = new Map<number, number>();
   due = false;
 
   constructor(readonly spec: Tides, private readonly mains: readonly number[]) {}
@@ -82,7 +84,8 @@ export class TideChain {
   track(id: number, now: number, admitted: number, distance: number, near: boolean, led: boolean): void {
     let p = this.pursuit.get(id);
     if (!p) {
-      p = { reached: admitted, nearest: distance, sampleAt: admitted + 1, distances: [distance], closing: false };
+      const start = this.returns.has(id) ? now : admitted;
+      p = { reached: start, nearest: distance, sampleAt: start + 1, distances: [distance], closing: false };
       this.pursuit.set(id, p);
     }
     if (led) {
@@ -103,8 +106,8 @@ export class TideChain {
       p.distances.push(distance);
       p.sampleAt += 1;
     }
-    if (!p.closing && now >= p.reached + LOST_SEC - 1e-9) this.lost.add(id);
-    else this.lost.delete(id);
+    if (p.closing || now < p.reached + LOST_SEC - 1e-9) this.lost.delete(id);
+    else if (!this.lost.has(id)) this.lost.set(id, now);
   }
 
   /** Reuse the bow's successful draw check; no extra sight or flight probe. */
@@ -116,10 +119,53 @@ export class TideChain {
     }
   }
 
-  counts(id: number): boolean { return !this.lost.has(id); }
+  counts(id: number): boolean { return !this.lost.has(id) && !this.returns.has(id); }
+
+  canReturn(id: number, now: number): boolean {
+    const since = this.lost.get(id);
+    return since !== undefined && now >= since + 8 - 1e-9 && (this.returns.get(id) ?? 0) < 2;
+  }
+
+  returned(id: number): void {
+    this.returns.set(id, (this.returns.get(id) ?? 0) + 1);
+    this.lost.delete(id);
+    this.pursuit.delete(id); // start the next 12 s from this landing, not the old admission
+  }
 
   pending(): boolean {
     return this.next < this.spec.of.length;
+  }
+
+  /** Run before ANY admission. A breath starts once, even if the next half isn't unlocked yet. */
+  breathing(now: number, fallen: ReadonlySet<number>): boolean {
+    const { breathSec, opening = 1, lastManSec = 3 } = this.spec;
+    if (breathSec === undefined || !this.pending() || this.next < opening) return false;
+    if (this.signAt === undefined) {
+      if (!this.downToOne(now, fallen) || (this.last !== undefined && now < this.quietFrom + lastManSec - 1e-9)) return false;
+      this.last = undefined;
+      this.signAt = now + breathSec;
+    }
+    return now < this.signAt - 1e-9;
+  }
+
+  /** A wall four are admitted at the START of their sign. Keep the crowd waiting
+   * until the descent starts, even for a final four with no pending successor. */
+  reserved(now: number): boolean {
+    return (this.signAt !== undefined && this.pending()) || (this.spec.breathSec !== undefined && now < this.readyAt - 1e-9);
+  }
+
+  private downToOne(now: number, fallen: ReadonlySet<number>): boolean {
+    const first = !this.beforeFinal && this.next === (this.spec.opening ?? 1) ? 0 : this.next - 1;
+    let survivor: number | undefined;
+    for (let i = first; i < this.next; i++) for (const id of this.beforeFinal ?? this.spec.of[this.index(i)]) if (!fallen.has(id) && this.counts(id)) {
+      if (survivor !== undefined) return false;
+      survivor = id;
+    }
+    if (survivor !== this.last) {
+      this.last = survivor;
+      this.quietFrom = now;
+    }
+    return true;
   }
 
   step(now: number, fallen: ReadonlySet<number>, room: number, signSec: number,
@@ -145,26 +191,8 @@ export class TideChain {
     // Finish the signed sand tide, then give the lake its first sign. Once all
     // mains fall, only space and the preceding sign can hold the chain up.
     const canRush = halfFirst ? this.halfAt !== undefined : this.spec.afterMains && this.mains.length > 0;
-    const rush = canRush && ((halfFirst && (!this.order || this.next <= this.order.first)) || this.mains.every(id => fallen.has(id)));
-    if (this.next >= opening && !rush && this.signAt === undefined) {
-      const first = !this.beforeFinal && this.next === opening ? 0 : this.next - 1;
-      let survivor: number | undefined;
-      for (let i = first; i < this.next; i++) for (const id of this.beforeFinal ?? of[this.index(i)]) if (!fallen.has(id) && this.counts(id)) {
-        if (survivor !== undefined) return;
-        survivor = id;
-      }
-      if (survivor !== this.last) {
-        this.last = survivor;
-        this.quietFrom = now;
-      }
-      if (breathSec !== undefined) {
-        if (survivor !== undefined && now < this.quietFrom + lastManSec - 1e-9) return;
-        // Once the wave is over, neither renewed contact nor a late arrival takes back its breath.
-        this.last = undefined;
-        this.signAt = now + breathSec;
-      }
-    }
-    if (this.signAt !== undefined && now < this.signAt - 1e-9) return;
+    const rush = breathSec === undefined && canRush && ((halfFirst && (!this.order || this.next <= this.order.first)) || this.mains.every(id => fallen.has(id)));
+    if (this.next >= opening && !rush && (breathSec === undefined ? !this.downToOne(now, fallen) : this.signAt === undefined)) return;
     if (half && head >= half.from && !second) return;
     const end = Math.max(opening, this.next + 1);
     if (!signed) {

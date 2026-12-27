@@ -9,8 +9,9 @@ import { bowInside, fanRun, footPlace, forgetFan, spread, tideFan } from './tide
 import { TideChain } from './tides';
 import { DrillYard } from './drillYard';
 import { passes, spots } from './tidePlaces';
+import { helps, nearestExits, returnFeet } from './regroup';
 import { isPhantom, PHANTOM_AI } from '../phantom';
-import { battleOf, companiesOf, edgeBetween, setBridgeFight, groundParts, inPassage, onActiveGround, onGround, setActiveActGround, setArrivedInAct, setBattleAsleep, setBattleWon, setCompanyFallen, setCompanyWaits, setGroundPartOff, setStandsBy, setYardAlarm, tellAcrossYard, standsBy, struckStandingBy, type BattleCompany, type BattlePassageV2, type GardenActV2, type GardenBattleV2 } from '../shared/battle';
+import { battleOf, companiesOf, edgeBetween, setBridgeFight, groundParts, inPassage, onActiveGround, onGround, setActiveActGround, setArrivedInAct, setBattleAsleep, setBattleWon, setCompanyFallen, setCompanyWaits, setGroundPartOff, setGathering, setStandsBy, setYardAlarm, tellAcrossYard, standsBy, struckStandingBy, type BattleCompany, type BattlePassageV2, type GardenActV2, type GardenBattleV2 } from '../shared/battle';
 import type { HitResultEx } from '../shared/damage';
 import { isBossActor } from '../shared/enemy';
 import { arriveOnCap } from '../shared/kinematics';
@@ -140,7 +141,7 @@ export interface ActLater {
     | { readonly kind: 'healthAt'; readonly id: number; readonly fraction: number };
 }
 /** Holds `caster` (far-lane turn.hold) while `whileAlive` lives and the player's last grounded floor lies inside `box`. */
-export interface ActCasterHold { readonly caster: number; readonly whileAlive: number; readonly box: Box3 }
+export interface ActCasterHold { readonly caster: number; readonly whileAlive: number; readonly box: Box3; readonly rest?: number }
 /** A LEADER WHO STANDS BY AT FIRST: until `count` of `fallen` are down, `id`, a main of the act, begins nothing and turns every blow and star of the player's as whoever stands by
  *  does (setStandsBy: a parry). Unlike Battle.standBy no blow makes them join. Free from the step in which the last of the `count` falls,
  *  or, with `withTide`, as soon as that tide of the act (1 the first) comes out of its place, whichever is first. */
@@ -475,6 +476,8 @@ class Garden {
   private readonly watching = new Set<number>();
   private signs: { ids: number[]; hideId: string; at: number }[] = [];
   private tides?: TideChain;
+  /** Winter owns the ice exits. Its later waves keep their deadlines even in a breath. */
+  private lakeLater?: Set<number>;
   // Bind once per act, also if the last member left and a new squad took over.
   private tideTurn: SharedTurn | null = null;
   private bindTideTurn(turn: SharedTurn | null): void {
@@ -492,6 +495,8 @@ class Garden {
   /** (casterHold) whether the player's last grounded floor lay inside the open act's casterHold.box, and which caster is currently held */
   private casterFloor = false;
   private casterHeld: number | null = null;
+  private casterPaceUntil = -Infinity;
+  private casterWasCasting = false;
   /** (leaderHold) who stands by for it now */
   private leaderHeld: number | null = null;
   /** who has come out of which hiding place; and of them, who has not been seen long enough yet: s in the picture, s there */
@@ -532,10 +537,14 @@ class Garden {
   here(): readonly Box3[] {
     return this.acts[this.act - 1]?.ground ?? this.ground;
   }
+  /** The entrance and its warm-up stay in here(); only an open fight may travel. */
+  private fightGround(): readonly Box3[] {
+    return this.acts[this.act - 1]?.roams ? this.ground : this.here();
+  }
   /** Each step: may he still walk over to the act's ground at no cost? It ends for good as he is on it, the strip not counting. */
   walksOver(dt: number, he: Vec3 | undefined): boolean {
     if (this.grace <= 1e-9) return false;
-    if (he && onGround(this.here(), he.x, he.z)) {
+    if (he && onGround(this.fightGround(), he.x, he.z)) {
       this.grace = 0;
       return false;
     }
@@ -586,7 +595,10 @@ class Garden {
   }
   /** As before the first act. `world`: that of the attempt that ends (null: there was none). */
   reset(world: PhysicsWorld | null, now: number): void {
-    if (world) this.freeLeader(world);
+    if (world) {
+      this.freeLeader(world);
+      this.freeReturn(world, now);
+    }
     this.leaderHeld = null;
     if (world && this.broken.size) for (const id of this.broken) squadFor(world, this.groupId).turn?.hold(id, now);
     this.act = this.t = this.actT = 0;
@@ -617,12 +629,17 @@ class Garden {
     if (world && this.tides) for (const id of this.tides.spec.of.flat()) forgetFan(world, id);
     this.bindTideTurn(null);
     this.tides = undefined;
+    this.lakeLater = undefined;
+    this.returnSign = undefined;
+    this.tryReturnAt = 0;
     if (world) this.clearBridge(world);
     this.led.clear();
     this.released.clear();
     this.outOf.clear();
     this.unseen.clear();
     this.casterFloor = false;
+    this.casterPaceUntil = -Infinity;
+    this.casterWasCasting = false;
     this.casterHeld = null;
   }
   /** Is `id` in any act's company or wave (brought in when its act opens, not pre-spawned at level load)? */
@@ -665,6 +682,7 @@ class Garden {
     const left = this.people(k).filter((id) => !a.leaves?.includes(id) && !fallen.has(id) && !this.broken.has(id) && (soon.has(id) || this.queued(id) || this.coming(id, fallen) || (up.has(id) && (this.called.has(id) || !this.actOf.has(id)))));
     // Once no tide is pending, fight everyone here except named leavers and lost pursuers.
     if (a.tides?.endWithMains) return !left.some(id => this.tides?.counts(id));
+    if (a.tides?.breathSec !== undefined) return left.filter(id => this.tides?.counts(id)).length <= GARDEN.stragglers;
     return left.length <= GARDEN.stragglers;
   }
   private areDown(ids: readonly number[], fallen: ReadonlySet<number>): boolean {
@@ -726,6 +744,7 @@ class Garden {
   }
   /** Nobody of it waits any more (it is won, at rest or starts over), and no act's ground is the battle's. */
   dismiss(world: PhysicsWorld, now: number): void {
+    this.freeReturn(world, now);
     this.bindTideTurn(null);
     this.warnedAt.clear();
     squadFor(world, this.groupId).turn?.setLaneSep(null);
@@ -741,6 +760,8 @@ class Garden {
       this.casterHeld = null;
     }
     this.casterFloor = false;
+    this.casterPaceUntil = -Infinity;
+    this.casterWasCasting = false;
     if (this.quarters) {
       const { turn } = squadFor(world, this.groupId);
       for (const id of [...this.benched, ...(this.standing ? [this.standing.id] : [])]) turn?.hold(id, now);
@@ -868,17 +889,28 @@ class Garden {
     if (big) {
       for (const id of this.roster(this.act - 1)) if (up.has(id) && !this.called.has(id) && !this.broken.has(id)) this.wait(ctx, id, turn);
       if (this.actT === 0) this.tides?.stopIfWon(fallen, this.called);
-      if (this.tides?.pending() && this.fellT === null) {
-        // A main takes his place before the four, even on the step their sign expires.
-        // A door main reserves it by starting his own sign; living() counts both forms.
-        const main = (id: number) => this.acts[this.act - 1].mains?.includes(id);
+      // A break from the crowd, not the main. Keep his handoff and its deadline; give
+      // interrupted small batches their full sign again behind the next four.
+      const breathing = this.fellT === null && this.tides?.breathing(this.t, fallen);
+      if (this.tides && (this.tides.pending() || this.tides.reserved(this.t)) && this.fellT === null) {
+        const main = (id: number) => this.acts[this.act - 1].mains?.includes(id) || this.lakeDue(id);
+        if (breathing) for (let i = this.signs.length - 1; i >= 0; i--) {
+          const s = this.signs[i], ids = s.ids.filter(id => !main(id));
+          if (!ids.length) continue;
+          this.streams.unshift({ ids, from: [s.hideId], batch: ids.length, signSec: GARDEN.hideSignSec, whole: true });
+          if (s.ids.length === ids.length) this.signs.splice(i, 1);
+          else s.ids = s.ids.filter(main);
+        }
+        // A door main reserves his own place. Even an already signed main comes on time.
         if (this.other.some(main) || this.wall.some(main)) this.send(ctx, up, fallen, turn, out, true);
-        if (this.streams.some(q => q.ids.some(main))) this.emerge(ctx, up, fallen, turn, out, true);
-        this.surge(ctx, up, fallen, turn, out);
+        if (this.streams.some(q => q.ids.some(main)) || (this.tides.reserved(this.t) && this.signs.length)) this.emerge(ctx, up, fallen, turn, out, true);
+        if (!breathing && this.tides.pending()) this.surge(ctx, up, fallen, turn, out);
       }
-      this.send(ctx, up, fallen, turn, out);
+      const hold = breathing || this.tides?.reserved(this.t);
+      if (!hold) this.send(ctx, up, fallen, turn, out);
       this.refill(up, fallen);
-      this.emerge(ctx, up, fallen, turn, out);
+      if (!hold) this.emerge(ctx, up, fallen, turn, out);
+      if (this.acts[this.act - 1]?.roams && this.tides) this.regroup(ctx, up, turn, out, !!hold);
     } else this.call(ctx, up, fallen, turn, out);
     this.hush(turn);
     if (this.quarters && this.act > 0) {
@@ -924,7 +956,20 @@ class Garden {
     if (ch && p?.alive() && p.view().grounded) this.casterFloor = standsOn(p, [ch.box]);
     const ready = !!ch && (!this.actOf.has(ch.caster) || this.landed.has(ch.caster));
     const hold = !!ch && ready && this.casterFloor && !fallen.has(ch.whileAlive) && up.has(ch.whileAlive) && up.has(ch.caster) && !this.waiting.has(ch.caster) && !this.broken.has(ch.caster) && !this.stands.has(ch.caster);
-    if (hold) {
+    let resting = false;
+    if (hold && ch.rest !== undefined) {
+      const casting = !!turn?.holds(ch.caster);
+      if (this.casterWasCasting && !casting) this.casterPaceUntil = ctx.time + ch.rest;
+      this.casterWasCasting = casting;
+      resting = !!turn?.holds(ch.whileAlive) || ctx.time < this.casterPaceUntil - 1e-9;
+      // hold() replaces, not extends. Don't take over the warp's 1.5 s of quiet:
+      // a short knight turn would otherwise release the caster early.
+      if (this.casterHeld === null && turn?.heldBack(ch.caster, ctx.time)) return;
+    } else {
+      this.casterWasCasting = false;
+      this.casterPaceUntil = -Infinity;
+    }
+    if (hold && (ch.rest === undefined || resting)) {
       this.casterHeld = ch.caster;
       turn?.hold(ch.caster, Infinity);
     } else if (this.casterHeld !== null) {
@@ -953,7 +998,7 @@ class Garden {
   private claim(world: PhysicsWorld): void {
     if (!this.moves || this.act <= 0) return;
     const between = this.between();
-    setActiveActGround(world, this.groupId, between ? this.floor : this.here());
+    setActiveActGround(world, this.groupId, between ? this.floor : this.fightGround());
     setArrivedInAct(world, this.groupId, between ? null : this.arrived);
   }
   /** AN ACT ON A GROUND OF ITS OWN opened while he was elsewhere, and nobody could be told of him across its edge: they are as he comes. */
@@ -1001,6 +1046,9 @@ class Garden {
   private bows(ctx: SimContext, up: ReadonlyMap<number, Member>, turn: SharedTurn | null): void {
     const order = this.roster(this.act - 1), b = this.bow;
     const all = order.filter((id) => !this.stands.has(id) && this.called.has(id) && !this.broken.has(id) && up.has(id) && isArcher(up.get(id)!));
+    // Freeze the nomination and its clock, not a draw or arrow already in progress.
+    // reserved includes the full wall sign even though its four are already admitted.
+    const rest = this.tides?.spec.breathHoldsBows && this.tides.spec.breathSec !== undefined && this.tides.reserved(this.t);
     const landed = all.filter((id) => this.landed.has(id));
     for (const id of landed) if (!this.bowTurns.has(id)) this.bowTurns.set(id, { joinAt: ctx.time + BATTLE.joinAfter, held: -Infinity, drew: -Infinity });
     if (b && landed.includes(b.id) && turn?.holds(b.id)) {
@@ -1008,7 +1056,7 @@ class Garden {
         this.bowTurns.get(b.id)!.drew = this.t;
         b.shot = true;
       }
-    } else {
+    } else if (!rest) {
       if (b) b.t += ctx.dt;
       const expired = !!b && !b.shot && b.t >= GARDEN.archerSec - 1e-9;
       const keep = b && !b.shot && !expired && landed.includes(b.id);
@@ -1043,7 +1091,7 @@ class Garden {
         if (next !== undefined) this.bowTurns.get(next)!.held = this.t;
       }
     }
-    for (const id of all) if (id !== this.bow?.id) {
+    for (const id of all) if (id !== this.bow?.id || (rest && !turn?.holds(id))) {
       this.benched.add(id);
       turn?.hold(id, Infinity);
     } else if (this.benched.delete(id)) {
@@ -1143,7 +1191,7 @@ class Garden {
       fodder = swell.caps[tier] - this.living(up, fallen).swell;
     }
     const take = (from: readonly number[], most: number): number[] => {
-      const k = this.actOf.get(from[0]), of = from.filter((id) => this.actOf.get(id) === k && (!mainsOnly || mains.includes(id))), ids: number[] = [];
+      const k = this.actOf.get(from[0]), of = from.filter((id) => this.actOf.get(id) === k && (!mainsOnly || mains.includes(id) || this.lakeDue(id))), ids: number[] = [];
       for (const id of [...of.filter((q) => mains.includes(q)), ...of.filter((q) => !mains.includes(q))]) {
         if (ids.length >= most || room <= (mains.includes(id) ? -extra : reserved)) break;
         const main = mains.includes(id), swells = swell?.ids ? swell.ids.includes(id) : stock.has(id) && !main;
@@ -1289,9 +1337,77 @@ class Garden {
           const claim = tideFan(a);
           taken.push(claim?.offset && !claim.released ? claim.target : a.pos);
         }
-        return bowFanPlace(c, actor, target, taken, side, this.here(), exact);
+        return bowFanPlace(c, actor, target, taken, side, this.fightGround(), exact);
       }, (world, actor, x, z, y) => onActiveGround(world, this.spec, x, z, y, false)
-        && (!isArcher(actor) || bowInside(this.here(), x, z)), lanes);
+        && (!isArcher(actor) || bowInside(this.fightGround(), x, z)), lanes);
+  }
+  private lakeDue(id: number): boolean {
+    return !!this.lakeLater?.has(id) && !!this.tides?.reserved(this.t);
+  }
+
+  private returnSign?: { place: HidePlace; men: Member[]; until: number };
+  private tryReturnAt = 0;
+
+  private freeReturn(world: PhysicsWorld, now: number): void {
+    if (!this.returnSign) return;
+    for (const a of this.returnSign.men) {
+      if (isNinja(a)) a.waitForReturn(false);
+      setGathering(world, a.id, false);
+      squadFor(world, this.groupId).turn?.hold(a.id, now);
+    }
+    this.returnSign = undefined;
+  }
+
+  /** The same living men, never new admissions. No new place under the cap, hit points or rewards. */
+  private regroup(ctx: SimContext, up: ReadonlyMap<number, Member>, turn: SharedTurn | null, out: BattleStep, paused: boolean): void {
+    const chain = this.tides!, clear = chain.spec.clear ?? 12;
+    const eligible = (id: number) => chain.canReturn(id, this.t) && up.has(id) && isNinja(up.get(id)!) && this.landed.has(id) && !this.broken.has(id);
+    const sign = this.returnSign;
+    if (sign) {
+      // A visible frame cancels the entire group. Even a momentary glimpse on the
+      // last step earns a fresh three seconds, never an on-screen disappearance.
+      const cancel = paused || !ctx.player || this.fellT !== null || sign.men.some(a => up.get(a.id) !== a || !eligible(a.id) || inMemberPicture(ctx, a));
+      if (!cancel && this.t < sign.until - 1e-9) return;
+      this.freeReturn(ctx.physics, ctx.time + BATTLE.joinAfter);
+      this.tryReturnAt = this.t + 1; // no flicker even on a last-frame cancellation
+      if (cancel) return;
+      const group = sign.men;
+      const feet = returnFeet(ctx, this.spec, sign.place, clear, group);
+      if (!feet) return;
+      group.forEach((a, i) => {
+        Object.assign(a.pos, feet[i]);
+        a.vel.x = a.vel.y = a.vel.z = 0;
+        chain.returned(a.id);
+        remind(ctx, a, ctx.player!.pos);
+      });
+      this.fan(ctx, sign.place.id, group.map(a => a.id));
+      for (const a of group) fanRun(ctx, a);
+      return;
+    }
+    if (paused || !ctx.player || this.fellT !== null || this.t < this.tryReturnAt - 1e-9) return;
+    this.tryReturnAt = this.t + 0.25;
+    const group: Member[] = [];
+    for (const ids of chain.spec.of) for (const id of ids) {
+      if (group.length === 4 || !eligible(id) || this.aside(id) || turn?.holds(id)) continue;
+      const a = up.get(id)!;
+      if (!inMemberPicture(ctx, a)) group.push(a);
+    }
+    if (!group.length) return;
+    const p = ctx.player.pos;
+    for (const place of nearestExits(this.hides.values(), p, clear, id => this.signs.some(s => s.hideId === id), !!this.lakeLater)) {
+      const men = group.filter(a => helps(p, place.exit, a)).slice(0, place.maxAtOnce);
+      if (!men.length || !returnFeet(ctx, this.spec, place, clear, men)) continue;
+      const ids = men.map(a => a.id), forSec = GARDEN.hideSignSec;
+      for (const a of men) {
+        forgetFan(ctx.physics, a.id);
+        turn?.hold(a.id, Infinity);
+        setGathering(ctx.physics, a.id, true);
+        if (isNinja(a)) a.waitForReturn(true);
+      }
+      this.returnSign = { place, men, until: this.t + forSec };
+      (out.hideSigns ??= []).push({ groupId: this.groupId, hideId: place.id, sign: place.sign, at: { ...place.at }, exit: { ...place.exit }, ids: [...ids], forSec });
+      return;
+    }
   }
   /** One quiet clock per crossing, shared only by the members still being led. */
   private readonly intercept = new Map<number, BridgeMeeting>();
@@ -1410,7 +1526,7 @@ class Garden {
     }
     let first = this.streams.find(q => q.whole);
     for (const q of this.streams) for (const id of [...q.from]) {
-      if (mainsOnly ? !q.ids.some(who => mains.includes(who)) : first && first !== q) break;
+      if (mainsOnly ? !q.ids.some(who => mains.includes(who) || this.lakeDue(who)) : first && first !== q) break;
       if (room <= 0 || !q.ids.length) break;
       const place = this.hides.get(id)!;
       if (this.signs.some((s) => s.hideId === id) || [...this.outOf].some(([who, from]) => from === id && this.coming(who, fallen))) continue;
@@ -1420,7 +1536,7 @@ class Garden {
       for (const who of q.ids) {
         const white = this.quarters && !mains.includes(who) && this.isWhite(who, up);
         const swells = !!swell && (!swell.ids || swell.ids.includes(who));
-        if ((!mainsOnly || q.whole || mains.includes(who)) && ids.length < limit && (!swells || swellRoom > 0) && (!white || whiteRoom > 0)) {
+        if ((!mainsOnly || (q.whole && !this.tides?.reserved(this.t)) || mains.includes(who) || this.lakeDue(who)) && ids.length < limit && (!swells || swellRoom > 0) && (!white || whiteRoom > 0)) {
           ids.push(who);
           if (swells) swellRoom--;
           if (white) whiteRoom--;
@@ -1479,6 +1595,7 @@ class Garden {
   }
   /** THE KEEPER HAS FALLEN, HIS COMPANY BREAKS: open warnings are over, nobody of it begins anything more, whoever has not been called never comes, and the game lets the rest go. */
   private disband(ctx: SimContext, up: ReadonlyMap<number, Member>, fallen: ReadonlySet<number>, turn: SharedTurn | null, out: BattleStep): void {
+    this.freeReturn(ctx.physics, ctx.time);
     this.clearBridge(ctx.physics);
     const ids: number[] = [], second = this.second(), keeper = this.keeper();
     // (a keeper who is none of its mains runs with the others)
@@ -1527,6 +1644,8 @@ class Garden {
     if (!act) return;
     this.clearBridge(ctx.physics);
     this.tides = act.tides && new TideChain(act.tides, mustsOf(act));
+    this.lakeLater = act.later?.some(l => l.from?.some(id => this.hides.get(id)?.sign === 'ice'))
+      ? new Set(act.later.flatMap(l => l.ids)) : undefined;
     this.watchEngagement(ctx, act);
     // Only these placed members turn the first blow AND remember it. Ordinary reserves stay immune and unmarked.
     for (const { when } of act.later ?? []) if (when.kind === 'fallenCount' && when.orStruck !== undefined) {
@@ -1548,6 +1667,8 @@ class Garden {
       this.casterHeld = null;
     }
     this.casterFloor = false;
+    this.casterPaceUntil = -Infinity;
+    this.casterWasCasting = false;
     this.claim(ctx.physics);
     if (act.ground) {
       this.grace = GARDEN.actGraceSec;

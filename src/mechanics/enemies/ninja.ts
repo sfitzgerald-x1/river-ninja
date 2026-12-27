@@ -926,6 +926,19 @@ export class NinjaActor implements EnemyActor {
 
   diedQuietly(): boolean { return this.assassinated; }
 
+  /** A lost red waits where he was, not at his old post. A fresh fan must not
+   * resume a route or finish a climb from the other side of the garden. */
+  private regrouping = false;
+  waitForReturn(on: boolean): void {
+    this.regrouping = on;
+    if (!on) return;
+    if (this.climbing()) this.interruptAction();
+    this.clearRoute();
+    this.indoor = null;
+    this.resetProgress();
+    this.steer.resetEpisode();
+  }
+
   /** The player updates before the runner: returning through the door isn't a fresh backstab. */
   waitAtDoor(ctx: SimContext): void {
     this.standDown(ctx);
@@ -2845,7 +2858,7 @@ export class NinjaActor implements EnemyActor {
     this.throwHold = 0;
     this.role = 'hold';
     if (!this.seen && this.squad!.center) this.know(this.squad!.center, null, this.squad!.centerTime, this.squad!.centerRank);
-    const walks = !this.pinnedOnWall && distXZ(this.pos, this.post) > 0.3 && this.moveTo(ctx, this.post, NINJA.patrolSpeed, 0.25) === 'moving';
+    const walks = !this.regrouping && !this.pinnedOnWall && distXZ(this.pos, this.post) > 0.3 && this.moveTo(ctx, this.post, NINJA.patrolSpeed, 0.25) === 'moving';
     if (!walks && this.lastKnown) this.wantYaw = yawToward(this.pos, this.lastKnown);
     // (it does not give him up by its own clock while the others are after him; where he is it has from them)
     if (this.squad!.reserve?.on) this.searchT = 0;

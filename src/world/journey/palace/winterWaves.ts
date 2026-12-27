@@ -63,7 +63,7 @@ export function winterCrowd(level: Level): WinterCrowd | null {
   return {
     mains: [...I.blades, I.wraith],
     // (`half` WITHOUT `after`: the fifth tide's own sign is 3 s, and so it comes out as the wraith rises)
-    tides: { of: WINTER_TIDES.map((t) => [...t.reds, t.fourth]), from: WINTER_TIDES.map((t) => t.from), lastManSec: 3, half: { from: WINTER_HALF, allFallen: [...I.blades] }, halfFirst: { late: 'winter-wall-1' } },
+    tides: { of: WINTER_TIDES.map((t) => [...t.reds, t.fourth]), from: WINTER_TIDES.map((t) => t.from), lastManSec: 3, breathSec: 3, half: { from: WINTER_HALF, allFallen: [...I.blades] }, halfFirst: { late: 'winter-wall-1' } },
     later: [
       // (THE BREATH is `after`; the wraith's own rise is its sign, the ghosts show theirs from then on)
       { ids: [I.wraith], after: breath, when: bothDown },

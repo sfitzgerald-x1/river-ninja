@@ -1317,8 +1317,9 @@ export class SorceressActor implements EnemyActor, PressureArcher {
   /** Shortest return point inside her open act's ground (clamps to nearest active act box, inset 0.6 m, else `this.home`). */
   private seasonReturn(ctx: SimContext): Vec3 {
     const b = this.seasonBattle;
-    const acts = (b as { acts?: { ground?: readonly Box3[] }[] } | null)?.acts;
-    const boxes = acts?.flatMap((a) => a.ground ?? []).filter((q) => onActiveGround(ctx.physics, b!, (q.min.x + q.max.x) / 2, (q.min.z + q.max.z) / 2, undefined, false)) ?? [];
+    const acts = (b as { acts?: { ground?: readonly Box3[]; roams?: boolean; keepers?: readonly number[]; mains?: readonly number[]; members?: readonly number[]; caster?: number }[] } | null)?.acts;
+    const own = acts?.find((a) => a.keepers?.includes(this.id) || a.mains?.includes(this.id) || a.members?.includes(this.id) || a.caster === this.id);
+    const boxes = [...(own?.roams ? (b?.ground ?? []) : []), ...(acts?.flatMap((a) => a.ground ?? []) ?? [])].filter((q) => onActiveGround(ctx.physics, b!, (q.min.x + q.max.x) / 2, (q.min.z + q.max.z) / 2, undefined, false));
     let best: Vec3 = this.home, bestD = Infinity;
     for (const q of boxes) {
       const m = 0.6;
