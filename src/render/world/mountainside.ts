@@ -398,7 +398,7 @@ export function mountainside(level:Level,terrain:Heightfield,paths:WalkingPaths,
       }
       return;
     }
-    if(z< -10) {
+    if(z<230) {
       if(pine)s.evergreen(r,x,y,z,height);
       else s.broadleaf(r,x,y,z,w,ink,y>55);
       return;
