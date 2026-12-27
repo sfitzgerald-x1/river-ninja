@@ -66,8 +66,9 @@ export const GARDEN_PLAN = {
 
   /** AUTUMN's BOW STAND: a platform of stone on the far edge of the lawn, by the lake, for two of the pagoda's four archers (the user: "make sure the archers have good line of sight"; the captain's bar: from everywhere he fights at least two of the
    *  four have a clear shot). MEASURED over the lawn and 3,007 places of twelve fights: from the balcony alone two of them saw him at 82 % of those, for the seal and what lies beyond is out of their 40 m; with two here at 94 %, and on the lawn
-   *  everywhere. `high`: PLAYED, twelve fights each: at 1.2 and 2.2 m both were cut down in nearly every fight, mostly in its first twenty seconds, at 3 m in one of twelve. He and the blades still get up there: a leap and a catch */
-  bowStand: { x0: -4.6, z0: 855.6, x1: 0.4, z1: 858.2, high: 3 },
+   *  everywhere. `high`: PLAYED, twelve fights each: at 1.2 and 2.2 m both were cut down in nearly every fight, mostly in its first twenty seconds, at 3 m in one or two of twelve. He gets up there from every side with a leap and a catch. Its long side runs toward the
+   *  lake, so that seen from the lawn and the seal the two stand beside each other: turned the other way, one stood in the other's line for two thirds of the time a friend was in the way */
+  bowStand: { x0: -3.4, z0: 853.4, x1: -0.8, z1: 858.4, high: 3 },
 
   /** THE MARK in the garden's middle: nothing wakes until his feet are on it (the user: "Once you enter the center of the garden the first enemy group should appear") */
   mark: { x0: 24, z0: 859, x1: 38, z1: 873 } as Rect,

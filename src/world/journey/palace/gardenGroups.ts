@@ -188,12 +188,12 @@ export function groupStage(level: Level): GardenGroups | null {
   /** `to`: where each stands from the start, the entrance's picture. `keeps`: AND FROM THERE EACH KEEPS TO HER OWN PIECE as the fight begins and never leaves it (the Mechanics Lead 85573158): all four used to crowd at the railing nearest to him, 0.1 to
    *  3.4 m apart, and lowered four bows in ten for each other. Up there one has the whole north side and one the whole east side, down here each a half of the stand: room to look for a clear shot (the captain, 26 Dec). (The balcony's south side looks
    *  at the wall since the pagoda stands against it, and to its west side nobody finds the way: the upper room has no door there) */
-  const over = (a: Vec3, b: Vec3): Box3 => ({ min: a, max: { ...b, y: a.y + 4 } }), half = (F.x0 + F.x1) / 2, across = (F.z0 + F.z1) / 2;
+  const over = (a: Vec3, b: Vec3): Box3 => ({ min: a, max: { ...b, y: a.y + 4 } }), half = (F.z0 + F.z1) / 2, across = (F.x0 + F.x1) / 2;
   const bows: Record<number, { to: Vec3; keeps: Box3 }> = {
     3085: { to: high(ax + 6.4, az + 7.3), keeps: over(high(ax - 9.1, az + 4.7), high(ax + 9.1, az + 7.7)) },
-    3086: { to: low(half + 1.2, across), keeps: over(low(half + 0.2, F.z0 + 0.3), low(F.x1 - 0.3, F.z1 - 0.3)) },
+    3086: { to: low(across, half - 1.2), keeps: over(low(F.x0 + 0.3, F.z0 + 0.3), low(F.x1 - 0.3, half - 0.2)) },
     3087: { to: high(ax + 8.7, az + 3.3), keeps: over(high(ax + 5.9, az - 7.7), high(ax + 9.1, az + 3.6)) },
-    3114: { to: low(half - 1.2, across), keeps: over(low(F.x0 + 0.3, F.z0 + 0.3), low(half - 0.2, F.z1 - 0.3)) },
+    3114: { to: low(across, half + 1.2), keeps: over(low(F.x0 + 0.3, half + 0.2), low(F.x1 - 0.3, F.z1 - 0.3)) },
   };
 
   const pagodaLeaves = level.solids.filter((s) => s.tag === PAGODA.door.tag).map((s) => s.box);
