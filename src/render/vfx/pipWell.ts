@@ -1,12 +1,13 @@
 // The well of a battle for a heart (the user: "There should be a well that you drink from to get the pip, and it needs to grab
 // your attention"). World Art draws the well; this is its light. Which well burns, and since when: wells.ts.
 //  - from `litAt` (the water is uncovered) the water glows, a soft light rises off it, and the place's own falling leaves (petals,
-//    maple, plum blossom in the snow) circle up round the roof, so it is seen from anywhere in the clearing;
+//    maple, powder and flakes on snow) circle up round the roof, so it is seen from anywhere in the clearing;
 //  - at `drunkAt` the light runs from the water into him and goes out, the leaves let go.
 // Pearl white with rose, the colour of the heart he gets: red, amber and orange warn, violet, blue and jade are enemies' or the
 // shrines', gold is a boss's reward. Nothing of it lies on the ground, where the warnings are. Everything is drawn flat and without
 // depth, so the ink pass does not outline it; one well in the picture costs five draw calls, one out of it none.
 import * as T from 'three';
+import { snowBrush } from './snow';
 import type { Vec3 } from '../../core/math';
 
 /** `pos`: its centre on the ground. Times in render seconds; a well found lit (a restore) has a `litAt` long past. */
@@ -18,12 +19,13 @@ export const WELL = { water: 0.76, inner: 0.79, roof: 3.6 } as const;
 export const RISE = 0.9, GATHER = 2.6, DRINK = 1.1, SCATTER = 2.2;
 const LEAVES = 190, MOTES = 44, DROPS = 72, TOP = 9.5;
 const pearl = new T.Color('#fff3df'), rose = new T.Color('#e8687a'), deep = new T.Color('#a83248');
-/** On snow and in its mist pearl is lost: the light there is rosier, and stronger. */
-const blush = new T.Color('#ffc4bd'), berry = new T.Color('#d23f5c'), SNOWY = 1.45;
+/** Winter's beacon is ice; only the heart running into him keeps its rose. */
+const ice = new T.Color('#effbff'), frost = new T.Color('#8dc0e3');
+const blush = new T.Color('#ffc4bd'), berry = new T.Color('#d23f5c');
 const FALLS: Record<Fall, [T.Color, T.Color, T.Color, number, number]> = { // (two colours, its rim, its size, its shape)
   petal: [new T.Color('#f7c3cc'), new T.Color('#ee94a6'), new T.Color('#7c2f42'), 0.27, 0],
   maple: [new T.Color('#c92f1b'), new T.Color('#e39a26'), new T.Color('#3a0f0a'), 0.36, 1],
-  snow: [new T.Color('#e8687a'), new T.Color('#c23a55'), new T.Color('#5c1428'), 0.29, 0], // (plum blossom, which opens in the snow: white flakes on white are not seen)
+  snow: [new T.Color('#f6f3ec'), new T.Color('#9bbad3'), new T.Color('#6f7a87'), 0.19, 2],
 };
 const NOISE = /* glsl */`
   float h1(float n){return fract(sin(n)*43758.5453);} float h2(vec2 p){return h1(dot(p,vec2(127.1,311.7)));}
@@ -53,18 +55,55 @@ const HALO = /* glsl */`${HEAD} varying vec2 at;
     #include <colorspace_fragment>
   }`;
 /** Leaves: up round the roof, narrowing over it; each joins in its turn, and lets go when the light has gone. */
-const LEAF_V = /* glsl */`uniform float time, gather, letgo, big; attribute vec4 seed; varying vec2 at; varying float shade, alpha; ${NOISE}
-  void main(){ at=position.xy*2.; float h=fract(seed.x+time*(.075+.03*seed.y)), y=.55+h*${TOP.toFixed(1)}*.92, turn=seed.z*6.2832+time*(.95+.35*seed.y)+h*4.2;
+const LEAF_V = /* glsl */`uniform float time, gather, letgo, big, shape, drinking; uniform vec3 foot; attribute vec4 seed; varying vec2 at; varying float shade, alpha, flakeSeed; ${NOISE}
+  void main(){ at=position.xy*2.; flakeSeed=seed.w; float h=fract(seed.x+time*(.075+.03*seed.y)), y=.55+h*${TOP.toFixed(1)}*.92, turn=seed.z*6.2832+time*(.95+.35*seed.y)+h*4.2;
     float r=mix(1.75,2.75,sin(3.1416*min(1.,h*1.15)))*(.86+.3*seed.w)*mix(1.,.55,smoothstep(.72,1.,h)); r+=letgo*(1.2+1.8*seed.y); y-=letgo*letgo*(1.4+1.6*seed.w);
+    if(shape>1.5){
+      // The same batch carries soft powder between the brighter individual flakes.
+      shade=step(.39,seed.w);
+      float size=big*(.46+.54*seed.y);
+      vec3 centre=vec3(cos(turn)*r,y,sin(turn)*r);
+      alpha=smoothstep(0.,.08,gather-seed.y*.92)*smoothstep(0.,.07,h)*(1.-smoothstep(.85,1.,h));
+      if(drinking>.5){
+        // A coil rather than independent orbits: high snow leads, the tail still brushes his feet.
+        float k=letgo, tail=smoothstep(.46,1.,k), lift=sin(3.14159*pow(k,.8));
+        float angle=9.8*k+7.6*seed.y+(.5-seed.z)*(1.2+4.*tail);
+        float radius=.75+.61*seed.x+.5*(1.-lift)+tail*(seed.z-.3);
+        float up=lift*(.24+2.61*seed.y+.48*(seed.x-.5))+.08;
+        centre=foot+vec3(radius*cos(angle),up,radius*sin(angle));
+        size=mix(.6+.55*seed.x,.095+.18*seed.x*seed.x,shade);
+        alpha=smoothstep(0.,.04,k)*(1.-smoothstep(.67+.18*seed.x,1.,k));
+        // Only individual flakes pass in front of the player. Feather powder into the ground.
+        float behind=-(modelViewMatrix*vec4(centre.x-foot.x,0.,centre.z-foot.z,0.)).z;
+        alpha*=mix(.25*smoothstep(.0,.55,behind)*smoothstep(.0,.38,up),1.,shade);
+      }
+      vec4 p=modelViewMatrix*vec4(centre,1.);
+      float twist=seed.w*6.283+time*(.3+.4*fract(seed.w*5.1));
+      p.xy+=mat2(cos(twist),sin(twist),-sin(twist),cos(twist))*(position.xy*size*vec2(1.,.8));
+      alpha*=smoothstep(.4,1.2,-p.z);
+      gl_Position=projectionMatrix*p; return;
+    }
     float spin=time*(1.6+2.2*seed.w)+seed.z*20., tip=time*(1.1+1.7*seed.y)+seed.x*17.; vec3 q=vec3(position.xy*big*(.75+.6*seed.y),0.);
     q=vec3(q.x*cos(spin)-q.y*sin(spin), q.x*sin(spin)+q.y*cos(spin), 0.); q=vec3(q.x, q.y*cos(tip), q.y*sin(tip)); q=vec3(q.x*cos(turn)+q.z*sin(turn), q.y, q.z*cos(turn)-q.x*sin(turn));
     shade=.62+.38*abs(cos(tip)); alpha=step(seed.y*.98+.01,gather)*smoothstep(0.,.07,h)*smoothstep(1.,.86,h)*(1.-smoothstep(.35,1.,letgo));
     vec4 p=modelViewMatrix*vec4(q+vec3(cos(turn)*r,y,sin(turn)*r),1.); alpha*=smoothstep(1.,2.6,-p.z); gl_Position=projectionMatrix*p; }`;
-const LEAF = /* glsl */`uniform vec3 one, two, rim, pearl; uniform float shape; varying vec2 at; varying float shade, alpha;
+const LEAF = /* glsl */`uniform vec3 one, two, rim, pearl; uniform float shape; varying vec2 at; varying float shade, alpha, flakeSeed;
+  ${snowBrush}
   void main(){ float d, a=atan(at.x,at.y), r=length(at);
     if(shape<.5){ vec2 p=at; p.x*=1.35+.35*p.y; d=length(p)-.86+.22*smoothstep(.22,.0,abs(at.x))*step(.3,at.y); }
     else if(shape<1.5){ float l=abs(cos(a*2.5)); d=r-(.34+.6*pow(l,1.6)*(1.-.32*abs(a)/3.1416)); d=min(d,max(abs(at.x)-.045,abs(at.y+.6)-.36)); }
-    else d=r-(.62+.16*abs(cos(a*3.)));
+    else {
+      if(r>1.||alpha<=0.) discard;
+      if(shade>.5){
+        gl_FragColor=snowDab(washEdge(at,atan(at.y,at.x),flakeSeed),r,one,rim);
+        gl_FragColor.a*=alpha;
+      }else{
+        float veil=1.-smoothstep(0.,1.,r);
+        gl_FragColor=vec4(two,alpha*veil*veil);
+      }
+      #include <colorspace_fragment>
+      return;
+    }
     if(d>0.||alpha<.01) discard; vec3 c=mix(one,two,smoothstep(-.4,.7,at.y+.4*at.x))*shade; c=mix(c,rim,smoothstep(-.15,-.05,d)*.85); c=mix(c,pearl,.04);
     gl_FragColor=vec4(c,alpha);
     #include <colorspace_fragment>
@@ -87,12 +126,11 @@ const soft = (x: number) => { const t = Math.min(1, Math.max(0, x)); return t * 
 export class PipWellLight {
   readonly root = new T.Group(); private gain = 1;
   private readonly u = { time: { value: 0 }, glow: { value: 0 }, pearl: { value: pearl }, rose: { value: rose }, deep: { value: deep } };
-  private readonly leaf = { gather: { value: 0 }, letgo: { value: 0 }, big: { value: 0.15 }, one: { value: new T.Color() }, two: { value: new T.Color() }, rim: { value: new T.Color() }, shape: { value: 0 } };
+  private readonly leaf = { foot: { value: new T.Vector3() }, drinking: { value: 0 }, gather: { value: 0 }, letgo: { value: 0 }, big: { value: 0.15 }, one: { value: new T.Color() }, two: { value: new T.Color() }, rim: { value: new T.Color() }, shape: { value: 0 } };
   private readonly rising = { drink: { value: -1 }, to: { value: new T.Vector3() } }; private readonly running = { drink: { value: 0 }, to: { value: new T.Vector3() } };
   private readonly drops: T.Mesh; private readonly light: T.Mesh[];
   /** Made at once and hidden, so that its shaders compile while the level loads, not at the end of the fight. */
   constructor(scene: T.Scene, fall: Fall) {
-    if (fall === 'snow') { this.u.pearl.value = blush; this.u.rose.value = berry; this.gain = SNOWY; }
     const make = (g: T.BufferGeometry, vertexShader: string, fragmentShader: string, more: Record<string, T.IUniform> = {}, order = 6) => {
       const m = new T.Mesh(g, new T.ShaderMaterial({ transparent: true, depthWrite: false, side: T.DoubleSide, toneMapped: false, vertexShader, fragmentShader, uniforms: { ...this.u, ...more } })); m.renderOrder = order; this.root.add(m); return m;
     };
@@ -105,13 +143,25 @@ export class PipWellLight {
     const shaft = make(new T.CylinderGeometry(1.5, WELL.inner * 0.94, TOP - bottom, 40, 1, true), SHAFT_V, SHAFT); shaft.position.y = (TOP + bottom) / 2;
     const pool = make(new T.CircleGeometry(WELL.inner - 0.015, 40).rotateX(-Math.PI / 2), PLAIN_V, POOL); pool.position.y = bottom;
     within(make(many(LEAVES, 1.7), LEAF_V, LEAF, this.leaf, 7), 3.4, 9.4); this.light = [halo, shaft, pool, within(make(many(MOTES, 5.1), BEAD_V, BEAD, this.rising, 7), 3.4, 3.3)];
-    this.drops = within(make(many(DROPS, 9.3), BEAD_V, BEAD, { ...this.running, glow: { value: 1 } }, 8), WELL.water, 3);
-    const [one, two, rim, big, shape] = FALLS[fall]; this.leaf.one.value.copy(one); this.leaf.two.value.copy(two); this.leaf.rim.value.copy(rim); this.leaf.big.value = big; this.leaf.shape.value = shape;
+    this.drops = within(make(many(DROPS, 9.3), BEAD_V, BEAD, { ...this.running, glow: { value: 1 }, pearl: { value: pearl }, rose: { value: rose } }, 8), WELL.water, 3);
+    this.setFall(fall);
     this.root.name = 'Pip well light'; this.root.visible = false; scene.add(this.root);
   }
+  setFall(fall: Fall) {
+    const snow = fall === 'snow';
+    this.u.pearl.value = snow ? ice : pearl; this.u.rose.value = snow ? frost : rose;
+    this.gain = snow ? 1.15 : 1;
+    const width = snow ? .65 : 1;
+    this.light[1].scale.set(width, 1, width);
+    const heart = (this.drops.material as T.ShaderMaterial).uniforms;
+    heart.pearl.value = snow ? blush : pearl; heart.rose.value = snow ? berry : rose;
+    const [one, two, rim, big, shape] = FALLS[fall]; this.leaf.one.value.copy(one); this.leaf.two.value.copy(two); this.leaf.rim.value.copy(rim); this.leaf.big.value = big; this.leaf.shape.value = shape;
+  }
   /** One rendered frame. `chest`: where the light runs as he drinks (world). */
-  update(well: PipWell | undefined, time: number, chest?: Vec3) {
+  update(well: PipWell | undefined, time: number, chest?: Vec3, feet?: Vec3) {
     const lit = well?.litAt === undefined ? -1 : time - well.litAt, drunk = well?.drunkAt === undefined ? -1 : time - well.drunkAt;
+    if (drunk >= 0 && !this.leaf.drinking.value && well && feet) this.leaf.foot.value.set(feet.x - well.pos.x, feet.y - well.pos.y, feet.z - well.pos.z);
+    this.leaf.drinking.value = drunk >= 0 ? 1 : 0;
     this.root.visible = lit >= 0 && drunk < SCATTER; if (!well || !this.root.visible) return;
     // It comes up with one swell over its lasting strength: that is what turns his head.
     const swell = 0.35 * Math.exp(-(((lit - RISE) / 0.55) ** 2)), out = drunk < 0 ? 1 : 1 - soft(drunk / (DRINK * 0.8)); this.root.position.set(well.pos.x, well.pos.y, well.pos.z);

@@ -40,6 +40,29 @@ it('a new run, or a battle that is not won: shut again', () => {
   const { bus, frame, stands, lights } = rig(); frame(0.1, stands('won')); expect(lights()[0].visible).toBe(true); frame(0.1, stands('waiting')); expect(lights()[0].visible).toBe(false);
   frame(0.1, stands('won', undefined, 7, 0.5)); expect(lights()[0].visible).toBe(false); frame(0.1, stands('waiting')); frame(0.1, stands('won')); frame(RISE); expect(lights()[0].visible).toBe(true); bus.emit('runStart', {} as never); frame(0.1); expect(lights()[0].visible).toBe(false);
 });
+it('looks beside the roof, keeps the same warm meshes, and whirls snow from where he drank, even if he moves', () => {
+  const { wells, lights, bus, stands, frame } = rig();
+  const well = lights()[0] as T.Group, before = well.children.slice();
+  const spray = (well.children[3] as T.Mesh).material as T.ShaderMaterial;
+  wells.setSurface((x, y) => x === 7.4 && y === 1.2, () => ({ y: 1.2, normal: v3(0, 1, 0) }));
+  frame(.1, stands('won'));
+  expect(wells.state.map(w => w.fall)).toEqual(['snow', 'maple']);
+  expect(spray.uniforms.shape.value).toBe(2);
+  const colour = (i: number) => ((before[i] as T.Mesh).material as T.ShaderMaterial).uniforms.rose.value as T.Color;
+  expect(colour(1).b).toBeGreaterThan(colour(1).r); // the column
+  expect(before[1].scale.x).toBeLessThan(1);
+  expect(colour(5).r).toBeGreaterThan(colour(5).b); // the heart running into him
+  bus.emit('wellDrunk', { groupId: 7, pos: v3(5, 1, 0), maxHp: 5 });
+  wells.update(10.2, v3(6, 2, 2), v3(6, 1.2, 2));
+  wells.update(11.4, v3(12, 2, 2), v3(12, 1, 2));
+  expect(spray.uniforms.foot.value.toArray()).toEqual([1, 1.2 - 1, 2]);
+  expect(well.children.filter(m => m.visible)).toEqual([before[3]]);
+  wells.update(10.11 + SCATTER); expect(well.visible).toBe(false);
+  wells.setSurface(() => false); frame(.1, stands('waiting')); frame(.1, stands('won'));
+  expect(spray.uniforms.shape.value).toBe(0);
+  expect(before[1].scale.x).toBe(1); expect(colour(1)).toEqual(colour(5));
+  expect(well.children).toHaveLength(6); before.forEach((m, i) => expect(well.children[i]).toBe(m));
+});
 it('its leaves: snow where it snows, else those of the nearest tree that sheds', () => {
   const at = v3(); expect(fallAt(at, [tree('blossom', 5)], 0.9)).toBe('snow'); expect(fallAt(at, [tree('blossom', 9), tree('maple', 4)], 0)).toBe('maple'); expect(fallAt(at, [tree('blossom', 9), tree('pine', 2)], 0)).toBe('petal'); expect(fallAt(at, [], 0)).toBe('maple');
 });
