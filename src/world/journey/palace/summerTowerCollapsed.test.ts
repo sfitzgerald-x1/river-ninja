@@ -103,8 +103,8 @@ describe('summer tower option B (collapsed ivy flanks)', () => {
     // Continuous ground-to-top climb in one go from both flanks (aiming at each tier's block in turn)
     for (const flank of ['west', 'north'] as const) {
       const fBlocks = blocks.filter((b) => b.flank === flank);
-      const sx = flank === 'west' ? 77.5 : 91.2;
-      const sz = flank === 'west' ? 846.6 : 858.0;
+      const sx = flank === 'west' ? 76.5 : 91.4;
+      const sz = flank === 'west' ? 846.3 : 858.8;
       const pl = createPlayer({ spawn: { x: sx, y: 68.05 + up, z: sz }, yaw: flank === 'west' ? Math.PI / 2 : Math.PI });
       sim.actors.length = 0;
       sim.add(pl);
@@ -128,7 +128,7 @@ describe('summer tower option B (collapsed ivy flanks)', () => {
         sim.step(scriptedInput(down, pressed, [], yaw), 1 / 60);
         if (pl.pos.y >= 78.4 + up && pl.motor.grounded) { topAt = step / 60; break; }
       }
-      console.log(`FULL CLIMB ${flank.toUpperCase()}: reached 78.5 top in ${topAt.toFixed(2)} s`);
+      console.log(`FULL CLIMB ${flank.toUpperCase()}: reached 78.5 top in ${topAt.toFixed(2)} s (end=${pl.pos.x.toFixed(1)},${(pl.pos.y-up).toFixed(2)},${pl.pos.z.toFixed(1)})`);
       expect(topAt, `${flank} full climb`).toBeGreaterThan(0);
       expect(topAt, `${flank} full climb <= 8 s`).toBeLessThanOrEqual(8);
     }
