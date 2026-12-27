@@ -1368,6 +1368,8 @@ export interface Battle {
       breathSec?: number;
       /** Once every main of the act has fallen no further tide is called. Absent = they still come, as ever. Not together with `afterMains`. */
       endWithMains?: true;
+      /** With `endWithMains`: the last tide is not cancelled once every main has fallen; it shows its sign next (after the tide that is still up, and its breath). Absent = as without it. */
+      lastAlways?: true;
       /** (with `opening`) The opening's tides come in WITH THE ACT's ENTRANCE: they are admitted as the act opens, without a sign; the shell's entrance leads them in, and
        *  their fan and its 1.5 s begin as it hands them back. Whoever of them has no room under `maxAlive` then follows the moment there is: only an opening with this
        *  switch may split a four for room, taking its ids in order (the gate keeps its lane order). Absent: the opening's tides show their sign as the act opens and come

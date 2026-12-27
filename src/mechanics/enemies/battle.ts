@@ -324,6 +324,7 @@ function wavesProblems(b: GardenBattleV3, a: GardenActV3, its: string, stock: re
         !Number.isFinite(lastManSec) || lastManSec < 0 || (maxAlive ?? GARDEN.maxAlive) < 4) out.push(`${its}: invalid tide count, opening, timeout or cap.`);
     if (a.tides.breathSec !== undefined && (!Number.isFinite(a.tides.breathSec) || a.tides.breathSec < 0)) out.push(`${its}: breathSec must be finite and non-negative.`);
     if (a.tides.endWithMains && a.tides.afterMains) out.push(`${its}: endWithMains and afterMains cannot be used together.`);
+    if (a.tides.lastAlways && (!a.tides.endWithMains || of.length < 2)) out.push(`${its}: lastAlways needs endWithMains and at least two tides.`);
     if (a.tides.clear !== undefined && !(Number.isFinite(a.tides.clear) && a.tides.clear >= 0)) out.push(`${its}: invalid tide clearance.`);
     of.forEach((ids, i) => {
       const other = a.tides!.or?.[i];
@@ -662,7 +663,7 @@ class Garden {
     const soon = new Set((a.later ?? []).filter((l) => !this.setOff.has(l) && this.setOffByFall(l, fallen)).flatMap((l) => l.ids));
     // (`leaves`: the captain, 25 Dec, of spring: "won when the last blade of the second half is down"; summer: every blade and the sorcerer, the archers break off)
     const left = this.people(k).filter((id) => !a.leaves?.includes(id) && !fallen.has(id) && !this.broken.has(id) && (soon.has(id) || this.queued(id) || this.coming(id, fallen) || (up.has(id) && (this.called.has(id) || !this.actOf.has(id)))));
-    // No new tide after the mains: fight everyone already here except the named leavers and lost pursuers.
+    // Once no tide is pending, fight everyone here except named leavers and lost pursuers.
     if (a.tides?.endWithMains) return !left.some(id => this.tides?.counts(id));
     return left.length <= GARDEN.stragglers;
   }
@@ -818,7 +819,7 @@ class Garden {
       this.rouse(ctx, a);
     }
     if (this.tides && this.fellT === null) {
-      this.tides.stopIfWon(fallen);
+      this.tides.stopIfWon(fallen, this.called);
       if (this.tides.spec.breathSec !== undefined && ctx.player) {
         const p = ctx.player.pos;
         for (const ids of this.tides.spec.of) for (const id of ids) {
@@ -866,7 +867,7 @@ class Garden {
     const big = isV3(this.acts[this.act - 1]);
     if (big) {
       for (const id of this.roster(this.act - 1)) if (up.has(id) && !this.called.has(id) && !this.broken.has(id)) this.wait(ctx, id, turn);
-      if (this.actT === 0) this.tides?.stopIfWon(fallen);
+      if (this.actT === 0) this.tides?.stopIfWon(fallen, this.called);
       if (this.tides?.pending() && this.fellT === null) {
         // A main takes his place before the four, even on the step their sign expires.
         // A door main reserves it by starting his own sign; living() counts both forms.
