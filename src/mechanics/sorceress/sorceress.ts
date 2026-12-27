@@ -168,6 +168,8 @@ export class SorceressActor implements EnemyActor, PressureArcher {
   private upPicLostFor = 0;
   /** (Lead f11bc9c9 + b253045d, garden acts only) Shared StallClock + 1-ring-per-step Step 1/2 search state (no Step 3). */
   private stallClock = new StallClock();
+  /** s on end that she has not been whole in his picture while his lens is at his back (`SORCERESS.cramped`) */
+  private crampedFor = 0;
   /** (stepForth) she has still to show herself: until she sets off, or casts where he sees her */
   private forth = false;
   private stallSearch: { cands: Array<{ r: number; a: number }>; idx: number; step1: { pos: Vec3; score: number; plan?: { spell: SorceressSpell; warning: number; longest: number } } | null; step2: { pos: Vec3; score: number } | null } | null = null;
@@ -426,6 +428,7 @@ export class SorceressActor implements EnemyActor, PressureArcher {
     this.seasonBattle = sb && (sb as { acts?: unknown[] }).acts?.length ? sb : null;
     this.ground.edge = (x, z) => (this.boxes !== null && !onGround(this.boxes, x, z)) || (!this.astray && this.offSeason(ctx, x, z)) || (!!ctx.level.battles && keepsToEdge(ctx.physics, this) && !this.astray && wrongSide(ctx.physics, this, x, z));
     this.ground.held = this.boxes !== null;
+    this.ground.ofTheAct = (c, x, z) => this.seasonBattle !== null && !this.offSeason(c, x, z);
     if (this.ground.at(ctx, this.home.x, this.home.z) === null) console.error(`[sorceress] ${this.id}: the middle of her ground is closed to her (a wall, a bank, or outside her own boxes)`);
     const now = () => this.lastCtx ?? ctx;
     this.unlisten = [
@@ -1055,6 +1058,10 @@ export class SorceressActor implements EnemyActor, PressureArcher {
     } else if (!this.balcony || this.act === 'charge') {
       this.balconyLineLostFor = 0;
     }
+    // (on the ground, his lens at his back: a wall behind him, or in the stone of it. No place near him shows her whole then, and she would wait for ever)
+    const lens = p ? Math.hypot(ctx.input.cameraPos.x - p.pos.x, ctx.input.cameraPos.y - p.pos.y - 1.5, ctx.input.cameraPos.z - p.pos.z) : Infinity;
+    if (this.stage !== 'ground' || upNow || this.aware !== 'alert' || lens > SORCERESS.cramped.lens || wholeOnScreen(ctx, this.pos)) this.crampedFor = 0;
+    else this.crampedFor += dt;
     const seekBalc = this.balcony && (this.balconyLineLostFor >= 1.5 || this.upPicLostFor >= 3.0);
     if (!this.indoors && !seekBalc) {
       this.indoorSpots = [];
@@ -1393,10 +1400,11 @@ export class SorceressActor implements EnemyActor, PressureArcher {
     if (sheltered && !this.answers.length) return no('shrine');
     if (!ctx.physics.lineOfSight(this.mirror(), chestOf(p)) || !ctx.physics.lineOfSight(chestOf(p), { x: this.pos.x, y: this.pos.y + SORCERESS.mirror.up, z: this.pos.z })) return no('line');
     const inPic = up && this.indoors ? inFrame(ctx.input, { ...this.pos, y: this.pos.y + 1.2 }) : wholeOnScreen(ctx, this.pos);
-    if (!(up && (this.balcony || this.indoors) && ctx.time - this.outsideSince >= 3 - 1e-9) && !inPic) return no('his picture');
+    const blind = !up && !inPic && this.stage === 'ground' && this.crampedFor >= SORCERESS.cramped.after - 1e-9;
+    if (!(up && (this.balcony || this.indoors) && ctx.time - this.outsideSince >= 3 - 1e-9) && !inPic && !blind) return no('his picture');
     const W = SORCERESS.wave;
     const L = SORCERESS.lights;
-    const { spell, wave, six, warning, spread, lasts, longest } = this.planSpell(ctx, P, this.pos, up);
+    const { spell, wave, six, warning, spread, lasts, longest } = this.planSpell(ctx, P, this.pos, up || blind); // (`blind`: her lights only, their sign hangs at her place)
     if (bookedSpell && spell !== bookedSpell) return no('spell changed');
     // from here on she could really cast: she is a waiter in the shared queue
     stampEligible(this.elig, ctx.time, ctx.dt, p.id);
@@ -1433,7 +1441,8 @@ export class SorceressActor implements EnemyActor, PressureArcher {
     // When bookedSpell is set, the turn was already begun at the Step-1 stall warp with this exact spell's warning+move and longest+move (Lead 48cd3f90).
     if (!bookedSpell) sq.turn?.begin(this.id, ctx.time, ctx.time + longest);
     this.act = spell === 'burst' ? 'draw' : spell === 'wave' ? 'wave' : 'charge';
-    this.chargingUp = up && (this.balcony || this.indoors);
+    this.chargingUp = blind || (up && (this.balcony || this.indoors));
+    this.crampedFor = 0;
     this.actT = this.sent = this.chargeWarps = 0;
     this.six = six;
     if (spell === 'wave') {
@@ -1576,7 +1585,8 @@ export class SorceressActor implements EnemyActor, PressureArcher {
       const to = st.step1.pos;
       const sq = this.squad;
       if (sq?.turn && !this.forth) {
-        if (wholeOnScreen(ctx, this.pos)) {
+        // (he sees her and it is only the turn she waits for. Without a line to him she goes all the same: behind a low thing he sees her over it)
+        if (this.waiting !== 'line' && this.waiting !== 'sight' && wholeOnScreen(ctx, this.pos)) {
           this.stallSearch = null;
           return false;
         }

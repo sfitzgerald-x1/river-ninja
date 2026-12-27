@@ -85,6 +85,8 @@ export class Ground {
   held = false;
   /** Optional predicate (battles with `acts` only): returns true for spots on the open act's ground where water inside the ground does not part it (Lead d4735fa5). */
   crossesWater: ((ctx: SimContext, x: number, z: number) => boolean) | null = null;
+  /** Optional predicate (battles with `acts` only): on the open act's ground that ground decides, not the court his post stands in: a season may reach beyond the old court. */
+  ofTheAct: ((ctx: SimContext, x: number, z: number) => boolean) | null = null;
   /** Per square metre: is it dry ground on the far side of water from his post? (asked once each) */
   private readonly far = new Map<number, boolean>();
   /** only while `round` runs: the world stands still in it */
@@ -230,7 +232,7 @@ export class Ground {
     const lb = ctx.level.bounds;
     if (!inXZ(lb, x, z, -1)) return null;
     for (const b of this.shut) if (inXZ(b, x, z, FLIGHT.gate)) return null;
-    for (const c of this.courts) if (inXZ(c.box, x, z) !== c.inside) return null;
+    for (const c of this.courts) if (inXZ(c.box, x, z) !== c.inside && !this.ofTheAct?.(ctx, x, z)) return null;
     const ph = ctx.physics;
     const s = FLIGHT.side;
     const t = this.top(ctx, x, z);

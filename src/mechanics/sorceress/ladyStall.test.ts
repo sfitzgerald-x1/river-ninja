@@ -16,6 +16,8 @@ import { TEMPLE_COURT_ON } from '../../world/journey/palace/templeCourt';
 import { HALL_FIRST_ON } from '../../world/journey/palace/hallIsFirst';
 import { TEMPLE_COURT_GROUND_ON } from '../../world/palaceGround';
 import { placeGardenGroups } from '../../world/journey/palace/gardenGroups';
+import { AUTUMN_WIDER } from '../../world/journey/palace/autumnWider';
+import { GARDEN_PLAN } from '../../world/journey/palace/gardenPlan';
 import { palaceLift } from '../../world/journey/palace/graph';
 import { wholeOnScreen } from '../sorcerer/spells';
 import { at, duel, flat } from './testkit';
@@ -149,74 +151,61 @@ describe('Lady of the Leaves StallClock Steps 1 & 2 (no Step 3, Lead b253045d)',
     expect(warns).toBeGreaterThanOrEqual(2);
   });
 
-  it('4-6. Sakura real-level pagoda places for 60 s each — (1.9, 844.8) camera west, (-1.8, 843.5) camera west, (4.7, 853.6) lower room camera east: first warning & every gap <= 9.3 s, <= 400 physQ/step', () => {
+  it('4-9. on autumn\'s real ground, she alone, 60 s at each place where he stands and looks away: first warning and every gap <= 9.3 s, <= 400 physQ/step, and what she begins outside his picture is marked at once', () => {
+    // GUARDS sorceress.ts crampedFor (his lens at his back: 7, 8), Ground.ofTheAct (the ground beyond the gate's old court: 4), stepLadyStallSearch's `waiting` (she hangs behind a low thing he sees her over: 9)
     const shipped = [TEMPLE_COURT_ON.on, TEMPLE_COURT_GROUND_ON.on, HALL_FIRST_ON.on];
     [TEMPLE_COURT_ON.on, TEMPLE_COURT_GROUND_ON.on, HALL_FIRST_ON.on] = [true, true, true];
     let raw;
     try { raw = buildJourney(1); } finally { [TEMPLE_COURT_ON.on, TEMPLE_COURT_GROUND_ON.on, HALL_FIRST_ON.on] = shipped; }
-    const B = placeGardenGroups(raw);
-    const lift = palaceLift(raw);
-    const autumnAct = B.acts![2];
+    const B = placeGardenGroups(raw), ground = B.acts![2].ground, py = GARDEN_PLAN.floor + palaceLift(raw);
     const lv = {
       ...raw,
       solids: raw.solids.filter((sol) => !sol.tag?.includes('pagoda-door') && !sol.tag?.includes('pagoda-shutter')),
-      battles: [
-        {
-          groupId: 88,
-          gap: 0.4,
-          sorceressCastsUp: true,
-          indoorRooms: B.indoorRooms,
-          ground: autumnAct.ground,
-          acts: [{ ground: autumnAct.ground }],
-        },
-      ],
+      battles: [{ groupId: 88, gap: 0.4, sorceressCastsUp: true, indoorRooms: B.indoorRooms, ground, acts: [{ ground }] }],
     };
-    const cases: Array<[string, number, number, number, number]> = [
-      ['4. under balcony (1.9, 844.8) cam west', 1.9, 844.8, 853.9, -Math.PI / 2],
-      ['5. under balcony (-1.8, 843.5) cam west', -1.8, 843.5, 847.9, -Math.PI / 2],
-      ['6. lower room (4.7, 853.6) cam east', 4.7, 853.6, 856.0, Math.PI / 2],
+    // (4 to 6 go with the pagoda: they were found round the one at (0, 850))
+    const [px0, pz0] = GARDEN_PLAN.pagoda, S = GARDEN_PLAN.bowStand, west = -Math.PI / 2, wall = AUTUMN_WIDER.z0, mid = (S.z0 + S.z1) / 2;
+    const cases: Array<[label: string, x: number, z: number, herX: number, herZ: number, look: number]> = [
+      ['4. behind the pagoda, under its balcony, looking west', px0 + 1.9, pz0 - 5.2, px0 + 15.5, pz0 + 3.9, west],
+      ['5. the same, farther west', px0 - 1.8, pz0 - 6.5, px0 + 15.5, pz0 - 2.1, west],
+      ['6. in the lower room, looking east', px0 + 4.7, pz0 + 3.6, px0 + 15.5, pz0 + 6, -west],
+      ['7. his back to the archers\' platform', S.x1 + 0.5, mid, S.x1 + 9.5, mid, -west],
+      ['8. his back to the south wall', 5, wall + 0.5, 5, wall + 9.5, 0],
+      ['9. on the lawn, the platform between them', 0, 850, 9, 849.5, west],
     ];
-    for (const [label, px, pz, sz, camYaw] of cases) {
-      const py = 68.0 + lift;
-      const d = duel(at(px, py, pz), at(15.5, py, sz), {
-        level: lv,
-        id: 3084,
-        hearts: 5000,
-        extra: { groupId: 88, sorceressSeason: 'autumn' },
-      });
-      const s = d.she;
-      const sc = wrapSearchCounter(s, d.w.sim.physics);
-    const pc = wrapPhysCounter(d.w.sim.physics);
+    for (const [label, x, z, herX, herZ, look] of cases) {
+      const d = duel(at(x, py, z), at(herX, py, herZ), { level: lv, id: 3084, hearts: 5000, extra: { groupId: 88, sorceressSeason: 'autumn' } });
+      const s = d.she, sc = wrapSearchCounter(s, d.w.sim.physics), own = s.update.bind(s), her = s as unknown as { stillLeft: number; quietUntil: number };
+      let his = d.w.sim.context(scriptedInput(), FIXED_DT);
+      s.update = (ctx) => own((his = ctx));
       d.step();
-      s.notice(d.w.sim.context(scriptedInput(), FIXED_DT), at(px, py, pz), 'group');
-      (s as unknown as { stillLeft: number; quietUntil: number }).stillLeft = 0;
-      (s as unknown as { stillLeft: number; quietUntil: number }).quietUntil = -Infinity;
-      let warns = 0, firstWarn = -1, lastActiveT = 0, maxGap = 0, wasAct = false, worstStepQ = 0;
+      s.notice(d.w.sim.context(scriptedInput(), FIXED_DT), at(x, py, z), 'group');
+      her.stillLeft = 0;
+      her.quietUntil = -Infinity;
+      let warns = 0, first = -1, last = 0, gap = 0, was = false, unseen = 0, unmarked = 0;
       for (let k = 0; k < Math.round(60 / FIXED_DT); k++) {
-        const t = k * FIXED_DT;
-        pc.reset();
-        d.w.step(scriptedInput([], [], [], camYaw));
-        if (pc.read() > worstStepQ) worstStepQ = pc.read();
-        const act = s.debug().act;
-        const busy = act === 'charge' || act === 'draw' || act === 'wave';
-        if (busy && !wasAct) {
+        const t = k * FIXED_DT, he = d.w.player.pos;
+        d.w.step(scriptedInput([], [], [], look));
+        // (the row asks about the PLACE: her waves push him off it)
+        if (Math.hypot(he.x - x, he.z - z) > 1.5 || he.y > py + 1.2) Object.assign(he, at(x, py + 0.02, z));
+        const act = s.debug().act, busy = act === 'charge' || act === 'draw' || act === 'wave';
+        if (busy && !was) {
           warns++;
-          if (firstWarn < 0) firstWarn = t;
-          const gap = t - lastActiveT;
-          if (gap > maxGap) maxGap = gap;
+          if (first < 0) first = t;
+          gap = Math.max(gap, t - last);
+          if (!wholeOnScreen(his, s.pos)) { unseen++; if (!s.view().signHidden) unmarked++; }
         }
-        if (busy) lastActiveT = t;
-        wasAct = busy;
+        if (busy) last = t;
+        was = busy;
       }
-      if (60 - lastActiveT > maxGap) maxGap = 60 - lastActiveT;
-      console.log(`[ladyStall] ${label} (60s): warns=${warns}, firstWarn=${firstWarn.toFixed(2)}s, maxGap=${maxGap.toFixed(2)}s (<=9.3s), step2=${s.stats.step2Warps}, searchWorstQ=${sc.worst()} (bar <=400), simWorstQ=${worstStepQ}`);
-    expect(sc.worst(), 'stepLadyStallSearch <= 400 physics queries in any step').toBeLessThanOrEqual(400);
-      expect(firstWarn, `${label}: first warning <= 9.3 s`).toBeGreaterThanOrEqual(0);
-      expect(firstWarn, `${label}: first warning <= 9.3 s`).toBeLessThanOrEqual(9.3);
-      expect(maxGap, `${label}: every gap <= 9.3 s`).toBeLessThanOrEqual(9.3);
-      // simWorstStepQ printed alongside search budget (<=12 candidates/step)
+      gap = Math.max(gap, 60 - last);
+      console.log(`[ladyStall] ${label} (60s): warns=${warns}, first=${first.toFixed(2)}s, maxGap=${gap.toFixed(2)}s (<=9.3s), begun unseen=${unseen}, unmarked=${unmarked}, searchWorstQ=${sc.worst()} (bar <=400)`);
+      expect.soft(sc.worst(), `${label}: stepLadyStallSearch <= 400 physics queries in any step`).toBeLessThanOrEqual(400);
+      expect.soft(first, `${label}: she warns at all`).toBeGreaterThanOrEqual(0);
+      expect.soft(gap, `${label}: every gap <= 9.3 s`).toBeLessThanOrEqual(9.3);
+      expect.soft(unmarked, `${label}: begun outside his picture without its mark`).toBe(0);
     }
-  }, 60_000);
+  }, 120_000);
 });
 
 describe('let go by her battle (`stepForth`, the runner\'s leaderHold)', () => {
