@@ -59,4 +59,34 @@ describe('TurnLanes.gap: the far lane has a pause of its own', () => {
     const d = after({ gap: 0.4 }, A, B, 1.2, 1.5);
     expect(d).toBeLessThanOrEqual(0.4 + 2 * DT + 1e-9);
   });
+  it('setLaneGap: a part of the battle has its own pause, and null gives the battle\'s own back (autumn: 2 s where the garden has 3)', () => {
+    /** the s from the first bow's end to the second's turn, on a turn that already stands */
+    const next = (t: SharedTurn, from: number): { d: number; at: number } => {
+      let begun = NaN, ended = NaN;
+      for (let i = 0; i < 1200; i++) {
+        const now = from + i * DT;
+        if (Number.isNaN(begun)) {
+          if (t.ask(A, now, false, 1.2, now + 1.5)) { t.begin(A, now, now + 1.5); begun = now; }
+          continue;
+        }
+        if (Number.isNaN(ended) && now >= begun + 1.5 - 1e-9) { t.end(A, now); ended = now; }
+        if (!Number.isNaN(ended) && t.ask(B, now, false, 1.2, now + 1.5)) { t.begin(B, now, now + 1.5); t.end(B, now + DT); return { d: now - ended, at: now + 10 }; }
+      }
+      return { d: NaN, at: from };
+    };
+    const t = new SharedTurn(spec(3));
+    const own = next(t, 0);
+    t.setLaneGap(2);
+    const act = next(t, own.at);
+    t.setLaneGap(null);
+    const back = next(t, act.at);
+    console.log(`[farGap] the battle's own 3 s: ${own.d.toFixed(3)} s; setLaneGap(2): ${act.d.toFixed(3)} s; setLaneGap(null): ${back.d.toFixed(3)} s`);
+    for (const [d, want] of [[own.d, 3], [act.d, 2], [back.d, 3]] as const) {
+      expect(d).toBeGreaterThanOrEqual(want - 1e-9);
+      expect(d).toBeLessThanOrEqual(want + 2 * DT + 1e-9);
+    }
+    // (one lane: nothing to set, nothing changes)
+    const plain = new SharedTurn({ gap: 0.4 });
+    expect(() => plain.setLaneGap(2)).not.toThrow();
+  });
 });
