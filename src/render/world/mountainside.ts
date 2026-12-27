@@ -122,6 +122,27 @@ class Stand {
       this.dab(x+Math.cos(a)*d,cy+h*(t-.14),z+Math.sin(a)*d,a,span,.75*h,-.24*h,.65+1.27*t,this.light);
     }
   }
+  // Near shelves get a whole tree; on the skyline three connected
+  // crests and one common foot stand for a clump. Each form has a
+  // closed shadow core, even from the side or directly underneath.
+  broadleaf(r:Rng,x:number,y:number,z:number,w:number,ink:number,far:boolean) {
+    const h=w*r.range(1.27,1.84),dx=r.range(-.17,.17)*w,dz=r.range(-.2,.2)*w;
+    const cx=x+dx,cy=y+h,cz=z+dz;
+    this.stem(x,y-.6,z,dx,h+.6,dz,w*.081,0x312622);
+    this.mass(r,cx,cy,cz,w*.97,w*.94,ink,.74);
+    const start=tau*r.next();
+    for(let i=0;i<3;i++) {
+      const a=start+i*2.1,d=(far?.78:.49)*w;
+      this.mass(r,cx+d*Math.cos(a),cy+r.range(.06,far?.66:.38)*w,cz+d*Math.sin(a),
+        w*.69,w*r.range(.54,.87),ink,r.range(.85,1.33));
+    }
+    this.tint.setHex(ink);
+    const count=far?10:15;
+    for(let j=0;j<count;j++) {
+      const a=start+j*2.4,t=j/count,d=w*(1.08-.54*t),span=w*r.range(.47,.75);
+      this.dab(cx+Math.cos(a)*d,cy+w*(t-.29),cz+Math.sin(a)*d,a,span,.81*w,-.25*w,.69+1.24*t);
+    }
+  }
   // A wind-bent leader splits into three or four tapered limbs. These
   // begin inside the bole, not on the ground like the main stem.
   winterFork(r:Rng,x:number,y:number,z:number,h:number) {
@@ -384,6 +405,11 @@ export function mountainside(level:Level,terrain:Heightfield,paths:WalkingPaths,
       }
       return;
     }
+    if(z< -10) {
+      if(pine)s.evergreen(r,x,y,z,height);
+      else s.broadleaf(r,x,y,z,w,ink,y>55);
+      return;
+    }
     s.copse(r,x+(east?-.48:.48),y-.8,z,w,ink,frost);
     if(pine)s.evergreen(r,x,y,z,height,frost>.61);
     else if(height)s.copse(r,x,y+w*.3,z,w*.88,ink,frost);
@@ -429,7 +455,7 @@ export function mountainside(level:Level,terrain:Heightfield,paths:WalkingPaths,
   for(const d of level.decor) {
     if(d.tag!=='slope')continue;
     const {x,z}=d.pos,y=terrain.height(x,z);
-    if((d.kind==='bamboo'||d.kind==='maple')&&cells.has(key(x,z)))covered.add(d);
+    if((d.kind==='bamboo'||d.kind==='maple'||d.kind==='blossom')&&cells.has(key(x,z)))covered.add(d);
     if(light)continue;
     if(!reaches.some(b=>!b.seed&&z>b.lo&&z<b.hi&&x>b.left&&x<b.right&&y>b.foot-8&&y<b.foot+9))continue;
     if(terrain.slopeDeg(x,z)<54||paths.overlaps(x,z,5)||!clear(x,y,z))continue;
