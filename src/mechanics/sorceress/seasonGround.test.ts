@@ -3,6 +3,14 @@
 // (`onActiveGround(..., false)`). If uprooted outside all the same, she calls off any open warning and flies back
 // at full speed within 3.5 s from 10 m outside. Non-garden sorceresses & away-from-edge fights are bit-for-bit unchanged.
 import { describe, expect, it } from 'vitest';
+import type { Level } from '../../core/contract';
+import { Sim } from '../../core/sim';
+import { createCombatKit } from '../combat';
+import { createNinja } from '../enemies';
+import { createPlayer } from '../player';
+import { byClass, spawnEnemies } from '../shared/enemy';
+import { createSorcerer } from '../sorcerer';
+import { createSorceress } from './index';
 import { FIXED_DT } from '../../core/contract';
 import { scriptedInput } from '../../core/input';
 import { box3 } from '../../core/math';
@@ -223,5 +231,81 @@ describe('Lady of the Leaves — stay on her season ground (Lead 5b7f3187)', { t
     expect(firstWarn).toBeLessThanOrEqual(9.3);
     expect(maxGap, 'never > 9.3 s between warnings').toBeLessThanOrEqual(9.3);
     expect(casts).toBeGreaterThanOrEqual(5);
+  });
+});
+
+
+describe('roaming season acts (`roams: true`, Lead dd41f3d2 / a1ba7bc3)', () => {
+  it('asks the caster\'s OWN act (not shared box centres): when another act sharing the seal box has roams: true, a non-roaming act stays identical to main', () => {
+    const run = (who: 'sorceress' | 'sorcerer', ownRoams: boolean) => {
+      const shared = box3(-12, -5, -12, -2, 20, 12); // shared seal box (in BOTH acts, like the real garden!)
+      const secA = box3(-30, -5, -15, 0, 20, 15);
+      const secB = box3(22, -5, -15, 30, 20, 15);
+      const whole = [box3(-30, -5, -15, 20, 20, 15)];
+      const id = who === 'sorceress' ? 3084 : 3105;
+      const b = {
+        groupId: 77,
+        gap: 0.4,
+        ground: whole,
+        acts: [
+          // Own act: owns #3084 (keepers) or #3105 (caster); roams only when ownRoams is true
+          { ground: ownRoams ? whole : [shared, secA], ...(who === 'sorceress' ? { keepers: [id] } : { caster: id }), ...(ownRoams ? { roams: true } : {}) },
+          // Another season's act: shares `shared` AND ALWAYS carries `roams: true`!
+          { ground: [shared, secB], keepers: [9999], roams: true },
+        ],
+      };
+      const lv = flat({
+        extra: {
+          bounds: box3(-40, -5, -30, 40, 30, 30),
+          barredGates: [{ id: 99, bar: [box3(-39, 0, -29, -38, 4, -28)], court: secA, groups: [77], keepers: true, look: 'doors' }],
+          battles: [b as unknown as NonNullable<Level['battles']>[number]],
+          spawns: {
+            player: { x: 8, y: 0, z: 0 },
+            playerYaw: -Math.PI / 2,
+            enemies: [{ id, leg: 5, kind: 'ninja', class: who, groupId: 77, pos: { x: -8, y: 0, z: 0 }, yaw: Math.PI / 2, ...(who === 'sorceress' ? { sorceressSeason: 'autumn' as const } : {}) }],
+          },
+        },
+      });
+      const sim = new Sim(lv);
+      const kit = createCombatKit();
+      const player = createPlayer({ spawn: { x: 8, y: 0, z: 0 }, yaw: -Math.PI / 2, combat: kit.combat, maxHp: 5000 });
+      sim.add(player);
+      const actor = spawnEnemies(lv, { ninja: byClass({ blade: createNinja, sorcerer: createSorcerer, sorceress: createSorceress }) }, { shuriken: kit.shuriken }, (a) => sim.add(a))[0];
+      squadFor(sim.physics, 77).turn = new SharedTurn({ gap: 0.4 });
+      sim.step(scriptedInput(), FIXED_DT);
+      actor.notice(sim.context(scriptedInput(), FIXED_DT), player.pos, 'group');
+      const ctx0 = sim.context(scriptedInput(), FIXED_DT);
+      const g = (actor as unknown as { ground: { at: (c: ReturnType<Sim['context']>, x: number, z: number) => number | null; ofTheAct?: ((c: ReturnType<Sim['context']>, x: number, z: number) => boolean) | null } }).ground;
+      const crossOk = g.at(ctx0, 8, 0) !== null;
+      const ofTheActAt8 = Boolean(g.ofTheAct?.(ctx0, 8, 0));
+      let retX = 0;
+      if (who === 'sorceress') {
+        Object.assign(actor.pos, { x: 12, y: 3, z: 0 });
+        retX = (actor as unknown as { seasonReturn: (c: ReturnType<Sim['context']>) => { x: number } }).seasonReturn(ctx0).x;
+        Object.assign(actor.pos, { x: -8, y: 3, z: 0 });
+      }
+      let warns = 0;
+      sim.events.on('enemyTelegraph', (e) => { if (e.enemyId === id) warns++; });
+      sim.events.on('groundTell', (e) => { if (e.ownerId === id) warns++; });
+      for (let k = 0; k < Math.round(10 / FIXED_DT); k++) {
+        const yaw = Math.atan2(actor.pos.x - player.pos.x, actor.pos.z - player.pos.z);
+        const inp = scriptedInput([], [], [], yaw);
+        inp.cameraPos = { x: player.pos.x - Math.sin(yaw) * 6.5, y: player.pos.y + 2.5, z: player.pos.z - Math.cos(yaw) * 6.5 };
+        inp.fovY = Math.PI / 3; inp.aspect = 16 / 9;
+        sim.step(inp, FIXED_DT);
+      }
+      return { warns, crossOk, ofTheActAt8, retX: Number(retX.toFixed(1)) };
+    };
+    const sOff = run('sorceress', false), sOn = run('sorceress', true);
+    const mOff = run('sorcerer', false), mOn = run('sorcerer', true);
+    console.log(`[roams-v3] sorceress(#3084): off=${JSON.stringify(sOff)}, on=${JSON.stringify(sOn)} | sorcerer(#3105): off=${JSON.stringify(mOff)}, on=${JSON.stringify(mOn)}`);
+    expect(sOff.retX, 'other act roaming & sharing seal box: non-roaming sorceress seasonReturn stays <= 0').toBeLessThanOrEqual(0);
+    expect(sOn.retX, 'own act roaming: sorceress seasonReturn uses whole ground (> 0)').toBeGreaterThan(0);
+    expect(sOn.warns, 'own act roaming: sorceress casts across seasons').toBeGreaterThanOrEqual(1);
+    expect(mOff.ofTheActAt8, 'other act roaming & sharing seal box: non-roaming sorcerer ofTheAct stays false').toBe(false);
+    expect(mOff.crossOk, 'other act roaming & sharing seal box: non-roaming sorcerer court answer unchanged').toBe(false);
+    expect(mOn.ofTheActAt8, 'own act roaming: sorcerer ofTheAct is true').toBe(true);
+    expect(mOn.crossOk, 'own act roaming: sorcerer Ground.at crosses court').toBe(true);
+    expect(mOn.warns, 'own act roaming: sorcerer casts across seasons').toBeGreaterThanOrEqual(1);
   });
 });
