@@ -66,7 +66,7 @@ export const SUMMER_KEEPERS = {
      *  as timber is stacked; none lower than 2.6: enough on their level floor (22.5: ringGround.ts, `camp`). On the uncut hillside, which climbs from x -62 on, a man looked over them.
      *  THE NORTH END AND THE GROUND HANG TOGETHER: the northernmost line from inside through the gateway to the ground's far corner passes the stacks
      *  0.3 m inside their end. A larger ground, or shorter stacks, and he sees them again */
-    stacks: { x: [-54.8, -54], z: [118, 123.7, 129.4, 135], h: [2.75, 3.1, 2.6] },
+    stacks: { z: [118, 123.7, 129.4, 135], h: [2.75, 3.1, 2.6], x: [-54.8, -54] }, // (x last: game/levelPack.ts, `cols`)
     // (2046 at the log south of the fire: on its far side he was seen from the bridge past the stacks' north end, 19 m off, and the reds throw 18:
     //  3 of 20 runs with one dead who had not thrown back, 2 are allowed)
     posts: { 2046: [-64.8, 125.8], 2047: [-62.7, 129.8], 2048: [-56, 129.6] } as Readonly<Record<number, readonly [number, number]>>,

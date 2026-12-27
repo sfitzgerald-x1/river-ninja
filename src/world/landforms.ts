@@ -360,7 +360,7 @@ function quantize(bounds: number[], v: number): number {
 /** The level bounds the current build uses (set by shapeTerrain from ctx.bounds): `interior` fades toward its edges. */
 let RIM: Box3 = box3(-294, -40, -294, 294, 220, 294);
 /** Fades (m inside the bounds) toward the west / east edges, the north edge and the south edge. */
-const RIM_FADE = { x: [62, 42], north: [56, 38], south: [44, 28] } as const;
+const RIM_FADE = { north: [56, 38], south: [44, 28], x: [62, 42] } as const; // (x last: game/levelPack.ts, `cols`)
 function interior(x: number, z: number): number {
   const B = RIM;
   const dx = Math.min(x - B.min.x, B.max.x - x);

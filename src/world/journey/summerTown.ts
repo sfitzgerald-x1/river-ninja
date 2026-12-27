@@ -58,8 +58,8 @@ export const SUMMER_TOWN = {
   bridge: {
     ramp: -58, x0: -52, level: -40, x1: -33, z: 137.5, width: 4, top: 23.9, foot: 22.5, crown: 0.55, thick: 0.45, tread: 0.5, under: 2.4,
     rail: { z: [135.72, 139.28], thick: 0.32, h: 1.22 },
-    lamp: { x: [-52, -43.5], side: 0.44, h: 2.545 },
-    pier: { x: [-49, -44], thick: 0.88, z0: 135.62, z1: 139.38 },
+    lamp: { side: 0.44, h: 2.545, x: [-52, -43.5] }, // (x last: game/levelPack.ts, `cols`)
+    pier: { thick: 0.88, z0: 135.62, z1: 139.38, x: [-49, -44] },
   },
   main: { x: -38.4, z0: 135.5, z1: 139.5, head: 28.5 },
   exit: { x: -22, z0: 147.6, z1: 151.6, head: 29 },

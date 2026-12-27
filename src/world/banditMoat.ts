@@ -37,12 +37,13 @@ export const BANDIT_MOAT = {
    *  its middle at z -115.85: there the water is 1.15 m wide */
   fronts: [[-8, -118, -6, -114.8], [2, -118, 4, -114.8]],
   /** the way out toward the road in the middle of the north side */
-  out: { x: [-20, -18], z: -114, y: 4.35 },
+  // (x last: game/levelPack.ts, `cols`)
+  out: { z: -114, y: 4.35, x: [-20, -18] },
   /** south: bed rows from the corner into the river; the bank's row; and the rock's row behind it, set back where the hill stands. 5.2 m of water (the user,
    *  2026-12-23: "can we widen the moat behind the fort a touch? Carve into the valleyside a bit"; it was 3.2), all of it from the hill's side.
    *  `rest`: in the middle of the long stretch without a way out the bank runs one row further back, on foot out of the water and a dead end: rock behind it
    *  and on both sides, 9 m and more. `foot`: the bed's last row before it, so that the way up to `y` is 1 m in 2: the King and his men follow him there. From `mouth.x0` on the ground is `mouth`'s */
-  south: { bed: [-168, -166, -164], x0: -30, x1: 12, bank: [-170, 4.35], rock: [-172, 13.4], rest: { x: [-12, -10, -8], z: -172, foot: 3, y: 4 } },
+  south: { bed: [-168, -166, -164], x0: -30, x1: 12, bank: [-170, 4.35], rock: [-172, 13.4], rest: { z: -172, foot: 3, y: 4, x: [-12, -10, -8] } },
   /** THE MOUTH INTO THE RIVER (the user, 2026-12-23: "we need to make this junction more natural"; it was two straight rows and a point of land): every
    *  vertex by itself, x from x0 in steps of 2, row by row. The south bank swings back in a curve and runs out into the river's own; before it, where the
    *  current slows, a shallow tongue of gravel, 0.1 to 0.5 m under the water; the corner under the fort's wall is worn back. `null`: left as it is (under the wall a lower

@@ -445,6 +445,15 @@ export const ARCHER_AI = {
   fleeReach: 9, // m: how far a retreat looks
   fleeBearingsDeg: [0, 30, -30, 60, -60, 90, -90, 120, -120] as readonly number[],
   fleeHysteresis: 3, // m beyond retreatWithin before a retreat ends
+  /** STEP B — archer aggression & maneuvering (Lead 85d743f5): one tuning block so playtest feedback adjusts in a minute. */
+  aggression: {
+    bandPlay: 1.5,          // m: hysteresis outside [preferMin, preferMax] before leaving a clear-line spot
+    bandGraceSec: 1.0,      // s: time outside band before planBand score-chasing resumes
+    friendMoveSec: 0.5,     // s: friend-blocked time before searching for a clear angle
+    friendFallbackSec: 2.0, // s: friend-blocked time without a clear spot before friend no longer blocks draw start
+    perchDeckStep: 2.0,     // m: walk-along-deck probe step on raised perches (yard keeps 4.0, room keeps 2.0)
+    perchDeckReach: 24.0,   // m: max walk-along-deck reach for general raised-perch fallback
+  },
   cornerMin: 1, // m: less retreat than this in every direction away = cornered
   surfaceDy: 1.0, // m: the player is "on its surface" within this height of its feet
   /** EVADING A STAR (the rule's own numbers: STAR). `reach`: m of a step where there is room (a little over STAR.step); `min`: m, with less
@@ -480,7 +489,9 @@ const DRILL_DECK_DY = 0.35;            // m: max height delta from starting rais
 const DRILL_DECK_MIN_SEP = 2.5;
 const DRILL_ROOM_DECK_STEP = 2.0;      // m: finer walk-along probe on narrow 1.5 m room beams (yard keeps 4.0; Lead 0c7c086a)        // m: min XZ separation while moving on a raised deck (guarantees >= 2.0 m final; Lead 7d734a22)
 /** Per-search query counters for drillSpot (printed in drill.test.ts; Lead 7d734a22). */
-export const drillSpotStats = { searches: 0, groundProbes: 0, sightLines: 0 };        // m: last-three yard archer >= 1.5 m above player stays on the walk and shoots (Lead 9b6c0f8f)
+export const drillSpotStats = { searches: 0, groundProbes: 0, sightLines: 0 };
+/** Timing/count counters for the begin-draw flightClear check (Lead 85d743f5). */
+export const flightCheckStats = { calls: 0 };        // m: last-three yard archer >= 1.5 m above player stays on the walk and shoots (Lead 9b6c0f8f)
 const R = BODY_SIZE.ninja.radius;
 const H = BODY_SIZE.ninja.height;
 /** The footprint trunkUnder samples (x, z pairs): groundTop's own (the centre and the four corners at one body radius). */
@@ -733,6 +744,10 @@ export class ArcherActor implements EnemyActor, PressureArcher {
   private drills = false;
   /** Seconds standing in a drill-yard battle without a clear shot (replan threshold = DRILL_NO_SHOT_SEC). */
   private drillNoShotT = 0;
+  /** Seconds spent outside [preferMin, preferMax] while holding a clear-line spot (Step B 2a). */
+  private bandOutT = 0;
+  /** Continuous seconds alert, in reach, clear of solids, and friend-blocked (does NOT reset on walk; Step B 3). */
+  private friendBlkT = 0;
   /** Starting Y of a raised deck in a yard battle: once set, she never leaves this deck (not even down a ramp/stair; Lead 7796ce86). */
   private deckY: number | null = null;
   private deckChecked = false;
@@ -1406,6 +1421,7 @@ export class ArcherActor implements EnemyActor, PressureArcher {
     this.aware = level;
     if (level !== 'suspicious') this.rearInquiry = undefined;
     this.steer.resetEpisode();
+    if (level !== 'alert') { this.friendBlkT = 0; this.bandOutT = 0; }
     if (level !== 'unaware' && this.sitting) {
       this.sitting = false;
       this.standT = ARCHER_AI.standUp;
@@ -2935,7 +2951,42 @@ export class ArcherActor implements EnemyActor, PressureArcher {
         best = c.pos;
       }
     }
-    return best;
+    if (best) return best;
+    // (Lead 85d743f5 Step B.5: on any raised perch/ridge/balcony where radial rings fall off the narrow edge,
+    //  probe along her own deck inside guardBox and battle ground; runs under planBand's planning ticket.)
+    if (this.isRaisedDeck(ctx.physics)) {
+      const phys = ctx.physics;
+      const pChest = this.chestAt(P);
+      const reach = this.reachNow(ctx) - 0.5;
+      const dyRef = this.deckY ?? this.pos.y;
+      const stepSize = ARCHER_AI.aggression.perchDeckStep;
+      const maxReach = ARCHER_AI.aggression.perchDeckReach;
+      let bestDeck: Vec3 | null = null;
+      let bestDeckD = Infinity;
+      const dirs: readonly [number, number][] = [[1, 0], [-1, 0], [0, 1], [0, -1]];
+      for (const [dx, dz] of dirs) {
+        for (let st = stepSize; st <= maxReach; st += stepSize) {
+          const x = this.pos.x + dx * st;
+          const z = this.pos.z + dz * st;
+          const g = groundTop(phys, x, z, dyRef + 1.0);
+          if (!g || g.trunk || Math.abs(g.y - dyRef) > DRILL_DECK_DY) break;
+          if (this.guardBox && (x < this.guardBox.min.x || x > this.guardBox.max.x || z < this.guardBox.min.z || z > this.guardBox.max.z)) break;
+          const cand = { x, y: g.y, z };
+          if (this.actGroundBat && !inArena(phys, this, x, z, g.y)) break;
+          const dMe = distXZ(this.pos, cand);
+          if (dMe >= bestDeckD) continue;
+          if (hazardAt(phys, cand) || !phys.isFree(bodyBox({ pos: cand, radius: R, height: H }))) continue;
+          const cBow = this.bowAt(cand, yawToward(cand, P));
+          if (dist3(cBow, pChest) > reach) continue;
+          if (!phys.lineOfSight(cBow, pChest, isOpenRail)) continue;
+          if (this.friendOnLine(ctx, cBow, pChest, P.y, g.y, friends)) continue;
+          bestDeck = cand;
+          bestDeckD = dMe;
+        }
+      }
+      if (bestDeck) return bestDeck;
+    }
+    return null;
   }
 
   /** RETREAT search: the reachable point (≤ fleeReach, in a bearing away from P) that gains the most distance. */
@@ -3009,6 +3060,22 @@ export class ArcherActor implements EnemyActor, PressureArcher {
     const mayFlee = !this.perched || onMySurface;
     const speed = ARCHER.chaseSpeed * this.variance.speed;
     this.nextPlan -= dt;
+
+    // STEP B.3: continuous friend-in-lane clock (runs while alert, in reach, clear of solids & friend-blocked; never resets on walk)
+    const bowPre = this.bowAt(this.pos, yawToward(this.pos, P));
+    const pcPre = this.chestAt(P);
+    const rangePre = dist3(bowPre, pcPre);
+    const losSolidNow = this.seen && rangePre <= this.reachNow(ctx) && ctx.physics.lineOfSight(bowPre, pcPre, isOpenRail);
+    const friendBlkNow = losSolidNow && this.friendOnLine(ctx, bowPre, pcPre, P.y);
+    const prevFriendBlkT = this.friendBlkT;
+    if (friendBlkNow) this.friendBlkT += dt;
+    else if (losSolidNow) this.friendBlkT = 0; // (hold clock when solid/out-of-reach; reset only on friend-free line, loose, or awareness drop)
+    const friendFallback = this.friendBlkT >= ARCHER_AI.aggression.friendFallbackSec;
+
+    // STEP B.2c: while retreating, if he is outside retreatWithin again and she has a clear line, she may stop and draw immediately.
+    if (this.fleeing && !threat && d >= ARCHER.retreatWithin && losSolidNow && (!friendBlkNow || friendFallback) && this.cooldown <= 0 && this.grounded && !this.bossHolds(ctx) && !this.inBossDuel(ctx)) {
+      if (this.tryDraw(ctx, bowPre, pcPre)) return;
+    }
 
     // RETREAT / CORNERED
     if (mayFlee && (threat || (this.fleeing && d < ARCHER.retreatWithin + ARCHER_AI.fleeHysteresis))) {
@@ -3117,7 +3184,7 @@ export class ArcherActor implements EnemyActor, PressureArcher {
       // an ally blocks, or whom the zones refuse, holds no place: it could never use one; the squad's shot book refusing
       // it a moment does not cost it its place)
       // (a fort post whose fort's volley is live — its boss in his fight — takes its turn by the fort's own order instead)
-      if (!this.friendOnLine(ctx, bow, Pc, P.y)) {
+      if (!friendBlkNow || friendFallback) {
         if (ctx.player && this.shot === 'none' && this.zoneAllows(ctx, false) && !this.closedFight(ctx, range)) {
           // ELIGIBLE this step: its waiting age runs from the step it became eligible (a lapse — a blocked lane, a lost
           // sighting — resets it); the squad's shot book refusing it below does not touch it
@@ -3182,6 +3249,10 @@ export class ArcherActor implements EnemyActor, PressureArcher {
           } else if (ctx.time - this.tideProg.at >= TIDE_REPO.stallSec) {
             markUnreached();
           } else {
+            // STEP B.2b: while walking to a tideGoal, if she can shoot right here (through normal admits & turn), pause to draw WITHOUT nulling tideGoal.
+            if (d >= ARCHER.retreatWithin && losSolidNow && (!friendBlkNow || friendFallback) && this.cooldown <= 0 && this.grounded && !this.bossHolds(ctx) && !this.inBossDuel(ctx)) {
+              if (this.tryDraw(ctx, bowPre, pcPre)) return;
+            }
             this.role = 'reposition';
             const st = this.moveTo(ctx, wp, ARCHER.chaseSpeed * this.variance.speed, 0.5, false);
             this.wantYaw = facing;
@@ -3325,14 +3396,31 @@ export class ArcherActor implements EnemyActor, PressureArcher {
     }
 
     // POSITION
-    // (Lead aead858b part 3: an archer with a level post does not search at all while she holds it; she plans only once she has left it)
+    // (Lead 85d743f5 Step B.2a: hold inside [preferMin, preferMax] with hysteresis when she has a friend-free line;
+    //  Step B.3: if friend-blocked >= 0.5 s, force a search for a clear angle even from an authored post.)
+    const inBand = d >= ARCHER.preferMin && d <= ARCHER.preferMax;
+    const outBy = d < ARCHER.preferMin ? ARCHER.preferMin - d : d > ARCHER.preferMax ? d - ARCHER.preferMax : 0;
+    if (inBand) this.bandOutT = 0;
+    else this.bandOutT += dt;
+    const friendWantsMove = friendBlkNow && this.friendBlkT >= ARCHER_AI.aggression.friendMoveSec;
+    if (friendBlkNow && prevFriendBlkT < ARCHER_AI.aggression.friendMoveSec && this.friendBlkT >= ARCHER_AI.aggression.friendMoveSec && !this.goal) {
+      this.nextPlan = Math.min(this.nextPlan, 0); // (force search ONCE at 0.5 s; thereafter wait normal ARCHER_AI.replan)
+    }
     const holdsAuthoredPost =
       (this.watch.length > 0 || this.guardBox !== null || this.fortId !== undefined) &&
       !this.fleeing &&
       hasShotHere &&
+      !friendWantsMove &&
       distXZ(this.pos, this.post) <= 0.6 &&
       Math.abs(this.pos.y - this.post.y) <= ARCHER_AI.postSurfaceDy;
-    if (holdsAuthoredPost) {
+    const holdsClearBand =
+      hasShotHere &&
+      !friendBlkNow &&
+      !this.fleeing &&
+      !this.returning &&
+      !this.tideGoal &&
+      (inBand || (outBy <= ARCHER_AI.aggression.bandPlay && this.bandOutT < ARCHER_AI.aggression.bandGraceSec));
+    if (holdsAuthoredPost || holdsClearBand) {
       this.goal = null;
       this.needFarPlan = false;
       this.nextPlan = ARCHER_AI.replan;
@@ -3394,7 +3482,7 @@ export class ArcherActor implements EnemyActor, PressureArcher {
     const ready =
       this.harriedT >= A.after - 1e-9 && this.shot === 'none' && !this.landing && this.cooldown <= 0 && this.grounded && !this.silent(ctx) && range <= this.reachNow(ctx) &&
       !['hurt', 'stagger'].includes(him.view().anim) && !this.bossHolds(ctx) && !this.inBossDuel(ctx) && this.zoneAllows(ctx, false) && !this.closedFight(ctx, range) &&
-      ctx.physics.lineOfSight(bow, chest, isOpenRail) && !this.friendOnLine(ctx, bow, chest, him.pos.y);
+      ctx.physics.lineOfSight(bow, chest, isOpenRail) && (this.friendBlkT >= ARCHER_AI.aggression.friendFallbackSec || !this.friendOnLine(ctx, bow, chest, him.pos.y));
     if (!ready) {
       this.atBayAt = null;
       return false;
@@ -3511,7 +3599,7 @@ export class ArcherActor implements EnemyActor, PressureArcher {
     if (range > this.bowReach(ctx)) return false;
     if (this.silent(ctx) || this.tooNear(ctx) || this.bossHolds(ctx) || this.inBossDuel(ctx)) return false;
     if (!ctx.physics.lineOfSight(bow, Pc, isOpenRail)) return false;
-    if (this.friendOnLine(ctx, bow, Pc, P.y)) return false;
+    if (this.friendBlkT < ARCHER_AI.aggression.friendFallbackSec && this.friendOnLine(ctx, bow, Pc, P.y)) return false;
     if (!this.zoneAllows(ctx, false) || this.closedFight(ctx, range)) return false;
     const params = this.arrowParams();
     const shot = solveShot(bow, Pc, params);
@@ -3627,7 +3715,7 @@ export class ArcherActor implements EnemyActor, PressureArcher {
       return false;
     }
     const shot = solveShot(bow, chest, this.arrowParams());
-    if (this.tightFriendArc && this.friendOnPath(ctx, bow, shot)) return false; // (the others ask friendOnLine before they come here)
+    if (this.tightFriendArc && this.friendBlkT < ARCHER_AI.aggression.friendFallbackSec && this.friendOnPath(ctx, bow, shot)) return false;
     const win = this.arrowWindow(ctx.time + this.drawFor(ctx), dist3(bow, chest), shot.flight);
     return this.book!.canLand(this.id, win.from, win.to, ARCHER.shotSpacing + ARCHER_AI.spacingDrawMargin) && this.mayLand(win.from, win.to);
   }
@@ -3671,6 +3759,11 @@ export class ArcherActor implements EnemyActor, PressureArcher {
       return false;
     }
     if (!this.myTurn(ctx, drawDur)) return false; // (a battle: one warning at a time)
+    // (Lead 85d743f5 Step B.4: ask the exact stopShort=0 arc LAST, predicting both lockShot(0.6) and loose(0))
+    const params = this.arrowParams();
+    const arcShot = solveShot(bow, chest, params);
+    flightCheckStats.calls++;
+    if (!arcShot.reachable || !flightClear(ctx.physics, bow, arcShot.vel, arcShot.flight, 0, params)) return false;
     this.beginTurn(ctx, drawDur + (this.longBow() ? ARCHER.longBow.arrowLife : ARCHER.arrowLife));
     this.slotTo = tgt;
     this.drawIsAnswer = false;
@@ -3693,7 +3786,9 @@ export class ArcherActor implements EnemyActor, PressureArcher {
     this.locked = null;
     this.roll = null; // (a roll begun before the draw is not this draw's)
     this.predicted = null;
-    this.goal = null;
+    this.fleeing = false;
+    this.vel.x = 0;
+    this.vel.z = 0;
     this.role = 'shoot';
     this.wantYaw = yawToward(this.pos, P);
     this.aimTrack(ctx, P);
@@ -3877,12 +3972,7 @@ export class ArcherActor implements EnemyActor, PressureArcher {
       }
     }
     this.setAim(bow, at, shot);
-    // a living squad-mate within friendlyClear of the solved path, anywhere before the target: never shoot past him
-    if (this.friendOnPath(ctx, bow, shot, ctx.player?.pos.y)) {
-      this.abortShot('friendly');
-      this.nextPlan = 0;
-      return false;
-    }
+    // (Lead 85d743f5 Step B.1: a begun draw is never given up for a friend on the path; arrows pass own faction in flight)
     if (!shot.reachable || !flightClear(ctx.physics, bow, shot.vel, shot.flight)) {
       this.abortShot('blocked');
       return false;
@@ -3931,7 +4021,7 @@ export class ArcherActor implements EnemyActor, PressureArcher {
   }
   /** Why this lane is not free of her allies and of solids, all the way (loose() asks for that); null: it is free. */
   private laneShut(ctx: SimContext, bow: Vec3, shot: ArrowShot): 'friendly' | 'blocked' | null {
-    if (this.friendOnPath(ctx, bow, shot)) return 'friendly';
+    // (Lead 85d743f5 Step B.1: a begun draw is never given up for a friend on the path)
     return shot.reachable && flightClear(ctx.physics, bow, shot.vel, shot.flight, 0) ? null : 'blocked';
   }
   /**
@@ -4131,7 +4221,8 @@ export class ArcherActor implements EnemyActor, PressureArcher {
       if ((v.drawing !== null && v.drawing !== this) || ctx.time - v.lastAt < ARCHER_AI.fortVolleyGap - 1e-9) return this.abortShot('volley');
       v.drawing = this;
     }
-    if (this.friendOnPath(ctx, bow, shot)) return this.abortShot('friendly');
+    // (Lead 85d743f5 Step B.1: a begun draw is never given up for a friend on the path)
+    this.friendBlkT = 0;
     if (!flightClear(ctx.physics, bow, shot.vel, shot.flight, 0)) return this.abortShot('blocked'); // to the aim point itself
     // B2: the reachable-contact window's EARLY bound from the player's distance NOW (he may have sprinted in since the
     // lock); both reservations re-validated over the widened interval — if a squad-mate's slash now falls inside it the

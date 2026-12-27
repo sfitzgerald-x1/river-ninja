@@ -16,7 +16,10 @@ type Column = { n: number[] } | { m: Coded[] } | { d: Coded[] } | { w: number[] 
 interface Rows {
   shapes: string[][];
   s: number[];
-  cols: Record<string, Column>;
+  /** Pairs, not an object. To the browser every object that begins with x has one shape with the { x, y, z } of a place, as long as they have
+   *  as many fields. Put a list or a column under one x, and each write to ANY place in the game leaves a little rubbish behind (it was a fifth
+   *  of all of it). So a plan with a list under x names x last. */
+  cols: [string, Column][];
 }
 type Rec = Record<string, unknown>;
 
@@ -112,10 +115,10 @@ function packRows(recs: readonly Rec[]): Rows {
     }
     return shape;
   });
-  return { shapes, s, cols: Object.fromEntries([...vals].map(([k, v]) => [k, packColumn(v)])) };
+  return { shapes, s, cols: [...vals].map(([k, v]) => [k, packColumn(v)]) };
 }
 function unpackRows(p: Rows): Rec[] {
-  const cols = new Map(Object.entries(p.cols).map(([k, c]) => [k, { k, vals: unpackColumn(c), next: 0 }]));
+  const cols = new Map(p.cols.map(([k, c]) => [k, { k, vals: unpackColumn(c), next: 0 }]));
   const shapes = p.shapes.map((keys) => keys.map((k) => cols.get(k)!));
   const recs = p.s.map((shape) => {
     const r: Rec = {};
