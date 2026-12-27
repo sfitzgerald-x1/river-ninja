@@ -184,6 +184,8 @@ export class SorceressActor implements EnemyActor, PressureArcher {
   private crampedFor = 0;
   /** no place in his picture for her: his lens is cramped, or her search came up empty often enough */
   private noPlace = false;
+  /** consecutive failed warpOff attempts for non-season sorceresses (#2158, #2251) */
+  private warpOffFails = 0;
   /** (stepForth) she has still to show herself: until she sets off, or casts where he sees her */
   private forth = false;
   private stallSearch: { cands: Array<{ r: number; a: number }>; idx: number; step1: { pos: Vec3; score: number; plan?: { spell: SorceressSpell; warning: number; longest: number } } | null; step2: { pos: Vec3; score: number } | null } | null = null;
@@ -1081,9 +1083,9 @@ export class SorceressActor implements EnemyActor, PressureArcher {
     // (on the ground, and he does not see her whole. `noPlace`: his lens is at his back, a wall behind him or in the stone of it, or her search has found no place in his picture, as when he stares
     // at a wall. She would wait for ever: after `cramped.after` she may begin her lights from outside it. ONE clock for both, the Lead 02b359a9)
     const lens = p ? Math.hypot(ctx.input.cameraPos.x - p.pos.x, ctx.input.cameraPos.y - p.pos.y - 1.5, ctx.input.cameraPos.z - p.pos.z) : Infinity;
-    if (this.stage !== 'ground' || upNow || this.aware !== 'alert' || wholeOnScreen(ctx, this.pos)) this.crampedFor = 0;
+    if (this.stage !== 'ground' || upNow || this.aware !== 'alert' || wholeOnScreen(ctx, this.pos)) { this.crampedFor = 0; this.warpOffFails = 0; }
     else this.crampedFor += dt;
-    this.noPlace = lens <= SORCERESS.cramped.lens || (!this.stallSearch && this.stallClock.attempt >= SORCERESS.cramped.tries);
+    this.noPlace = lens <= SORCERESS.cramped.lens || (!this.stallSearch && this.stallClock.attempt >= SORCERESS.cramped.tries) || this.warpOffFails >= SORCERESS.cramped.tries;
     const seekBalc = this.balcony && (this.balconyLineLostFor >= 1.5 || this.upPicLostFor >= 3.0);
     if (!this.indoors && !seekBalc) {
       this.indoorSpots = [];
@@ -1911,6 +1913,7 @@ export class SorceressActor implements EnemyActor, PressureArcher {
     const due = this.due();
     if (due && this.tryCast(ctx, P)) {
       this.tuneStallFor = 0;
+      this.warpOffFails = 0;
       this.forth = false;
       if (this.seasonBattle !== null && this.stage === 'ground') {
         this.stallClock.step(ctx.dt, true, false, true);
@@ -1920,7 +1923,7 @@ export class SorceressActor implements EnemyActor, PressureArcher {
     }
     if (this.tune?.stallClock) {
       if (this.act !== 'none' || !due || (this.waiting !== 'line' && this.waiting !== 'his picture' && this.waiting !== 'sight')) this.tuneStallFor = 0;
-      else if ((this.tuneStallFor += ctx.dt) >= 3.0) { this.tuneStallFor = 0; this.warpOff(ctx); return; }
+      else if ((this.tuneStallFor += ctx.dt) >= 3.0) { this.tuneStallFor = 0; if (this.warpOff(ctx)) this.warpOffFails = 0; else this.warpOffFails++; return; }
     }
     const heldByTurn = LADY_HOLD_ON_TURN.on && this.seasonBattle !== null && this.stage === 'ground' && due && this.waiting === 'the shared turn' && wholeOnScreen(ctx, this.pos);
     if (this.seasonBattle !== null && this.stage === 'ground' && !this.upThere()) {

@@ -252,10 +252,10 @@ describe('ahead of the next wave', () => {
   it('warms one of each costume behind the veil, then spends those very spares on the first wave', async () => {
     const game = new InkCharacterRenderer(), scene = new T.Scene();
     game.init(scene);
-    const render = vi.fn();
+    const render = vi.fn(), compile = vi.fn();
     const gpu = {
       info: { autoReset: true }, getRenderTarget: () => null, getActiveCubeFace: () => 0,
-      getActiveMipmapLevel: () => 0, setRenderTarget: vi.fn(), render,
+      getActiveMipmapLevel: () => 0, setRenderTarget: vi.fn(), render, compile,
     } as unknown as T.WebGLRenderer;
     const red = { kind: 'ninja' } as const, bow = { ...red, variant: 'archer' } as const;
     const knight = { ...red, variant: 'heavy' } as const, wisp = { ...red, variant: 'wisp' } as const;
@@ -271,6 +271,13 @@ describe('ahead of the next wave', () => {
       expect(game['reserve']).toHaveLength(6);
       expect(clone).toHaveBeenCalledTimes(6);
       expect(render).toHaveBeenCalledTimes(6);
+      // their programs outlive them: one copy of each material stays when the first wave disposes who it doesn't need
+      expect(compile).toHaveBeenCalledTimes(12);
+      const skinned = (call: number) => compile.mock.calls[call][0].children.filter((o: T.Object3D) => o instanceof T.SkinnedMesh);
+      expect([skinned(0), skinned(2)].map(o => o.length)).toEqual([2, 2]); // (body and outline: the red one's, the archer's)
+      const held = game['heldInk'], gone = vi.fn();
+      expect(held.length).toBeGreaterThan(6);
+      held.forEach(m => m.addEventListener('dispose', gone));
       expect(scene.children).toHaveLength(0);
       const [blade, archer] = game['reserve'].map(s => s.actor);
       const wave = [bow, red, bow, red];
@@ -279,6 +286,7 @@ describe('ahead of the next wave', () => {
       expect(render).toHaveBeenCalledTimes(7);
       expect(game.prepare(wave, gpu)).toBe(true);
       expect(render).toHaveBeenCalledTimes(8);
+      expect(gone).not.toHaveBeenCalled();
       game.sync([{ ...hero(), ...red, id: 1 }, { ...hero(), ...red, ninjaClass: 'archer', id: 2 }], 0, 0);
       expect(game['actors'].get(1)).toBe(blade);
       expect(game['actors'].get(2)).toBe(archer);
