@@ -141,8 +141,9 @@ export interface ActLater {
 /** Holds `caster` (far-lane turn.hold) while `whileAlive` lives and the player's last grounded floor lies inside `box`. */
 export interface ActCasterHold { readonly caster: number; readonly whileAlive: number; readonly box: Box3 }
 /** A LEADER WHO STANDS BY AT FIRST: until `count` of `fallen` are down, `id`, a main of the act, begins nothing and turns every blow and star of the player's as whoever stands by
- *  does (setStandsBy: a parry). Unlike Battle.standBy no blow makes them join. Free from the step in which the last of the `count` falls. */
-export interface ActLeaderHold { readonly id: number; readonly fallen: readonly number[]; readonly count: number }
+ *  does (setStandsBy: a parry). Unlike Battle.standBy no blow makes them join. Free from the step in which the last of the `count` falls,
+ *  or, with `withTide`, as soon as that tide of the act (1 the first) comes out of its place, whichever is first. */
+export interface ActLeaderHold { readonly id: number; readonly fallen: readonly number[]; readonly count: number; readonly withTide?: number }
 /** `mains`: the act is over when all of these have fallen, not its keeper alone; whoever else is left then runs. `maxAlive`: how many of the acts' people are up at once.
  *  `holds`: stair heads, bridges and feet of climbs (each a feet position) that fodder off its turn takes and holds in his view (Battles.cutOffs). Absent: nobody does. */
 export type GardenActV3 = GardenActV2 & { holds?: readonly Vec3[]; mains?: readonly number[]; maxAlive?: number; swell?: ActSwell; refill?: ActRefill; later?: readonly ActLater[]; casterHold?: ActCasterHold; leaderHold?: ActLeaderHold; whitesUp?: number; /** (`mains` with `ends: 'all'`) these never keep the act open: once it ends they break off with the stragglers (archers left at their posts). Absent = everybody counts. */ leaves?: readonly number[] };
@@ -222,6 +223,7 @@ export function gardenProblems(b: Battle, spawned: Iterable<number> = [], whites
     const wall = waves[i]?.ids.length ?? 0, all = wall + (a.company?.length ?? 0) + (a.keeper === undefined ? 0 : 1) + (a.second === undefined ? 0 : 1);
     if (a.second !== undefined && a.keeper === undefined) out.push(`${name}: act ${i + 1} has a second but no keeper.`);
     if (a.press !== undefined && !(a.press >= 1)) out.push(`${name}: act ${i + 1} lets ${a.press} press him.`);
+    if (a.laneGap !== undefined && (!Number.isFinite(a.laneGap) || a.laneGap < 0)) out.push(`${name}: act ${i + 1} needs a finite, non-negative laneGap.`);
     if (a.laneSep !== undefined && (!Number.isFinite(a.laneSep) || a.laneSep < (b.lanes?.sep ?? TURN.laneSepSec))) out.push(`${name}: act ${i + 1} needs a finite laneSep at least as long as the battle's.`);
     if (isV3(a)) out.push(...wavesProblems(b as GardenBattleV3, a, `${name}: act ${i + 1}`, [...(waves[i]?.ids ?? []), ...(a.company ?? [])], outsiders));
     else {
@@ -249,6 +251,7 @@ export function gardenProblems(b: Battle, spawned: Iterable<number> = [], whites
       if (!mustsOf(a).includes(lh.id)) out.push(`${its} holds ${lh.id}, who is not a main of the act.`);
       for (const id of lh.fallen) if (id === lh.id || !theirs.has(id)) out.push(`${its} counts ${id}, who is ${id === lh.id ? 'the held one' : 'not in the act'}.`);
       if (!Number.isInteger(lh.count) || lh.count < 1 || lh.count > new Set(lh.fallen).size) out.push(`${its} waits for ${lh.count} fallen, but it must be 1 to ${new Set(lh.fallen).size}.`);
+      if (lh.withTide !== undefined && !(Number.isInteger(lh.withTide) && lh.withTide >= 1 && lh.withTide <= (a.tides?.of.length ?? 0))) out.push(`${its} waits for tide ${lh.withTide}, but the act has ${a.tides?.of.length ?? 0}.`);
     }
     if (a.whitesUp !== undefined) {
       const nonMains = [...new Set([a.keeper, a.second, ...(a.company ?? []), ...reservesOf(a), ...(waves[i]?.ids ?? [])].filter((id): id is number => id !== undefined && !(a.mains ?? []).includes(id)))];
@@ -720,6 +723,7 @@ class Garden {
     this.bindTideTurn(null);
     this.warnedAt.clear();
     squadFor(world, this.groupId).turn?.setLaneSep(null);
+    squadFor(world, this.groupId).turn?.setLaneGap(null);
     if (this.moves) {
       this.arrived.clear();
       setArrivedInAct(world, this.groupId, null);
@@ -880,6 +884,7 @@ class Garden {
     if (big && (now === undefined || !up.has(now))) now = this.acts[this.act - 1].mains?.find((id) => up.has(id) && !watching(id) && !this.stands.has(id) && !this.waiting.has(id) && !this.broken.has(id) && !this.far.has(id));
     turn?.stage(now !== undefined && up.has(now) ? now : null, new Set([...this.called.keys()].filter((id) => id !== now && !watching(id) && !this.broken.has(id) && !this.far.has(id) && (!up.has(id) || onFoot(up.get(id)!)))), this.acts[this.act - 1]?.press);
     turn?.setLaneSep(this.fellT === null ? this.acts[this.act - 1]?.laneSep ?? null : null);
+    turn?.setLaneGap(this.fellT === null ? this.acts[this.act - 1]?.laneGap ?? null : null);
     let share = caster !== undefined && this.casterHeld !== caster && up.has(caster) && this.landed.has(caster) && !this.broken.has(caster) && !this.stands.has(caster) ? caster : null;
     // Autumn's Sorceress is placed, not called, so she never enters `landed`. Only the act's own keeper can inherit the share, not a second or another main.
     if (caster === undefined && this.fellT === null) {
@@ -910,7 +915,7 @@ class Garden {
   /** THE LEADER WAITS (act.leaderHold). The mark is set anew in every step: a blow marks whoever stands by as struck, and this one must not join for it. */
   private holdLeader(ctx: SimContext, up: ReadonlyMap<number, Member>, fallen: ReadonlySet<number>, turn: SharedTurn | null): void {
     const h = this.act > 0 && this.fellT === null ? this.acts[this.act - 1].leaderHold : undefined;
-    if (h && up.has(h.id) && !this.waiting.has(h.id) && !this.broken.has(h.id) && h.fallen.filter((id) => fallen.has(id)).length < h.count) {
+    if (h && up.has(h.id) && !this.waiting.has(h.id) && !this.broken.has(h.id) && h.fallen.filter((id) => fallen.has(id)).length < h.count && !(h.withTide && this.tides?.spec.of[h.withTide - 1]?.some((id) => this.called.has(id)))) {
       this.leaderHeld = h.id;
       setStandsBy(ctx.physics, h.id, true);
       turn?.hold(h.id, ctx.time + GARDEN.leaderGathers);
