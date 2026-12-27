@@ -84,6 +84,7 @@ import { readForest } from './nature';
 import { terrainBlocks } from './tiles';
 import { Village, runFaces, villageDecor, villageSolid } from './village';
 import { stablePieces, drawStables } from './stables';
+import { forgeFire } from './forge';
 import { paddies, plantRice, terraceWash } from './paddies';
 import { Grove, upright } from './grove';
 import { onAutumnBank } from './foliage';
@@ -827,6 +828,13 @@ export class InkWorldRenderer implements WorldRenderer {
       this.loose.bind(yard.meshes[0].material);
       this.stables = yard.meshes;
       this.root.add(...this.stables);
+      for (const shed of stable) if (shed.tag === 'stable-shed') {
+        for (const mesh of forgeFire(shed, field)) {
+          this.root.add(mesh);
+          this.animated.push(mesh.material);
+          this.rubble.push(mesh);
+        }
+      }
       this.ready = Promise.all([this.ready, yard.ready]).then(() => {});
     }
     if (hasRites) this.rites = new FortRites(this.root, level, formMaterial!, () => plainInstances ??= instanceWash());
