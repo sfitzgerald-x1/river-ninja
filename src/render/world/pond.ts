@@ -46,7 +46,7 @@ export class Pond {
   private readonly target=new T.WebGLRenderTarget(448,256);
   private readonly scene=new T.Scene();
   private readonly mirror=new T.Group();
-  private readonly window?:MirrorWindow;
+  private readonly window=new MirrorWindow();
   private readonly patches=new Map<T.BufferGeometry,T.Box3[]>();
   private readonly materials=new Set<T.ShaderMaterial>();
   private readonly last=new T.Matrix4().makeScale(0,0,0);
@@ -68,7 +68,6 @@ export class Pond {
   }
 
   constructor(r:River, field:T.Texture,rivers:readonly River[]=[],terrain?:Heightfield,falls?:readonly Fall[],garden?:GardenArt,joined=false) {
-    if(!garden) this.window=new MirrorWindow();
     this.y=r.surfaceY[0];
     this.mirror.scale.y=-1;
     this.mirror.position.y=2*this.y;
@@ -183,7 +182,7 @@ export class Pond {
     const proxy=new T.Mesh(shape,this.wash(new T.Color(terrain?'#526356':'#414451')));
     proxy.position.copy(mesh.position);
     this.mirror.add(proxy);
-    this.window?.shore(proxy);
+    this.window.shore(proxy);
   }
 
   forest(grove:Grove) {
@@ -198,7 +197,7 @@ export class Pond {
       const mesh=new T.InstancedMesh(g,m,transforms.length);
       transforms.forEach((t,i)=>mesh.setMatrixAt(i,t));
       this.mirror.add(mesh);
-      this.window?.forest(mesh);
+      this.window.forest(mesh);
     };
     batch(this.bole,this.wash(new T.Color('#30282a')),visible);
     grove.reflect((mesh,matrices)=>{
@@ -220,7 +219,7 @@ export class Pond {
     this.frustum.setFromProjectionMatrix(this.vp);
     const proof=sight && camera instanceof T.PerspectiveCamera && camera.near<=.1 && camera.fov<=80 &&
       camera.aspect<=3 && camera.zoom>=1 && !camera.parent && !camera.view?.enabled && !camera.filmOffset;
-    this.window?.begin();
+    this.window.begin();
     let visible=false;
     for(const s of this.strips) {
       let inView=this.frustum.intersectsBox(s.mesh.geometry.boundingBox!);
@@ -231,12 +230,16 @@ export class Pond {
       if(inView && proof) {
         const g=s.mesh.geometry;
         if(sight.hidden(camera.position,g.boundingBox!)) inView=false;
-        else if(this.window) {
+        else {
           // Build once on first use, after any cut where running water joins the pool.
           let boxes=this.patches.get(g);
           if(!boxes) this.patches.set(g,boxes=reaches(g));
           inView=false;
-          for(const box of boxes) if(this.frustum.intersectsBox(box) && !sight.hidden(camera.position,box)) {
+          let on=false;
+          for(const box of boxes) if(this.frustum.intersectsBox(box)) {
+            const hidden=sight.hidden(camera.position,box,on);
+            on=true;
+            if(hidden) continue;
             this.window.include(box,this.vp);
             inView=true;
           }
@@ -246,10 +249,8 @@ export class Pond {
       visible ||= inView;
     }
     if(!visible) { this.last.copy(this.vp);return; }
-    if(this.window) {
-      this.mirror.updateMatrix();
-      this.window.pack(this.vp,this.mirror.matrix);
-    }
+    this.mirror.updateMatrix();
+    this.window.pack(this.vp,this.mirror.matrix);
     const target=renderer.getRenderTarget();
     try {
       renderer.setRenderTarget(this.target);

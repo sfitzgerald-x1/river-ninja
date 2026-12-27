@@ -51,13 +51,14 @@ export class BehindHills {
   spent = 0;
   budget = SAMPLES;
 
-  /** `not`: where the drawn ground is shaped on its own (a sloped sill), seen from above: nothing counts as hidden by it. */
-  constructor(private readonly ground: TerrainData, not: readonly T.Box2[] = []) {
-    this.field = new Heightfield(ground);
+  /** `not`: where the drawn ground is shaped on its own (a sloped sill), seen from above: nothing counts as hidden by it.
+   *  `same`: the same hills, already looked at, for other pieces: with a budget of their own, neither keeps the other waiting. */
+  constructor(private readonly ground: TerrainData, not: readonly T.Box2[] = [], same?: BehindHills) {
+    this.field = same?.field ?? new Heightfield(ground);
     const { cols, rows, cellSize, heights } = ground, span = CELL / cellSize;
     this.nx = Math.max(1, Math.ceil((cols - 1) / span));
     this.nz = Math.max(1, Math.ceil((rows - 1) / span));
-    this.low = PASSES.map((pass) => {
+    this.low = same?.low ?? PASSES.map((pass) => {
       const wide = beside(pass), round = wide / cellSize, low = new Float32Array(this.nx * this.nz);
       // (between its corners the ground is never lower than the lowest of them)
       for (let k = 0; k < this.nz; k++) for (let i = 0; i < this.nx; i++) {

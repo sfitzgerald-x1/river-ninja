@@ -13,7 +13,8 @@ export class MirrorSight {
   private bottom=0;
   constructor(private readonly field:Heightfield, private readonly panels:readonly Panel[]=[], private readonly sill?:T.Box2) {}
 
-  hidden(eye:T.Vector3,box:T.Box3) {
+  /** `on`: one more patch of the same water. All its patches share one allowance: whoever is not reached is drawn. */
+  hidden(eye:T.Vector3,box:T.Box3,on=false) {
     const {min,max}=box;
     if(box.isEmpty() || box.distanceToPoint(eye)<12 || !this.field.inside(eye.x,eye.z)) return false;
     // The entire near plane must start above the drawn bed. Include every
@@ -26,7 +27,7 @@ export class MirrorSight {
         if(!(y>this.field.vertex(i,j)+.5)) return false;
     // A joined stream can lift or lower the cut edge of a flat pool.
     this.bottom=min.y;
-    this.left=6000;
+    if(!on) this.left=6000;
     return this.covered(eye,max.y,min.x,max.x,min.z,max.z,0);
   }
 
