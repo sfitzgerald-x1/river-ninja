@@ -1415,7 +1415,6 @@ describe('maple hall gallery flight (`sorceressGallery`, Sakura coder 263793b6)'
     try { lv = buildJourney(1); placeGardenGroups(lv); } finally { [TEMPLE_COURT_ON.on, TEMPLE_COURT_GROUND_ON.on, HALL_FIRST_ON.on] = prev; }
     const s3084 = lv.spawns.enemies.find((e) => e.id === 3084)!;
     expect(s3084.sorceressGallery).toBeDefined();
-    const gAt = s3084.sorceressGallery!.at;
     const sub = { ...lv, spawns: { ...lv.spawns, enemies: [{ ...s3084, pos: { x: 5, y: 68, z: 849 }, fightAt: undefined, calls: undefined }] }, battles: [] };
     const sim = new Sim(sub);
     const kit = createCombatKit();
