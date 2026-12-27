@@ -14,6 +14,7 @@ import { MOVED, NEAR, RECORDING, apart, names, placeToday, rostersOf, rowOf, wri
 
 /** Ids given to another enemy on purpose, and why. */
 const SWAPS: Record<number, string> = {
+  2251: "the stables' sorcerer is a sorceress now, in the same place: named in edition 23's `changed`, so she stands for a run that continues",
   // (edition 22: the wider autumn; all four are in that edition's `changed`, so they stand again for a run that continues)
   ...Object.fromEntries([3084, 3085, 3086, 3087].map((id) => [id, 'went with the pagoda to the far wall of the wider autumn, 3086 onto the platform by the lake'])),
   // (edition 19: the calmer drill yard, its groups far apart; group 501 is in that edition's `changed`, so all of them stand again for a run that continues)
