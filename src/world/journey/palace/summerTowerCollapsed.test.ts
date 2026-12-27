@@ -108,7 +108,7 @@ describe('summer tower option B (collapsed ivy flanks)', () => {
       const pl = createPlayer({ spawn: { x: sx, y: 68.05 + up, z: sz }, yaw: flank === 'west' ? Math.PI / 2 : Math.PI });
       sim.actors.length = 0;
       sim.add(pl);
-      let topAt = -1;
+      let topAt = -1, holdJump = 0;
       for (let step = 0; step < 540; step++) {
         const py = pl.pos.y - up;
         const tier = py < 71.3 ? 0 : py < 74.8 ? 1 : 2;
@@ -123,7 +123,9 @@ describe('summer tower option B (collapsed ivy flanks)', () => {
         const tz = needW2 ? 844.7 : needW3 ? 842.4 : needStage ? 853.3 : needStage2 ? 852.6 : (flank === 'west' ? (blk.rect.z0 + blk.rect.z1) / 2 : blk.rect.z0 - 1.0);
         const yaw = Math.atan2(tx - pl.pos.x, tz - pl.pos.z);
         const wantJump = !staging && pl.motor.grounded && py < 78.3 && step % 8 === 0;
+        if (wantJump) holdJump = 16;
         const down: Action[] = staging ? ['forward'] : ['forward', 'sprint'];
+        if (holdJump > 0) { down.push('jump'); holdJump--; }
         const pressed: Action[] = wantJump ? ['jump'] : [];
         sim.step(scriptedInput(down, pressed, [], yaw), 1 / 60);
         if (pl.pos.y >= 78.4 + up && pl.motor.grounded) { topAt = step / 60; break; }
