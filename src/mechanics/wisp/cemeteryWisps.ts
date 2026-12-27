@@ -59,6 +59,7 @@ export class CemeteryWisps implements WispFlock {
   releaseCharge(w: WispActor): void { this.release(w.id); }
 
   private readonly up = new Map<WanderingWisp, Vec3>();
+  private adopted: WispActor[] = [];
   private readonly host: WispHost;
   private readonly shrines: Vec3[];
   private readonly x0: number;
@@ -103,6 +104,7 @@ export class CemeteryWisps implements WispFlock {
     const live = [...this.up.keys()].filter(w => w.active());
     for (const w of live) this.release(w.id);
     this.up.clear();
+    if (live.length) this.adopted = live;
     return live;
   }
 
@@ -126,6 +128,11 @@ export class CemeteryWisps implements WispFlock {
     this.wait -= ctx.dt;
     if (this.wait > 1e-9 || this.up.size === 2) return;
     // Scan at most eight stones in one tick. After an unsuccessful pass, wait before retrying.
+    // An unseen visitor can leave the ring before combat. The coven still owns those two.
+    if (this.adopted.length) {
+      if (this.adopted.some(w => w.active())) return;
+      this.adopted = [];
+    }
     if (!this.remaining) this.remaining = this.graves.length;
     for (let i = 0; i < 8 && this.remaining; i++) {
       this.remaining--;

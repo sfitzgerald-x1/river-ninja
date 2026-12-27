@@ -134,6 +134,26 @@ it('a real sword hit dissolves it but awards neither kill credit nor ink', () =>
   expect(a.log.filter(e => ['playerKill', 'inkSpill', 'bossEngaged'].includes(e.type))).toEqual([]);
 });
 
+it('cannot refill on a trip out of the ring while either adopted ghost still lives', () => {
+  const a = walk();
+  a.run(18);
+  const ctx = a.sim.context(a.input, 1 / 60);
+  const pair = takeCemeteryWisps(ctx);
+  expect(pair).toHaveLength(2);
+  // Unseen entry: the boss has taken the ghosts but has not engaged. He checks every tick.
+  a.step(false, true);
+  expect(takeCemeteryWisps(ctx)).toHaveLength(0);
+  a.run(20);
+  expect(a.marks).toHaveLength(2);
+  pair[0].dissolve(a.sim.context(a.input, 1 / 60));
+  a.run(20);
+  expect(takeCemeteryWisps(ctx)).toHaveLength(0);
+  expect(a.marks).toHaveLength(2);
+  pair[1].dissolve(a.sim.context(a.input, 1 / 60));
+  a.run(100, true);
+  expect(a.marks).toHaveLength(6); // four more, not a new allowance
+});
+
 it('hands both to the fight once, stays silent during it and after the Ronin falls', () => {
   const a = walk();
   a.run(18);

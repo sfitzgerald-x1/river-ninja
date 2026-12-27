@@ -352,7 +352,7 @@ let runEnded = false;
 let fullClear = false;
 // A restart needs a FRESH press made after a short guard (the killing blow's own click / a press latched before the
 // guard ends must not restart): listeners are attached only once the guard has passed, so only new events count.
-const RESTART_GUARD_MS = 400, WON_GUARD_MS = 2000; // (a win: long enough for whoever is still striking)
+const RESTART_GUARD_MS = 400;
 const RESTART_KEYS = new Set(['KeyR', 'KeyE', 'Space']);
 const endClock = new EndClock();
 // the share link appears with the end screen's score (HUD fade ≈ 0.55–1 s after runEnd), not before: hidden = not focusable.
@@ -372,7 +372,7 @@ sim.events.on('runEnd', ({ result }) => {
     window.addEventListener('keydown', (e) => {
       if (RESTART_KEYS.has(e.code) && !e.repeat) playAgain();
     });
-  }, fullClear ? 0 : result.completed ? WON_GUARD_MS : RESTART_GUARD_MS); // the victory screen swallows every press itself for its first 2 s (victoryActions.ts)
+  }, fullClear ? 0 : RESTART_GUARD_MS); // victory takes the first press in capture until the finished frame
 });
 cam.snap(player.pos, level.spawns.playerYaw);
 
