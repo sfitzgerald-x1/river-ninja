@@ -22,6 +22,10 @@ const EARLY = 0.004;
 /** s by which a paced picture may miss a whole number of steps and still counts as it: else 33.3 ms make 1, then 3 steps. */
 const NEAR = 0.003;
 
+/** Fixed steps in one picture, at most, without a pace. Up to 6 followed a picture of 100 ms, and on a busy computer those made the next one
+ *  long as well, for seconds on end; now the game runs a little slower for that moment instead (see `Pace.maxSteps`). */
+const MOST_STEPS = 3;
+
 /** So many frames in a row that throw, and the loop gives up: a lasting error must not repeat its effects for ever. */
 const MAX_FAILED = 10;
 
@@ -39,7 +43,7 @@ export class Loop {
   timeScale = 1;
   /** Set true to pause simulation (render continues). */
   paused = false;
-  /** null: a picture at every tick of the screen, and all the steps that are due. */
+  /** null: a picture at every tick of the screen, and the steps that are due (MOST_STEPS at most). */
   pace: Pace | null = null;
 
   constructor(private hooks: LoopHooks) {}
@@ -71,17 +75,16 @@ export class Loop {
       try {
         if (!this.paused) {
           this.acc += frameDt;
-          const most = pace ? pace.maxSteps : 8, due = pace ? FIXED_DT - 1e-9 : FIXED_DT; // (paced: 2 × 1/60 s are two steps, whatever rounding says)
+          const most = pace ? pace.maxSteps : MOST_STEPS, due = pace ? FIXED_DT - 1e-9 : FIXED_DT; // (paced: 2 × 1/60 s are two steps, whatever rounding says)
           while (this.acc >= due && n < most) {
             this.acc -= FIXED_DT; // (before the step: one that throws is not run again)
             n++;
             this.hooks.step(FIXED_DT * this.timeScale);
           }
-          if (pace) {
-            const lost = Math.floor((this.acc + 1e-9) / FIXED_DT) * FIXED_DT;
-            this.acc = Math.max(0, this.acc - lost);
-            frameDt = Math.max(0, frameDt - lost); // (what is drawn by real time slows down with the game)
-          } else if (n === 8) this.acc = 0;
+          const lost = n < most ? 0 : Math.floor((this.acc + 1e-9) / FIXED_DT) * FIXED_DT;
+          this.acc = Math.max(0, this.acc - lost);
+          // (what is drawn by real time slows down with the game. Not without a pace: there the watch for slow computers needs the real time)
+          if (pace) frameDt = Math.max(0, frameDt - lost);
         }
         stepped = true;
         this.hooks.render(this.paused ? 1 : this.acc / FIXED_DT, frameDt);
