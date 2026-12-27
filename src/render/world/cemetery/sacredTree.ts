@@ -24,7 +24,13 @@ export function sacredTree(p:Brush,b:Box3,x:number,z:number) {
   const y=b.max.y-TRUNK_COLUMN_HEIGHT;
   // Exactly one straight solid column. Raise even the smallest tree's
   // first fork above a standing player's head; no walkable-looking limbs.
-  p.turned(x,z,[[b.min.y-.37,radius],[b.max.y,radius]],'#32272a',16);
+  // Carry the same facets up the two bends to the first fork, rather
+  // than capping the column and intersecting it with two slanted tubes.
+  // Four rings of eight keep the old 32 samples and 60 triangles.
+  const bends=limbs[0].slice(1,3).map(([u,h,v,w])=>[
+    b.max.y+(h-1.8)*k,w*k,k*(u*Math.cos(turn)-v*Math.sin(turn)),k*(v*Math.cos(turn)+u*Math.sin(turn)),
+  ]);
+  p.turned(x,z,[[b.min.y-.37,radius],[b.max.y,radius],...bends],'#32272a',8);
   for(let j=0;j<9;j++) {
     const a=tau*j/9,dx=Math.sin(a),dz=Math.cos(a);
     let prev=new V(x,y+radius*1.2,z);
@@ -61,8 +67,11 @@ export function sacredTree(p:Brush,b:Box3,x:number,z:number) {
     for(const [i,[u,h,v,w]] of limb.entries()) {
       const next=new V(x+k*(u*Math.cos(turn)-v*Math.sin(turn)),b.max.y+(h-1.8)*k,z+k*(v*Math.cos(turn)+u*Math.sin(turn)));
       if(prev) {
-        const width=limb[i-1][3]*k;
-        p.stem(prev,next,width,w*k,r.pick(bark),width>.35?10:6);
+        const width=limb[i-1][3]*k, ink=r.pick(bark), sides=width>.35?10:6;
+        if(limb===limbs[0] && i<=bends.length) {
+          // Retire the old stroke's pigment draws without moving a twig.
+          for(let j=0;j<sides;j++)r.next();
+        } else p.stem(prev,next,width,w*k,ink,sides);
         if(i>=2) {
           const dir=next.clone().sub(prev).addScaledVector(new V(r.range(-1.1,1.1),r.range(.36,1.28),r.range(-1.5,1.5)),k);
           spray(next,dir,k*r.range(1.05,1.61),k*Math.min(.095,w),major?3:1);

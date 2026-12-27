@@ -81,7 +81,22 @@ export function crestStand(rows:ReturnType<typeof crestPines>,kit:Awaited<Return
       pos.push(p.getX(i),(p.getY(i)-.33)/.67,p.getZ(i));
       if(m.alphaTest) uv.push(t.getX(i),t.getY(i)); else uv.push(-1,0);
     }
-    for(let i=0;i<(g.index?.count??p.count);i++) indices.push(offset+(g.index?.getX(i)??i));
+    for(let i=0;i<(g.index?.count??p.count);i+=3) {
+      const a=g.index?.getX(i)??i,b=g.index?.getX(i+1)??i+1,c=g.index?.getX(i+2)??i+2;
+      if(!m.alphaTest && Math.max(p.getY(a),p.getY(b),p.getY(c))<.46) continue;
+      indices.push(offset+a,offset+b,offset+c);
+    }
+    // Pine_5's lower wood is a narrow insertion peg. The rim has no
+    // planted bole to hide it. Replace it within the same indexed draw.
+    if(!m.alphaTest) {
+      const base=pos.length/3;
+      for(let i=0;i<8;i++) {
+        const a=i*Math.PI/4,x=Math.cos(a),z=Math.sin(a),k=base+i*2,n=base+(i+1)%8*2;
+        pos.push(.024*x,-.03,.024*z,.012*x,.38,.012*z);
+        uv.push(-1,0,-1,0);
+        indices.push(k,k+1,n,n,k+1,n+1);
+      }
+    }
   }
   if(!map) return;
   const geometry=new T.BufferGeometry();

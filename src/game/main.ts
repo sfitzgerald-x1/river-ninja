@@ -8,6 +8,7 @@ import { createTierWatch } from '../render/look/tierFallback';
 import { chooseLook, phoneChoice } from '../render/look/choice';
 import { InkPost } from '../render/ink/post';
 import { cemeterySolids } from '../render/world/cemetery';
+import { CemeteryWisps } from '../mechanics/wisp/cemeteryWisps';
 import { windStartsAt } from '../render/vfx/wind';
 import { ThirdPersonCamera, cameraPasses, tunnelHeadroom } from '../core/camera';
 import { pocOverlay } from '../core/canvas';
@@ -217,6 +218,7 @@ const loadSpawns: EnemySpawn[] = level.spawns.enemies.map((e) => ({ ...e }));
 const groups = fortGroups(level, loadSpawns);
 const shrineTracker = new ShrineTracker(resumePointsOf(level), sim.physics); // (the physics' dynamic solids: a shut gate blocks the reach)
 const fights = new BossFights();
+const cemetery = CemeteryWisps.forLevel(level);
 // the heart battles and their wells (Level.battles): before the save takes the members of a battle he has won out of the level
 const battles = new HeartBattles(level, saved, {
   sim,
@@ -350,7 +352,7 @@ let runEnded = false;
 let fullClear = false;
 // A restart needs a FRESH press made after a short guard (the killing blow's own click / a press latched before the
 // guard ends must not restart): listeners are attached only once the guard has passed, so only new events count.
-const RESTART_GUARD_MS = 400;
+const RESTART_GUARD_MS = 400, WON_GUARD_MS = 2000; // (a win: long enough for whoever is still striking)
 const RESTART_KEYS = new Set(['KeyR', 'KeyE', 'Space']);
 const endClock = new EndClock();
 // the share link appears with the end screen's score (HUD fade ≈ 0.55–1 s after runEnd), not before: hidden = not focusable.
@@ -370,7 +372,7 @@ sim.events.on('runEnd', ({ result }) => {
     window.addEventListener('keydown', (e) => {
       if (RESTART_KEYS.has(e.code) && !e.repeat) playAgain();
     });
-  }, fullClear ? 0 : RESTART_GUARD_MS); // victory takes the first press in capture until the finished frame
+  }, fullClear ? 0 : result.completed ? WON_GUARD_MS : RESTART_GUARD_MS); // the victory screen swallows every press itself for its first 2 s (victoryActions.ts)
 });
 cam.snap(player.pos, level.spawns.playerYaw);
 
@@ -784,11 +786,12 @@ const inBossFight = () => fights.inFight(player.pos, level.forts, hasBoss);
 
 /** Reach check, once per step: a living, grounded player outside any boss fight, with a shrine in reach (`shrineInReach`:
  *  within 4 m, about level with it, no barrier between them) or inside one of its zones. */
-function stepShrines(): void {
+function stepShrines(ctx: SimContext): void {
   const v = player.view();
   const inFight = inBossFight();
   const before = resumedAt;
   const cp = shrineTracker.step({ pos: player.pos, alive: player.alive(), grounded: v.grounded }, inFight);
+  cemetery?.step(ctx, inFight, fights.beaten, !!cp);
   // the step's one choice: a shrine reached and any boss's exit alike, the last of them on the route
   if (shrineTracker.last !== null && shrineTracker.last !== before) resumeFrom(shrineTracker.last);
   if (!cp) return;
@@ -1100,7 +1103,7 @@ const hooks: LoopHooks = {
       if (battles.any) Object.assign(si, { fovY: i.fovY, aspect: i.aspect }); // (a battle opens by who is on his screen)
     }
     stepDt = FIXED_DT * scale;
-    sim.step(si, stepDt);
+    const stepped = sim.step(si, stepDt);
     const scene = stepOpening(stepDt, spawnT <= 0 && !run.falling); // (before the battles: his first step onto their ground begins the scene, not the fight)
     if (scene.begins) swing?.stop();
     const waits = scene.held || (!!garden && (spawnT > 0 || run.falling)); // (the garden's opens only for one who has his own will; without it all battles are stepped as ever)
@@ -1109,7 +1112,7 @@ const hooks: LoopHooks = {
     lapseOpening();
     pickups.step(player, sim.events); // ink caches: heal one pip on touch (Level.pickups rule)
     const couldCarry = finds.max;
-    if (finds.step(player, sim.physics, sim.events)) {
+    if (finds.step(player, sim.physics, sim.events, killedIds, toast)) {
       saveDue = true; // hidden shurikens: saved in this very step
       if (finds.max === couldCarry) toast('Shurikens refilled'); // (an old run at the ceiling: the HUD's "one more" would be untrue)
     }
@@ -1126,7 +1129,7 @@ const hooks: LoopHooks = {
     run.step(FIXED_DT * scale);
     // the chapter's end: every boss before the first closed arena beaten, and the player at its shut door
     if (chapter && run.running && !run.falling && run.view().bosses >= chapter.fortIndex && atDoor(player.pos, chapter.door)) run.completeChapter();
-    stepShrines(); // village shrines: the resume point
+    stepShrines(stepped); // village shrines: the resume point
     stepSavedNote(FIXED_DT);
     // (a boss who fell in this very step: the gates' step and the save point come before the world goes back)
     if (run.takeResume()) comeBack({ due: pointDue, gates: () => barred?.step(), point: takePoint, rewind: () => resumeAfterDeath(si) });

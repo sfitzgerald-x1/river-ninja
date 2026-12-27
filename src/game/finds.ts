@@ -81,6 +81,7 @@ export function clearTo(sight: Pick<Sight, 'lineOfSight'>, player: Pick<Taker, '
 export class Finds {
   /** Also ids this map does not have (a save from another edition): they count, and stay in the save. */
   private readonly taken: Set<number>;
+  private blocked = false;
   private counted: readonly SecretCount[] | null = null;
   /** The wells `counted` was made with. */
   private countedWells: number | null = null;
@@ -138,9 +139,9 @@ export class Finds {
 
   /** Call once per fixed step, after the sim step. `sight`: the live collision (shut gates too), asked only about a find within
    *  his reach. Returns whether anything was taken: the save is due in this very step. */
-  step(player: Taker, sight: Sight, events: Emitter): boolean {
-    if (!this.list.length || !player.alive()) return false;
-    let any = false;
+  step(player: Taker, sight: Sight, events: Emitter, killed?: ReadonlySet<number>, hint?: (text: string) => void): boolean {
+    if (!this.list.length || !player.alive()) { this.blocked = false; return false; }
+    let any = false, blocked = false;
     const p = player.pos;
     for (const f of this.list) {
       if (this.taken.has(f.id)) continue;
@@ -149,6 +150,11 @@ export class Finds {
       const dy = f.pos.y - p.y;
       if (dx * dx + dz * dz > FIND_RADIUS * FIND_RADIUS || dy < -PICKUP_HEIGHT || dy > FIND_BELOW) continue;
       if (!reaches(sight, player, f)) continue;
+      // A guard not yet spawned is not a kill. The game's kill set rewinds with the guards at a shrine.
+      if (f.guardId !== undefined && !killed?.has(f.guardId)) {
+        blocked = true;
+        continue;
+      }
       const was = this.max;
       this.taken.add(f.id);
       this.counted = null;
@@ -156,6 +162,8 @@ export class Finds {
       events.emit('maxShurikenUp', { shurikenMax: this.max, gained: this.max > was }); // (at the ceiling: no more, but his hand is full)
       any = true;
     }
+    if (blocked && !this.blocked) hint?.('Defeat the knight first');
+    this.blocked = blocked;
     return any;
   }
 }

@@ -64,12 +64,12 @@ export class Brush {
       this.quad(a,a+1,b+1,b);
     }
   }
-  /** Profile [height, radius], bottom to top. The flat cap includes its rim. */
+  /** Profile [height, radius, dx?, dz?], bottom to top. The flat cap includes its rim. */
   turned(x:number,z:number,profile:number[][],c:string,n=8,depth=1) {
     const start=this.xyz.length/3;
-    for(const [y,r] of profile) for(let j=0;j<n;j++) {
+    for(const [y,r,dx=0,dz=0] of profile) for(let j=0;j<n;j++) {
       const a=j*tau/n;
-      const k=this.point(x+r*Math.sin(a),y,z+r*depth*Math.cos(a),c,this.random.range(.85,1.08));
+      const k=this.point(x+dx+r*Math.sin(a),y,z+dz+r*depth*Math.cos(a),c,this.random.range(.85,1.08));
       const b=j===n-1?k-n+1:k+1;
       if(k>=start+n) this.quad(k-n,b-n,b,k);
     }

@@ -488,7 +488,10 @@ export class Grove {
         if(rigid.bamboo) this.fade.screens.plant(rigid.transform,matrix,snow);
       }
       if (rigid) {
-        if(kind==='cedar') { rigid.bark=3; rigid.grow(seed,p.y,yaw,scale); }
+        if(kind==='cedar') {
+          rigid.bark=3; rigid.grow(seed,p.y,yaw,scale);
+          rigid.leader=Math.max(0,p.y+9.6*scale-rigid.top);
+        }
         this.crowns.add({ kind, stem: rigid, matrix },p.x,p.z);
       }
       if (kind === 'pine' || maple(kind) || kind === 'blossom') {

@@ -21,6 +21,7 @@ export class Stem {
   active = true;
   plateau = false; // Backdrop above the switchbacks: keep the low sun on the waystation.
   bark = 0; // pine, maple, cherry, cedar; one instanced wash for all four
+  leader=0; // extra painted height above the original camera/cover cylinder
 
   get batch() { return this.bamboo ? (this.legacyBox ? 2 : 1) : this.forked ? 3 : 0; }
   frost=false;
@@ -373,7 +374,9 @@ export class StemBatches {
       slots[i]=stem;
       target.setMatrixAt(i,stem.transform);
     }
-    if(color) color.setXYZ(i,stem.bark,0-stem.profile,stem.frost ? 1 : stem.sightline ? -1-stem.soil : stem.soil);
+    // Negative red encodes a pine leader; below −32, a cedar leader.
+    if(color) color.setXYZ(i,stem.leader ? -(stem.bark===3?32:0)-stem.leader : stem.bark,
+      -stem.profile,stem.frost ? 1 : stem.sightline ? -1-stem.soil : stem.soil);
   }
 
   update(eye: T.Vector3, overview?: boolean) {
