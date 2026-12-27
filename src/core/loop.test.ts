@@ -46,10 +46,13 @@ describe('Loop', () => {
     expect(l.renders[0].frameDt).toBeCloseTo(0.02, 9);
   });
 
-  it('a long frame still counts as 0.1 s at most', () => {
+  it('a long frame still counts as 0.1 s at most, and is followed by three steps at most: the rest is let go for good', () => {
     const l = started(1000);
     l.at(4000);
-    expect(l.renders[0].frameDt).toBe(0.1);
+    expect(l.renders[0].frameDt).toBe(0.1); // (the watch for slow computers goes by it)
+    expect(l.steps.length).toBe(3);
+    l.at(4017);
+    expect(l.steps.length).toBe(4);
   });
 
   describe('paced', () => {
@@ -128,8 +131,8 @@ describe('Loop', () => {
       console.log(`[pace] open: ${jerks(open.calm)} jerks in ${open.calm.length}, fight's worst ${open.fight.toFixed(0)} ms | paced: ${jerks(even.calm)} jerks, worst ${even.fight.toFixed(0)} ms`);
       expect(jerks(even.calm)).toBe(0);
       expect(even.calm.every((v) => Math.abs(v - 1000 / 30) < 0.01)).toBe(true);
-      // (measured on the phone without a limit: 115.6 ms)
-      expect(open.fight).toBeGreaterThan(110);
+      // (measured on the phone without any limit: 115.6 ms)
+      expect(open.fight).toBeLessThan(85);
       expect(even.fight).toBeLessThan(85);
     });
   });

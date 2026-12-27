@@ -547,4 +547,51 @@ describe('Watch-foot Sorceress #2158 — no-ward Arm (iii) single battle 245 (Le
     expect(mid.killed).not.toContain(SORCERESS);
     console.log(`[watchNoWard] 10. ed14->15 saves OK: won kept ${won.killed.length} tower kills + well 245; mid kept ${mid.killed.length} bay kills & meets #2158`);
   });
+
+  it('11. staring into a wall (Watch #2158 & Stables #2251, 60 s, Lead 4797aed4): failed warpOff + 6 s unseen allows marked lights only, prints maxGapAfter', () => {
+    const lv = LV;
+    const runWall = (label: string, id: number, playerPos: Vec3, yaw: number, sorcOverride?: Partial<Level['spawns']['enemies'][number]>) => {
+      const base = lv.spawns.enemies.find((e) => e.id === id)!;
+      const sub: Level = {
+        ...lv,
+        spawns: { ...lv.spawns, enemies: [{ ...base, ...sorcOverride }] },
+        battles: id === SORCERESS ? lv.battles!.filter((b) => b.groupId === 245) : [],
+      };
+      const sim = new Sim(sub);
+      const kit = createCombatKit();
+      const player = createPlayer({ spawn: { ...playerPos, y: sim.physics.terrainHeight(playerPos.x, playerPos.z) }, yaw, combat: kit.combat, maxHp: 5000 });
+      sim.add(player);
+      const sorc = spawnEnemies(sub, { ninja: byClass({ blade: createNinja, sorceress: createSorceress }) }, { shuriken: kit.shuriken }, (a) => sim.add(a))[0];
+      const battles = sub.battles?.length ? new Battles(sub) : null;
+      battles?.step(sim.context(scriptedInput(), FIXED_DT));
+      sorc.notice(sim.context(scriptedInput(), FIXED_DT), player.pos, 'hit');
+      let firstUnseen = -1, lastWarn = -1, maxGapAfter = 0, unseen = 0, unmarked = 0, notLights = 0, wasBusy = false;
+      for (let k = 0; k < Math.round(60 / FIXED_DT); k++) {
+        const inp = scriptedInput([], [], [], yaw);
+        inp.cameraPos = { x: player.pos.x - Math.sin(yaw) * 4.0, y: player.pos.y + 1.8, z: player.pos.z - Math.cos(yaw) * 4.0 };
+        inp.fovY = Math.PI / 3; inp.aspect = 16 / 9;
+        sim.step(inp, FIXED_DT);
+        battles?.step(sim.context(inp, FIXED_DT));
+        const act = (sorc as unknown as { debug: () => { act: string } }).debug().act;
+        const busy = act === 'charge' || act === 'draw' || act === 'wave';
+        if (busy && !wasBusy) {
+          const v = sorc.view();
+          unseen++;
+          if (firstUnseen < 0) firstUnseen = sim.time;
+          else maxGapAfter = Math.max(maxGapAfter, sim.time - lastWarn);
+          lastWarn = sim.time;
+          if (!v.signHidden) unmarked++;
+          if (act !== 'charge') notLights++;
+        }
+        wasBusy = busy;
+      }
+      if (lastWarn >= 0) maxGapAfter = Math.max(maxGapAfter, sim.time - lastWarn);
+      console.log(`[watchNoWard] 11. ${label} (60s): unseen=${unseen}, first=${firstUnseen.toFixed(2)}s, maxGapAfter=${maxGapAfter.toFixed(2)}s, unmarked=${unmarked}, notLights=${notLights}`);
+      expect(unseen, `${label}: casts lights instead of stalling`).toBeGreaterThanOrEqual(4);
+      expect(unmarked, `${label}: every unseen cast carries signHidden`).toBe(0);
+      expect(notLights, `${label}: only lights from outside picture`).toBe(0);
+    };
+    runWall('Watch #2158 (facing shaft)', SORCERESS, { x: 108, y: 50.8, z: 497.2 }, 0);
+    runWall('Stables #2251 (facing wall)', 2251, { x: 22, y: 75.0, z: 747.5 }, 0);
+  });
 });

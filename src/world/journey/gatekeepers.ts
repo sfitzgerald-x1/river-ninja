@@ -2,7 +2,7 @@
 // gatekeepers (required kills to open)"): while one of them lives, the fortress's main gate is shut. Plan: shots/yard-plan.png, approved
 // by the captain. What decided the posts is THE LIGHT: the sun stands low in the north, behind the fortress, and the wall's shadow lies
 // over the ground before the gate as far as z 709. The ronin is read by the light on his blade, so he stands on the sunlit floor
-// in the yard's south, where the player comes in; the sorcerer hangs behind it over the road, his leash (22 m) over most of that floor.
+// in the yard's south, where the player comes in; the sorceress hangs behind it over the road, keeping to the yard's ground.
 // The yard itself — the barn out of the way, the cover — is stables.ts.
 import type { BarredGate, EnemySpawn, Level, NinjaClass } from '../../core/contract';
 import { box3, yawOf, type Box3 } from '../../core/math';
@@ -19,7 +19,7 @@ export const GATEKEEPERS = {
   group: 270,
   posts: {
     ronin: { id: 2250, at: [28, 702] as [number, number] },
-    sorcerer: { id: 2251, at: [22, 724] as [number, number], hangs: 4.7 },
+    sorceress: { id: 2251, at: [22, 724] as [number, number], hangs: 4.7 },
     // (off the ronin's floor, on the road behind it: a red in his lane makes him hold his draw — the lead)
     red1: { id: 2252, at: [24, 710] as [number, number] },
     // (level ground, seen from both places on the road, 5 to 7 degrees beside red 1: a cart hid (35.5, 709.5), (33.8, 716) is too steep, and
@@ -71,7 +71,7 @@ export function sunlit(level: Level, sees: (a: { x: number; y: number; z: number
 }
 
 /** Their classes: the ronin is 'wanderer', a red ninja 'blade'. (Both others are not in this contract yet; the cast goes when they are) */
-const CLASS = { ronin: 'wanderer', sorcerer: 'sorcerer', red1: 'blade', red2: 'blade' } as Record<keyof typeof GATEKEEPERS.posts, string> as Record<keyof typeof GATEKEEPERS.posts, NinjaClass>;
+const CLASS = { ronin: 'wanderer', sorceress: 'sorceress', red1: 'blade', red2: 'blade' } as Record<keyof typeof GATEKEEPERS.posts, string> as Record<keyof typeof GATEKEEPERS.posts, NinjaClass>;
 
 /**
  * THE FOUR, and the main gate they hold shut (contract: `BarredGate.keepers`). One step of the new valley's build (`newValley.ts`), right
@@ -101,10 +101,13 @@ export function addGatekeepers(level: Level, stretch?: StretchRecord): void {
   // THE FOUR, each facing the road the player comes in by. (The ronin's boxes: y is ignored by the rule; they hold the whole yard)
   const [fx, fz] = G.comesIn[0];
   const yard = G.roninGround.map(range);
-  for (const who of ['ronin', 'sorcerer', 'red1', 'red2'] as const) {
+  for (const who of ['ronin', 'sorceress', 'red1', 'red2'] as const) {
     const { id, at: [x, z] } = G.posts[who];
     const spawn: EnemySpawn = { id, leg: 4, kind: 'ninja', class: CLASS[who], groupId: G.group, pos: { x, y: ground(x, z), z }, yaw: yawOf({ x: fx - x, y: 0, z: fz - z }) };
-    if (who === 'ronin') (spawn as EnemySpawn & { ground?: Box3[] }).ground = G.roninGround.map((b) => box3(b.x0, lowest(yard) - 1, b.z0, b.x1, highest(yard) + 4, b.z1));
+    if (who === 'ronin' || who === 'sorceress')
+      (spawn as EnemySpawn & { ground?: Box3[] }).ground = G.roninGround.map((b) => box3(b.x0, lowest(yard) - 1, b.z0, b.x1, highest(yard) + 4, b.z1));
+    if (who === 'sorceress')
+      spawn.sorceressTune = { first: 3.0, stallClock: true, keepsToGround: true };
     // (THE REDS stay in the yard too, or they follow him to the shrine: the ronin's ground by the lead's ruling, for now its larger box alone —
     //  `guardBox` holds one)
     if (CLASS[who] === 'blade') { const b = G.roninGround[0]; spawn.guardBox = box3(b.x0, lowest(yard) - 1, b.z0, b.x1, highest(yard) + 4, b.z1); }
