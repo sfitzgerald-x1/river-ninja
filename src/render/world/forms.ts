@@ -246,7 +246,7 @@ function capShard(points:GrowBuf<Float64Array>,first:number,field:Heightfield,x:
   }
 }
 
-type GardenArt=Pick<typeof GardenBundle,'GARDEN_PLAN'|'TempleKit'|'summerRuin'|'summerTower'>;
+type GardenArt=Pick<typeof GardenBundle,'GARDEN_PLAN'|'TempleKit'|'summerRuin'|'summerTower'|'fallenTag'>;
 
 /** Bake small pieces straight into a spatial batch. Geometry is in metres, no per-frame
  * object transforms or thousands of separate draws for battens, rafters and roof tiles. */
@@ -762,7 +762,7 @@ export class Forms extends TollKit {
     if(this.garden && (s.tag?.startsWith('summer-tower')||s.tag==='garden-ledge')) {
       const g=this.garden.summerTower(s,this.summerWalls,this.gardenFloor);
       if(g) {
-        if(s.tag==='summer-tower-tree') this.markProp(()=>this.litter(g,true));
+        if(s.tag==='summer-tower-tree'||s.tag===this.garden.fallenTag) this.markProp(()=>this.litter(g,true));
         else this.litter(g,true);
         return;
       }

@@ -76,7 +76,7 @@ export function summerTree(b:WatchBrush,s:Solid) {
 }
 
 /** Irregular domes: dark skirt, turned rim, then a lighter crest. */
-function cloud(b:WatchBrush,o:Point,[x,y,z,w]:Knot,n:number) {
+export function cloud(b:WatchBrush,o:Point,[x,y,z,w]:Knot,n:number) {
   const d=w*.86,h=Math.min(.68,w*.53),a=b.random.range(0,turn);
   const p=(t:number,r:number,k:number):Point=>[o[0]+x+w*r*Math.cos(t),o[1]+y+h*k,o[2]+z+d*r*Math.sin(t)];
   const ring=(r:number,k:number)=>Array.from({length:n},(_,j)=>p(a+j*turn/n,r*b.random.range(.85,1.05),k+b.random.range(-.16,.14)));
