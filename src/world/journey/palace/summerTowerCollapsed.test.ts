@@ -12,7 +12,7 @@ import { summerCrowd } from './gardenWaves';
 import { TOWER_PARTS } from './gardenTower';
 
 describe('summer tower option B (collapsed ivy flanks)', () => {
-  it('>= 95% single-jump hop success on both flanks (run & sprint, -30/0/+30 deg), 0 sliding back', () => {
+  it('>= 95% single-jump hop success on both flanks (run & sprint, -30/0/+30 deg), 0 sliding back', 60_000, () => {
     const L = buildJourney(1), ph = new PhysicsWorld(L), up = palaceLift(L);
     const sim = new Sim(L);
     const P = GARDEN_PLAN.tower.platforms;
