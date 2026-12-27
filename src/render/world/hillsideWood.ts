@@ -126,6 +126,7 @@ export function windowBank(mesh:T.Mesh,reach:number) {
     index.array.set(indices,start);end+=indices.length;
     return {bounds,start,end};
   });
+  strips.clear();
   const view=new T.Frustum(),matrix=new T.Matrix4();
   mesh.onBeforeRender=(_renderer,_scene,camera)=>{
     view.setFromProjectionMatrix(matrix.multiplyMatrices(camera.projectionMatrix,camera.matrixWorldInverse));

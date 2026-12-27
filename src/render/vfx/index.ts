@@ -469,10 +469,13 @@ export class InkVfx implements VfxSystem {
   setWeatherCover(cover: readonly Box3[], snowOnSurface?: (x: number, y: number, z: number) => boolean) {
     this.weatherCover = cover; this.snow?.roof?.setCover(cover);
     this.snowOnSurface = snowOnSurface;
+    if (snowOnSurface) this.wells.setSurface(snowOnSurface, this.sample);
   }
   private garden?: GardenField;
   setGardenSeasons(field?: GardenField) {
     this.garden = field;
+    // The async court builds snow tracks after setWeatherCover. Refresh before warm-up, even for a restored open well.
+    if (this.snowOnSurface) this.wells.setSurface(this.snowOnSurface, this.sample);
     this.snow?.setGarden(field);
     this.pollen?.setGarden(field);
   }
@@ -3208,7 +3211,7 @@ export class InkVfx implements VfxSystem {
       pollen = Math.max(pollen, .16 * T.MathUtils.smoothstep(edge, 0, 6));
     }
     this.pollen?.update(pollen, weatherTime, this.camera, this.scene?.fog);
-    const he = this.player; if (he) { this.heart.x = he.pos.x; this.heart.y = he.pos.y + 0.72 * he.height; this.heart.z = he.pos.z; } this.wells.update(time, he ? this.heart : undefined);
+    const he = this.player; if (he) { this.heart.x = he.pos.x; this.heart.y = he.pos.y + 0.72 * he.height; this.heart.z = he.pos.z; } this.wells.update(time, he ? this.heart : undefined, he?.pos);
     this.wards?.update(time, this.player?.pos ?? null, views);
     if (!he || this.ended) this.wave.clear();
     let caster: CharacterView | undefined;
