@@ -346,7 +346,7 @@ export class InkHud implements Hud {
       ...this.cues.attach(bus), ...this.sorceressHint.attach(bus, this.cues, () => this.view),
       ...this.card.attach(bus), ...this.phaseHint.attach(bus), bus.on('awareness', e => this.keepers.notice(e)),
       // (once in a save: the lieutenant takes no more shurikens until the sword has cut him)
-      bus.on('deflect', e => { if (e.swordOnly && e.attackerId === this.view?.player?.id && !this.cues.told('swordOnly')) this.keepers.tellSword(); }),
+      bus.on('deflect', e => { if (e.swordOnly && e.attackerId === this.view?.player?.id && !this.cues.told('swordOnly')) this.keepers.tellSword(!!this.view?.sorceresses?.some(s => s.id === e.targetId)); }),
       ...this.hearts.attach(bus),
       ...this.gateCue.attach(bus),
       bus.on('bossEngaged', e => {

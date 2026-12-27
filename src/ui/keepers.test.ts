@@ -6,7 +6,7 @@ import { v3 } from '../core/math';
 import { PALETTE as P } from '../core/palette';
 import { AWAY_LINE, GATE_LINE, SEAL_LINE } from './gates';
 import { InkHud } from './index';
-import { bearing, gateLine, KeeperMarks, OPEN_LINE, HINT_TIME, SWORD_HINT } from './keepers';
+import { bearing, gateLine, KeeperMarks, OPEN_LINE, HER_SWORD_HINT, HINT_TIME, SWORD_HINT } from './keepers';
 
 const W = 1280, H = 720;
 type Keepers = NonNullable<HudView['keepers']>;
@@ -339,6 +339,13 @@ describe('the lieutenant takes only the sword now (`deflect.swordOnly`)', () => 
       now.mockReturnValue(9999); expect(says(show(null, view(), .001))).toBe(true);
       bus.emit('playerDied', { pos: v3() }); expect(says(show(null, view(), 0))).toBe(true);
     } finally { now.mockRestore(); }
+  });
+  it('says "her" of a sorceress, and "his" of everybody else', () => {
+    const hers = { sorceresses: [{ id: 9 }] } as unknown as Partial<HudView>;
+    for (const [id, line] of [[9, HER_SWORD_HINT[0]], [8, SWORD_HINT[0]]] as const) {
+      const { bus, show } = rig(`whose ${id}`); show(null, view(), 0, hers); bus.emit('deflect', spark({ targetId: id }));
+      expect(show(null, view(), .25, hers).words.join(' ')).toContain(line);
+    }
   });
   it('in the garden expires on the wall clock even with zero or slowed steps', () => {
     const now = vi.spyOn(performance, 'now').mockReturnValue(1000);
