@@ -26,6 +26,9 @@ export interface Picture {
   size: number;
   /** drawn at an even 30 (paceOn.ts) */
   paced?: boolean;
+  /** where he stood on the map (m) */
+  x?: number;
+  z?: number;
 }
 
 /** A stretch of 50 ms and more in which the page's own thread did nothing but one picture ("long animation frame"). Times in ms. */
@@ -49,12 +52,14 @@ const AWAY = 1000;
 /** Two pictures in a row whose times differ by more than this are seen as a jerk. */
 const JERK = 5;
 /** So many of the longest pictures are kept with all they were made of, no two of them within APART ms: one hitch is one entry. */
-const WORST = 3;
+const WORST = 20;
 const APART = 2000;
 /** A clean-up of the memory is only told once the thread is free again: it may be this much late (ms). */
 const TOLD_LATE = 150;
 /** Busy stretches and clean-ups remembered until their picture is counted. */
 const HEARD = 32;
+/** A picture that stands longer than this is late for an even 30 (ms). */
+const LATE = 40;
 /** Pictures kept for the medians, per group: ten minutes at 60 a second. The oldest go first. */
 const KEEP = 36000;
 
@@ -117,7 +122,8 @@ export function cause(p: Picture, busy: Busy | null, cleaned: boolean, hears: bo
 
 export class MeterLog {
   private readonly groups = new Map<string, Group>();
-  private readonly minutes: { ms: number; n: number }[] = [];
+  /** per minute: how many pictures stood 0, 1, 2 … ms (the last: that and longer), so that nothing is made anew for a picture */
+  private readonly minutes: { ms: number; n: number; late: number; stood: Uint16Array }[] = [];
   private begun = -1;
   private before = 0;
   private recent: Picture[] = [];
@@ -158,9 +164,11 @@ export class MeterLog {
     if (this.begun < 0) this.begun = p.at;
     this.group(p.size, p.running, !!p.paced).add(p, this.before);
     this.before = p.ms;
-    const m = Math.floor((p.at - this.begun) / 60000), minute = (this.minutes[m] ??= { ms: 0, n: 0 });
+    const m = Math.floor((p.at - this.begun) / 60000), minute = (this.minutes[m] ??= { ms: 0, n: 0, late: 0, stood: new Uint16Array(201) });
     minute.ms += p.ms;
     minute.n++;
+    if (p.ms > LATE) minute.late++;
+    minute.stood[Math.min(200, Math.round(p.ms))]++;
     this.recent.push(p);
     this.remember(p);
     let old = 0;
@@ -185,9 +193,9 @@ export class MeterLog {
 
   /** "work" far under the picture's time: it waited for something outside the game. All parts long: the whole phone was slow. */
   private worstLines(): string[] {
-    return this.worst.flatMap(({ p, usual, busy, cleaned }) => {
+    return this.worst.filter((w, i) => i < 3 || w.p.ms > LATE).flatMap(({ p, usual, busy, cleaned }) => {
       const other = p.parts.reduce((a, v) => a - v, p.work);
-      return [`  at ${((p.at - this.begun) / 1000).toFixed(0)} s: ${p.ms.toFixed(0)} ms (usual then ${usual.toFixed(0)}), work ${p.work.toFixed(0)} (${PARTS.map((name, i) => `${name} ${(p.parts[i] ?? 0).toFixed(0)}`).join(', ')}, other ${Math.max(0, other).toFixed(0)}), ${p.steps} steps${p.paced ? ', pace 30' : ''}`,
+      return [`  at ${((p.at - this.begun) / 1000).toFixed(0)} s${p.x === undefined || p.z === undefined ? '' : ` (${p.x.toFixed(0)}, ${p.z.toFixed(0)})`}: ${p.ms.toFixed(0)} ms (usual then ${usual.toFixed(0)}), work ${p.work.toFixed(0)} (${PARTS.map((name, i) => `${name} ${(p.parts[i] ?? 0).toFixed(0)}`).join(', ')}, other ${Math.max(0, other).toFixed(0)}), ${p.steps} steps${p.paced ? ', pace 30' : ''}`,
         `    thread busy ${this.hears ? `${shared(p, busy).toFixed(0)} ms${busy ? ` (page ${busy.page.toFixed(0)}${busy.script ? `, longest script ${busy.script}` : ''})` : ''}` : 'unknown'}, memory ${cleaned ? 'cleaned up' : 'not cleaned up'} | probably ${cause(p, busy, cleaned, this.hears)}`];
     });
   }
@@ -225,10 +233,12 @@ export class MeterLog {
   /** The text the copy button puts on the clipboard. */
   text(about: readonly string[]): string {
     const groups = [...this.groups.values()].filter((g) => g.n >= 30).sort((a, b) => Number(b.running) - Number(a.running) || b.size - a.size);
-    const minutes = this.minutes.flatMap((m, i) => (m ? [`${i + 1}: ${(m.ms / m.n).toFixed(1)}`] : []));
+    const usual = (m: { n: number; stood: Uint16Array }) => { let ms = 0; for (let left = m.n / 2; (left -= m.stood[ms]) > 0; ) ms++; return ms; };
+    const minutes = this.minutes.flatMap((m, i) => (m ? [`${i + 1}: ${usual(m)}, ${((100 * m.late) / m.n).toFixed(1)}%`] : []));
+    const played = this.minutes.reduce((t, m) => t + (m?.ms ?? 0), 0) / 60000;
     // (one line block, short enough to read in a message)
     const worst = this.worstLines();
-    return [...about, ...groups.flatMap((g) => g.lines()), ...(worst.length ? ['longest pictures:', ...worst, `memory cleaned up ${this.cleaned} times`] : []), `mean picture (ms) by minute: ${minutes.join(', ') || '-'}`].join('\n');
+    return [...about, `played ${played.toFixed(1)} min`, ...groups.flatMap((g) => g.lines()), ...(worst.length ? ['longest pictures:', ...worst, `memory cleaned up ${this.cleaned} times`] : []), `usual picture (ms) and share over ${LATE} ms, by minute: ${minutes.join(' | ') || '-'}`].join('\n');
   }
 
   private key(size: number, running: boolean, paced: boolean): string {

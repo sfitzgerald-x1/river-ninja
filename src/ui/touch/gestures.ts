@@ -9,6 +9,7 @@ const DRAG_PX = 10;
 export const abilityButtons = ['ability1', 'ability2', 'ability3'] as const;
 export const buttons = ['jump', 'dodge', 'throw', 'sneak', 'lock', 'heavy', ...abilityButtons] as const;
 export type Button = (typeof buttons)[number];
+export type StickMode = 'classic' | 'dodge' | 'sprint';
 type Contacts = ArrayLike<{ identifier: number }>;
 
 function containsId(contacts: Contacts, id: number) {
@@ -35,6 +36,17 @@ export class Gestures {
   private pushed = false;
   private doubled = false;
   private lastPush = -Infinity;
+  private lastX = 0;
+  private lastY = 0;
+  private mode: StickMode = 'classic';
+
+  setMode(mode: StickMode) {
+    if (mode === this.mode) return;
+    this.mode = mode;
+    this.lastPush = -Infinity;
+    this.doubled = false;
+    this.publish();
+  }
 
   constructor(private input: Pick<Input, 'setVirtual' | 'addLook' | 'cancelTouchCharge'>, private sensitivity: number) {}
 
@@ -91,12 +103,22 @@ export class Gestures {
       this.move.y = -dy * strength / norm;
       // A push has to return near neutral (or lift) before it can count again.
       if (strength < 0.15) this.neutral();
-      if (!this.pushed && strength >= 0.45) {
-        this.doubled = time - this.lastPush <= DOUBLE_PUSH_MS;
-        this.lastPush = time;
-        this.pushed = true;
-      }
       this.rim = strength >= 0.95;
+      if (!this.pushed && strength >= 0.45) {
+        const quick = time - this.lastPush <= DOUBLE_PUSH_MS;
+        const dodge = this.mode === 'dodge' && quick &&
+          (dx * this.lastX + dy * this.lastY) >= norm * Math.SQRT1_2 - 1e-8;
+        this.doubled = this.mode !== 'dodge' && quick;
+        this.lastX = dx / norm;
+        this.lastY = dy / norm;
+        this.lastPush = dodge ? -Infinity : time; // consume the pair, not a roll on every push
+        this.pushed = true;
+        if (dodge) {
+          this.down.dodge = true;
+          this.publish(true);
+          this.down.dodge = false;
+        }
+      }
       this.publish();
     } else if (l.id === id) {
       const dx = x - l.x, dy = y - l.y;
@@ -124,7 +146,8 @@ export class Gestures {
     if (this.stick.id === id) {
       this.stick.id = null;
       this.neutral();
-      if (cancelled) this.lastPush = -Infinity;
+      // A new contact moves the floating centre; only a real return arms a dodge.
+      if (cancelled || this.mode === 'dodge') this.lastPush = -Infinity;
       this.move.x = this.move.y = 0;
       this.publish();
     } else if (this.look.id === id) {
@@ -227,9 +250,9 @@ export class Gestures {
     this.rim = this.pushed = this.doubled = false;
   }
 
-  private publish() {
+  private publish(dodgePush = false) {
     // A thumb overshooting the rim must not break stealth, even during a quiet roll.
     this.down.sprint = !this.down.sneak && (this.rim || this.doubled);
-    this.input.setVirtual(this.down, this.move);
+    this.input.setVirtual(this.down, this.move, dodgePush);
   }
 }

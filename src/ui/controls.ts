@@ -192,7 +192,9 @@ const RESUME_FOOT = 54, APART = 32; // the touch layer's resume button ends 54 p
 function touchLists(w: number, h: number, tall: boolean, scale: number, top: number, footer: number, band: number) {
   // .rn-newrun in style.css: its type is clamp(15px, min(1.5625vw, 2.083333vh), 30px), its height 2.6 of that, 44 at least
   const pill = Math.max(44, 2.6 * clamp(Math.min(w / 64, h / 48), 15, 30));
-  const from = Math.max(h / 2 + scale * (top + 76), 60) + 8, to = h / 2 + scale * (footer - 52);
+  // The bottom corners hold Sound and Controls. On narrow screens the resume cue sits above both.
+  const from = Math.max(h / 2 + scale * (top + 76), 60) + 8;
+  const to = Math.min(h / 2 + scale * (footer - 52), h - (w < 550 || tall ? 86 : 60));
   if (tall) {
     const pillTop = Math.max(from, RESUME_FOOT + APART), under = pillTop + pill + CLEAR;
     const room = to - under, lists = POWERS + SECTION + TIPS, units = lists + (band ? 28 + band : 0);
@@ -270,7 +272,8 @@ export function pauseSheet(c: Ctx, w: number, h: number, reset: boolean, abiliti
   }
   c.translate(0, footer); c.font = `italic bold 19px ${serif}`;
   if (touch) {
-    c.fillStyle = P.ink; c.fillText('Tap the play button at top right to resume', 0, 0, 424);
+    const cueY = w < 550 || tall ? Math.min(0, (h / 2 - 64) / scale - footer) : 0;
+    c.fillStyle = P.ink; c.fillText('Tap the play button at top right to resume', 0, cueY, 424);
   } else {
     // Each pair is centred and fits the 480-unit portrait sheet.
     c.fillStyle = P.enemyRedDark;
