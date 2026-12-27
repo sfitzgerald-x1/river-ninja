@@ -159,7 +159,10 @@ export class TempleKit extends GardenEdgeKit {
     // rounded shade is the furthest projection, 14 cm beyond the stone.
     this.paperLamp(w/2,head-.55,d/2-.44);
     const leaves=deckMaples();
+    // Turn the drift and its offset together along the long edge of the deck.
+    if(d>w) this.yaw=Math.PI/2;
     this.add(leaves,'#e29f42',.35,h,-.64,1,1,1);
+    this.yaw=0;
     leaves.dispose();
   }
 
