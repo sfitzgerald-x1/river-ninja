@@ -97,7 +97,7 @@ describe('the wider autumn', () => {
     expect(room.y - up, 'the upper room').toBeGreaterThan(72);
     const balcony = [[0, 6.4], [7.6, 6.4], [7.6, 0], [-7.6, 0], [0, -6.4]].map(([a, b]) => on(x + a, z + b, 73.5));
     expect(balcony.every((q) => Math.abs(q.y - room.y) < 0.1), 'the balcony lies level with the room').toBe(true);
-    for (const [name, from, to] of [['down to the lawn', room, lawn], ['down to the far west', room, west], ['up', lawn, room], ...balcony.flatMap((q, i) => [[`balcony ${i + 1}, down`, q, lawn], [`balcony ${i + 1}, up`, lawn, q]] as const)] as const) {
+    for (const [name, from, to] of [['down to the lawn', room, lawn], ['down to the far west', room, west], ['up', lawn, room], ['up from the far west', west, room], ...balcony.flatMap((q, i) => [[`balcony ${i + 1}, down`, q, lawn], [`balcony ${i + 1}, up`, lawn, q]] as const)] as const) {
       const planner = indoorPlanner(inside);
       let way: ReturnType<typeof planner.path> = 'unknown';
       for (let n = 0; way === 'unknown' && n < 6000; n++) way = planner.path(from, to, 1 + n * FIXED_DT);
