@@ -166,6 +166,11 @@ export const MAP_EDITIONS: readonly MapEdition[] = [
     news: "Autumn in the temple's garden is more than twice as wide, and there is a breath between its waves.",
     // the Lady (3084) and her archers (3085-3087) went with the pagoda, one of them onto the platform by the lake; the old hall and lane are garden now
     changed: { ids: [[3084, 3087]], rebuilt: [box3(-58, 70, 818, 29, 110, 854)] },
+  },  {
+    edition: 23,
+    news: 'A sorceress guards the stables before the fortress now.',
+    // she took the sorcerer's place among the four who hold the main gate (gate 20). Whoever is past the gate stays past it
+    changed: { ids: [[2251, 2251]] },
   },
 ];
 
