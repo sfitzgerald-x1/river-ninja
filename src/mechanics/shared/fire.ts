@@ -199,6 +199,10 @@ function createFireField(): FireField {
         else p.age = ctx.time - p.born; // a `grace` patch: one clock for the warning, the view's age and the expiry
         if (p.age >= p.duration - 1e-9) end(ctx, i);
       }
+      if (!patches.length) { // (nearly every step of the game: nothing below could find anybody)
+        burning.clear();
+        return;
+      }
       const anyGrace = patches.some((p) => p.grace !== undefined);
       const seen = new Set<number>();
       /** per `grace` patch: the bodies found inside it this step (the others are dropped from its `inside`) */

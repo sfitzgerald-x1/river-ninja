@@ -1417,9 +1417,14 @@ export class SorceressActor implements EnemyActor, PressureArcher {
         for (let t = win.from; t < win.to + 0.1; t += 0.1) if (!sq.canSlash(this.id, Math.min(t, win.to), ctx.time)) return no('blow spacing');
       }
       this.elig.admitAt = ctx.time;
-      // (the far lane's next turn is hers by the caster's share: the archers' budget does not keep her from it)
-      if (!sq.turn?.farDue(this.id, ctx.time) && !maySlot(ctx.physics, ctx.actors, this, p.id, ctx.time, ctx.dt, false, warning + lasts + SORCERER.turnTail)) return no('turn');
-      if (!sq.requestThrow(this.id)) return no('throw token');
+      // In a two-lane heart battle, a caster on the blades' lane (outside lanes.far) answers to the shared turn alone; the archers' budget and throw token do not refuse her.
+      const farLane = battleOf(ctx.level, this.groupId)?.lanes?.far;
+      const bladesLane = !!sq.turn && !!farLane && !farLane.includes(this.id);
+      if (!bladesLane) {
+        // (the far lane's next turn is hers by the caster's share: the archers' budget does not keep her from it)
+        if (!sq.turn?.farDue(this.id, ctx.time) && !maySlot(ctx.physics, ctx.actors, this, p.id, ctx.time, ctx.dt, false, warning + lasts + SORCERER.turnTail)) return no('turn');
+        if (!sq.requestThrow(this.id)) return no('throw token');
+      }
     }
     if (sheltered) this.answers.shift();
     this.waiting = null;

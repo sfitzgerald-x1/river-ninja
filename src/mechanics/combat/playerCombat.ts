@@ -1280,20 +1280,23 @@ export class PlayerCombat implements PlayerCombatModule {
     let telegraph = false;
     let lockable = 0;
     for (const o of ctx.actors) {
-      if (o === self || !o.alive() || o.faction === self.faction || untargetableNow(o) || hiddenPhantom(o)) continue;
+      if (o === self || !o.alive() || o.faction === self.faction || untargetableNow(o)) continue;
       const c = chestOf(o);
       const dx = c.x - me.x;
       const dz = c.z - me.z;
       // beyond every range below (squared, with a 1e-6 margin): skipped without its view or Math.hypot (both allocate);
       // anything nearer is judged exactly as before
       const dy = c.y - me.y;
-      if (dx * dx + dy * dy + dz * dz > CUE_SCAN_RANGE * CUE_SCAN_RANGE * (1 + 1e-6)) continue;
+      if (dx * dx + dy * dy + dz * dz > CUE_SCAN_RANGE * CUE_SCAN_RANGE * (1 + 1e-6) || hiddenPhantom(o)) continue;
       const h = Math.hypot(dx, dz);
       const d3 = Math.hypot(dx, c.y - me.y, dz);
-      const tel = o.view().telegraph;
-      if (d3 > Math.max(COMBAT.lockRange, 25, tel ? TELEGRAPH_REACH[tel] : 0)) continue;
+      // (his view only where it decides something: beyond the other ranges, or once he is seen)
+      const near = d3 <= Math.max(COMBAT.lockRange, 25);
+      let tel = near ? undefined : o.view().telegraph;
+      if (!near && d3 > (tel ? TELEGRAPH_REACH[tel] : 0)) continue;
       const seen = this.inSight(ctx, me, o, c);
       if (!seen) continue;
+      if (near && !telegraph) tel = o.view().telegraph;
       // charge: an ALERT hostile close, in sight and at the player's level (one a spin could actually meet)
       if (h <= 6 && Math.abs(c.y - me.y) <= COMBAT.spin.halfHeight + 0.9 && o.awareness() === 'alert') fight = true;
       // dodge: a wind-up in sight whose attack can reach the player from where it stands
