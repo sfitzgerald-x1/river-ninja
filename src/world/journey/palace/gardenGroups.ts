@@ -46,7 +46,7 @@ const CLASS: ReadonlyMap<number, Class> = new Map<number, Class>([
   ...[...SUMMER_ROW.map((m) => m.id), ...AUTUMN_IDS.reds, ...SIEGE_IDS.guards, ...SIEGE_IDS.reds, ...SIEGE_IDS.back.reds, ...SPRING_IDS.storm, ...SPRING_IDS.reds].map((id): [number, Class] => [id, 'blade']),
   ...[...SPRING_IDS.whites, ...SIEGE_IDS.whites, ...SIEGE_IDS.back.whites].map((id): [number, Class] => [id, 'phantom']),
   ...[...SPRING_IDS.bows, ...SIEGE_IDS.bows, ...SIEGE_IDS.back.bows, ...AUTUMN_IDS.bows].map((id): [number, Class] => [id, 'archer']),
-  ...[...AUTUMN_IDS.whites, AUTUMN_IDS.extra.id, ...WINTER_CLASS.phantom].map((id): [number, Class] => [id, 'phantom']),
+  ...[...AUTUMN_IDS.whites, ...WINTER_CLASS.phantom].map((id): [number, Class] => [id, 'phantom']),
   ...WINTER_CLASS.blade.map((id): [number, Class] => [id, 'blade']), ...WINTER_CLASS.archer.map((id): [number, Class] => [id, 'archer']), ...WINTER_CLASS.wisp.map((id): [number, Class] => [id, 'wisp']),
   ...GROUPS.flatMap((g) => C[g].posted.map((id): [number, Class] => [id, 'archer'])),
 ]);
@@ -328,9 +328,9 @@ export function placeGardenGroups(level: Level): Battle {
       ...(g === 1 ? {} : { mains: g === 2 ? M.mains : g === 3 ? [3084] : N.mains, maxAlive: g === 3 ? A.maxAlive : g === 4 ? N.maxAlive : 16 }),
       // (WINTER: the reds after the entrance, a restore as the first blade falls, the lake 3 s after the second, and one more as the wraith has lost a life)
       ...(g === 4 ? { tides: N.tides, later: N.later, swell: N.swell, leaves: [...WINTER_CLASS.archer] } : {}),
-      // (AUTUMN: her fighters come in seven tides, `AUTUMN_TIDES`, the first two with the entrance: out of the gate behind her wave, and from the shore. SHE STANDS BY until nine reds are down, `leaderHold`: she begins nothing, no wisp rises, and
+      // (AUTUMN: her fighters come in seven tides, `AUTUMN_TIDES`, the first two with the entrance: out of the gate behind her wave, and from the shore. SHE STANDS BY until nine reds are down or the third tide comes out, `leaderHold`: she begins nothing, no wisp rises, and
       // she parries whatever he strikes or throws at her. No refill. It ends as spring and summer do, when she and every blade are down; the archers break off)
-      ...(g === 3 ? { ends: 'all' as const, leaves: [...C[3].posted, ...A.bows], whitesUp: A.whites.length + 1, leaderHold: { id: C[3].keepers[0], fallen: [...A.reds], count: A.ladyAt }, tides: A.tides, later: [{ ids: [A.extra.id], from: ['autumn-door'], after: A.extra.after, when: { kind: 'fallenCount' as const, ids: [...A.reds], count: A.extra.at } }] } : {}),
+      ...(g === 3 ? { ends: 'all' as const, leaves: [...C[3].posted, ...A.bows], whitesUp: A.whites.length, leaderHold: { id: C[3].keepers[0], fallen: [...A.reds], count: A.ladyAt, withTide: AUTUMN_IDS.ladyWith }, laneGap: 2, tides: A.tides } : {}),
       // (SPRING: the Butcher leaps in as the opening's end (the user, 25 Dec) and fights from the first second; the lieutenant comes as he falls, and his fall restores the crowd once)
       // (THE TIDES, as in summer: `gardenWaves.ts`, SPRING_TIDES. `whitesUp`: a white of the tide before may still stand as the next one comes)
       // (`leaves`: spring's walk, whoever comes back for it and the tides' archers never keep it open; summer waits for every blade, only its archers break off, the Mechanics Lead)

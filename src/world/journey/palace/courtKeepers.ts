@@ -53,11 +53,11 @@ export const COURT_POSTS: readonly GarrisonPost[] = [
   post(3080, 'wanderer', P.ronin[0], P.lake.ice, P.ronin[1]),
   // the berserker in his yard, behind the shut leaves and facing them
   post(3081, 'berserker', GATE.x + BEHIND_HIS_GATE, P.floor, GATE.z, { to: [GATE.x, GATE.z] }),
-  // the sorceress on the balcony's north-east corner, and her three archers: from here they see the path best between the railing's bars
+  // the sorceress on the balcony's north-east corner, two of her archers beside her and one on the moon-viewing platform by the lake: each where she stands as autumn opens (gardenGroups.ts)
   onBalcony(3084, SORCERESS, 8.7, 7.3),
-  onBalcony(3085, 'archer', 8.7, 5),
-  onBalcony(3086, 'archer', 6.4, 7.3),
-  onBalcony(3087, 'archer', 4, 7.3),
+  onBalcony(3085, 'archer', 6.4, 7.3),
+  post(3086, 'archer', (P.bowStand.x0 + P.bowStand.x1) / 2, P.floor + P.bowStand.high, (P.bowStand.z0 + P.bowStand.z1) / 2 - 1.2, { walk: true }),
+  onBalcony(3087, 'archer', 8.7, 3.3),
   // two archers on the walk over the berserker's gate, facing the open ground
   onWalk(3088, walkSouth),
   onWalk(3089, walkNorth),

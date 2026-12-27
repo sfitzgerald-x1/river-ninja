@@ -190,10 +190,10 @@ export function summerCrowd(level: Level): SiegeCrowd | null {
  *  until `ladyAt` reds are down (the user's "the ninth"), and only then her three wisps rise. All but the pagoda's four archers are fodder; her wisps are the game's `GardenWisps` */
 export const AUTUMN_IDS = {
   reds: [3108, 3109, ...run(3256, 4), ...run(3260, 6), ...run(3330, 9)], whites: [3106, 3107, 3266, 3267], bows: run(3339, 3),
-  /** ONE WHITE MORE, of no tide (the forty of 26 Dec: the ordinary player won 20 of 20; the Mechanics Lead 7dd44c10): out of the gate at so many fallen reds, and `after` s later, so that the Lady, whose ninth it is, has shown herself first */
-  extra: { id: 3268, at: 9, after: 1 },
   /** at so many fallen reds the Lady, who stands by until then, joins */
   ladyAt: 9,
+  /** ... or as this tide comes out, whichever is first (the captain: she must not stand by for longer than 20 s; on the wider ground the ninth red fell at 21 to 22 s, the third tide comes at about 11.5) */
+  ladyWith: 3,
 } as const;
 /** THE SEVEN, each out of another place than the one before. `from`: its own; `or`: its other, if he stands too near to its own or could see them come into being there (`Battle.acts[].tides.or`). The first two come with the entrance, from two
  *  sides: out of the gate behind her wave, and from the shore. The third comes out of the gate again: over the bridge it takes five seconds more, and she would stand by for longer than the captain's 20 s. THE ARCHERS always from the shore, where the lawn lies open before them. MEASURED from 24 places the bench's player really stood in, on the drawn picture (26 Dec): behind the
@@ -212,7 +212,7 @@ export const AUTUMN_GHOST_AREAS: readonly { x0: number; z0: number; x1: number; 
 const AUTUMN_ROOM: readonly { u: number; back: number; through: number; to: P2 }[] = [
   { u: -0.55, back: -0.5, through: -0.55, to: [-1.2, 5.2] }, { u: 0.55, back: -0.5, through: 0.55, to: [1.2, 5.2] }, { u: -1.65, back: -0.5, through: -1.5, to: [-3, 4.4] }, { u: 1.65, back: -0.5, through: 1.5, to: [2.3, 2.6] },
 ];
-export interface AutumnCrowd { /** the first tide's way out of the gate, in the entrance */ row: { id: number; u: number; back: number; through: number; to: P2; after: number }[]; reds: number[]; whites: number[]; bows: number[]; tides: { of: number[][]; from: string[]; or: (string | null)[]; opening: number; entrance: true; lastManSec: number; afterMains: true }; /** the white who comes by himself */ extra: { id: number; at: number; after: number }; /** at how many fallen reds she joins */ ladyAt: number; hides: CrowdHide[]; maxAlive: number }
+export interface AutumnCrowd { /** the first tide's way out of the gate, in the entrance */ row: { id: number; u: number; back: number; through: number; to: P2; after: number }[]; reds: number[]; whites: number[]; bows: number[]; tides: { of: number[][]; from: string[]; or: (string | null)[]; opening: number; entrance: true; lastManSec: number; afterMains: true }; /** at how many fallen reds she joins */ ladyAt: number; hides: CrowdHide[]; maxAlive: number }
 /** Autumn's crowd on the finished level, or null if the garden is not built. */
 export function autumnCrowd(level: Level): AutumnCrowd | null {
   if (!level.solids.some((s) => s.tag === doorTag(3))) return null;
@@ -222,7 +222,7 @@ export function autumnCrowd(level: Level): AutumnCrowd | null {
   return {
     row: [...first.reds, first.fourth].map((id, i) => ({ id, ...AUTUMN_ROOM[i], after: i < 2 ? 0 : 0.3 })), reds: [...I.reds], whites: [...I.whites], bows: [...I.bows],
     // (`afterMains`, the captain, 26 Dec: once the Lady is down each tide shows its sign as soon as the one before is out. A tide's last two or three fell in one step, and the sign and the way in left 4 to 5 s with nobody at him)
-    tides: { of: AUTUMN_TIDES.map((t) => [...t.reds, t.fourth]), from: AUTUMN_TIDES.map((t) => t.from), or: AUTUMN_TIDES.map((t) => t.or ?? null), opening: 2, entrance: true, lastManSec: 3, afterMains: true }, extra: { ...I.extra }, ladyAt: I.ladyAt,
+    tides: { of: AUTUMN_TIDES.map((t) => [...t.reds, t.fourth]), from: AUTUMN_TIDES.map((t) => t.from), or: AUTUMN_TIDES.map((t) => t.or ?? null), opening: 2, entrance: true, lastManSec: 3, afterMains: true }, ladyAt: I.ladyAt,
     hides: [
       { id: 'autumn-door', at: { x: D.mid, y, z: (D.inside.z0 + D.inside.z1) / 2 }, exit: { x: D.mid, y, z: D.face + 4 }, maxAtOnce: 4, sign: 'door' },
       // (out from behind the two maples on the lake's shore, opposite the gate: two behind each, in his line)
