@@ -3747,6 +3747,11 @@ export class ArcherActor implements EnemyActor, PressureArcher {
     // (the zones, the answer rule, the fort's hold and the squad's books are all evaluated first, in drawAdmits and before
     // it: an archer that may not draw holds no slot and waits in no queue)
     if (!this.drawAdmits(ctx, bow, chest)) return false;
+    // (Lead c9419562: ask the exact stopShort=0 arc BEFORE maySlot/myTurn so an arc-blocked bow never asks or hogs the far lane)
+    const params = this.arrowParams();
+    const arcShot = solveShot(bow, chest, params);
+    flightCheckStats.calls++;
+    if (!arcShot.reachable || !flightClear(ctx.physics, bow, arcShot.vel, arcShot.flight, 0, params)) return false;
     this.elig.admitAt = ctx.time;
     // PRESSURE (1): the budget — at most PRESSURE.k archers of any group at one target (from afar one: PRESSURE.far); the longest-waiting takes the next
     const tgt = ctx.player ? ctx.player.id : null;
@@ -3759,11 +3764,6 @@ export class ArcherActor implements EnemyActor, PressureArcher {
       return false;
     }
     if (!this.myTurn(ctx, drawDur)) return false; // (a battle: one warning at a time)
-    // (Lead 85d743f5 Step B.4: ask the exact stopShort=0 arc LAST, predicting both lockShot(0.6) and loose(0))
-    const params = this.arrowParams();
-    const arcShot = solveShot(bow, chest, params);
-    flightCheckStats.calls++;
-    if (!arcShot.reachable || !flightClear(ctx.physics, bow, arcShot.vel, arcShot.flight, 0, params)) return false;
     this.beginTurn(ctx, drawDur + (this.longBow() ? ARCHER.longBow.arrowLife : ARCHER.arrowLife));
     this.slotTo = tgt;
     this.drawIsAnswer = false;
