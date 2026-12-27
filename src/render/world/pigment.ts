@@ -234,7 +234,24 @@ export function washMaterial(field: T.Texture, b: Backdrop, terrain = false, spi
                 }
               }
               if(instanceColor.r>=1. && instanceColor.r<3.) tint.b=.99*position.y;
-              tint.b+=instanceColor.r;
+              if(instanceColor.r<0. && abs(color.a*255.-6.)<.5) {
+                // Reuse the four existing cap rings. Paint one taper up
+                // through the first whorls; keep the instance matrix and
+                // its contact, sight and shadow proxies exactly as planted.
+                bool cedar=instanceColor.r < -32.;
+                float extra=-instanceColor.r-(cedar ? 32. : 0.);
+                float t=clamp((position.y-1.)/.14,0.,1.);
+                float h=instanceMatrix[1].y;
+                float y=min(local.y,1.)*h+t*extra;
+                float soil=instanceColor.b*h;
+                float base=instanceColor.g<0. ? soil+1.5 : h;
+                if(y>base) {
+                  float u=clamp((y-base)/(h+extra-base),0.,1.);
+                  local.y=y/h;
+                  local.xz=(color.rg-.5)*mix(.99,.028,u);
+                }
+                if(cedar) tint.b+=3.;
+              } else tint.b+=instanceColor.r;
               // Blue on marked run faces is the banner's height above the
               // base in metres. The chalk keeps its size even on 20m cliffs.
               if(instanceColor.b>0. && abs(color.a*255.-15.)<.5 && color.b>.25) {

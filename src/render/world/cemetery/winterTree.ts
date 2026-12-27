@@ -67,7 +67,9 @@ export function winterTree(pos:Vec3,field:T.Texture,height=21,radius=1.32) {
     }
   }
   const trunk=[new V(0,-.48,0),new V(0,.2,0),new V(.054,1.8,-.05),new V(-.18,3.23,.03),new V(.34,4.43,-.07),new V(.86,6.32,-.22),new V(-.26,8.3,.44),new V(.12,10.5,.04),new V(-.55,13,.21)];
-  limb(trunk,[1.4,1.05,.91,.81,.67,.56,.44,.31,.09],36);
+  // Start tapering before the shoulder leaves the collision sleeve. A
+  // cylinder-clamped knot otherwise widens again as the centreline bends.
+  limb(trunk,[1.4,1.05,.885,.79,.67,.56,.44,.31,.09],36);
   for(let i=0;i<13;i++) {
     const a=2.4*i;
     const reach=r.range(2.42,3.08),fork=arm(a+.23,1.48,-.054);

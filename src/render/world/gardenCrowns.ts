@@ -4,13 +4,14 @@ import type { GardenKind } from '../../world/journey/palace/gardenBig';
 import { GARDEN_BIG as plan } from '../../world/journey/palace/gardenBig';
 import { bigTrunkRadius, type BigTree } from '../../world/journey/palace/gardenLayouts';
 import type { readForest } from './nature';
-import { gardenBole, ginkgo, pondCherry, seatCrown, snowyFork } from './gardenSpecimens';
+import { gardenBole, ginkgo, pondCherry, seatCrown, snowyFork, snowySpine } from './gardenSpecimens';
 import { sprig } from './sprig';
 import { sakura, sakuraFork } from './sakura';
 import { plantGeometry } from './trees';
 import { lowSpray } from './gardenTreeLod';
 import { boughBrush, hangingCherry } from './cherryBoughs';
 import { cherryTrunk } from './cherryTrunk';
+import { tuckPine } from './treeLeader';
 
 export type GardenForest=Awaited<ReturnType<typeof readForest>>;
 const heights:Record<GardenKind,number>={summerWood:10.7,summer:9,cedar:12.1,red:10,gold:10,den:10,ginkgo:11.15,
@@ -84,7 +85,7 @@ function crown(t:BigTree,kit:GardenForest,variant:number,sprays:T.Vector4[]):{br
       const leaf=parts.find(p=>p.material.alphaTest)!.geometry.clone();
       branch.computeBoundingBox();
       const dy=-branch.boundingBox!.min.y;
-      return {branch:branch.translate(0,dy,0),leaf:leaf.translate(0,dy,0)};
+      return {branch:tuckPine(branch).translate(0,dy,0),leaf:leaf.translate(0,dy,0)};
     }
     case 'trail': case 'wall': {
       const {branch,leaf}=sakura(seed,kind==='wall');
@@ -173,8 +174,21 @@ export function nearCrown(t:BigTree,kit:GardenForest,variant:number) {
   for(const g of [branch,leaf]) if(g) {g.computeBoundingBox();size.union(g.boundingBox!);}
   const span=size.getSize(new T.Vector3()),w=t.width/Math.max(span.x,span.z),h=(gardenHeight(t)-fork)/size.max.y;
   const lead=t.kind==='weeping'?new T.Vector3(-.15,0,.82):new T.Vector3();
+  // Follow the authored bends rather than planting a straight shaft through
+  // the winter elder. The wall-side trees share the crown's height remap.
+  const bare=t.kind==='bare'||t.kind==='elder';
+  const spine=bare ? snowySpine.slice(1).map(p=>new T.Vector3(p.x*w,fork+p.y*h,p.z*w)) : undefined;
+  const evergreen=t.kind==='pine'||t.kind==='giantPine'||t.kind==='cedar';
+  const tip=spine?.at(-1)?.y ?? (evergreen?gardenHeight(t)*.92:0);
   const bole=t.kind==='great'?cherryTrunk(t.seed,plan.tiers.high-plan.floor):
-    gardenBole(t.seed,r,fork,lead,t.season==='winter').rotateY(yaw);
+    gardenBole(t.seed,r,fork,lead,t.season==='winter',tip,spine).rotateY(yaw);
+  if(spine) {
+    // Each old upright was a four-sided stroke with two rings.
+    const firstBough=(snowySpine.length-1)*4*2;
+    branch.setIndex(Array.from(branch.index!.array).filter(i=>i>=firstBough));
+    clearSkirt(t,bole);
+    bole.computeVertexNormals();
+  }
   const foot=bole.attributes.position;
   for(let i=0;i<foot.count;i++) if(foot.getY(i)===0) foot.setY(i,-.12);
   for(const g of [branch,leaf]) if(g) {
@@ -209,7 +223,7 @@ export function nearCrown(t:BigTree,kit:GardenForest,variant:number) {
   }
   if(!branch.attributes.color) {
     const a=new T.Float32BufferAttribute(new Float32Array(3*branch.attributes.position.count),3);
-    const c=new T.Color('#452f30');
+    const c=new T.Color(t.season==='winter'?'#382f35':'#483433');
     for(let i=0;i<a.count;i++) a.setXYZ(i,c.r,c.g,c.b);
     branch.setAttribute('color',a);
   }
