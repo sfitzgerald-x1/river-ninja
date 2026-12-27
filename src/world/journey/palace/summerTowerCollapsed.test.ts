@@ -16,8 +16,8 @@ describe('summer tower option B (collapsed ivy flanks)', () => {
     const L = buildJourney(1), ph = new PhysicsWorld(L), up = palaceLift(L);
     const sim = new Sim(L);
     const P = GARDEN_PLAN.tower.platforms;
-    const blocks = GARDEN_PLAN.tower.collapsed;
-    expect(L.solids.filter((s) => s.tag === TOWER_PARTS.collapse).length).toBe(6);
+    const blocks = GARDEN_PLAN.tower.collapsed.filter((b) => b.kind === 'landing');
+    expect(L.solids.filter((s) => s.tag === TOWER_PARTS.collapse).length).toBe(GARDEN_PLAN.tower.collapsed.length);
 
     // Check slideTop & capExit around the tower (zero tower problems)
     const st = slideTopProblems(L).filter((m) => m.includes('summer-tower'));
@@ -113,13 +113,16 @@ describe('summer tower option B (collapsed ivy flanks)', () => {
         const py = pl.pos.y - up;
         const tier = py < 71.3 ? 0 : py < 74.8 ? 1 : 2;
         const blk = fBlocks[tier];
-        // On the staggered north flank, step onto the L1/L2 terrace in front of N2/N3 before hopping up
+        // On staggered tiers, step along the terrace to face the next tier's block before hopping up
+        const needW2 = flank === 'west' && tier === 1 && py < 72.0 && pl.pos.z > 845.6;
+        const needW3 = flank === 'west' && tier === 2 && py < 75.5 && pl.pos.z > 843.6;
         const needStage = flank === 'north' && tier === 1 && py < 72.0 && pl.pos.x > 88.8;
         const needStage2 = flank === 'north' && tier === 2 && py < 75.5 && pl.pos.x < 89.8;
-        const tx = needStage ? 87.3 : needStage2 ? 91.1 : (flank === 'west' ? blk.rect.x1 + 1.0 : (blk.rect.x0 + blk.rect.x1) / 2);
-        const tz = needStage ? 853.3 : needStage2 ? 852.6 : (flank === 'west' ? (blk.rect.z0 + blk.rect.z1) / 2 : blk.rect.z0 - 1.0);
+        const staging = needW2 || needW3 || needStage || needStage2;
+        const tx = needW2 ? 81.8 : needW3 ? 85.1 : needStage ? 87.3 : needStage2 ? 91.1 : (flank === 'west' ? blk.rect.x1 + 1.0 : (blk.rect.x0 + blk.rect.x1) / 2);
+        const tz = needW2 ? 844.7 : needW3 ? 842.4 : needStage ? 853.3 : needStage2 ? 852.6 : (flank === 'west' ? (blk.rect.z0 + blk.rect.z1) / 2 : blk.rect.z0 - 1.0);
         const yaw = Math.atan2(tx - pl.pos.x, tz - pl.pos.z);
-        const wantJump = !needStage && !needStage2 && pl.motor.grounded && py < 78.3 && step % 8 === 0;
+        const wantJump = !staging && pl.motor.grounded && py < 78.3 && step % 8 === 0;
         const down: Action[] = ['forward', 'sprint'];
         const pressed: Action[] = wantJump ? ['jump'] : [];
         sim.step(scriptedInput(down, pressed, [], yaw), 1 / 60);
@@ -152,9 +155,25 @@ describe('summer tower option B (collapsed ivy flanks)', () => {
       expect(Math.abs(lp.low.y - ph.groundHeight(lp.low.x, lp.low.z, lp.low.y + 1.5).y), `leap ${i} low`).toBeLessThanOrEqual(0.02);
       expect(Math.abs(lp.high.y - ph.groundHeight(lp.high.x, lp.high.z, lp.high.y + 1.5).y), `leap ${i} high`).toBeLessThanOrEqual(0.02);
     }
-    for (const [i, a] of GARDEN_PLAN.tower.archers.entries()) {
-      const ay = a.top + up;
-      expect(Math.abs(ay - ph.groundHeight(a.at[0], a.at[1], ay + 1.5).y), `archer ${i}`).toBeLessThanOrEqual(0.02);
-    }
+    // Hard clearance rule (Mechanics Lead 233a4833): no leap from/to, no guard red landing, and no archer within 0.6 m of any collapsed block at that tier's height
+    const clearDist = (px: number, pz: number, r: { x0: number; z0: number; x1: number; z1: number }) =>
+      Math.hypot(Math.max(r.x0 - px, 0, px - r.x1), Math.max(r.z0 - pz, 0, pz - r.z1));
+    const checkClear = (label: string, tier: number, px: number, pz: number) => {
+      for (const blk of GARDEN_PLAN.tower.collapsed) {
+        if (blk.tier !== tier) continue;
+        expect(clearDist(px, pz, blk.rect), `${label} vs ${blk.id}`).toBeGreaterThanOrEqual(0.6);
+      }
+    };
+    GARDEN_PLAN.tower.leaps.forEach((lp, i) => {
+      checkClear(`leap${i}.from`, i, lp.from[0], lp.from[1]);
+      if (i + 1 <= 2) {
+        checkClear(`leap${i}.to`, i + 1, lp.to[0], lp.to[1]);
+        lp.reds.forEach((rd, j) => checkClear(`leap${i}.red${j}`, i + 1, rd[0], rd[1]));
+      }
+    });
+    GARDEN_PLAN.tower.archers.forEach((a, i) => {
+      const tier = a.top === 71.5 ? 1 : 2;
+      checkClear(`archer${i}`, tier, a.at[0], a.at[1]);
+    });
   });
 });

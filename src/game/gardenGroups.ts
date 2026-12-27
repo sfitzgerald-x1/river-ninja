@@ -1591,6 +1591,7 @@ export function createGardenGroupsBattle(opts: GardenGroupsOptions): GardenGroup
       // Shot 3 (2.10..3.20 s): wider low shot showing Lord + all 3 ledges as leaves tear off, guards draw, title card appears (upper-left free).
       // Shot 4 (3.20..4.00 s): Summer's stone gate bursts open with reds storming out, then hard cut back behind player.
       const up = palaceLift(sim.level), L = (x: number, y: number, z: number): Vec3 => ({ x, y: y + up, z });
+      // `dy`: offset from the 78.5 m top height the entrance shots were originally framed at
       const topY = GARDEN_PLAN.tower.platforms[2].top, dy = topY - 78.5;
       const start = L(95.5, topY, 843.5), edge = L(88.4, topY, 847.9);
       const faceYaw = yawOf({ x: 31 - edge.x, y: 0, z: 866 - edge.z });
