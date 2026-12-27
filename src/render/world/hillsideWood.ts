@@ -20,6 +20,15 @@ const banks:Bank[]=[
   {x0:111,x1:149,z0:312,z1:423,low:61,high:119,seed:820,step:2.14},
   // The slope looking downriver from the watch roof.
   {x0:126,x1:147,z0:423,z1:532,low:62,high:114,seed:27384,step:1.92},
+  // Over the hunt's bamboo floor and outboard of its two loops.
+  {x0:-104,x1:-27,z0:532,z1:686,low:79,high:130,seed:758,step:2.64},
+  {x0:107,x1:149,z0:532,z1:696,low:78,high:133,seed:859,step:2.56},
+  // The palisade, stables and outer shoulders of the temple pass.
+  {x0:-117,x1:-42,z0:686,z1:864,low:93,high:145,seed:860,step:2.68},
+  {x0:91,x1:148,z0:696,z1:868,low:94,high:147,seed:861,step:2.62},
+  // Beyond the garden walls. Leave the entire saddle behind the boss open.
+  {x0:-134,x1:-52,z0:864,z1:975,low:107,high:151,seed:862,step:2.7},
+  {x0:64,x1:147,z0:868,z1:975,low:109,high:151,seed:863,step:2.78},
 ];
 
 const maple=[0xb43220,0xc94425,0xe66d23,0xe19a2d,0x9c2621];
@@ -28,14 +37,16 @@ const green=[0x375e40,0x547355,0x36584a,0x678044];
 
 // Stagger whole crowns across 30 m instead of tinting opposite sides of
 // one tree differently. Keep the same scatter on touch and desktop.
-function canopy(z:number,draw:number) {
+const cedar=[0x274345,0x476061,0x364a4b];
+export function canopy(z:number,draw:number) {
+  if(z>525+(draw-.5)*30)return cedar;
   if(z<245+(draw-.5)*30)return green;
   return maple;
 }
 
 export interface Copse {
   x:number; y:number; z:number; w:number; ink:number; frost:number;
-  height:number; pine:boolean;
+  height:number; pine:boolean; snowy:boolean;
 }
 
 export function plantBanks(level:Level,terrain:Heightfield,blocked:(x:number,y:number,z:number)=>boolean,
@@ -43,7 +54,7 @@ export function plantBanks(level:Level,terrain:Heightfield,blocked:(x:number,y:n
   const protectedSpots=level.spawns.enemies.flatMap(e=>[e.pos,...e.patrol??[]]);
   for(const p of level.checkpoints??[])if(p.shrine)protectedSpots.push(p.pos);
   for(const bank of banks) {
-    const {x0,x1,z0,z1,low,high,step}=bank,r=new Rng(bank.seed);
+    const {x0,x1,z0,z1,low,high,step}=bank,r=new Rng(bank.seed),winter=new Rng(7919*bank.seed);
     for(let v=z0;v<z1;v+=step*1.33)for(let u=x0;u<x1;u+=step*.76) {
       const x=u+r.range(-.32,.32)*step,z=v+r.range(-.54,.54)*step,y=terrain.height(x,z);
       if(y<low||y>high||onCrag(x,z))continue;
@@ -53,14 +64,18 @@ export function plantBanks(level:Level,terrain:Heightfield,blocked:(x:number,y:n
       if(slope<53||slope>77||blocked(x,y,z))continue;
       if(protectedSpots.some(p=>(x-p.x)**2+(z-p.z)**2<12*12))continue;
       const fold=Math.sin(.36*z-.2*x)+.65*Math.sin(.42*x+.14*z)+.3*Math.sin(.88*z);
-      const frost=T.MathUtils.clamp((y-90)/25,0,1);
+      const frost=T.MathUtils.clamp((y-(z>532?119:90))/25,0,1);
       if(fold+r.range(-.4,.45)<-1.33+frost*.75)continue;
       const w=r.range(2.14,3.4)*(1+.08*fold-.18*frost);
       const swale=Math.sin(.15*z-.11*x)+.43*Math.sin(.46*z+.32*x);
       const colors=canopy(z,r.next());
       const ink=r.pick(swale<-.87&&colors===maple?umber:colors);
       const pine=r.chance(.15),height=pine?w*r.range(2.5,4.2):r.chance(.25)?w*r.range(2.1,3.1):0;
-      plant({x,y,z,w,ink,frost,height,pine});
+      const snowy=colors===cedar;
+      // Spend the snow budget on whole trees. Thin placements rather
+      // than changing the shape of any whorl as the camera approaches.
+      if(snowy&&!winter.chance(.256))continue;
+      plant({x,y,z,w,ink,frost,snowy,height:snowy?w*(4.2+fold*.4):height,pine:snowy?swale>-.95:pine});
     }
   }
 }
@@ -73,7 +88,7 @@ export function windowBank(mesh:T.Mesh,reach:number) {
   const g=mesh.geometry,index=g.index!,p=g.attributes.position,point=new T.Vector3();
   const strips=new Map<number,{bounds:T.Box3;indices:number[]}>();
   for(let j=0;j<index.count;j+=3) {
-    const z=Math.floor(p.getZ(index.getX(j))/12);
+    const z=Math.floor(p.getZ(index.getX(j))/8);
     let strip=strips.get(z);
     if(!strip)strips.set(z,strip={bounds:new T.Box3(),indices:[]});
     for(let k=j;k<j+3;k++) {
