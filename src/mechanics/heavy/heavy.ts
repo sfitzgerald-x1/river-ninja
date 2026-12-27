@@ -429,6 +429,8 @@ export class HeavyActor implements EnemyActor {
   private climbStretched = false;
   /** EnemySpawn.guardBox, read as he backs away from a Berserk, for a way up and while his leash is stretched; and the posts of the other groups (looked up once). */
   private readonly guardBox: Box3 | null;
+  private readonly postGround: readonly Box3[] | null;
+  private signHidden = false;
   private otherPosts: readonly Vec3[] | null = null;
   pos: Vec3;
   vel: Vec3 = { x: 0, y: 0, z: 0 };
@@ -620,6 +622,7 @@ export class HeavyActor implements EnemyActor {
     this.groupId = spawn.groupId;
     this.gardenLeader = spawn.gardenLeader;
     this.guardBox = spawn.guardBox ?? null;
+    this.postGround = spawn.guardBox ? [spawn.guardBox] : null;
     this.pos = { ...spawn.pos };
     this.post = { ...spawn.pos };
     this.yaw = this.wantYaw = this.postYaw = spawn.yaw;
@@ -1401,9 +1404,9 @@ export class HeavyActor implements EnemyActor {
   update(ctx: SimContext): void {
     if (this.drills) this.drillTime = ctx.time;
     if (this.entrance) return this.runEntrance(ctx, this.entrance);
-    if (!ctx.level.battles || this.retired || this.inert || !this.bound(ctx)) return this.step(ctx);
+    if (this.retired || this.inert || (!this.postGround && !this.bound(ctx))) return this.step(ctx);
     const from = { ...this.pos };
-    this.held = heldGround(ctx.physics, this);
+    this.held = this.postGround ?? heldGround(ctx.physics, this);
     if (!arrivedInAct(ctx.physics, this)) this.arenaFoot = null;
     else if (this.grounded && this.inPlay(ctx, from)) this.arenaFoot = from;
     this.keeps = !this.dead && standsBy(ctx.physics, this);
@@ -1436,6 +1439,8 @@ export class HeavyActor implements EnemyActor {
     this.step(ctx);
     // (the edge stops whatever moved him, as a wall does; a lunge it stops is over, and he plants for its cut)
     if (keepOnSide(ctx, this.steer.closed, from, this, R, H) && this.action === 'active' && this.lungeTime > 0) this.lungeStopped = true;
+    // An independent guard has no turn runner. The camera may hit rock partway through a tell.
+    if (this.postGround) this.signHidden = this.action === 'windup' && !this.shown(ctx, this.pos);
     this.settleTurn(ctx);
   }
 
@@ -1965,6 +1970,11 @@ export class HeavyActor implements EnemyActor {
         : closed && battleOf(ctx.level, this.groupId)?.acts?.length
         ? (from, x, z) => closed(from, x, z) || (!inArena(world, this, x, z, from.y) && inArena(world, this, from.x, from.z, from.y))
         : closed;
+      const box = this.postGround;
+      if (box) {
+        const edge = this.steer.closed;
+        this.steer.closed = (from, x, z) => !!edge?.(from, x, z) || (!onGround(box, x, z) && onGround(box, from.x, from.z));
+      }
       // (B-RESUME) a FRESH heavy finding a different member under its id (its predecessor, removed by the game's resume)
       // inherits none of its tokens, slot, slash reservation or intervals
       const prev = this.squad.members.get(this.id);
@@ -4668,7 +4678,7 @@ export class HeavyActor implements EnemyActor {
       ...(this.entrance ? { untargetable: true } : null),
       ...(this.action === 'windup' && this.attack ? {
         telegraph: this.attack.telegraphKind,
-        ...(this.squad?.turn?.beganUnseen(this.id) ? { signHidden: true } : {}),
+        ...(this.signHidden || this.squad?.turn?.beganUnseen(this.id) ? { signHidden: true } : {}),
       } : {}),
       // commit cue: its wind-ups are never interrupted by light hits
       telegraphCommitted: !this.dead && this.action === 'windup',

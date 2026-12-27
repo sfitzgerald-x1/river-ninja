@@ -9,6 +9,7 @@ export const WINTER_CAVE = {
   z: 656,
   floor: 66.5,
   group: 2611,
+  guard: 2438,
   stone: { x: -55.1, y: 67.39, z: 671.2 },
   niche: { x: -50, y: 66.5, z: 674.2 },
 } as const;
@@ -72,6 +73,15 @@ export function cutWinterCave(level: Level, stretch: StretchRecord) {
     replaced.push({ kind: 'decor', id: d.id, by: 'winter-cave', removed: true });
     return false;
   });
+  // The turn into the chamber gives a clear view of the guard before he advances.
+  // His alarm starts in the passage, not on the bamboo path outside the rock.
+  level.spawns.enemies.push({
+    leg: 4, id: WINTER_CAVE.guard, kind: 'ninja', class: 'heavy', groupId: group,
+    pos: { x: -50, y: floor, z: 667 }, yaw: Math.PI / 2,
+    ambush: { at: { x: -44, y: floor, z: 666 }, radius: 5.5 },
+    guardBox: box3(-57, floor - 1, z - 1, -34, floor + 6.2, 675.5),
+  });
+  replaced.push({ kind: 'enemy', id: WINTER_CAVE.guard, by: 'winter-cave', added: true });
   // A quiet place (not a truce): hunters retire instead of taking places
   // round the exit. Cover both legs too, so the grace clock starts on exit.
   for (const h of level.hunts ?? [])

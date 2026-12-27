@@ -1109,7 +1109,7 @@ const hooks: LoopHooks = {
     lapseOpening();
     pickups.step(player, sim.events); // ink caches: heal one pip on touch (Level.pickups rule)
     const couldCarry = finds.max;
-    if (finds.step(player, sim.physics, sim.events)) {
+    if (finds.step(player, sim.physics, sim.events, killedIds, toast)) {
       saveDue = true; // hidden shurikens: saved in this very step
       if (finds.max === couldCarry) toast('Shurikens refilled'); // (an old run at the ceiling: the HUD's "one more" would be untrue)
     }
