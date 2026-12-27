@@ -198,9 +198,18 @@ export const GARDEN_PLAN = {
     platforms: [{ at: [90, 845.5], r: 9, top: 71.5 }, { at: [91.35, 845.74], r: 7.625, top: 75 }, { at: [92.24, 844.69], r: 6.25, top: 78.5 }] as readonly { at: P2; r: number; top: number }[],
     /** a foothold under the rim of every platform, on its deep side, strong stones: whoever finds the leap too high steps there. 1.2 m deep before the face (flown, 24 Dec: at 0.8 m he missed 2 or 3 of 12, right up against it), and 2.5 m wide along it: at 1.2 m whoever came at a sprint and a little off line ran past its side. They keep clear of the archers' posts and of the knight's take-offs. ITS TOP IS 1.3 m OVER THE FLOOR BELOW,
      *  no higher: the knight strikes 1.4 m over his feet, so whoever stays on it can be fought there (the Mechanics Lead; at 1.75 m, half the step, nothing of his landed and it was a place to rest). The rest of the step, 2.2 m, is a jump and a catch */
-    footholds: [{ rect: { x0: 80, z0: 845.75, x1: 81.5, z1: 848.25 }, top: 69.3 }, { rect: { x0: 82.8, z0: 843.3, x1: 84.3, z1: 845.8 }, top: 72.8 }, { rect: { x0: 89.9, z0: 850.4, x1: 92.4, z1: 851.85 }, top: 76.3 }] as readonly { rect: Rect; top: number }[], hold: 0.35,
-    /** the top's low broken battlement, at its outermost rim, so that 12 m of floor stay clear: `thick`, it sheds him. It stands between these bearings (0 east, 90 north), open toward the river, where they land, and in the breach */
-    battlement: { high: 0.7, thick: 0.17, walls: [[62, 84], [150, 176], [188, 214], [226, 262], [274, 312], [326, 380]] as readonly (readonly [number, number])[] },
+    footholds: [] as readonly { rect: Rect; top: number }[], hold: 0.35,
+    /** OPTION B — COLLAPSED IVY-OVERGROWN FLANKS (user pick on Astra's B.png): six fallen masonry terraces on the West & North flanks at 69.75 / 73.25 / 76.75 (+1.75 m per hop), solid down to the floor below and embedded 0.6 m into each drum (zero gap). Shared list read by both solids (`gardenTower.ts`) and art (`summerTower.ts`). */
+    collapsed: [
+      { id: 'W1', flank: 'west', tier: 0, rect: { x0: 79.1, z0: 844.6, x1: 81.6, z1: 848.6 }, base: 68.0, top: 69.75, turn: 0 },
+      { id: 'W2', flank: 'west', tier: 1, rect: { x0: 82.3, z0: 845.2, x1: 84.3, z1: 848.8 }, base: 71.5, top: 73.25, turn: 0 },
+      { id: 'W3', flank: 'west', tier: 2, rect: { x0: 84.7, z0: 844.8, x1: 86.6, z1: 848.2 }, base: 75.0, top: 76.75, turn: 0 },
+      { id: 'N1', flank: 'north', tier: 0, rect: { x0: 89.2, z0: 853.8, x1: 93.2, z1: 856.3 }, base: 68.0, top: 69.75, turn: Math.PI / 2 },
+      { id: 'N2', flank: 'north', tier: 1, rect: { x0: 85.6, z0: 851.0, x1: 89.0, z1: 852.7 }, base: 71.5, top: 73.25, turn: Math.PI / 2 },
+      { id: 'N3', flank: 'north', tier: 2, rect: { x0: 89.4, z0: 850.3, x1: 92.8, z1: 852.2 }, base: 75.0, top: 76.75, turn: Math.PI / 2 },
+    ] as readonly { id: string; flank: 'west' | 'north'; tier: 0 | 1 | 2; rect: Rect; base: number; top: number; turn: number }[],
+    /** the top's low broken battlement, at its outermost rim, so that 12 m of floor stay clear: `thick`, it sheds him. Clear above the West (155..215 deg) and North (68..125 deg) collapsed climbs, intact elsewhere */
+    battlement: { high: 0.7, thick: 0.17, walls: [[128, 152], [226, 262], [274, 312], [326, 380]] as readonly (readonly [number, number])[] },
     /** the great tree in the breach: only this trunk is solid, from the foot's floor to 2.1 m over the open top, a column to go round (24 Dec: a quarter of a metre under the rim it was a step, and a red ran on the spot there for 11 s); it sheds him. Its roots lie outside the clear floor; branches and leaves are drawn */
     trunk: { at: [97.23, 849.68] as P2, r: 0.9, top: 80.6 },
     /** its drawn crown, leaf by leaf (measured on the drawing, 25 Dec): the sorcerer neither hovers nor casts with his head in it, or nobody could see him (`Battle.canopies`) */
