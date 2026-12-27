@@ -291,7 +291,7 @@ export function placeGardenGroups(level: Level): Battle {
   const keepers = GROUPS.map((g): EnemySpawn => {
     // (HEALTH, the user on 24 Dec: the Butcher twice a berserker's, the other three seasons' leaders one and a half times)
     const id = first[g - 1], own = E.find((e) => e.id === id), base = { ...(own ?? { ...like, id }), hpMul: g === 1 ? 2 : 1.5, ...(LEADER[g] ? { gardenLeader: LEADER[g] } : {}) }, d = stage.doors[g];
-    if (g === 3) return { ...base, groupId: GARDEN_GROUP, class: 'sorceress', sorceressSeason: 'autumn', fightAt: { x: DUEL[0], y: P.floor + up, z: DUEL[1] }, sorceressGallery: { at: { x: H.lady[0], y: P.floor + H.deck + up, z: H.lady[1] }, box: box3(H.stair.x1 + H.stair.divider + 0.4, P.floor + H.deck + up - 0.2, H.z0 + 0.6, H.x1 - 0.3, P.floor + H.deck + H.roof.under + up, H.z1 - 0.6) } };
+    if (g === 3) return { ...base, groupId: GARDEN_GROUP, class: 'sorceress', sorceressSeason: 'autumn', fightAt: { x: DUEL[0], y: P.floor + up, z: DUEL[1] }, sorceressGallery: { at: { x: H.x1 + 0.55, y: P.floor + H.deck + up, z: H.lady[1] }, box: box3(H.x1 + 0.25, P.floor + H.deck + up - 0.2, H.rail.gap[0], H.x1 + 1.4, P.floor + H.deck + H.roof.under + up, H.rail.gap[1]), avoid: [box3(H.x0 - 0.4, P.floor + up - 1, H.z0 - 0.4, H.x1 + 0.05, P.floor + H.deck + H.roof.under + 4 + up, H.z1 + 0.4)] } };
     return { ...base, groupId: GARDEN_GROUP, class: CLASS.get(id), ...(g === 1 ? {} : { pos: { ...d.inside }, yaw: d.yaw }) };
   });
   level.spawns.enemies = [...E.filter((e) => !posted.includes(e.id)), ...keepers];

@@ -449,7 +449,7 @@ export interface EnemySpawn {
    *  - alarmsGroup: when true, on the step she first becomes alert she alerts every living non-standBy member of her battle group regardless of distance */
   sorceressTune?: { first?: number; waveDamage?: number; stallClock?: boolean; rest?: number; waveEvery?: number; keepsToGround?: boolean; alarmsGroup?: boolean };
   /** Optional half-HP gallery perch for a sorceress (maple hall): visible flight to `at`, fights on `box`, returns after 6 s out of reach (at most twice). Absent = today's behaviour. */
-  sorceressGallery?: { at: Vec3; box: Box3 };
+  sorceressGallery?: { at: Vec3; box: Box3; avoid?: Box3[] };
   /** Garden leader costume only: pink berserker, green heavy, or warm/cold white wanderer. Absent = ordinary colours. */
   gardenLeader?: 'spring' | 'summer' | 'winter' | 'winterAsh';
   /** For shoguns: the fort they guard. */

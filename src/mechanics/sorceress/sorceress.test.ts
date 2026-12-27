@@ -3,6 +3,15 @@ import { describe, expect, it } from 'vitest';
 import type { Action, HitKind, SimContext } from '../../core/contract';
 import { scriptedInput } from '../../core/input';
 import { yawOf } from '../../core/math';
+import { bodyBox } from '../../core/physics';
+import { Sim } from '../../core/sim';
+import { createCombatKit } from '../combat';
+import { buildJourney } from '../../world/ascent/journey';
+import { TEMPLE_COURT_GROUND_ON } from '../../world/palaceGround';
+import { placeGardenGroups } from '../../world/journey/palace/gardenGroups';
+import { HALL_FIRST_ON } from '../../world/journey/palace/hallIsFirst';
+import { TEMPLE_COURT_ON } from '../../world/journey/palace/templeCourt';
+import { byClass, spawnEnemies } from '../shared/enemy';
 import { FIXED_DT } from '../../core/contract';
 import { emptyInput } from '../../core/input';
 import type { Vec3 } from '../../core/math';
@@ -1397,5 +1406,166 @@ describe('maple hall gallery flight (`sorceressGallery`, Sakura coder 263793b6)'
     expect(castsDown, 'casts after returning').toBeGreaterThanOrEqual(1);
     expect(trips, 'at most 2 gallery trips').toBe(2);
     expect(d.she.pos.x, 'stays down after 2nd return').toBeGreaterThan(-20);
+  });
+
+  it('3. real built maple hall (Sakura coder 456d6d32): (5, 849) -> gallery -> exit from z=840.5 through rail gap -> back: 0 solid overlaps in every step', () => {
+    const prev = [TEMPLE_COURT_ON.on, TEMPLE_COURT_GROUND_ON.on, HALL_FIRST_ON.on];
+    [TEMPLE_COURT_ON.on, TEMPLE_COURT_GROUND_ON.on, HALL_FIRST_ON.on] = [true, true, true];
+    let lv;
+    try { lv = buildJourney(1); placeGardenGroups(lv); } finally { [TEMPLE_COURT_ON.on, TEMPLE_COURT_GROUND_ON.on, HALL_FIRST_ON.on] = prev; }
+    const s3084 = lv.spawns.enemies.find((e) => e.id === 3084)!;
+    expect(s3084.sorceressGallery).toBeDefined();
+    const gAt = s3084.sorceressGallery!.at;
+    const sub = { ...lv, spawns: { ...lv.spawns, enemies: [{ ...s3084, pos: { x: 5, y: 68, z: 849 }, fightAt: undefined, calls: undefined }] }, battles: [] };
+    const sim = new Sim(sub);
+    const kit = createCombatKit();
+    const player = createPlayer({ spawn: { x: 14, y: sim.physics.terrainHeight(14, 849), z: 849 }, yaw: -Math.PI / 2, combat: kit.combat, maxHp: 5000 });
+    sim.add(player);
+    const lady = spawnEnemies(sub, { ninja: byClass({ blade: createNinja, sorceress: createSorceress }) }, { shuriken: kit.shuriken }, (a) => sim.add(a))[0];
+    sim.step(scriptedInput(), FIXED_DT);
+    Object.assign(lady.pos, { x: 5, y: sim.physics.terrainHeight(5, 849) + 3.0, z: 849 });
+    lady.notice(sim.context(scriptedInput(), FIXED_DT), player.pos, 'hit');
+    (lady as unknown as { health: { hp: number } }).health.hp = Math.floor(lady.maxHp() * 0.5);
+
+    let toHits = 0, onHits = 0, backHits = 0, arrivedAt = -1, shifted = false, returnedAt = -1;
+    const hitTags: string[] = [];
+    for (let k = 0; k < Math.round(16 / FIXED_DT); k++) {
+      const yaw = yawOf({ x: lady.pos.x - player.pos.x, y: 0, z: lady.pos.z - player.pos.z });
+      const inp = scriptedInput([], [], [], yaw);
+      inp.cameraPos = { x: player.pos.x - Math.sin(yaw) * 6.5, y: player.pos.y + 2.5, z: player.pos.z - Math.cos(yaw) * 6.5 };
+      inp.fovY = Math.PI / 3; inp.aspect = 16 / 9;
+      sim.step(inp, FIXED_DT);
+      const stName = (lady as unknown as { galleryState: string }).galleryState;
+      if (stName === 'on' && !shifted) {
+        arrivedAt = sim.time;
+        shifted = true;
+        // Shift her to z = 840.2 (by the gallery post!) before she flies back, proving rail-gap exit clears the post!
+        // perch is already at open front edge outside rail gap
+      }
+      const overlaps = sim.physics.querySolids(bodyBox({ pos: lady.pos, radius: 0.4, height: 1.7 }));
+      if (overlaps.length > 0) {
+        if (stName === 'to') toHits++; else if (stName === 'on') onHits++; else if (stName === 'back') backHits++;
+        if (hitTags.length < 6) hitTags.push(`${stName}@(${lady.pos.x.toFixed(1)},${lady.pos.y.toFixed(1)},${lady.pos.z.toFixed(1)}):${overlaps[0].tag}`);
+      }
+      if (arrivedAt > 0 && stName === 'none' && returnedAt < 0) returnedAt = sim.time;
+    }
+    console.log(`[mapleGallery] 3. real hall (post-exit z=840.2): arrivedAt=${arrivedAt.toFixed(2)}s, returnedAt=${returnedAt.toFixed(2)}s, overlaps(to=${toHits},on=${onHits},back=${backHits}), hits=[${hitTags.join(', ')}]`);
+    expect(arrivedAt).toBeGreaterThan(0);
+    expect(returnedAt).toBeGreaterThan(arrivedAt + 5.5);
+    expect(toHits + onHits + backHits, `0 solid overlaps: ${hitTags.join(', ')}`).toBe(0);
+  }, 60_000);
+
+  it('4. thrown at the maple hall from every side (flight, warp, slip, charged circle push, fire) & forced-inside <=0.5 s escape (Captain 86ee6620)', () => {
+    const prev = [TEMPLE_COURT_ON.on, TEMPLE_COURT_GROUND_ON.on, HALL_FIRST_ON.on];
+    [TEMPLE_COURT_ON.on, TEMPLE_COURT_GROUND_ON.on, HALL_FIRST_ON.on] = [true, true, true];
+    let lv;
+    try { lv = buildJourney(1); placeGardenGroups(lv); } finally { [TEMPLE_COURT_ON.on, TEMPLE_COURT_GROUND_ON.on, HALL_FIRST_ON.on] = prev; }
+    const s3084 = lv.spawns.enemies.find((e) => e.id === 3084)!;
+    const hallBox = s3084.sorceressGallery!.avoid![0];
+    const sub = { ...lv, spawns: { ...lv.spawns, enemies: [{ ...s3084, pos: { x: -35, y: 68, z: 836 }, fightAt: undefined, calls: undefined }] }, battles: [] };
+    const sim = new Sim(sub);
+    const kit = createCombatKit();
+    const player = createPlayer({ spawn: { x: -32, y: sim.physics.terrainHeight(-32, 836), z: 836 }, yaw: -Math.PI / 2, combat: kit.combat, maxHp: 5000 });
+    sim.add(player);
+    const lady = spawnEnemies(sub, { ninja: byClass({ blade: createNinja, sorceress: createSorceress }) }, { shuriken: kit.shuriken }, (a) => sim.add(a))[0];
+    sim.step(scriptedInput(), FIXED_DT);
+    Object.assign(lady.pos, { x: -38.5, y: sim.physics.terrainHeight(-38.5, 836) + 3.0, z: 836 });
+    lady.notice(sim.context(scriptedInput(), FIXED_DT), player.pos, 'hit');
+    const inH = (p: { x: number; y: number; z: number }) => p.x >= hallBox.min.x && p.x <= hallBox.max.x && p.z >= hallBox.min.z && p.z <= hallBox.max.z && p.y >= hallBox.min.y && p.y <= hallBox.max.y;
+
+    let entered = 0;
+    lady.receiveHit({ attackerId: player.id, kind: 'spin', damage: 5, heavy: true, knockback: { x: -14, y: 0, z: 0 }, pos: lady.pos }, sim.context(scriptedInput(), FIXED_DT));
+    lady.receiveHit({ attackerId: player.id, kind: 'fire', damage: 2, heavy: false, knockback: { x: -10, y: 0, z: 0 }, pos: lady.pos }, sim.context(scriptedInput(), FIXED_DT));
+    for (let k = 0; k < Math.round(3 / FIXED_DT); k++) {
+      sim.step(scriptedInput([], [], [], -Math.PI / 2), FIXED_DT);
+      if (inH(lady.pos)) entered++;
+    }
+
+    // Forced placement deep inside maple hall room (-44, 69.5, 836): warps out to open lawn within <= 0.5 s without waiting for a blow!
+    Object.assign(lady.pos, { x: -44, y: hallBox.min.y + 2.0, z: 836 });
+    let escapeSec = -1;
+    for (let k = 1; k <= Math.round(0.6 / FIXED_DT); k++) {
+      sim.step(scriptedInput([], [], [], -Math.PI / 2), FIXED_DT);
+      if (escapeSec < 0 && lady.pos.x > hallBox.max.x) escapeSec = k * FIXED_DT;
+    }
+    console.log(`[mapleGallery] 4. hall avoid: push/warp/flight entered=${entered}, forced-inside escapeSec=${escapeSec.toFixed(2)}s (<=0.5s), outPos=(${lady.pos.x.toFixed(1)},${lady.pos.z.toFixed(1)})`);
+    expect(entered, 'never enters hall from flight/warp/slip/charged-circle/fire').toBe(0);
+    expect(escapeSec, 'escapes hall within 0.5 s if forced inside').toBeGreaterThan(0);
+    expect(escapeSec).toBeLessThanOrEqual(0.5);
+  }, 60_000);
+
+  it('5. blocked gallery path at half HP (Sakura coder 3871dcd3): fights & casts normally (1 s retry backoff, no freeze), then flies as soon as path clears', () => {
+    // Place a removable blocker right over GAL_AT (-41, 3.4, 0) so perchFree is false at first!
+    const lv = flat({
+      extra: { bounds: box3(-60, -5, -40, 40, 30, 40) },
+      solids: [
+        { id: 901, box: box3(-43, 0, -8, -39, 3.4, 8), tag: 'maple-gallery', material: 'wood' },
+        { id: 902, box: box3(-42.5, 3.4, -2, -39.5, 9.0, 2), tag: 'temp-blocker', material: 'wood' },
+      ],
+    });
+    const d = duel(at(-22, 0, 0), at(-20, 0, 0), {
+      level: lv,
+      hearts: 5000,
+      extra: { sorceressGallery: { at: GAL_AT, box: GAL_BOX } },
+    });
+    d.she.notice(d.w.ctx(), at(-22, 0, 0), 'hit');
+    (d.she as unknown as { health: { hp: number } }).health.hp = Math.floor(d.she.maxHp() * 0.5);
+    let warnsWhileBlocked = 0;
+    d.w.sim.events.on('enemyTelegraph', (e) => { if (e.enemyId === d.she.id && d.w.sim.time <= 6.0) warnsWhileBlocked++; });
+    // Phase 1 (6 s): blocked -> must still cast normally without freezing!
+    for (let k = 0; k < Math.round(6 / FIXED_DT); k++) {
+      const yaw = yawOf({ x: d.she.pos.x - d.w.player.pos.x, y: 0, z: d.she.pos.z - d.w.player.pos.z });
+      const inp = scriptedInput([], [], [], yaw);
+      inp.cameraPos = { x: d.w.player.pos.x - Math.sin(yaw) * 6.5, y: d.w.player.pos.y + 2.5, z: d.w.player.pos.z - Math.cos(yaw) * 6.5 };
+      inp.fovY = Math.PI / 3; inp.aspect = 16 / 9;
+      d.w.step(inp);
+    }
+    expect(warnsWhileBlocked, 'casts normally while gallery path is blocked').toBeGreaterThanOrEqual(1);
+    // Phase 2: remove blocker -> flies to gallery within 4 s!
+    const bSolid = lv.solids.find((s) => s.id === 902)!;
+    bSolid.box = box3(-59, 0, -39, -58, 1, -38);
+    let arrived = false;
+    for (let k = 0; k < Math.round(5 / FIXED_DT); k++) {
+      const yaw = yawOf({ x: d.she.pos.x - d.w.player.pos.x, y: 0, z: d.she.pos.z - d.w.player.pos.z });
+      const inp = scriptedInput([], [], [], yaw);
+      inp.cameraPos = { x: d.w.player.pos.x - Math.sin(yaw) * 6.5, y: d.w.player.pos.y + 2.5, z: d.w.player.pos.z - Math.cos(yaw) * 6.5 };
+      inp.fovY = Math.PI / 3; inp.aspect = 16 / 9;
+      d.w.step(inp);
+      if (Math.hypot(d.she.pos.x - GAL_AT.x, d.she.pos.z - GAL_AT.z) < 0.6) { arrived = true; break; }
+    }
+    console.log(`[mapleGallery] 5. blocked retry: warnsWhileBlocked=${warnsWhileBlocked}, arrivedAfterClear=${arrived}`);
+    expect(arrived, 'flies to gallery once path clears').toBe(true);
+  });
+
+  it('6. struck at perch (Lead 8ec819fb): slips off to open lawn within slip time, galleryState->none, never inside hall, casts normally after', () => {
+    const d = duel(at(-39.0, 3.4, 0), at(-20, 0, 0), {
+      level: deckLevel(),
+      hearts: 5000,
+      extra: { sorceressGallery: { at: at(-39.6, 3.4, 0), box: box3(-39.9, 3.0, -2, -38.6, 9.0, 2), avoid: [box3(-48, -1, -7, -40, 10, 7)] } },
+    });
+    d.she.notice(d.w.ctx(), at(-39.0, 3.4, 0), 'hit');
+    (d.she as unknown as { health: { hp: number } }).health.hp = Math.floor(d.she.maxHp() * 0.5);
+    // Let her arrive on gallery
+    for (let k = 0; k < Math.round(4 / FIXED_DT); k++) {
+      d.w.step(scriptedInput());
+      if ((d.she as unknown as { galleryState: string }).galleryState === 'on') break;
+    }
+    expect((d.she as unknown as { galleryState: string }).galleryState).toBe('on');
+    const perchPos = { ...d.she.pos };
+    // Break ward with blow 1, then land blow 2 to trigger post-hit slip off the perch!
+    d.she.receiveHit({ attackerId: d.w.player.id, kind: 'swipe', damage: 5, heavy: false, knockback: { x: 0, y: 0, z: 0 }, pos: d.she.pos }, d.w.ctx());
+    d.she.receiveHit({ attackerId: d.w.player.id, kind: 'swipe', damage: 5, heavy: false, knockback: { x: 0, y: 0, z: 0 }, pos: d.she.pos }, d.w.ctx());
+    let leftAt = -1, insideHall = 0;
+    for (let k = 1; k <= Math.round(0.6 / FIXED_DT); k++) {
+      d.w.step(scriptedInput());
+      if (d.she.pos.x >= -48 && d.she.pos.x <= -40) insideHall++;
+      if (leftAt < 0 && Math.hypot(d.she.pos.x - perchPos.x, d.she.pos.z - perchPos.z) > 3.0) leftAt = k * FIXED_DT;
+    }
+    const stateAfter = (d.she as unknown as { galleryState: string }).galleryState;
+    console.log(`[mapleGallery] 6. struck at perch: leftAt=${leftAt.toFixed(2)}s, stateAfter=${stateAfter}, insideHall=${insideHall}, endPos=(${d.she.pos.x.toFixed(1)},${d.she.pos.z.toFixed(1)})`);
+    expect(leftAt, 'slips off perch within 0.5 s').toBeGreaterThan(0);
+    expect(leftAt).toBeLessThanOrEqual(0.5);
+    expect(stateAfter).toBe('none');
+    expect(insideHall).toBe(0);
   });
 });

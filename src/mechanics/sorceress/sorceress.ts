@@ -101,10 +101,15 @@ export class SorceressActor implements EnemyActor, PressureArcher {
   private readonly season?: 'autumn';
   private readonly tune?: EnemySpawn['sorceressTune'];
   /** Optional half-HP maple-hall gallery perch (Sakura coder 263793b6). */
-  private readonly gallery: { at: Vec3; box: Box3 } | null;
+  private readonly gallery: { at: Vec3; box: Box3; avoid?: Box3[] } | null;
+  private avoidBoxes: Box3[] = [];
   private galleryState: 'none' | 'to' | 'on' | 'back' = 'none';
   private galleryTrips = 0;
   private galleryOutFor = 0;
+  private galleryPlayerInHall = false;
+  private galleryRetryAt = -Infinity;
+  private galleryArcIdx = 0;
+  private galleryArcOrigin: Vec3 | null = null;
   private galleryCastSinceBack = false;
   private galleryFlight: { pts: Vec3[]; t: number; dur: number } | null = null;
   private tuneStallFor = 0;
@@ -303,7 +308,7 @@ export class SorceressActor implements EnemyActor, PressureArcher {
     this.groupId = spawn.groupId;
     this.season = spawn.sorceressSeason;
     this.tune = spawn.sorceressTune;
-    this.gallery = spawn.sorceressGallery ? { at: { ...spawn.sorceressGallery.at }, box: spawn.sorceressGallery.box } : null;
+    this.gallery = spawn.sorceressGallery ? { at: { ...spawn.sorceressGallery.at }, box: spawn.sorceressGallery.box, avoid: spawn.sorceressGallery.avoid } : null;
     this.fortId = spawn.fortId;
     this.pos = { ...spawn.pos };
     this.post = { ...spawn.pos };
@@ -436,7 +441,10 @@ export class SorceressActor implements EnemyActor, PressureArcher {
     this.ground = new Ground(ctx.level, { ...this.home });
     const sb = battleOf(ctx.level, this.groupId);
     this.seasonBattle = sb && (sb as { acts?: unknown[] }).acts?.length ? sb : null;
-    this.ground.edge = (x, z) => (this.boxes !== null && !onGround(this.boxes, x, z)) || (!this.astray && this.offSeason(ctx, x, z)) || (!!ctx.level.battles && keepsToEdge(ctx.physics, this) && !this.astray && wrongSide(ctx.physics, this, x, z));
+    const rooms = ((sb as { indoorRooms?: readonly Box3[] } | undefined)?.indoorRooms ?? []) as Box3[];
+    this.avoidBoxes = [...(this.gallery?.avoid ?? []), ...rooms];
+    const inAvoidXZ = (x: number, z: number): boolean => this.avoidBoxes.some((q) => x >= q.min.x - R && x <= q.max.x + R && z >= q.min.z - R && z <= q.max.z + R);
+    this.ground.edge = (x, z) => inAvoidXZ(x, z) || (this.boxes !== null && !onGround(this.boxes, x, z)) || (!this.astray && this.offSeason(ctx, x, z)) || (!!ctx.level.battles && keepsToEdge(ctx.physics, this) && !this.astray && wrongSide(ctx.physics, this, x, z));
     this.ground.held = this.boxes !== null;
     this.ground.ofTheAct = (c, x, z) => this.seasonBattle !== null && !this.offSeason(c, x, z);
     if (this.ground.at(ctx, this.home.x, this.home.z) === null) console.error(`[sorceress] ${this.id}: the middle of her ground is closed to her (a wall, a bank, or outside her own boxes)`);
@@ -1133,24 +1141,28 @@ export class SorceressActor implements EnemyActor, PressureArcher {
       this.updateAnim(dt);
       return;
     }
-    if (this.gallery && this.stage === 'ground' && (this.aware === 'alert' || this.galleryState !== 'none')) {
+    if (this.stage === 'ground' && !this.dead && !this.slip && !this.galleryFlight && this.inAvoid(this.pos)) {
+      this.breakOff(ctx);
+      const escape = this.escapeAvoidSpot(ctx);
+      if (escape) { this.beginSlip(ctx, escape, false); this.updateAnim(dt); return; }
+    }
+        if (this.gallery && this.stage === 'ground' && (this.aware === 'alert' || this.galleryState !== 'none')) {
       if (this.galleryFlight) {
         this.stepGalleryFlight(ctx);
         this.updateAnim(dt);
         return;
       }
-      if (this.galleryState === 'none' && this.galleryTrips === 0 && this.health.hp <= this.health.max * 0.5 + 1e-6) {
-        this.beginGalleryFlight(ctx, 'to');
-        this.updateAnim(dt);
-        return;
+      if (this.galleryState === 'none' && this.galleryTrips === 0 && this.health.hp <= this.health.max * 0.5 + 1e-6 && ctx.time >= this.galleryRetryAt) {
+        if (this.beginGalleryFlight(ctx, 'to')) { this.updateAnim(dt); return; }
       }
-      if (this.galleryState === 'none' && this.galleryTrips === 1 && this.galleryCastSinceBack && this.act === 'none' && this.restLeft > 0) {
-        this.beginGalleryFlight(ctx, 'to');
-        this.updateAnim(dt);
-        return;
+      if (this.galleryState === 'none' && this.galleryTrips === 1 && this.galleryCastSinceBack && this.act === 'none' && this.restLeft > 0 && ctx.time >= this.galleryRetryAt) {
+        if (this.beginGalleryFlight(ctx, 'to')) { this.updateAnim(dt); return; }
       }
       if (this.galleryState === 'on') {
-        const farOrBelow = !p?.alive() || distXZ(this.pos, p.pos) > 12 || p.pos.y < this.gallery.at.y - 1.5;
+        const inHall = !!p?.alive() && distXZ(this.pos, p.pos) <= 12;
+        if (inHall && !this.galleryPlayerInHall) this.galleryOutFor = 0;
+        this.galleryPlayerInHall = inHall;
+        const farOrBelow = !inHall || p!.pos.y < this.gallery.at.y - 1.5;
         const out = farOrBelow && (!p?.alive() || distXZ(this.pos, p.pos) > SORCERESS.sight || !ctx.physics.lineOfSight(this.mirror(), chestOf(p)));
         this.galleryOutFor = out ? this.galleryOutFor + dt : 0;
         if (this.galleryOutFor >= 6.0 - 1e-6) {
@@ -1160,7 +1172,7 @@ export class SorceressActor implements EnemyActor, PressureArcher {
         }
       }
     }
-    if (!this.keeps && this.galleryState !== 'on' && this.wantsSlip(ctx)) {
+    if (!this.keeps && (this.galleryState !== 'on' || this.owedUntil > ctx.time) && this.wantsSlip(ctx)) {
       this.updateAnim(dt);
       return;
     }
@@ -1560,6 +1572,7 @@ export class SorceressActor implements EnemyActor, PressureArcher {
     return true;
   }
   private beginSlip(ctx: SimContext, to: Vec3, hider: boolean): void {
+    if (this.gallery && this.galleryState === 'on' && !boxContains(this.gallery.box, to)) { this.galleryState = 'none'; this.galleryCastSinceBack = false; }
     // (the burst is for one who stands under her: gone from there, she does not draw in any more. A charge, or lights still to leave, wait; the wave
     // is on its way without her)
     if (this.act === 'draw') this.breakOff(ctx);
@@ -2336,11 +2349,29 @@ export class SorceressActor implements EnemyActor, PressureArcher {
   }
 
   // ---------------------------------------------------------------- body
-  private galleryArc(ctx: SimContext, a: Vec3, b: Vec3): Vec3[] {
+  private inAvoid(p: Vec3, pad = R): boolean {
+    return this.avoidBoxes.some((q) => p.x >= q.min.x - pad && p.x <= q.max.x + pad && p.z >= q.min.z - pad && p.z <= q.max.z + pad && p.y + H > q.min.y && p.y < q.max.y);
+  }
+  private escapeAvoidSpot(ctx: SimContext): Vec3 | null {
+    const G = this.ground!;
+    G.afoot = G.homeward = false;
+    for (const r of [3, 5, 8, 12, 16, 22]) {
+      for (let i = 0; i < 16; i++) {
+        const a = (i * Math.PI) / 8;
+        const x = this.pos.x + Math.cos(a) * r, z = this.pos.z + Math.sin(a) * r;
+        const y = G.at(ctx, x, z);
+        if (y === null) continue;
+        const pt = { x, y: y + SORCERER.height, z };
+        if (!this.inAvoid(pt) && this.fits(ctx, pt)) return pt;
+      }
+    }
+    return { x: this.home.x, y: this.home.y + SORCERER.height, z: this.home.z };
+  }
+  private galleryArc(ctx: SimContext, a: Vec3, b: Vec3): Vec3[] | null {
     const dx = b.x - a.x, dz = b.z - a.z, len = Math.hypot(dx, dz) || 1;
     const px = -dz / len, pz = dx / len;
     const sample = (bow: number, lift: number): Vec3[] => {
-      const steps = Math.max(8, Math.ceil((len + Math.abs(bow) * 1.5) / 0.5));
+      const steps = Math.max(12, Math.ceil((len + Math.abs(bow) * 1.5) / 0.4));
       const pts: Vec3[] = [];
       for (let i = 0; i <= steps; i++) {
         const u = i / steps, s = u * u * (3 - 2 * u), arc = Math.sin(Math.PI * u);
@@ -2348,41 +2379,78 @@ export class SorceressActor implements EnemyActor, PressureArcher {
       }
       return pts;
     };
-    for (const lift of [1.8, 0.4]) {
-      for (const bow of [0, -6, 6, -10, 10, -14, 14, -18, 18, -22, 22]) {
-        const pts = sample(bow, lift);
-        if (pts.every((q) => this.fits(ctx, q))) return pts;
-      }
+    let budget = 200;
+    const clearPad = (q: Vec3) => {
+      if (this.inAvoid(q, R + 0.1) || --budget < 0) return false;
+      return ctx.physics.querySolids(bodyBox({ pos: { x: q.x, y: q.y - 0.1, z: q.z }, radius: R + 0.35, height: H + 0.2 })).length === 0;
+    };
+    if (!clearPad(b)) return null;
+    const specs: [number, number][] = [];
+    for (const lift of [1.8, 0.4, 3.0]) for (const bow of [0, -6, 6, -10, 10, -14, 14, -18, 18, -22, 22, -26, 26]) specs.push([lift, bow]);
+    if (!this.galleryArcOrigin || distXZ(a, this.galleryArcOrigin) > 3.0 || this.galleryArcIdx >= specs.length) {
+      this.galleryArcIdx = 0;
+      this.galleryArcOrigin = { ...a };
     }
-    return sample(0, 1.8);
+    while (this.galleryArcIdx < specs.length && budget > 0) {
+      const [lift, bow] = specs[this.galleryArcIdx];
+      const pts = sample(bow, lift);
+      if (pts.every(clearPad)) {
+        this.galleryArcIdx = 0;
+        this.galleryArcOrigin = null;
+        return pts;
+      }
+      this.galleryArcIdx++;
+    }
+    if (this.galleryArcIdx >= specs.length) {
+      this.galleryArcIdx = 0;
+      this.galleryArcOrigin = null;
+    }
+    return null;
   }
-  private beginGalleryFlight(ctx: SimContext, dir: 'to' | 'back'): void {
-    this.breakOff(ctx);
-    this.galleryState = dir;
-    this.galleryOutFor = 0;
+  private beginGalleryFlight(ctx: SimContext, dir: 'to' | 'back'): boolean {
     const g = this.gallery!.at, gb = this.gallery!.box;
     const perch: Vec3 = { x: g.x, y: g.y + 0.85, z: g.z };
-    // Entry point outside the eaves (x >= -39.0) already at final gallery hover height so she glides horizontally under the roof!
-    const entry: Vec3 = { x: Math.max(g.x + 2.5, gb.max.x + 1.5), y: g.y + 0.85, z: g.z };
+    const entry: Vec3 = { x: Math.max(g.x + 1.5, gb.max.x + 0.8), y: g.y + 0.85, z: g.z };
     const straight = (a: Vec3, b: Vec3): Vec3[] => {
-      const n = Math.max(4, Math.ceil(dist3(a, b) / 0.4));
+      const n = Math.max(4, Math.ceil(dist3(a, b) / 0.2));
       return Array.from({ length: n + 1 }, (_, i) => ({ x: lerp(a.x, b.x, i / n), y: lerp(a.y, b.y, i / n), z: lerp(a.z, b.z, i / n) }));
     };
     let pts: Vec3[];
     if (dir === 'to') {
+      const perchFree = !this.inAvoid(perch, 0.05) && ctx.physics.querySolids(bodyBox({ pos: perch, radius: R + 0.15, height: H + 0.1 })).length === 0;
+      const arc = perchFree ? this.galleryArc(ctx, { ...this.pos }, entry) : null;
+      if (!arc) {
+        this.galleryRetryAt = ctx.time + 1.0;
+        return false;
+      }
+      this.breakOff(ctx);
+      this.galleryState = dir;
+      this.galleryOutFor = 0;
       this.galleryTrips++;
-      pts = [...this.galleryArc(ctx, { ...this.pos }, entry), ...straight(entry, perch).slice(1)];
+      pts = [...arc, ...straight(entry, perch).slice(1)];
     } else {
+      this.breakOff(ctx);
+      this.galleryOutFor = 0;
       const p = ctx.player;
       const goal = p?.alive() ? { x: clamp(p.pos.x - 10, this.home.x - 20, this.home.x + 20), y: this.home.y + SORCERER.height, z: p.pos.z } : { x: this.home.x, y: this.home.y + SORCERER.height, z: this.home.z };
       const to = { x: goal.x, y: this.floor(ctx, goal.x, goal.z) + SORCERER.height, z: goal.z };
-      pts = [...straight({ ...this.pos }, entry), ...this.galleryArc(ctx, entry, to).slice(1)];
+      const arc = this.galleryArc(ctx, entry, to);
+      if (!arc) {
+        const safe = this.escapeAvoidSpot(ctx);
+        this.galleryState = 'none';
+        this.galleryCastSinceBack = false;
+        if (safe) this.beginSlip(ctx, safe, false);
+        return true;
+      }
+      this.galleryState = dir;
+      pts = [...straight({ ...this.pos }, perch), ...straight(perch, entry).slice(1), ...arc.slice(1)];
     }
     let totalLen = 0;
     for (let i = 1; i < pts.length; i++) totalLen += dist3(pts[i - 1], pts[i]);
     const dur = clamp(totalLen / 18, 1.4, 3.6);
     this.galleryFlight = { pts, t: 0, dur };
     ctx.events.emit('enemyTelegraph', { enemyId: this.id, pos: { ...this.pos }, duration: dur, kind: 'leap' });
+    return true;
   }
   private stepGalleryFlight(ctx: SimContext): void {
     const f = this.galleryFlight!;
@@ -2440,7 +2508,7 @@ export class SorceressActor implements EnemyActor, PressureArcher {
       const outNow = this.offSeason(ctx, this.pos.x, this.pos.z);
       const crossesOut = !outNow && this.offSeason(ctx, nx, nz);
       const solidFree = (x: number, z: number) => ctx.physics.querySolids(bodyBox({ pos: { x, y: this.pos.y, z }, radius: R, height: H })).length === 0;
-      if (!crossesOut && ((outNow && solidFree(nx, nz)) || G.reach(ctx, this.pos, dir, step) >= step - 1e-9 || (G.at(ctx, this.pos.x, this.pos.z) === null && this.aware === 'unaware'))) {
+      if (!crossesOut && !this.inAvoid({ x: nx, y: this.pos.y, z: nz }) && ((outNow && solidFree(nx, nz)) || G.reach(ctx, this.pos, dir, step) >= step - 1e-9 || (G.at(ctx, this.pos.x, this.pos.z) === null && this.aware === 'unaware'))) {
         this.pos.x = nx;
         this.pos.z = nz;
       } else {
