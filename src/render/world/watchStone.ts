@@ -7,7 +7,23 @@ const ivy=['#982517','#b3310d','#b3290d','#df5514','#a21e0c','#782117','#e87719'
 
 /** Draw the courses round the actual drums, keeping the shelf at each
  * change of radius. The relief, windows, and vines are all on that skin. */
-export function watchStone(b:WatchBrush,x:number,z:number,drums:Solid[],stairs:Solid[]) {
+export function watchStone(b:WatchBrush,x:number,z:number,drums:Solid[],stairs:Solid[],bays:Solid[]) {
+  // Pale limewash behind the lookouts. Seen uphill through a bay the
+  // silhouette falls several courses above its floor. Feather the wash
+  // over the actual stones rather than hanging a panel behind her.
+  const backs=bays.map(({box:{min,max}})=>{
+    const dx=(min.x+max.x)/2-x,dz=(min.z+max.z)/2-z,r=Math.hypot(dx,dz);
+    return {u:dx/r,v:dz/r,y:max.y+3};
+  });
+  const washAt=(p:Point,q:Point)=>{
+    const dx=(p[0]+q[0])/2-x,dz=(p[2]+q[2])/2-z,y=(p[1]+q[1])/2;
+    let wash=0;
+    for(const {u,v,y:mid} of backs) {
+      const across=(dx*v-dz*u)/5.6, rise=(y-mid)/3.3;
+      if(dx*u+dz*v>0) wash=Math.max(wash,1-across*across-rise*rise);
+    }
+    return wash;
+  };
   const rng=new Rng(6583),vine=new Rng(411),windows=new Rng(773);
   const foot=drums[0].box.min.y;
   const at=(a:number,y:number,r:number):Point=>[x+Math.sin(a)*r,y,z+Math.cos(a)*r];
@@ -33,12 +49,13 @@ export function watchStone(b:WatchBrush,x:number,z:number,drums:Solid[],stairs:S
       const damp=Math.max(0,1-(point(0,j)[1]-foot)/3.9);
       for(let i=0;i<count;i++) {
         const p=point(i,j),q=point(i+1,j),s=point(i+1,j+1),t=point(i,j+1);
-        const c=rng.pick(ash),light=rng.range(.87,1.04)*(1-.59*damp);
+        const wash=washAt(p,s);
+        const c=rng.pick(ash),light=rng.range(.87,1.04)*(1-.59*damp)*(1+1.85*wash);
         if(!b.near) { b.face(c,light,p,q,s,t);continue; }
         // A continuous dark bed and a chipped inset face instead of a box
         // per stone. Only the wet seams grow moss.
         const wet=damp>.1||rng.chance(.21),d=rng.range(.016,.052);
-        b.face(wet?'#454933':'#4d4840',.94-.3*damp,p,q,s,t);
+        b.face(wet?'#454933':'#4d4840',.94-.3*damp+2*wash,p,q,s,t);
         const cut=(k:number,l:number,corner:Point,dir:number,up:number)=>
           at(angle(k,l)+dir*rng.range(.001,.004),corner[1]+up*rng.range(.009,wet?.053:.023),r+d);
         b.face(c,light,cut(i,j,p,1,1),cut(i+1,j,q,-1,1),cut(i+1,j+1,s,-1,-1),cut(i,j+1,t,1,-1));
@@ -47,7 +64,9 @@ export function watchStone(b:WatchBrush,x:number,z:number,drums:Solid[],stairs:S
     for(let i=0;i<count;i++) {
       const a=turn*i/count,u=turn*(i+1)/count,y=shelf;
       b.face(rng.pick(ash),.94,at(a,y,r),at(u,y,r),[x,y,z]);
-      b.face('#514636',1,at(a,y-.13,r+.064),at(u,y-.13,r+.064),at(u,y,r+.064),at(a,y,r+.064));
+      // The dark shelf can line up exactly with the brim from below.
+      const left=at(a,y-.13,r+.064),right=at(u,y,r+.064);
+      b.face('#514636',1+8*washAt(left,right),left,at(u,y-.13,r+.064),right,at(a,y,r+.064));
       b.face('#94897c',1,at(a,y,r+.064),at(u,y,r+.064),at(u,y,r),at(a,y,r));
     }
     // Paper recesses. Omit any whose sill would be buried by a landing or
