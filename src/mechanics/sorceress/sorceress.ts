@@ -443,8 +443,7 @@ export class SorceressActor implements EnemyActor, PressureArcher {
     this.ground = new Ground(ctx.level, { ...this.home });
     const sb = battleOf(ctx.level, this.groupId);
     this.seasonBattle = sb && (sb as { acts?: unknown[] }).acts?.length ? sb : null;
-    const rooms = ((sb as { indoorRooms?: readonly Box3[] } | undefined)?.indoorRooms ?? []) as Box3[];
-    this.avoidBoxes = [...(this.gallery?.avoid ?? []), ...rooms];
+    this.avoidBoxes = [...(this.gallery?.avoid ?? [])];
     const inAvoidXZ = (x: number, z: number): boolean => this.avoidBoxes.some((q) => x >= q.min.x - R && x <= q.max.x + R && z >= q.min.z - R && z <= q.max.z + R);
     this.ground.edge = (x, z) => inAvoidXZ(x, z) || (this.boxes !== null && !onGround(this.boxes, x, z)) || (!this.astray && this.offSeason(ctx, x, z)) || (!!ctx.level.battles && keepsToEdge(ctx.physics, this) && !this.astray && wrongSide(ctx.physics, this, x, z));
     this.ground.held = this.boxes !== null;
@@ -1400,6 +1399,7 @@ export class SorceressActor implements EnemyActor, PressureArcher {
     this.flyTo(ctx, goal, SORCERER.fly, 0.2);
   }
   private upThere(): boolean {
+    if (this.galleryState === 'on') return false;
     const q = this.stood;
     return !!q && this.perched && (this.called(q) || (!this.calls.length && q.y > this.post.y - 1.5));
   }
@@ -1414,7 +1414,7 @@ export class SorceressActor implements EnemyActor, PressureArcher {
     // Temporarily evaluate newWave from `fromPos` without mutating this.pos
     const saved = this.pos;
     this.pos = fromPos;
-    const wave = !up && this.stage === 'ground' && !this.astray && d > SORCERESS.burst.within && d < W.ahead + W.travel && ctx.time >= this.waveAt - 1e-9 && this.hers(ctx, P.x, P.z) ? this.newWave(ctx, P) : null;
+    const wave = !up && this.galleryState !== 'on' && this.stage === 'ground' && !this.astray && d > SORCERESS.burst.within && d < W.ahead + W.travel && ctx.time >= this.waveAt - 1e-9 && this.hers(ctx, P.x, P.z) ? this.newWave(ctx, P) : null;
     this.pos = saved;
     const spell: SorceressSpell = !up && this.stage === 'ground' && d <= SORCERESS.burst.within ? 'burst' : wave?.runsAhead() ? 'wave' : 'lights';
     const L = SORCERESS.lights;

@@ -1567,4 +1567,85 @@ describe('maple hall gallery flight (`sorceressGallery`, Sakura coder 263793b6)'
     expect(stateAfter).toBe('none');
     expect(insideHall).toBe(0);
   });
+
+  it('7. player stands beside her on gallery without striking (Sakura coder 0583c2e2): casts burst/lights (0 waves), maxGap <= 9.3 s', () => {
+    const d = duel(at(-41.2, 3.4, 0), at(-20, 0, 0), {
+      level: deckLevel(),
+      hearts: 5000,
+      extra: {
+        sorceressGallery: { at: at(-39.45, 3.4, 0), box: box3(-39.75, 3.0, -2, -38.45, 9.0, 2), avoid: [box3(-48, -1, -7, -40, 10, 7)] },
+      },
+    });
+    d.she.notice(d.w.ctx(), at(-41.2, 3.4, 0), 'hit');
+    (d.she as unknown as { health: { hp: number } }).health.hp = Math.floor(d.she.maxHp() * 0.5);
+    for (let k = 0; k < Math.round(4 / FIXED_DT); k++) {
+      const yaw = yawOf({ x: d.she.pos.x - d.w.player.pos.x, y: 0, z: d.she.pos.z - d.w.player.pos.z });
+      const inp = scriptedInput([], [], [], yaw);
+      inp.cameraPos = { x: d.w.player.pos.x - Math.sin(yaw) * 4.5, y: d.w.player.pos.y + 1.8, z: d.w.player.pos.z - Math.cos(yaw) * 4.5 };
+      inp.fovY = Math.PI / 3; inp.aspect = 16 / 9;
+      d.w.step(inp);
+      if ((d.she as unknown as { galleryState: string }).galleryState === 'on') break;
+    }
+    expect((d.she as unknown as { galleryState: string }).galleryState).toBe('on');
+    let warns = 0, waves = 0, lastT = d.w.sim.time, maxGap = 0;
+    d.w.sim.events.on('enemyTelegraph', (e) => {
+      if (e.enemyId !== d.she.id) return;
+      warns++;
+      if (d.she.debug().act === 'wave') waves++;
+      maxGap = Math.max(maxGap, d.w.sim.time - lastT);
+      lastT = d.w.sim.time;
+    });
+    for (let k = 0; k < Math.round(60 / FIXED_DT); k++) {
+      Object.assign(d.w.player.pos, { x: -41.2, y: 3.4, z: 0 });
+      const yaw = yawOf({ x: d.she.pos.x - d.w.player.pos.x, y: 0, z: d.she.pos.z - d.w.player.pos.z });
+      const inp = scriptedInput([], [], [], yaw);
+      inp.cameraPos = { x: d.w.player.pos.x - Math.sin(yaw) * 4.5, y: d.w.player.pos.y + 1.8, z: d.w.player.pos.z - Math.cos(yaw) * 4.5 };
+      inp.fovY = Math.PI / 3; inp.aspect = 16 / 9;
+      d.w.step(inp);
+    }
+    maxGap = Math.max(maxGap, d.w.sim.time - lastT);
+    console.log(`[mapleGallery] 7. stand beside on gallery (60s): warns=${warns}, waves=${waves}, maxGap=${maxGap.toFixed(2)}s (<=9.3s), endState=${(d.she as unknown as { galleryState: string }).galleryState}`);
+    expect(warns, 'casts repeatedly while he stands beside her').toBeGreaterThanOrEqual(3);
+    expect(waves, 'no ground-rolling wave from gallery edge').toBe(0);
+    expect(maxGap, 'longest gap <= 9.3 s').toBeLessThanOrEqual(9.3);
+  });
+
+  it('8. pagoda lower room is NOT closed by avoidBoxes (Lead f254c301 / 2188fe8f): standing inside pagoda lower room, Lady warns & hits through the door as on b5bc1c92', () => {
+    const prev = [TEMPLE_COURT_ON.on, TEMPLE_COURT_GROUND_ON.on, HALL_FIRST_ON.on];
+    [TEMPLE_COURT_ON.on, TEMPLE_COURT_GROUND_ON.on, HALL_FIRST_ON.on] = [true, true, true];
+    let lv;
+    try { lv = buildJourney(1); placeGardenGroups(lv); } finally { [TEMPLE_COURT_ON.on, TEMPLE_COURT_GROUND_ON.on, HALL_FIRST_ON.on] = prev; }
+    const s3084 = lv.spawns.enemies.find((e) => e.id === 3084)!;
+    const bat = lv.battles!.find((b) => b.groupId === s3084.groupId)!;
+    const pagRoom = (bat as unknown as { indoorRooms: { min: { x: number; y: number; z: number }; max: { x: number; y: number; z: number } }[] }).indoorRooms[2];
+    // Player stands inside pagoda lower room near its east doorway (x = max.x - 1.2, z = mid)
+    const px = pagRoom.max.x - 1.2, pz = (pagRoom.min.z + pagRoom.max.z) / 2;
+    const lx = pagRoom.max.x + 8, lz = pz;
+    const sub = { ...lv, solids: lv.solids.filter((s) => s.tag !== 'pagoda-door'), spawns: { ...lv.spawns, enemies: [{ ...s3084, pos: { x: lx, y: pagRoom.min.y + 0.5, z: lz }, fightAt: undefined }] }, battles: [] };
+    const sim = new Sim(sub);
+    const kit = createCombatKit();
+    const player = createPlayer({ spawn: { x: px, y: sim.physics.terrainHeight(px, pz), z: pz }, yaw: Math.PI / 2, combat: kit.combat, maxHp: 5000 });
+    sim.add(player);
+    const lady = spawnEnemies(sub, { ninja: byClass({ blade: createNinja, sorceress: createSorceress }) }, { shuriken: kit.shuriken }, (a) => sim.add(a))[0];
+    sim.step(scriptedInput(), FIXED_DT);
+    const c0 = sim.context(scriptedInput(), FIXED_DT);
+    (lady as unknown as { enter: (c: typeof c0, a: { x: number; y: number; z: number }, b: { x: number; y: number; z: number }) => void; skipEnter: (c: typeof c0) => void }).enter(c0, { x: lx, y: pagRoom.min.y + 3.5, z: lz }, { x: lx, y: pagRoom.min.y + 0.5, z: lz });
+    (lady as unknown as { skipEnter: (c: typeof c0) => void }).skipEnter(c0);
+    lady.notice(sim.context(scriptedInput(), FIXED_DT), player.pos, 'hit');
+    const avoidCount = (lady as unknown as { avoidBoxes: unknown[] }).avoidBoxes.length;
+    let warns = 0, hits = 0;
+    sim.events.on('enemyTelegraph', (e) => { if (e.enemyId === lady.id) warns++; });
+    sim.events.on('hit', (e) => { if (e.targetId === player.id && e.attackerId === lady.id) hits++; });
+    for (let k = 0; k < Math.round(25 / FIXED_DT); k++) {
+      const yaw = yawOf({ x: lady.pos.x - player.pos.x, y: 0, z: lady.pos.z - player.pos.z });
+      const inp = scriptedInput([], [], [], yaw);
+      inp.cameraPos = { x: player.pos.x - Math.sin(yaw) * 2.0, y: player.pos.y + 1.6, z: player.pos.z - Math.cos(yaw) * 2.0 };
+      inp.fovY = Math.PI / 3; inp.aspect = 16 / 9;
+      sim.step(inp, FIXED_DT);
+    }
+    console.log(`[mapleGallery] 8. pagoda lower room (25s): avoidBoxes=${avoidCount} (hall only), warns=${warns}, hits=${hits}`);
+    expect(avoidCount, 'only maple hall in avoidBoxes, not pagoda').toBe(1);
+    expect(warns, 'warns player inside pagoda lower room').toBeGreaterThanOrEqual(2);
+    expect(hits, 'hits player inside pagoda lower room').toBeGreaterThanOrEqual(1);
+  }, 60_000);
 });
