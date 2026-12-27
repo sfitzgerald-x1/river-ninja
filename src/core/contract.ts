@@ -1363,6 +1363,11 @@ export interface Battle {
        *  one before it is out. A tide already showing its sign comes out as signed. Never two signs at once; a tide still comes whole, and `maxAlive`
        *  holds. Absent: one after the other, as ever. (`halfFirst` has this clause of its own; a season with `halfFirst` needs no `afterMains`.) */
       afterMains?: true;
+      /** s from the fall of a tide's last man to the next tide's sign: a break in which nobody new comes (the sign's own time comes on top). A last man who hides holds it up for
+       *  `lastManSec` at the most. Absent = the sign shows while one of the tide is left, as ever. */
+      breathSec?: number;
+      /** Once every main of the act has fallen no further tide is called. Absent = they still come, as ever. Not together with `afterMains`. */
+      endWithMains?: true;
       /** (with `opening`) The opening's tides come in WITH THE ACT's ENTRANCE: they are admitted as the act opens, without a sign; the shell's entrance leads them in, and
        *  their fan and its 1.5 s begin as it hands them back. Whoever of them has no room under `maxAlive` then follows the moment there is: only an opening with this
        *  switch may split a four for room, taking its ids in order (the gate keeps its lane order). Absent: the opening's tides show their sign as the act opens and come

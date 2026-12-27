@@ -2,6 +2,10 @@ import type { Battle } from '../../core/contract';
 
 type Tides = NonNullable<NonNullable<Battle['acts']>[number]['tides']>;
 
+// Only tides with a breath discount strays. Keep four one-second distance samples, not a second path search.
+const LOST_SEC = 12, CLOSING_METRES = 4, WINDOW_SEC = 4;
+interface Pursuit { reached: number; nearest: number; sampleAt: number; distances: number[]; closing: boolean }
+
 /** An opening of several fours is one wave. Every sign reserves the next four places,
  * even while the previous wave's survivor is still fighting. Time is the runner's fighting clock. */
 export class TideChain {
@@ -13,6 +17,9 @@ export class TideChain {
   private halfAt?: number;
   private last?: number;
   private quietFrom = 0;
+  private signAt?: number;
+  private readonly pursuit = new Map<number, Pursuit>();
+  private readonly lost = new Set<number>();
   due = false;
 
   constructor(readonly spec: Tides, private readonly mains: readonly number[]) {}
@@ -51,6 +58,54 @@ export class TideChain {
     if (id === this.last) this.quietFrom = now;
   }
 
+  /** Before clear AND before seating anyone, including a split entrance. A wall four already admitted keep their way down. */
+  stopIfWon(fallen: ReadonlySet<number>): void {
+    if (this.spec.endWithMains && this.pending() && this.mains.length && this.mains.every(id => fallen.has(id))) {
+      this.next = this.spec.of.length;
+      this.due = false;
+    }
+  }
+
+  /** A led crossing is not pursuit. Start again at hand-back; keep the actual body and its place under maxAlive. */
+  track(id: number, now: number, admitted: number, distance: number, near: boolean, led: boolean): void {
+    let p = this.pursuit.get(id);
+    if (!p) {
+      p = { reached: admitted, nearest: distance, sampleAt: admitted + 1, distances: [distance], closing: false };
+      this.pursuit.set(id, p);
+    }
+    if (led) {
+      p.sampleAt = now + 1;
+      p.distances.length = 1;
+      p.distances[0] = distance;
+      p.closing = false;
+    }
+    // Keep the last full metre gained, not the last frame. A detour spends that grace;
+    // pacing over the same ground never earns it twice. Still check closing after a retreat.
+    if (distance <= p.nearest - 1 + 1e-9 && Number.isFinite(distance)) {
+      p.nearest = distance;
+      p.reached = now;
+    }
+    if (led || near) p.reached = now;
+    if (now >= p.sampleAt - 1e-9) {
+      if (p.distances.length === WINDOW_SEC) p.closing = p.distances.shift()! - distance >= CLOSING_METRES - 1e-9;
+      p.distances.push(distance);
+      p.sampleAt += 1;
+    }
+    if (!p.closing && now >= p.reached + LOST_SEC - 1e-9) this.lost.add(id);
+    else this.lost.delete(id);
+  }
+
+  /** Reuse the bow's successful draw check; no extra sight or flight probe. */
+  inReach(id: number, now: number): void {
+    const p = this.pursuit.get(id);
+    if (p) {
+      p.reached = now;
+      this.lost.delete(id);
+    }
+  }
+
+  counts(id: number): boolean { return !this.lost.has(id); }
+
   pending(): boolean {
     return this.next < this.spec.of.length;
   }
@@ -58,7 +113,7 @@ export class TideChain {
   step(now: number, fallen: ReadonlySet<number>, room: number, signSec: number,
     choose: (k: number, late?: string) => { id: string; wall: boolean; fallback: boolean } | undefined,
     sign: (hide: string, ids: number[], fallback?: boolean) => void, arrive: (hide: string, ids: number[], k: number) => void): void {
-    const { of, half, halfFirst, opening = 1, lastManSec = 3 } = this.spec;
+    const { of, half, halfFirst, opening = 1, lastManSec = 3, breathSec } = this.spec;
     if (!this.pending()) return;
     const second = this.halfAt !== undefined && now >= this.halfAt - 1e-9;
     if (halfFirst && half && this.next >= opening && this.halfAt !== undefined && !this.order) {
@@ -78,10 +133,10 @@ export class TideChain {
     // mains fall, only space and the preceding sign can hold the chain up.
     const canRush = halfFirst ? this.halfAt !== undefined : this.spec.afterMains && this.mains.length > 0;
     const rush = canRush && ((halfFirst && (!this.order || this.next <= this.order.first)) || this.mains.every(id => fallen.has(id)));
-    if (this.next >= opening && !rush) {
+    if (this.next >= opening && !rush && this.signAt === undefined) {
       const first = this.next === opening ? 0 : this.next - 1;
       let survivor: number | undefined;
-      for (let i = first; i < this.next; i++) for (const id of of[this.index(i)]) if (!fallen.has(id)) {
+      for (let i = first; i < this.next; i++) for (const id of of[this.index(i)]) if (!fallen.has(id) && this.counts(id)) {
         if (survivor !== undefined) return;
         survivor = id;
       }
@@ -89,7 +144,14 @@ export class TideChain {
         this.last = survivor;
         this.quietFrom = now;
       }
+      if (breathSec !== undefined) {
+        if (survivor !== undefined && now < this.quietFrom + lastManSec - 1e-9) return;
+        // Once the wave is over, neither renewed contact nor a late arrival takes back its breath.
+        this.last = undefined;
+        this.signAt = now + breathSec;
+      }
     }
+    if (this.signAt !== undefined && now < this.signAt - 1e-9) return;
     if (half && head >= half.from && !second) return;
     const end = Math.max(opening, this.next + 1);
     if (!signed) {
@@ -109,6 +171,7 @@ export class TideChain {
         if (wall) {
           arrive(id, [...of[k]], k);
           this.next++;
+          this.signAt = undefined;
           this.last = undefined;
           this.due = false;
           return;
@@ -121,6 +184,7 @@ export class TideChain {
         arrive(this.place(k), [...of[k]], k);
         room -= 4;
         this.next++;
+        this.signAt = undefined;
         this.last = undefined;
       }
       this.due = this.next < end;

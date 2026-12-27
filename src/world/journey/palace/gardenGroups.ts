@@ -34,7 +34,7 @@ export const GARDEN_COMPANY = {
   // (summer's crowd, `gardenWaves.ts`: 3222 and 3223 stand guard beside the knight on the tower; the siege and who comes back for it: SIEGE_IDS. The sorcerer comes with the siege)
   2: { keepers: [3110], door: [...SUMMER_ROW.map((m) => m.id), 3222, 3223], wall: [], posted: [3111, 3112, 3113], caster: 3105, ghost: undefined },
   // (autumn's fighters come in tides, `AUTUMN_TIDES`, the first two with the entrance)
-  3: { keepers: [3084], door: [], wall: [], posted: [3085, 3086, 3087, 3114], caster: undefined, ghost: undefined },
+  3: { keepers: [3084], door: [], wall: [], posted: [3085, 3086, 3087, 3114, 3342], caster: undefined, ghost: undefined },
   // (winter's crowd, `winterWaves.ts`: everybody but the two blades comes by `later`, the wraith too, and nobody with the entrance)
   4: { keepers: [3080, 3115], door: [], wall: [], posted: [], caster: undefined, ghost: 3118 },
 } as const;
@@ -183,16 +183,17 @@ export function groupStage(level: Level): GardenGroups | null {
     const { at: [cx, cz], r } = P.tower.platforms[i ? 1 : 0], a = Math.atan2(z - cz, x - cx) + 1.8 / r, d = Math.hypot(x - cx, z - cz);
     return { from: at([cx + d * Math.cos(a), cz + d * Math.sin(a)], top), by: [], to: at([x, z], top) };
   });
-  // THE FOUR ARCHERS: two on the pagoda's balcony, on the sides toward the garden's middle, and two on the bow stand at the lawn's far edge (`GARDEN_PLAN.bowStand`)
+  // THE FIVE ARCHERS: three on the pagoda's balcony, on the sides toward the garden's middle (the third since the user had played it, 27 Dec: "you can put a 3rd archer on the pagoda"), and two on the bow stand at the lawn's far edge (`GARDEN_PLAN.bowStand`)
   const sill = HER[1], [ax, az] = P.pagoda, F = P.bowStand, high = (x: number, z: number): Vec3 => at([x, z], sill), low = (x: number, z: number): Vec3 => at([x, z], P.floor + F.high);
   /** `to`: where each stands from the start, the entrance's picture. `keeps`: AND FROM THERE EACH KEEPS TO HER OWN PIECE as the fight begins and never leaves it (the Mechanics Lead 85573158): all four used to crowd at the railing nearest to him, 0.1 to
-   *  3.4 m apart, and lowered four bows in ten for each other. Up there one has the whole north side and one the whole east side, down here each a half of the stand: room to look for a clear shot (the captain, 26 Dec). (The balcony's south side looks
+   *  3.4 m apart, and lowered four bows in ten for each other. Up there one has the whole north side and two share the east side, each her own half (measured: from its southern half a line onto 94 % of the lawn, from the north side's western one 77 %), down here each a half of the stand: room to look for a clear shot (the captain, 26 Dec). (The balcony's south side looks
    *  at the wall since the pagoda stands against it, and to its west side nobody finds the way: the upper room has no door there) */
   const over = (a: Vec3, b: Vec3): Box3 => ({ min: a, max: { ...b, y: a.y + 4 } }), half = (F.z0 + F.z1) / 2, across = (F.x0 + F.x1) / 2;
   const bows: Record<number, { to: Vec3; keeps: Box3 }> = {
     3085: { to: high(ax + 6.4, az + 7.3), keeps: over(high(ax - 9.1, az + 4.7), high(ax + 9.1, az + 7.7)) },
+    3342: { to: high(ax + 8.7, az - 4.5), keeps: over(high(ax + 5.9, az - 7.7), high(ax + 9.1, az - 2.2)) },
     3086: { to: low(across, half - 1.2), keeps: over(low(F.x0 + 0.3, F.z0 + 0.3), low(F.x1 - 0.3, half - 0.2)) },
-    3087: { to: high(ax + 8.7, az + 3.3), keeps: over(high(ax + 5.9, az - 7.7), high(ax + 9.1, az + 3.6)) },
+    3087: { to: high(ax + 8.7, az + 3.3), keeps: over(high(ax + 5.9, az - 1.8), high(ax + 9.1, az + 3.6)) },
     3114: { to: low(across, half + 1.2), keeps: over(low(F.x0 + 0.3, half + 0.2), low(F.x1 - 0.3, F.z1 - 0.3)) },
   };
 
@@ -328,7 +329,7 @@ export function placeGardenGroups(level: Level): Battle {
       ...(g === 1 ? {} : { mains: g === 2 ? M.mains : g === 3 ? [3084] : N.mains, maxAlive: g === 3 ? A.maxAlive : g === 4 ? N.maxAlive : 16 }),
       // (WINTER: the reds after the entrance, a restore as the first blade falls, the lake 3 s after the second, and one more as the wraith has lost a life)
       ...(g === 4 ? { tides: N.tides, later: N.later, swell: N.swell, leaves: [...WINTER_CLASS.archer] } : {}),
-      // (AUTUMN: her fighters come in seven tides, `AUTUMN_TIDES`, the first two with the entrance: out of the gate behind her wave, and from the shore. SHE STANDS BY until nine reds are down or the third tide comes out, `leaderHold`: she begins nothing, no wisp rises, and
+      // (AUTUMN: her fighters come in four tides, `AUTUMN_TIDES`, the first two with the entrance: out of the gate behind her wave, and from the shore. SHE STANDS BY until nine reds are down or the third tide comes out, `leaderHold`: she begins nothing, no wisp rises, and
       // she parries whatever he strikes or throws at her. No refill. It ends as spring and summer do, when she and every blade are down; the archers break off)
       ...(g === 3 ? { ends: 'all' as const, leaves: [...C[3].posted, ...A.bows], whitesUp: A.whites.length, leaderHold: { id: C[3].keepers[0], fallen: [...A.reds], count: A.ladyAt, withTide: AUTUMN_IDS.ladyWith }, laneGap: 2, tides: A.tides } : {}),
       // (SPRING: the Butcher leaps in as the opening's end (the user, 25 Dec) and fights from the first second; the lieutenant comes as he falls, and his fall restores the crowd once)

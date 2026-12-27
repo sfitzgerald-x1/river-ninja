@@ -9,7 +9,7 @@ import { bowInside, fanRun, footPlace, forgetFan, spread, tideFan } from './tide
 import { TideChain } from './tides';
 import { DrillYard } from './drillYard';
 import { passes, spots } from './tidePlaces';
-import { isPhantom } from '../phantom';
+import { isPhantom, PHANTOM_AI } from '../phantom';
 import { battleOf, companiesOf, edgeBetween, setBridgeFight, groundParts, inPassage, onActiveGround, onGround, setActiveActGround, setArrivedInAct, setBattleAsleep, setBattleWon, setCompanyFallen, setCompanyWaits, setGroundPartOff, setStandsBy, setYardAlarm, tellAcrossYard, standsBy, struckStandingBy, type BattleCompany, type BattlePassageV2, type GardenActV2, type GardenBattleV2 } from '../shared/battle';
 import type { HitResultEx } from '../shared/damage';
 import { isBossActor } from '../shared/enemy';
@@ -20,7 +20,8 @@ import { isSorcerer } from '../sorcerer';
 import { isWisp, WispCoven, type Escort } from '../wisp';
 import { AheadOfBattle, type AheadAct } from './aheadOfBattle';
 import { cutOffFor, setCutOff } from './cutOff';
-import { isNinja } from './ninja';
+import { isNinja, NINJA_AI } from './ninja';
+import { slashReach } from './tactics';
 import { squadFor } from './squad';
 // (imported by its own path, not through ./index: the other classes import that)
 export { cutOffFor };
@@ -321,6 +322,8 @@ function wavesProblems(b: GardenBattleV3, a: GardenActV3, its: string, stock: re
     const { of, from, opening = 1, half, halfFirst, lastManSec = 3 } = a.tides;
     if (from.length !== of.length || !Number.isInteger(opening) || opening < 1 || opening > of.length || new Set(from.slice(0, opening)).size !== opening ||
         !Number.isFinite(lastManSec) || lastManSec < 0 || (maxAlive ?? GARDEN.maxAlive) < 4) out.push(`${its}: invalid tide count, opening, timeout or cap.`);
+    if (a.tides.breathSec !== undefined && (!Number.isFinite(a.tides.breathSec) || a.tides.breathSec < 0)) out.push(`${its}: breathSec must be finite and non-negative.`);
+    if (a.tides.endWithMains && a.tides.afterMains) out.push(`${its}: endWithMains and afterMains cannot be used together.`);
     if (a.tides.clear !== undefined && !(Number.isFinite(a.tides.clear) && a.tides.clear >= 0)) out.push(`${its}: invalid tide clearance.`);
     of.forEach((ids, i) => {
       const other = a.tides!.or?.[i];
@@ -659,6 +662,8 @@ class Garden {
     const soon = new Set((a.later ?? []).filter((l) => !this.setOff.has(l) && this.setOffByFall(l, fallen)).flatMap((l) => l.ids));
     // (`leaves`: the captain, 25 Dec, of spring: "won when the last blade of the second half is down"; summer: every blade and the sorcerer, the archers break off)
     const left = this.people(k).filter((id) => !a.leaves?.includes(id) && !fallen.has(id) && !this.broken.has(id) && (soon.has(id) || this.queued(id) || this.coming(id, fallen) || (up.has(id) && (this.called.has(id) || !this.actOf.has(id)))));
+    // No new tide after the mains: fight everyone already here except the named leavers and lost pursuers.
+    if (a.tides?.endWithMains) return !left.some(id => this.tides?.counts(id));
     return left.length <= GARDEN.stragglers;
   }
   private areDown(ids: readonly number[], fallen: ReadonlySet<number>): boolean {
@@ -812,6 +817,20 @@ class Garden {
       this.holdTo(turn, id, joinAt);
       this.rouse(ctx, a);
     }
+    if (this.tides && this.fellT === null) {
+      this.tides.stopIfWon(fallen);
+      if (this.tides.spec.breathSec !== undefined && ctx.player) {
+        const p = ctx.player.pos;
+        for (const ids of this.tides.spec.of) for (const id of ids) {
+          const admitted = this.called.get(id);
+          if (admitted === undefined || fallen.has(id)) continue;
+          const a = up.get(id), d = a ? distXZ(a.pos, p) : Infinity;
+          // Bows use the lane's own draw check below, not another ray or a guess from distance.
+          const near = !!a && !isArcher(a) && Math.abs(a.pos.y - p.y) <= NINJA_AI.meleeLevel && d <= (isPhantom(a) ? PHANTOM_AI.groundLeapMax : slashReach());
+          this.tides.track(id, this.t, admitted, d, near, this.led.has(id));
+        }
+      }
+    }
     // THE ACTS
     if (this.act === 0) {
       this.leaveOut(ctx, up, fallen, turn, out);
@@ -847,6 +866,7 @@ class Garden {
     const big = isV3(this.acts[this.act - 1]);
     if (big) {
       for (const id of this.roster(this.act - 1)) if (up.has(id) && !this.called.has(id) && !this.broken.has(id)) this.wait(ctx, id, turn);
+      if (this.actT === 0) this.tides?.stopIfWon(fallen);
       if (this.tides?.pending() && this.fellT === null) {
         // A main takes his place before the four, even on the step their sign expires.
         // A door main reserves it by starting his own sign; living() counts both forms.
@@ -997,7 +1017,11 @@ class Garden {
         const i = b ? order.indexOf(b.id) + 1 : 0;
         next = keep ? b.id : [...order.slice(i), ...order.slice(0, i)].find((id) => landed.includes(id));
       } else {
-        const could = (id: number) => up.get(id)!.couldDraw?.(ctx) ?? true;
+        const could = (id: number) => {
+          const ready = up.get(id)!.couldDraw?.(ctx) ?? true;
+          if (ready) this.tides?.inReach(id, this.t);
+          return ready;
+        };
         const visible = (id: number) => inMemberPicture(ctx, up.get(id)!);
         // A visible nominee keeps her turn. Reconsider an unseen one as soon as another comes into view.
         const incumbent = keep && could(b.id) ? b.id : undefined;
@@ -1186,6 +1210,7 @@ class Garden {
         this.bridgeActivity(enemyId);
         this.warnedAt.set(enemyId, this.t);
         this.tides?.activity(enemyId, this.t);
+        if (this.far.has(enemyId)) this.tides?.inReach(enemyId, this.t);
       }
     }));
     if (this.hides.size || waves?.length) offs.push(ctx.events.on('hit', ({ attackerId, targetId, damage }) => {
