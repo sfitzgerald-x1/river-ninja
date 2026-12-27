@@ -19,6 +19,7 @@ import { LADDER } from './kit';
 import { GARDEN_PLAN } from './gardenPlan';
 import { COURT_GATE, COURT_SPACE, courtStands } from './templeCourt';
 import { WEST } from './westWing';
+import { tunnelStands, YARD_TUNNEL } from './yardTunnel';
 
 export type FortSpaceKind = 'court' | 'corridor' | 'hall' | 'stair' | 'walk' | 'yard';
 export interface FortSpace {
@@ -116,7 +117,7 @@ function spaces(first: boolean): FortSpace[] {
 }
 
 /** The fixed links: gates, doors, open ways and the parkour. */
-function fixedLinks(first: boolean): FortLink[] {
+function fixedLinks(first: boolean, tunnel: boolean): FortLink[] {
   const D = DRILL_YARD, A = ARROW_WALK, G = GARDEN, W = WEST, F = FORECOURT, fl = LADDER.floor, deck = LADDER.deck;
   const S4 = W.s4, bar = F.gate.bar;
   const L = (a: string, b: string, kind: FortLinkKind, at: Box3, extra: Partial<FortLink> = {}): FortLink => ({ a, b, kind, at, enemies: kind !== 'climb', ...extra });
@@ -124,7 +125,7 @@ function fixedLinks(first: boolean): FortLink[] {
   // (with the hall before the lane, G-D's passage leads to the hall's door and the drawbridge into the room before the stair)
   const afterGD = first ? 'HALL' : 'K3', overBridge = first ? 'STAIRHALL' : 'HALL', out = HALL_FIRST.wayOut;
   const stairMouth = band(W.s3.pass[0], W.s3.flight[0] - 0.5, W.s3.pass[1], W.s3.flight[0] + 0.5, fl - 0.5, W.s3.ceiling);
-  return [
+  const links: FortLink[] = [
     L('K0', 'K1', 'door', band(13.5, 768.5, 14.6, 771.5, 62.5, 66.5), { note: "W0's west gate (optional yard)" }),
     L('K0', 'K2', 'door', band(37.4, 768.5, 38.5, 771.5, 62.5, 66.5), { note: "W0's east gate (optional yard)" }),
     L('K0', 'KD', 'gate', band(24.98, 787.8, 31.02, 790.6, 67.5, D.sanmon.lintel), { ...gate('G-SANMON', 'K0'), note: 'the sanmon: a portcullis' }),
@@ -152,6 +153,13 @@ function fixedLinks(first: boolean): FortLink[] {
     // THE PARKOUR (`climb`; enemies do not path along them)
     L('K5', 'TERRACE', 'climb', band(-28, 880, -22, 892, fl - 0.5, W.terrace + 2), { note: 'the terrace face (4.5 m), its landing by the TERRACE shrine' }),
     L('K5', 'K9', 'climb', band(38, 836.5, 62, 918.4, fl - 0.5, 90), { note: "the slot gorge: the gorge stair from (50, 842), the spine and the run-rocks, K9's broken bridge at (55, 916)" }),
+  ];
+  if (!tunnel) return links;
+  // THE TUNNEL (`yardTunnel.ts`): gate 2 leads straight into the garden; the doors of the lane, the hall and the south walk are gone
+  const Y = YARD_TUNNEL, gone = ['G-D', 'G3', 'G-H', 'W2-DOOR'];
+  return [
+    ...links.filter((l) => !gone.includes(l.barred?.gate ?? '')),
+    L('KD', 'K5', 'gate', band(Y.x0, Y.gateZ0, Y.x1, Y.gateZ1, Y.floor - 0.5, Y.head), { ...gate('G-D', 'KD'), note: "G-D, the drill yard's direct tunnel portcullis to the garden" }),
   ];
 }
 
@@ -208,15 +216,17 @@ export { palaceLift };
 /** The palace as a graph, on the stretched journey. Empty where the palace is not built (today's layout). */
 export function fortGraph(level: Level): FortGraph {
   const g = palaceGraph(level);
-  return g.spaces.length && courtStands(level) ? withCourt(g, hallIsFirst(level), palaceLift(level)) : g;
+  return g.spaces.length && courtStands(level) ? withCourt(g, hallIsFirst(level), palaceLift(level), tunnelStands(level)) : g;
 }
 
 /** WITH THE TEMPLE's COURT BUILT (`templeCourt.ts`; read from the level itself): K5 is the court, its grille leads straight into his court, and what
  *  the court shuts off is no space any more: nobody gets in there, so nothing may look for a way in. The audience hall stays where it comes
  *  before the lane; the room before the stair, S3 and the alleys come back when their doorway from the court is opened. */
 const SHUT_BY_COURT = ['STAIRHALL', 'S3', 'TERRACE', 'K6', 'NW', 'K7', 'K9', 'W4'];
-function withCourt(g: FortGraph, hallFirst: boolean, lift: number): FortGraph {
-  const C = COURT_SPACE, B = GARDEN_PLAN.berserkerGate, bar = COURT_GATE.bar[0], shut = new Set(hallFirst ? SHUT_BY_COURT : [...SHUT_BY_COURT, 'HALL', 'W5']);
+/** ... and what is solid stone round the tunnel (`yardTunnel.ts`) */
+const SHUT_BY_TUNNEL = ['K3', 'W3', 'HALL', 'W5'];
+function withCourt(g: FortGraph, hallFirst: boolean, lift: number, tunnel: boolean): FortGraph {
+  const C = COURT_SPACE, B = GARDEN_PLAN.berserkerGate, bar = COURT_GATE.bar[0], shut = new Set([...SHUT_BY_COURT, ...(hallFirst ? [] : ['HALL', 'W5']), ...(tunnel ? SHUT_BY_TUNNEL : [])]);
   const up = (b: Box3) => (lift ? raised(b, lift) : b);
   const court: FortSpace = {
     id: 'K5', name: "the temple's court", kind: 'court',
@@ -237,7 +247,7 @@ function withCourt(g: FortGraph, hallFirst: boolean, lift: number): FortGraph {
 /** The palace without the temple's court. */
 function palaceGraph(level: Level): FortGraph {
   if (!level.solids.some((s) => s.tag === 'walk-deck')) return { spaces: [], links: [], ways: { main: [], walks: [], gorge: [], terrace: [] } };
-  const first = hallIsFirst(level), lift = palaceLift(level), low = spaces(first), under = fixedLinks(first);
+  const first = hallIsFirst(level), lift = palaceLift(level), low = spaces(first), under = fixedLinks(first, tunnelStands(level));
   const all = lift ? low.map((s) => ({ ...s, box: raised(s.box, lift), ...(s.parts ? { parts: s.parts.map((b) => raised(b, lift)) } : {}) })) : low;
   const fixed = lift ? under.map((l) => ({ ...l, at: raised(l.at, lift) })) : under;
   return {

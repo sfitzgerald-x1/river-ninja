@@ -78,12 +78,10 @@ const ROWS: [string, [string, Spot[], number[]][], typeof WAYS, boolean][] = [
 ];
 
 describe('the drill yard, one battle of 23', () => {
-  it('the yard’s gate counts all 23 and nobody else, and names the drill yard; its door on the walk goes with it', T, () => {
-    for (const id of [2, 13]) {
-      const g = L.barredGates!.find((q) => q.id === id)!;
-      expect([...memberIds(L, g)].sort()).toEqual(YARD.map((e) => e.id).sort());
-      expect(g.courtName).toBe('the drill yard');
-    }
+  it('the yard’s gate counts all 23 and nobody else, and names the drill yard', T, () => {
+    const g = L.barredGates!.find((q) => q.id === 2)!;
+    expect([...memberIds(L, g)].sort()).toEqual(YARD.map((e) => e.id).sort());
+    expect(g.courtName).toBe('the drill yard');
     expect(L.spawns.enemies.filter((e) => e.groupId === 502)).toEqual([]);
   });
 

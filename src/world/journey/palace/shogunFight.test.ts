@@ -130,7 +130,7 @@ describe('the Shogun on the palace level', () => {
     expect([r.pool, r.master.stagePool(1), r.master.stagePool(2)], 'his health: 340 and a tenth more, then 420').toEqual([374, 374, 420]);
   };
   const alone = (r: In, byOthers = 0) => {
-    expect(r.others.length, 'the palace guards he may leave alive on his way').toBeGreaterThanOrEqual(2);
+    // (since the lane went nobody is posted whom he could leave alive on his way: only the Shogun's own are asked)
     expect([...r.joined], 'who else woke').toEqual([]);
     expect(byOthers, 'hearts lost to anyone else').toBe(0);
     expect(r.notes, 'warnings from the gates').toEqual([]);
