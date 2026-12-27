@@ -1314,6 +1314,8 @@ export interface Battle {
    *  as the last keeper falls: the reds still up break off. Needs `ground`; never with `companies`, `wisps` or `standBy`. Absent = one fight from first to last. */
   acts?: {
     keeper?: number; company?: number[]; caster?: number;
+    /** The open act's fight goes with the player over the whole of the battle's own ground: its people follow him there, and the clock for leaving runs only outside that. The act's `ground` stays the section its people start, hide and hold in. Absent = the act's ground is the fight's. */
+    roams?: true;
     /** This act's own ground (the middle and its quarter), in the place of Battle.ground while it is open. As it opens he has 4 s to walk over. Absent = Battle.ground. */
     ground?: Box3[];
     /** A second ronin (a member's id, in no company, there from the start as the keeper is): stands by while the keeper fights; swaps after 3 hits, 12 s, strike on second, or fall. Absent = single keeper. */
