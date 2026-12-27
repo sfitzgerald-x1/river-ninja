@@ -907,7 +907,8 @@ class Garden {
         if (!breathing && this.tides.pending()) this.surge(ctx, up, fallen, turn, out);
       }
       const hold = breathing || this.tides?.reserved(this.t);
-      if (!hold) this.send(ctx, up, fallen, turn, out);
+      // (the opening's company comes with the entrance: the first tide's sign, which starts in the same step, does not keep it back)
+      if (!hold || this.actT === 0) this.send(ctx, up, fallen, turn, out);
       this.refill(up, fallen);
       if (!hold) this.emerge(ctx, up, fallen, turn, out);
       if (this.acts[this.act - 1]?.roams && this.tides) this.regroup(ctx, up, turn, out, !!hold);

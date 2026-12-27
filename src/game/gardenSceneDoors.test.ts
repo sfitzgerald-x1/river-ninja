@@ -1,0 +1,119 @@
+// A GATE IN A SCENE IS SHUT, OR SOMEBODY IS THERE (the user, 2026-12-27: "the summer scene with the knight will show the doors open with no ninjas there"): every season's entrance on the finished level (seed 1), in the game's own
+// wiring and order of a step (`main.ts`), seen to its end, skipped before and after its people are called, and seen again after a death. And whoever was called with it is in the fight, however it ended.
+import { beforeAll, describe, expect, it } from 'vitest';
+import { BarredGates } from '../core/barredGates';
+import { FIXED_DT, type EnemySpawn, type Level } from '../core/contract';
+import { GateController } from '../core/gates';
+import { emptyInput } from '../core/input';
+import { forwardFromYaw } from '../core/math';
+import { Sim } from '../core/sim';
+import type { BattleStep } from '../mechanics/enemies/battle';
+import { prepareNav } from '../mechanics/enemies';
+import type { Player } from '../mechanics/player';
+import { buildJourney } from '../world/ascent/journey';
+import { COURT_GATE } from '../world/journey/palace/courtKeepers';
+import { GARDEN_GROUP as G, placeGardenGroups } from '../world/journey/palace/gardenGroups';
+import { GARDEN_PLAN as P } from '../world/journey/palace/gardenPlan';
+import { palaceLift } from '../world/journey/palace/graph';
+import { HeartBattles } from './battles';
+import { createGardenGroupsBattle, prepareGardenGroupDoors, type GardenGroupsBattle, type Season } from './gardenGroups';
+import { GARDEN_SEAL_XZ } from './gardenSeasonSave';
+import { components } from './registry';
+
+const T = { timeout: 600_000 }, SEASONS: readonly Season[] = [1, 2, 3, 4], NAMES: Record<Season, string> = { 1: 'spring', 2: 'summer', 3: 'autumn', 4: 'winter' };
+
+describe("the garden's gates in its scenes", () => {
+  let built: Level;
+  beforeAll(() => { built = buildJourney(1); }, T.timeout);
+
+  function page(g: Season) {
+    const level: Level = { ...built, spawns: { ...built.spawns, enemies: structuredClone(built.spawns.enemies) } };
+    placeGardenGroups(level);
+    level.spawns.enemies = level.spawns.enemies.filter((e) => e.groupId === G);
+    level.battles = level.battles!.filter((b) => b.groupId === G);
+    level.barredGates = level.barredGates!.filter((b) => b.id === COURT_GATE.id);
+    level.spawns.player = { x: GARDEN_SEAL_XZ.x, y: P.floor + palaceLift(level) + 0.05, z: GARDEN_SEAL_XZ.z };
+    const setup = prepareGardenGroupDoors(level)!, sim = new Sim(level, { activation: true }), barred = new BarredGates(sim, { opened: [] }), called = new Set<number>();
+    const made: { garden: GardenGroupsBattle | null } = { garden: null };
+    const spawn = (s: EnemySpawn[]): void => components.spawnSome(sim, level, s);
+    const onStep = (out: BattleStep, c: Parameters<GardenGroupsBattle['onStep']>[1]): void => {
+      if (out.entrance?.length) for (const a of out.arrivals ?? []) for (const id of a.ids) if (id !== a.caster) called.add(id);
+      made.garden?.onStep(out, c);
+    };
+    const battles = new HeartBattles(level, { battles: [], wells: [] }, { sim, spawn, onStep, onReset: (id) => made.garden?.onReset(id), onRewind: () => made.garden?.rewind() });
+    const gates = new GateController(sim, { swing: true, extraSolids: () => [...barred.solids(), ...(made.garden?.solids() ?? Object.values(setup.doorSolids).flat())] });
+    barred.composeWith(() => gates.refresh());
+    const player = components.createPlayer(sim, level) as Player;
+    components.spawnEnemies(sim, level);
+    prepareNav(sim.physics);
+    const garden = (made.garden = createGardenGroupsBattle({ sim, setup, battles, spawn, wonSeasons: g - 1 }));
+    barred.restore();
+    /** `skip`: he presses jump in this step */
+    const step = (skip = false): void => {
+      const i = emptyInput(), p = player.pos, f = forwardFromYaw(0);
+      i.cameraPos = { x: p.x - f.x * 4, y: p.y + 2.2, z: p.z - f.z * 4 };
+      i.aimDir = { ...f };
+      i.fovY = Math.PI / 3;
+      i.aspect = 16 / 9;
+      i.pressed.jump = i.down.jump = skip;
+      if (garden.stepEntrance(i, FIXED_DT).still) return;
+      player.health.invuln = 1;
+      const si = garden.entrance.filterInput(i);
+      sim.step(si, FIXED_DT);
+      battles.step(sim.context(si, FIXED_DT));
+      gates.step();
+      barred.step();
+    };
+    return { setup, sim, player, garden, battles, step, called };
+  }
+  type Page = ReturnType<typeof page>;
+
+  /** The scene from its first step on, skipped `skipAt` s into it. What stood open with nobody there, and who was called and is not in the fight. */
+  function scene(p: Page, g: Season, skipAt = Infinity): string[] {
+    const { sim, garden, setup: { stage } } = p, bad: string[] = [];
+    for (let n = 0; !garden.entrance.active && n < 20 / FIXED_DT; n++) p.step();
+    expect(garden.entrance.active, 'its scene begins').toBe(true);
+    const until = garden.entrance.current!.duration;
+    if (skipAt < Infinity) garden.entrance.seen.add(garden.entrance.current!.id); // (only a scene he knows can be skipped)
+    for (let n = 0; garden.entrance.active && n < 20 / FIXED_DT; n++) {
+      const t = garden.entrance.progress * until;
+      for (const d of SEASONS) if (garden.doorState(d) === true) {
+        const { inside, out, yaw } = stage.doors[d], f = forwardFromYaw(yaw);
+        // (in the room, in the gate, or come out of it and before it: winter's two stand 11 m off)
+        const there = sim.actors.some((a) => {
+          const k = (a.pos.x - inside.x) * f.x + (a.pos.z - inside.z) * f.z, l = Math.abs((a.pos.x - inside.x) * f.z - (a.pos.z - inside.z) * f.x);
+          return a.faction === 'enemy' && a.hp() > 0 && k > -4 && k < (out.x - inside.x) * f.x + (out.z - inside.z) * f.z + 12 && l < 8;
+        });
+        if (!there) bad.push(`${t.toFixed(1)} s: ${NAMES[d]}'s gate stands open with nobody there`);
+      }
+      p.step(t >= skipAt && n % 2 === 0);
+    }
+    expect(garden.entrance.active, 'its scene ends').toBe(false);
+    for (let n = 0; n < 2; n++) p.step();
+    const lost = [...p.called].filter((id) => !sim.actors.some((a) => a.id === id));
+    if (lost.length) bad.push(`called with the scene and not in the fight: ${lost.join(', ')}`);
+    p.called.clear();
+    return [...new Set(bad)];
+  }
+
+  for (const g of SEASONS) it(`${NAMES[g]}: no gate stands open in its scene with nobody there, and whoever is called comes: seen, skipped early and late, and after a death`, T, () => {
+    const all: Record<string, string[]> = {};
+    const p = page(g);
+    all.seen = scene(p, g);
+    p.battles.rewind();
+    p.player.teleport({ ...p.sim.level.spawns.player }, p.sim.context(emptyInput(), FIXED_DT), 0);
+    // (the level's own come back as a death brings them: the keepers of the seasons to come)
+    const gone = p.sim.level.spawns.enemies.filter((e) => !p.sim.actors.some((a) => a.id === e.id));
+    components.spawnSome(p.sim, p.sim.level, gone);
+    p.garden.settle();
+    all['after a death'] = scene(p, g);
+    for (const at of [0.9, 3.8]) all[`skipped at ${at} s`] = scene(page(g), g, at);
+    expect(all).toEqual({ seen: [], 'after a death': [], 'skipped at 0.9 s': [], 'skipped at 3.8 s': [] });
+  });
+
+  it("summer's eight come out of its gate in the scene", T, () => {
+    const p = page(2);
+    scene(p, 2);
+    expect([3090, 3091, 3092, 3093, 3279, 3280, 3281, 3282].filter((id) => !p.sim.actors.some((a) => a.id === id))).toEqual([]);
+  });
+});

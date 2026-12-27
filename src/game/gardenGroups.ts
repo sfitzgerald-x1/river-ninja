@@ -645,6 +645,8 @@ export function createGardenGroupsBattle(opts: GardenGroupsOptions): GardenGroup
     };
   }
 
+  /** While true, whoever comes in stands at his post at once, and no door opens for him: his way in was skipped (`handOver`). */
+  let atPosts = false;
   /** He comes in as the level says: at his post at once, or led there from behind his door, which opens for him if it is not open. `opening`: with the season's first keeper, as its door begins to open. */
   function comeIn(act: Season, c: GardenCome, opening: boolean, wallSign?: number): void {
     if (inSim(c.id)) return;
@@ -659,7 +661,7 @@ export function createGardenGroupsBattle(opts: GardenGroupsOptions): GardenGroup
       ...(c.class === 'archer' ? { patrol: [copy3(c.to)] } : {}),
     });
     // (an archer's post is where she first lands, unless it is named: without this it would be the room behind the door)
-    if (dist3(c.from, c.to) < 0.05) return;
+    if (atPosts || dist3(c.from, c.to) < 0.05) return;
     const through = inDoorway(act, c.from, DOOR_BODY);
     if (through) openDoor(act);
     /** s until he sets out */
@@ -1156,6 +1158,19 @@ export function createGardenGroupsBattle(opts: GardenGroupsOptions): GardenGroup
       return false;
     });
   }
+  /** A SCENE THAT CALLS ITS PEOPLE IN THE MIDDLE (summer's, autumn's) AND ENDS BEFORE THAT, skipped or without a shot for them: they are in the fight all the same, each at his post, and their gate stays as it is. */
+  function handOver(): void {
+    const tl = shown?.towerLord, al = shown?.autumnLady, calls = tl && !tl.gateOpened ? tl.pendingCalls : al && !al.fightersCalled ? al.pendingCalls : null;
+    if (!shown || !calls) return;
+    if (tl) tl.gateOpened = true;
+    if (al) al.fightersCalled = true;
+    atPosts = true;
+    try {
+      for (const { ids, caster } of calls) arrive(shown.act, ids, caster, undefined, true);
+    } finally {
+      atPosts = false;
+    }
+  }
   function fightOpens(act: Season): void {
     if (act === 1) {
       shutterWanted = true;
@@ -1308,6 +1323,7 @@ export function createGardenGroupsBattle(opts: GardenGroupsOptions): GardenGroup
           sim.events.emit('bossEntranceCue', { id: entrance.current?.id ?? SHOTS[shown.act].id, cue: 'skipped', pos });
         }
         shown.keeper?.skipEnter?.(context());
+        handOver();
         if (!shown.amid) settleLeads();
         if (shown.act === 1) {
           shutterWanted = true;
@@ -1319,6 +1335,7 @@ export function createGardenGroupsBattle(opts: GardenGroupsOptions): GardenGroup
       },
       onEnd: () => {
         if (!shown) return;
+        handOver();
         const { act, keeper, watches } = shown;
         shown = null; // (who is still on his way walks on in the fight)
         if (watches) settleLeads();
@@ -1613,7 +1630,9 @@ export function createGardenGroupsBattle(opts: GardenGroupsOptions): GardenGroup
         // Shot 4 (3.00..6.15 s): bamboo-free elevated path (y 71.3..72.0, z 845.6..848.0, fov 48) so all 8 SUMMER_ROW red ninjas stay clear & large without bamboo leaves (Garrison 5e3f4191)
         { until: 6.15, camPos: [L(52.9, 71.3, 845.6), L(53.2, 71.7, 846.6), L(53.7, 72.0, 848.0)], lookAt: [L(54, 70.2, 834), L(54, 70.1, 836), L(54, 69.7, 838)], fov: 48 },
       ];
-      const duration = 6.15;
+      // (THE GATE IS SHOWN ONLY WITH PEOPLE IN IT, the user: "the doors open with no ninjas there". Without anybody who comes through it the scene ends with the tower, and it stays shut)
+      if (!deferredCalls.some(({ ids }) => ids.some((who) => !inSim(who) && comers(2).some((c) => c.id === who && inDoorway(2, c.from, DOOR_BODY))))) shots.pop();
+      const duration = shots[shots.length - 1].until;
       const cues: EntranceCue[] = [
         { at: 0.6, cue: 'run', seconds: 0.65 },
         { at: 1.25, cue: 'draw', seconds: 0.3, pos: swipePos },
