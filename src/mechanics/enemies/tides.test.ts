@@ -4,38 +4,66 @@ import { box3 } from '../../core/math';
 import { Battles, gardenProblems } from './battle';
 import { at, flatLevel, setup, spawn, solid } from './testkit';
 
-it('a breath after both opening fours, even with two lost; no tide after the mains, even one signed', () => {
+it('a breath after both opening fours, even with two lost; only a promised last tide survives the mains', () => {
   const of = [[11, 12, 13, 14], [15, 16, 17, 18], [19, 20, 21, 22], [23, 24, 25, 26]];
   const tides = { of, from: ['a', 'b', 'a', 'b'], opening: 2, entrance: true as const, breathSec: 5, endWithMains: true as const };
   const battle: Battle = { groupId: 1, gap: 0.4, ground: [box3(-50, -1, -10, 50, 8, 10)],
     hides: ['a', 'b'].map((id, i) => ({ id, at: at(30, 0, i * 5), exit: at(27, 0, i * 5), maxAtOnce: 4, sign: 'door' })),
     acts: [{ keeper: 10, mains: [10], ends: 'all', maxAlive: 14, tides }] };
   expect(gardenProblems(battle)).toEqual([]);
-  for (const bad of [{ breathSec: -1 }, { breathSec: Infinity }, { breathSec: NaN }, { afterMains: true as const }]) {
+  for (const bad of [{ breathSec: -1 }, { breathSec: Infinity }, { breathSec: NaN }, { afterMains: true as const },
+    { lastAlways: true as const, endWithMains: undefined }, { lastAlways: true as const, of: [of[0]], from: ['a'], opening: 1 }]) {
     expect(gardenProblems({ ...battle, acts: [{ ...battle.acts![0], tides: { ...tides, ...bad } }] })).not.toEqual([]);
   }
   // Drive just the runner's clock, the actors' feet and their falls. No motor or AI can rescue the two upstairs.
-  function fight(wall?: number) {
+  function fight(wall?: number, spec = battle) {
     const level = flatLevel(wall === undefined ? [] : [solid(box3(wall - 2, 0, -9, wall - 1, 5, 9))]);
-    level.battles = [battle];
-    level.spawns.enemies = [10, ...of.flat()].map(id => spawn(id, at(30, 0, 0), 0));
+    level.battles = [spec];
+    level.spawns.enemies = [10, ...spec.acts![0].tides!.of.flat()].map(id => spawn(id, at(30, 0, 0), 0));
     const w = setup(level.spawns.enemies, at(-30, 0, 0), level), runner = new Battles(level);
     const man = (id: number) => w.ninjas[id - 10];
     const kill = (...ids: number[]) => ids.forEach(id => { man(id).health.hp = 0; });
     const signs: number[] = [], calls: number[] = [], wins: number[] = [];
+    const signed: number[][] = [], arrived: number[][] = [];
     let frame = 0;
     const until = (seconds: number, move?: (t: number) => void) => {
       while (frame <= Math.round(seconds / FIXED_DT)) {
         const time = frame++ * FIXED_DT;
         move?.(time);
         const out = runner.step({ ...w.ctx(), time });
-        if (out.hideSigns?.length) signs.push(time);
-        for (const a of out.arrivals ?? []) if (a.ids.some(id => id >= 19)) calls.push(time);
+        for (const s of out.hideSigns ?? []) { signs.push(time); signed.push([...s.ids]); }
+        for (const a of out.arrivals ?? []) if (a.ids.some(id => id >= 19)) { calls.push(time); arrived.push([...a.ids]); }
         if (out.won.length) wins.push(time);
       }
     };
     until(0);
-    return { man, kill, until, signs, calls, wins, player: w.player };
+    return { man, kill, until, signs, signed, calls, arrived, wins, player: w.player };
+  }
+  const fifth = [27, 28, 29, 30];
+  const autumn: Battle = { ...battle, acts: [{ ...battle.acts![0], tides: { ...tides,
+    of: [...of, fifth], from: [...tides.from, 'a'], breathSec: 3, lastAlways: true } }] };
+  expect(gardenProblems(autumn)).toEqual([]);
+  // Lady falls in the opening, its breath, 3's sign, during 3, in 5's own sign or after 5 is out.
+  // Each pair gives her fall and the expected time of the fifth's sign.
+  for (const [down, sign] of [[1, 6], [4, 6], [7, 7], [10, 15], [25, 24], [28, 24]]) {
+    const a = fight(undefined, autumn);
+    a.until(sign + 5, t => {
+      if (t === down) a.kill(10);
+      if (t === 3) a.kill(...of[0], ...of[1]);
+      if (t === 12 && down >= 10) a.kill(...of[2]);
+      if (t === 21 && down >= 25) a.kill(...of[3]);
+      if (t === sign + 4) a.kill(...fifth.slice(1));
+      if (t >= sign + 3) a.man(fifth[0]).pos.x = -28;
+    });
+    expect(a.signed).toEqual([...of.slice(2, down < 6 ? 2 : down < 15 ? 3 : 4), fifth]);
+    expect(a.arrived).toEqual([...of.slice(2, down < 9 ? 2 : down < 18 ? 3 : 4), fifth]);
+    expect(a.signs.at(-1)).toBe(sign);
+    expect(a.calls.at(-1)).toBe(sign + 3);
+    expect(a.wins).toEqual([]);
+    a.kill(fifth[0]);
+    a.until(sign + 6);
+    expect(a.wins).toHaveLength(1);
+    console.log('Lady down', down, 'sign/call', a.signs, a.calls, 'admitted', a.arrived);
   }
   const f = fight();
   f.kill(12, 13, 14, 16, 17, 18);

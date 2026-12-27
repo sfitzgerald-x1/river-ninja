@@ -127,7 +127,7 @@ export interface GardenGroupsSetup {
   doorSolids: Record<Season, Solid[]>;
   /** Spring's niche shutter solid (taken out of level.solids before Sim, down once the Berserker is out and player is clear). */
   shutterSolids: Solid[];
-  /** Autumn's pagoda door leaves + balcony shutters (taken out of level.solids before Sim; shut in spring/summer/winter, open in autumn; Garrison 45caba5c). */
+  /** Autumn's pagoda door leaves + balcony shutters (taken out of level.solids before Sim; shut in spring and summer, open from autumn on; Garrison 45caba5c, the user 27 Dec). */
   pagodaSolids: Solid[];
 }
 
@@ -176,7 +176,7 @@ export interface GardenGroupsOptions {
   onDoorChange?(group: Season, state: DoorState): void;
   /** Spring's niche shutter: `true` open, `'closing'` 0.5 s drop once clear, `false` seated shut. */
   onShutterChange?(state: boolean | 'closing'): void;
-  /** What the picture shows of the pagoda's door & balcony shutters (open in autumn, shuts in 1.2 s after autumn is won once player is outside). */
+  /** What the picture shows of the pagoda's door & balcony shutters (open from autumn on, through winter and after the win, the user: "when autumn ends, dont close up the pagoda"). */
   onPagodaOpen?(state: boolean | 'closing'): void;
   /** The pagoda's lights: out once all of autumn's archers on its balcony have fallen. */
   onPagodaLit?(lit: boolean): void;
@@ -234,7 +234,7 @@ interface Doorway { x0: number; x1: number; z0: number; z1: number; top: number;
 
 export function createGardenGroupsBattle(opts: GardenGroupsOptions): GardenGroupsBattle {
   const { sim, battles } = opts, { stage, doorSolids, shutterSolids, pagodaSolids } = opts.setup, { groupId } = stage;
-  /** The pagoda's door & balcony shutters: shut in spring/summer/winter, open in autumn; shuts in 1.2 s after autumn is won once player is outside (Garrison 45caba5c). */
+  /** The pagoda's door & balcony shutters: shut in spring and summer, open from autumn on. They only shut again, in 1.2 s, if the garden starts over from before autumn while he stands in there, and never on him: once he is outside. */
   const PAGODA_CLOSE_S = 1.2;
   let pagodaState: boolean | 'closing' = false;
   let pagodaWanted = false;
@@ -1032,7 +1032,6 @@ export function createGardenGroupsBattle(opts: GardenGroupsOptions): GardenGroup
     if (sim.player) heal(sim.player.maxHp(), ctx);
     if (act <= wonSeasons) return;
     wonSeasons = act;
-    if (act === 3) pagodaWanted = false;
     if (wonSeasons >= SEASONS.length) needReturn = false;
     battles.setClearedActs(groupId, wonSeasons);
     opts.onSeasonWon?.(act);
@@ -1754,7 +1753,7 @@ export function createGardenGroupsBattle(opts: GardenGroupsOptions): GardenGroup
     shutterWanted = wonSeasons >= 1;
     shutterDropLeft = 0;
     setShutter(shutterWanted ? false : true, shutterSolids.length > 0 && shutterWanted);
-    pagodaWanted = wonSeasons === 2;
+    pagodaWanted = wonSeasons >= 2;
     pagodaCloseLeft = 0;
     setPagoda(pagodaWanted || (pagodaState !== false && playerInPagoda()) ? true : false);
     setDoors();
@@ -1764,7 +1763,7 @@ export function createGardenGroupsBattle(opts: GardenGroupsOptions): GardenGroup
   battles.setClearedActs(groupId, wonSeasons);
   settle();
   if (shutterSolids.length) opts.onShutterChange?.(shutterState);
-  pagodaWanted = wonSeasons === 2;
+  pagodaWanted = wonSeasons >= 2;
   pagodaState = pagodaWanted ? true : false;
   if (pagodaSolids.length) opts.onPagodaOpen?.(pagodaState);
   setDoors();

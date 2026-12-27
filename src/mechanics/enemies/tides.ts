@@ -18,6 +18,7 @@ export class TideChain {
   private last?: number;
   private quietFrom = 0;
   private signAt?: number;
+  private beforeFinal?: number[];
   private readonly pursuit = new Map<number, Pursuit>();
   private readonly lost = new Set<number>();
   due = false;
@@ -59,11 +60,22 @@ export class TideChain {
   }
 
   /** Before clear AND before seating anyone, including a split entrance. A wall four already admitted keep their way down. */
-  stopIfWon(fallen: ReadonlySet<number>): void {
-    if (this.spec.endWithMains && this.pending() && this.mains.length && this.mains.every(id => fallen.has(id))) {
-      this.next = this.spec.of.length;
+  stopIfWon(fallen: ReadonlySet<number>, called: ReadonlyMap<number, number>): void {
+    const { endWithMains, lastAlways, of, opening = 1 } = this.spec;
+    if (!endWithMains || !this.pending() || this.beforeFinal || !this.mains.length || !this.mains.every(id => fallen.has(id))) return;
+    const last = of.length - 1;
+    if (!lastAlways || (this.order?.keys.indexOf(last) ?? last) < this.next) {
+      this.next = of.length;
       this.due = false;
+      return;
     }
+    // Skip the unsigned tail and any middle sign, not the current wave's wait or its breath.
+    // In a split entrance only those actually admitted can keep the last four waiting.
+    const wave = this.next <= opening ? of.slice(0, opening).flat() : of[this.index(this.next - 1)];
+    this.beforeFinal = wave.filter(id => called.has(id));
+    this.order = undefined;
+    this.next = last;
+    this.due = this.signed.has(last); // keep the final sign's own deadline if already showing
   }
 
   /** A led crossing is not pursuit. Start again at hand-back; keep the actual body and its place under maxAlive. */
@@ -113,7 +125,8 @@ export class TideChain {
   step(now: number, fallen: ReadonlySet<number>, room: number, signSec: number,
     choose: (k: number, late?: string) => { id: string; wall: boolean; fallback: boolean } | undefined,
     sign: (hide: string, ids: number[], fallback?: boolean) => void, arrive: (hide: string, ids: number[], k: number) => void): void {
-    const { of, half, halfFirst, opening = 1, lastManSec = 3, breathSec } = this.spec;
+    const { of, opening = 1, lastManSec = 3, breathSec } = this.spec;
+    const half = this.beforeFinal ? undefined : this.spec.half, halfFirst = this.beforeFinal ? undefined : this.spec.halfFirst;
     if (!this.pending()) return;
     const second = this.halfAt !== undefined && now >= this.halfAt - 1e-9;
     if (halfFirst && half && this.next >= opening && this.halfAt !== undefined && !this.order) {
@@ -134,9 +147,9 @@ export class TideChain {
     const canRush = halfFirst ? this.halfAt !== undefined : this.spec.afterMains && this.mains.length > 0;
     const rush = canRush && ((halfFirst && (!this.order || this.next <= this.order.first)) || this.mains.every(id => fallen.has(id)));
     if (this.next >= opening && !rush && this.signAt === undefined) {
-      const first = this.next === opening ? 0 : this.next - 1;
+      const first = !this.beforeFinal && this.next === opening ? 0 : this.next - 1;
       let survivor: number | undefined;
-      for (let i = first; i < this.next; i++) for (const id of of[this.index(i)]) if (!fallen.has(id) && this.counts(id)) {
+      for (let i = first; i < this.next; i++) for (const id of this.beforeFinal ?? of[this.index(i)]) if (!fallen.has(id) && this.counts(id)) {
         if (survivor !== undefined) return;
         survivor = id;
       }
