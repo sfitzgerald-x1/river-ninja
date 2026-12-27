@@ -195,18 +195,17 @@ export const GARDEN_PLAN = {
    *  outside of the summer tower arent great"): three round platforms of fieldstone, one on the other, each a cylinder, shifted by 1.375 m, so that both terraces are 2.75 m deep toward the seal and the river and run out to
    *  nothing at the back, which stays bare. NO STAIR AND NO ARM: he and they leap, a chain of equal steps of 3.5 m. `at` and `ring`: the foot. How near the outer walls it may stand is flown, not reckoned */
   tower: { at: [90, 845.5] as P2, ring: 9,
-    platforms: [{ at: [90, 845.5], r: 9, top: 71.5 }, { at: [91.35, 845.74], r: 7.625, top: 75 }, { at: [92.24, 844.69], r: 6.25, top: 78.5 }] as readonly { at: P2; r: number; top: number }[],
-    /** a foothold under the rim of every platform, on its deep side, strong stones: whoever finds the leap too high steps there. 1.2 m deep before the face (flown, 24 Dec: at 0.8 m he missed 2 or 3 of 12, right up against it), and 2.5 m wide along it: at 1.2 m whoever came at a sprint and a little off line ran past its side. They keep clear of the archers' posts and of the knight's take-offs. ITS TOP IS 1.3 m OVER THE FLOOR BELOW,
-     *  no higher: the knight strikes 1.4 m over his feet, so whoever stays on it can be fought there (the Mechanics Lead; at 1.75 m, half the step, nothing of his landed and it was a place to rest). The rest of the step, 2.2 m, is a jump and a catch */
-    footholds: [{ rect: { x0: 80, z0: 845.75, x1: 81.5, z1: 848.25 }, top: 69.3 }, { rect: { x0: 82.8, z0: 843.3, x1: 84.3, z1: 845.8 }, top: 72.8 }, { rect: { x0: 89.9, z0: 850.4, x1: 92.4, z1: 851.85 }, top: 76.3 }] as readonly { rect: Rect; top: number }[], hold: 0.35,
-    /** the top's low broken battlement, at its outermost rim, so that 12 m of floor stay clear: `thick`, it sheds him. It stands between these bearings (0 east, 90 north), open toward the river, where they land, and in the breach */
-    battlement: { high: 0.7, thick: 0.17, walls: [[62, 84], [150, 176], [188, 214], [226, 262], [274, 312], [326, 380]] as readonly (readonly [number, number])[] },
+    platforms: [{ at: [90, 845.5], r: 9, top: 71 }, { at: [91.35, 845.74], r: 7.625, top: 74 }, { at: [92.24, 844.69], r: 6.25, top: 77 }] as readonly { at: P2; r: number; top: number }[],
+    /** with 3.0 m platform steps (71, 74, 77) a single jump + ledge grab clears every reachable side cleanly without foothold stones blocking angled approaches */
+    footholds: [] as readonly { rect: Rect; top: number }[], hold: 0.35,
+    /** the top's low broken battlement, at its outermost rim, so that 12 m of floor stay clear: `thick`, it sheds him. It stands only on the unreachable back rim (250..380 deg), never blocking a climbable approach */
+    battlement: { high: 0.7, thick: 0.17, walls: [[250, 312], [326, 380]] as readonly (readonly [number, number])[] },
     /** the great tree in the breach: only this trunk is solid, from the foot's floor to 2.1 m over the open top, a column to go round (24 Dec: a quarter of a metre under the rim it was a step, and a red ran on the spot there for 11 s); it sheds him. Its roots lie outside the clear floor; branches and leaves are drawn */
-    trunk: { at: [97.23, 849.68] as P2, r: 0.9, top: 80.6 },
+    trunk: { at: [97.23, 849.68] as P2, r: 0.9, top: 79.1 },
     /** its drawn crown, leaf by leaf (measured on the drawing, 25 Dec): the sorcerer neither hovers nor casts with his head in it, or nobody could see him (`Battle.canopies`) */
-    crown: { rect: { x0: 91.7, z0: 844.3, x1: 103.2, z1: 855.4 }, from: 84.2, to: 87.2 },
+    crown: { rect: { x0: 91.7, z0: 844.3, x1: 103.2, z1: 855.4 }, from: 82.7, to: 85.7 },
     /** its three archers (the Mechanics Lead): one on the lower terrace, two on the middle one, none on the top */
-    archers: [{ at: [83, 842.25], top: 71.5 }, { at: [84.75, 844.6], top: 75 }, { at: [93.1, 852.2], top: 75 }] as readonly { at: P2; top: number }[],
+    archers: [{ at: [83, 842.25], top: 71 }, { at: [84.75, 844.6], top: 74 }, { at: [93.1, 852.2], top: 74 }] as readonly { at: P2; top: number }[],
     /** THE KNIGHT's THREE LEAPS, up and down, in the entrance and in the fight, and no others (the Mechanics Lead): `from`, the lower place, and `to`, the one a platform higher, 1.3 m in from the rim. `reds`: where his
      *  men land beside him in the entrance */
     leaps: [
@@ -218,7 +217,7 @@ export const GARDEN_PLAN = {
      *  the top. WHAT IT LOOKS AT LIES IN FRONT OF THE WALLS, where he is, never in the stone: the game draws a camera toward that point past everything between, and would put it into the tower. The last `back` s bring it behind the player again, looking at the tower: he knows where to go */
     climb: { seconds: 3, back: 0.5, shots: [
       { until: 0.8, camPos: [[52.9, 70.9, 845.6], [53.3, 70.6, 843.4]], lookAt: [[54, 70.2, 834], [54, 70.2, 834]] },
-      { until: 2.5, camPos: [[73.5, 70.6, 854.5], [74.5, 73.5, 856], [76, 77.5, 857]], lookAt: [[81, 69.6, 850], [84.3, 73.6, 851.6], [88.8, 79.8, 850.2]] },
+      { until: 2.5, camPos: [[73.5, 70.1, 854.5], [74.5, 72.5, 856], [76, 76, 857]], lookAt: [[81, 69.1, 850], [84.3, 72.6, 851.6], [88.8, 78.3, 850.2]] },
     ] as readonly { until: number; camPos: readonly (readonly [number, number, number])[]; lookAt: readonly (readonly [number, number, number])[] }[] },
   },
   /** THE BORDER BETWEEN SPRING AND SUMMER: the river's second arm, from a mossy `cascade` at the east wall to a `pool` near the seal, shallow like the `stream`, which flows into it. A small arched `bridge` along z, `crown`
