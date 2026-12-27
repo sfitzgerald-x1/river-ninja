@@ -31,8 +31,10 @@
 // THE OPEN ACT'S ARENA (shared/battle.ts `inArena`): arrived in a battle of acts he chooses no place beyond the open act's ground and its strip, opens no
 // warning from out there and walks straight back in (`returnToArena`). A RUSH that would carry him over the line is no refused one: its lane ends at the line.
 // One question per place and per attack begun, never one per 0.1 m of ground; `stats.arenaCuts` counts what it changed (0: nothing).
+// A GOAL FAR OFF (`farMode`: from FAR_ENTER m until FAR_LEAVE m) has a planner of its own, on the gentle budget, and he hides from nobody he still looks for a way to.
+// Nearer than that nothing of it runs. In an act of his own that `roams` he is held by the battle's ground alone, not by a barred court.
 // Not supported (nothing asks for it): EnemySpawn.ambush, Squad 'hold' dormancy, climbing, throwing.
-import type { Actor, AnimState, Awareness, CharacterView, EnemySpawn, HitInfo, Level, SimContext, Solid } from '../../core/contract';
+import type { Actor, AnimState, Awareness, Battle, CharacterView, EnemySpawn, HitInfo, Level, SimContext, Solid } from '../../core/contract';
 import { BODY_SIZE, FIXED_DT } from '../../core/contract';
 import type { Box3, Vec3 } from '../../core/math';
 import { angleDiff, boxContains, boxesOverlap, clamp, dist3, distXZ, forwardFromYaw, rightFromYaw, Rng, wrapAngle } from '../../core/math';
@@ -71,6 +73,12 @@ const CHEST = 1.25;
 /** m over his own feet up to which the combo goes for a player: the blow reaches feet at H (`wedge`), less a margin (and a hair for rounding). */
 const COMBO_HIGH = H - AI.comboMargin + 1e-6;
 const deg = (d: number) => (d * Math.PI) / 180;
+/** m to his goal, seen from above: beyond the first the far planner takes over, and within the second the near one again, once no far way is left to walk. */
+const FAR_ENTER = 40;
+const FAR_LEAVE = 32;
+/** Is `id` one of this act's own people, whatever his part in it? */
+const actNames = (a: NonNullable<Battle['acts']>[number], id: number): boolean =>
+  a.keeper === id || a.second === id || a.caster === id || !!a.mains?.includes(id) || !!a.company?.includes(id) || !!a.later?.some((l) => l.ids.includes(id)) || !!a.refill?.ids.includes(id) || !!a.tides?.of.some((t) => t.includes(id));
 /** s without news of the player after which an alert one starts to search. */
 const LOSE_AFTER = NINJA.trackGrace + NINJA.loseSightTime;
 /** The chop's published reach: every feet position the strike can hit (the King's CHOP_REACH rule). */
@@ -252,6 +260,14 @@ export class BerserkerActor implements EnemyActor {
   private planner: GroundPlanner | null = null;
   private plan: { goal: Vec3; path: Vec3[] | null; whole: boolean; at: number } | null = null;
   private planGen = 0;
+  /** A GOAL FAR OFF (`farTo`, `farRouteTo`): the planner for it, made when first needed; is it in charge; the question under way, held to where he and the goal
+   *  were when he asked it, and when he last did; is its answer still out; the last answer; and the world's generation all that is about. */
+  private farPlanner: GroundPlanner | null = null;
+  private farMode = false;
+  private farAsk: { from: Vec3; goal: Vec3; at: number } | null = null;
+  private farPending = false;
+  private farPlan: { goal: Vec3; path: Vec3[] | null; whole: boolean; at: number } | null = null;
+  private farGen = 0;
   /** THE WAY TO A PLAYER OVERHEAD: his own question and planner, and the climb under way (null: none, and nothing differs). */
   private readonly wayAsker = newWayAsker();
   private wayPlanner: WayPlanner | null = null;
@@ -388,7 +404,11 @@ export class BerserkerActor implements EnemyActor {
     const sq = squadFor(ctx.physics, this.groupId);
     purgeStale(sq, ctx.actors);
     this.neverSleeps = (ctx.level.forts ?? []).some((f) => boxContains(f.courtyard, this.post));
-    this.court = (ctx.level.barredGates ?? []).find((g) => g.groups.includes(this.groupId) && boxContains(g.court, this.post))?.court ?? null;
+    // (his OWN act roams: the battle's ground holds him, not the court. Another act of the same battle that does changes nothing for him)
+    const ownActRoams = !!battleOf(ctx.level, this.groupId)?.acts?.some((a) => a.roams && actNames(a, this.id));
+    this.court = ownActRoams
+      ? null
+      : (ctx.level.barredGates ?? []).find((g) => g.groups.includes(this.groupId) && boxContains(g.court, this.post))?.court ?? null;
     this.squad = sq;
     this.steer.closed = closedGround(ctx.physics, this);
     sq.join(this);
@@ -406,6 +426,7 @@ export class BerserkerActor implements EnemyActor {
     this.dropAttack();
     this.dry = null;
     this.endClimb();
+    this.endFar();
     const own = this.mine();
     if (own) {
       own.turn?.drop(this.id, ctx.time);
@@ -508,6 +529,7 @@ export class BerserkerActor implements EnemyActor {
     this.farThrow = null;
     this.waiting = false;
     this.endClimb();
+    this.endFar();
     this.setAwareness(ctx, 'unaware', 'sight');
   }
   notice(ctx: SimContext, at: Vec3, reason: AlertReason): void {
@@ -726,6 +748,7 @@ export class BerserkerActor implements EnemyActor {
     this.dropAttack();
     this.dry = null;
     this.endClimb();
+    this.endFar();
     this.dead = true;
     this.assassinated = silent;
     this.deadTime = 0;
@@ -1005,6 +1028,7 @@ export class BerserkerActor implements EnemyActor {
     this.dry = this.wanted = this.rushOwed = this.prog = this.cover = this.noReachSince = null;
     this.stim = this.bodyAt = this.farThrow = this.shoutIn = this.refused = null;
     this.endClimb();
+    this.endFar();
     this.wish = { x: 0, z: 0 };
     this.walls = [];
     this.placed = true;
@@ -1418,6 +1442,10 @@ export class BerserkerActor implements EnemyActor {
    */
   private takeCover(ctx: SimContext, at: Vec3, barred: boolean): boolean {
     const C = B.cover;
+    if (!barred && (this.farMode || distXZ(this.pos, at) > FAR_ENTER) && this.farHolds(ctx, at)) {
+      this.noReachSince = this.cover = null;
+      return false;
+    }
     if (!barred && !(this.prog && ctx.time - this.prog.t >= C.after)) {
       this.noReachSince = this.cover = null;
       return false;
@@ -2300,6 +2328,7 @@ export class BerserkerActor implements EnemyActor {
     const d = distXZ(this.pos, goal);
     if (d <= arrive && Math.abs(goal.y - this.pos.y) <= 1.2) {
       this.prog = null;
+      if (this.farMode) this.endFar();
       return 'arrived';
     }
     const v = walkerSpeed(ctx, this.pos, speed) * this.variance.speed; // (dense growth: the player's own limits)
@@ -2311,6 +2340,7 @@ export class BerserkerActor implements EnemyActor {
     }
     const far = dist3(this.pos, goal);
     if (!this.prog || dist3(this.prog.goal, goal) > 3 || far < this.prog.best - AI.progress) this.prog = { goal: { ...goal }, best: far, t: ctx.time };
+    const afar = this.farTo(ctx, goal);
     const stuck = ctx.time - this.prog.t;
     if (stuck >= AI.stuckAfter) {
       this.routeUntil = ctx.time + AI.routeFor;
@@ -2318,16 +2348,17 @@ export class BerserkerActor implements EnemyActor {
     }
     const eye = (q: Vec3) => ({ x: q.x, y: q.y + 0.6, z: q.z });
     let wp = goal;
-    if (this.routeUntil > ctx.time || (d > 4 && !ctx.physics.lineOfSight(eye(this.pos), eye(goal)))) {
-      wp = this.routeTo(ctx, goal) ?? goal;
+    if ((afar && this.farPending) || this.routeUntil > ctx.time || (d > 4 && !ctx.physics.lineOfSight(eye(this.pos), eye(goal)))) {
+      wp = (afar ? this.farRouteTo(ctx, goal) : this.routeTo(ctx, goal)) ?? goal;
       // (no way round leads out of the arena; one who is out there already may take any)
       if (wp !== goal && !inArena(ctx.physics, this, wp.x, wp.z, wp.y) && inArena(ctx.physics, this, this.pos.x, this.pos.z, this.pos.y)) {
         this.stats.arenaCuts++;
         wp = goal;
       }
       // on a route that gets there, headway is counted along it, and he stays on it: going round is not being stuck
-      if (this.plan?.whole && this.plan.path?.length) {
-        const path = this.plan.path;
+      const plan = afar ? this.farPlan : this.plan;
+      if (plan?.whole && plan.path?.length) {
+        const path = plan.path;
         let left = distXZ(this.pos, path[0]);
         for (let i = 1; i < path.length; i++) left += distXZ(path[i - 1], path[i]);
         if (this.prog.left === undefined || left < this.prog.left - AI.progress) {
@@ -2336,6 +2367,10 @@ export class BerserkerActor implements EnemyActor {
           this.routeUntil = ctx.time + AI.routeFor;
         }
       }
+    } else if (afar) {
+      // (he sees his goal and needs no way round: the one in hand is over, and near enough the near planner has him again)
+      if (d <= FAR_LEAVE) this.endFar();
+      else if (this.farPlan?.path) this.farPlan = null;
     }
     const walls = this.refused && this.refused.until > ctx.time ? [...this.walls, { normal: { x: this.refused.nx, y: 0, z: this.refused.nz }, solid: null }] : this.walls;
     this.steer.observeWalls(walls);
@@ -2365,6 +2400,117 @@ export class BerserkerActor implements EnemyActor {
     for (let acc = distXZ(this.pos, path[0]); k < path.length - 1 && (acc += distXZ(path[k], path[k + 1])) <= 3; k++);
     for (; k > 0; k--) if (path[k].y >= this.pos.y - AI.maxDrop && ctx.physics.lineOfSight({ x: this.pos.x, y: this.pos.y + 0.5, z: this.pos.z }, { x: path[k].x, y: path[k].y + 0.5, z: path[k].z })) break;
     return path[k];
+  }
+
+  // ---------------------------------------------------------------- A GOAL FAR OFF
+  private endFar(): void {
+    if (this.farMode && this.prog) this.prog.left = undefined; // (headway along the next way is counted from its own length)
+    this.farMode = this.farPending = false;
+    this.farAsk = this.farPlan = null;
+    this.farGen = 0;
+  }
+  /** Is this goal the far planner's? From FAR_ENTER m on, until he is within FAR_LEAVE m and the far way in hand is walked. */
+  private farTo(ctx: SimContext, goal: Vec3): boolean {
+    const d = distXZ(this.pos, goal);
+    if (!this.farMode) {
+      if (d <= FAR_ENTER) return false;
+      this.farMode = true;
+      if (this.prog) this.prog.left = undefined;
+      return true;
+    }
+    if (d > FAR_LEAVE) return true;
+    // (a way in hand is walked to its end while that end is nearer to the goal than he is: one to somewhere else, a hiding place beside him, has no use for it.
+    // Nor has he, once he has made no headway on it for a while)
+    const path = this.farPlan?.path;
+    if (path && path.length > 1 && distXZ(path[path.length - 1], goal) < d && !(this.prog && ctx.time - this.prog.t >= AI.routeFor)) return true;
+    this.endFar();
+    return false;
+  }
+  /** A question nobody has asked for GRID.staleAfter s (an attack, a fall): the planner has dropped it, and so does he. */
+  private farStale(ctx: SimContext): void {
+    if (!this.farAsk || ctx.time - this.farAsk.at <= GRID.staleAfter) return;
+    this.farAsk = null;
+    this.farPending = false;
+  }
+  /** Is it too early to hide from a player far off at `at`? While the way to him is not asked for yet, is still looked for, or is being walked; not once there is none. */
+  private farHolds(ctx: SimContext, at: Vec3): boolean {
+    this.farStale(ctx);
+    const p = this.farPlan;
+    // (one beyond the arena he may only walk toward as far as its edge: is that near, the far planner is never asked, and there is nothing to wait for)
+    if (!p) return this.farMode || inArena(ctx.physics, this, at.x, at.z, at.y);
+    const his = dist3(p.goal, at) <= 3;
+    if (this.farPending) return !his || !!p.path; // (asked again about a place no way leads to: that answer stands meanwhile)
+    return his && !!p.path && p.path.length > 1;
+  }
+  /** `routeTo` for a goal far off. The search takes many steps, so it keeps the two ends it began with until it is answered, however he and the goal move
+   *  meanwhile; the way he has is followed until then, and a whole one is asked for again only when the goal has moved or he is stuck on it. */
+  private farRouteTo(ctx: SimContext, goal: Vec3): Vec3 | null {
+    if (!this.farPlanner) {
+      this.farPlanner = new GroundPlanner(ctx.physics, R, H, AI.maxDrop, AI.wade);
+      this.farPlanner.gentle = true;
+    }
+    const gen = this.farPlanner.sync();
+    if (gen !== this.farGen) {
+      this.farGen = gen;
+      this.farPlan = this.farAsk = null;
+      this.farPending = false;
+    }
+    this.farStale(ctx);
+    // (another place altogether, not the same one moved on)
+    if (this.farPlan && dist3(this.farPlan.goal, goal) > FAR_LEAVE) this.farPlan = null;
+    if (this.farAsk && dist3(this.farAsk.goal, goal) > FAR_LEAVE) {
+      this.farAsk = null;
+      this.farPending = false;
+    }
+    if (!this.farAsk && this.farDue(ctx, goal)) this.farAsk = { from: { ...this.pos }, goal: { ...goal }, at: ctx.time };
+    const ask = this.farAsk;
+    if (ask) {
+      ask.at = ctx.time;
+      const r = this.farPlanner.path(ask.from, ask.goal, Infinity, ctx.time);
+      this.farPending = r === PENDING;
+      if (r !== PENDING) {
+        const whole = !isPartial(r);
+        const path = isPartial(r) ? (r.partial.length ? r.partial : null) : r;
+        if (path) this.skipPassed(ctx, path);
+        this.farPlan = { goal: ask.goal, path, whole, at: ctx.time };
+        this.farAsk = null;
+        if (path?.length && this.prog && this.prog.left !== undefined) {
+          let left = distXZ(this.pos, path[0]);
+          for (let i = 1; i < path.length; i++) left += distXZ(path[i - 1], path[i]);
+          this.prog.left = left; // (a new way is no headway by itself)
+        }
+      }
+    }
+    const path = this.farPlan?.path;
+    if (!path?.length) return null;
+    while (path.length > 1 && distXZ(this.pos, path[0]) < 0.8) path.shift();
+    let k = 0;
+    for (let acc = distXZ(this.pos, path[0]); k < path.length - 1 && (acc += distXZ(path[k], path[k + 1])) <= 3; k++);
+    for (; k > 0; k--) if (path[k].y >= this.pos.y - AI.maxDrop && this.seesPoint(ctx, path[k])) break;
+    return path[k];
+  }
+  /** Is it time to ask (again)? Within FAR_LEAVE m never: there he only walks the way he has to its end. */
+  private farDue(ctx: SimContext, goal: Vec3): boolean {
+    const p = this.farPlan;
+    if (!p) return true;
+    if (distXZ(this.pos, goal) <= FAR_LEAVE) return false;
+    if (dist3(p.goal, goal) > 3) return true;
+    const age = ctx.time - p.at;
+    if (!p.path) return age >= 2;
+    const stuck = !!this.prog && ctx.time - this.prog.t >= AI.stuckAfter;
+    return age >= 1 && (!p.whole || p.path.length <= 1 || stuck);
+  }
+  /** He walked on while the way was looked for: what of it lies behind him is left out, up to the last point beside him (2.5 m, on his level, in sight). */
+  private skipPassed(ctx: SimContext, path: Vec3[]): void {
+    for (let k = path.length - 1; k > 0; k--) {
+      const q = path[k];
+      if (distXZ(this.pos, q) > 2.5 || Math.abs(q.y - this.pos.y) > AI.sameLevel || !this.seesPoint(ctx, q)) continue;
+      path.splice(0, k);
+      return;
+    }
+  }
+  private seesPoint(ctx: SimContext, q: Vec3): boolean {
+    return ctx.physics.lineOfSight({ x: this.pos.x, y: this.pos.y + 0.5, z: this.pos.z }, { x: q.x, y: q.y + 0.5, z: q.z });
   }
 
   // ---------------------------------------------------------------- A PLAYER OVERHEAD: the way on foot
