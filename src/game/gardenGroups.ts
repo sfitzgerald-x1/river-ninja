@@ -27,6 +27,7 @@ import { GardenWisps, isWisp } from '../mechanics/wisp';
 import { doorPlaces } from '../world/journey/palace/gardenDoorsData';
 import { GARDEN_COMPANY, groupStage, type GardenCome, type GardenGroups, seasonOfGroups } from '../world/journey/palace/gardenGroups';
 import { AUTUMN_GHOST_AREAS, tideForm } from '../world/journey/palace/gardenWaves';
+import { GARDEN_PLAN } from '../world/journey/palace/gardenPlan';
 import { palaceLift } from '../world/journey/palace/courtData';
 import type { HeartBattles } from './battles';
 import { BossEntrance, type BossEntranceSpec, type EntranceBeat } from './bossEntrance';
@@ -1590,23 +1591,25 @@ export function createGardenGroupsBattle(opts: GardenGroupsOptions): GardenGroup
       // Shot 3 (2.10..3.20 s): wider low shot showing Lord + all 3 ledges as leaves tear off, guards draw, title card appears (upper-left free).
       // Shot 4 (3.20..4.00 s): Summer's stone gate bursts open with reds storming out, then hard cut back behind player.
       const up = palaceLift(sim.level), L = (x: number, y: number, z: number): Vec3 => ({ x, y: y + up, z });
-      const start = L(95.5, 78.5, 843.5), edge = L(88.4, 78.5, 847.9);
+      // `dy`: offset from the 78.5 m top height the entrance shots were originally framed at
+      const topY = GARDEN_PLAN.tower.platforms[2].top, dy = topY - 78.5;
+      const start = L(95.5, topY, 843.5), edge = L(88.4, topY, 847.9);
       const faceYaw = yawOf({ x: 31 - edge.x, y: 0, z: 866 - edge.z });
       const swipePos: Vec3 = { x: edge.x + Math.sin(faceYaw) * 1.0, y: edge.y + 1.5, z: edge.z + Math.cos(faceYaw) * 1.0 };
       const g1 = inSim(3222), g2 = inSim(3223);
-      const g2Edge = L(86.6, 78.5, 845.0);
-      if (g1) { put(g1, L(91.2, 78.5, 849.0)); opts.placed?.(3222); }
+      const g2Edge = L(86.6, topY, 845.0);
+      if (g1) { put(g1, L(91.2, topY, 849.0)); opts.placed?.(3222); }
       // Hold guard 3223 further back during Shot 2 so no helmet floats behind the rim to the Lord's right; moves up on cut to Shot 3 (Captain 2b5c5132).
-      if (g2) { put(g2, L(94.2, 78.5, 841.6)); opts.placed?.(3223); }
+      if (g2) { put(g2, L(94.2, topY, 841.6)); opts.placed?.(3223); }
       put(keeper, start);
       opts.placed?.(id);
       const shots = [
         // Shot 1 (0.00..0.60 s): shorter wide rising shot of all 3 tower platforms & guards (Captain 73fb8298)
-        { until: 0.6, camPos: [L(62, 71.0, 862), L(64, 75.5, 860)], lookAt: [L(81.5, 73.5, 850.5), L(83.5, 77.5, 849.5)], fov: 52 },
-        // Shot 2 (0.60..2.15 s): above the 78.5 stone rim (y = 79.6 -> 79.1) so he is seen WHOLE from frame 1 as he rushes forward, plants, and cuts wide (Captain 73fb8298)
-        { until: 2.15, camPos: [L(84.2, 79.6, 851.6), L(85.0, 79.1, 850.6)], lookAt: [L(89.8, 79.9, 847.0), L(88.6, 80.1, 847.8)], fov: 44 },
+        { until: 0.6, camPos: [L(62, 71.0 + dy, 862), L(64, 75.5 + dy, 860)], lookAt: [L(81.5, 73.5 + dy, 850.5), L(83.5, 77.5 + dy, 849.5)], fov: 52 },
+        // Shot 2 (0.60..2.15 s): above the top stone rim so he is seen WHOLE from frame 1 as he rushes forward, plants, and cuts wide (Captain 73fb8298)
+        { until: 2.15, camPos: [L(84.2, topY + 1.1, 851.6), L(85.0, topY + 0.6, 850.6)], lookAt: [L(89.8, topY + 1.4, 847.0), L(88.6, topY + 1.6, 847.8)], fov: 44 },
         // Shot 3 (2.15..3.00 s): wider low shot showing Lord + all 3 ledges as gust runs down the tower
-        { until: 3.0, camPos: [L(72, 75.5, 858), L(74, 77.0, 856.5)], lookAt: [L(87.2, 79.8, 848.8)], fov: 50 },
+        { until: 3.0, camPos: [L(72, 75.5 + dy, 858), L(74, 77.0 + dy, 856.5)], lookAt: [L(87.2, topY + 1.3, 848.8)], fov: 50 },
         // Shot 4 (3.00..6.15 s): bamboo-free elevated path (y 71.3..72.0, z 845.6..848.0, fov 48) so all 8 SUMMER_ROW red ninjas stay clear & large without bamboo leaves (Garrison 5e3f4191)
         { until: 6.15, camPos: [L(52.9, 71.3, 845.6), L(53.2, 71.7, 846.6), L(53.7, 72.0, 848.0)], lookAt: [L(54, 70.2, 834), L(54, 70.1, 836), L(54, 69.7, 838)], fov: 48 },
       ];

@@ -198,9 +198,42 @@ export const GARDEN_PLAN = {
     platforms: [{ at: [90, 845.5], r: 9, top: 71.5 }, { at: [91.35, 845.74], r: 7.625, top: 75 }, { at: [92.24, 844.69], r: 6.25, top: 78.5 }] as readonly { at: P2; r: number; top: number }[],
     /** a foothold under the rim of every platform, on its deep side, strong stones: whoever finds the leap too high steps there. 1.2 m deep before the face (flown, 24 Dec: at 0.8 m he missed 2 or 3 of 12, right up against it), and 2.5 m wide along it: at 1.2 m whoever came at a sprint and a little off line ran past its side. They keep clear of the archers' posts and of the knight's take-offs. ITS TOP IS 1.3 m OVER THE FLOOR BELOW,
      *  no higher: the knight strikes 1.4 m over his feet, so whoever stays on it can be fought there (the Mechanics Lead; at 1.75 m, half the step, nothing of his landed and it was a place to rest). The rest of the step, 2.2 m, is a jump and a catch */
-    footholds: [{ rect: { x0: 80, z0: 845.75, x1: 81.5, z1: 848.25 }, top: 69.3 }, { rect: { x0: 82.8, z0: 843.3, x1: 84.3, z1: 845.8 }, top: 72.8 }, { rect: { x0: 89.9, z0: 850.4, x1: 92.4, z1: 851.85 }, top: 76.3 }] as readonly { rect: Rect; top: number }[], hold: 0.35,
-    /** the top's low broken battlement, at its outermost rim, so that 12 m of floor stay clear: `thick`, it sheds him. It stands between these bearings (0 east, 90 north), open toward the river, where they land, and in the breach */
-    battlement: { high: 0.7, thick: 0.17, walls: [[62, 84], [150, 176], [188, 214], [226, 262], [274, 312], [326, 380]] as readonly (readonly [number, number])[] },
+    footholds: [] as readonly { rect: Rect; top: number }[], hold: 0.35,
+    /** OPTION B — COLLAPSED IVY-OVERGROWN FLANKS (user pick on Astra's B.png, sculptural rockfall): 6 main landings (W1–W3, N1–N3 at 69.75/73.25/76.75) flanked by 18 overlapping stepped side-blocks & boulders (one +0.90 m first-step stone per landing, wide ~6.5 m rubble spill at foot, every block >= 0.65 m clear of all knight leaps, guard landings, and archers at its tier height). */
+    collapsed: [
+      // West flank — tier 0 (68.0 -> 69.75 -> 71.5), 6.5 m wide spilled rubble base; W1d shoulder pulled forward on +z, 0.66 m south of L0.from (80.76, 849.81)
+      { id: 'W1',  parent: 'W1', flank: 'west',  tier: 0, kind: 'landing', rect: { x0: 79.1, z0: 844.6, x1: 81.6, z1: 848.6 }, base: 68.0, top: 69.75, turn: 0 },
+      { id: 'W1a', parent: 'W1', flank: 'west',  tier: 0, kind: 'rubble',  rect: { x0: 78.0, z0: 845.0, x1: 79.5, z1: 847.6 }, base: 68.0, top: 68.90, turn: 0.28 },
+      { id: 'W1b', parent: 'W1', flank: 'west',  tier: 0, kind: 'rubble',  rect: { x0: 79.0, z0: 843.2, x1: 81.5, z1: 844.9 }, base: 68.0, top: 69.25, turn: -0.42 },
+      { id: 'W1c', parent: 'W1', flank: 'west',  tier: 0, kind: 'rubble',  rect: { x0: 78.2, z0: 842.6, x1: 80.0, z1: 844.4 }, base: 68.0, top: 68.65, turn: 0.54, shape: 'cylinder' },
+      { id: 'W1d', parent: 'W1', flank: 'west',  tier: 0, kind: 'rubble',  rect: { x0: 78.8, z0: 848.2, x1: 81.9, z1: 849.15 }, base: 68.0, top: 70.35, turn: 0.34 },
+      // West flank — tier 1 (71.5 -> 73.25 -> 75.0), shifted south to z 843.1..846.3 (>= 0.8 m clear of A1 (83, 842.25), guard (82.47, 847.1), and L0.to (83.02, 848.75))
+      { id: 'W2',  parent: 'W2', flank: 'west',  tier: 1, kind: 'landing', rect: { x0: 82.4, z0: 843.1, x1: 84.4, z1: 846.3 }, base: 71.5, top: 73.25, turn: 0 },
+      { id: 'W2a', parent: 'W2', flank: 'west',  tier: 1, kind: 'rubble',  rect: { x0: 81.5, z0: 843.8, x1: 82.7, z1: 846.1 }, base: 71.5, top: 72.40, turn: -0.26 },
+      { id: 'W2b', parent: 'W2', flank: 'west',  tier: 1, kind: 'rubble',  rect: { x0: 83.7, z0: 842.1, x1: 85.1, z1: 843.5 }, base: 71.5, top: 73.75, turn: -0.48 },
+      { id: 'W2c', parent: 'W2', flank: 'west',  tier: 1, kind: 'rubble',  rect: { x0: 83.5, z0: 845.8, x1: 84.8, z1: 846.45 }, base: 71.5, top: 72.80, turn: 0.36 },
+      // West flank — tier 2 (75.0 -> 76.75 -> 78.5): >= 0.65 m east of archer1.entry (85.20, 842.85) & A2 (84.75, 844.6), 3.5 m south of guard (85.57, 848.31), and 0.96 m exposed depth at z=841.6..842.6 for winter reds
+      { id: 'W3',  parent: 'W3', flank: 'west',  tier: 2, kind: 'landing', rect: { x0: 85.85, z0: 841.6, x1: 87.8, z1: 844.6 }, base: 75.0, top: 76.75, turn: 0 },
+      { id: 'W3a', parent: 'W3', flank: 'west',  tier: 2, kind: 'rubble',  rect: { x0: 85.85, z0: 841.8, x1: 86.4, z1: 844.4 }, base: 75.0, top: 75.90, turn: 0.31 },
+      { id: 'W3b', parent: 'W3', flank: 'west',  tier: 2, kind: 'rubble',  rect: { x0: 86.0, z0: 844.5, x1: 87.4, z1: 845.5 }, base: 75.0, top: 77.25, turn: -0.38 },
+      // North flank — tier 0 (68.0 -> 69.75 -> 71.5), 6.7 m wide spilled rubble base
+      { id: 'N1',  parent: 'N1', flank: 'north', tier: 0, kind: 'landing', rect: { x0: 89.2, z0: 853.8, x1: 93.2, z1: 856.3 }, base: 68.0, top: 69.75, turn: Math.PI / 2 },
+      { id: 'N1a', parent: 'N1', flank: 'north', tier: 0, kind: 'rubble',  rect: { x0: 89.8, z0: 855.9, x1: 92.8, z1: 857.3 }, base: 68.0, top: 68.90, turn: 1.31 },
+      { id: 'N1b', parent: 'N1', flank: 'north', tier: 0, kind: 'rubble',  rect: { x0: 87.8, z0: 853.6, x1: 89.6, z1: 855.9 }, base: 68.0, top: 69.30, turn: 1.98 },
+      { id: 'N1c', parent: 'N1', flank: 'north', tier: 0, kind: 'rubble',  rect: { x0: 87.4, z0: 855.2, x1: 89.1, z1: 856.9 }, base: 68.0, top: 68.65, turn: 1.15, shape: 'cylinder' },
+      { id: 'N1d', parent: 'N1', flank: 'north', tier: 0, kind: 'rubble',  rect: { x0: 92.8, z0: 853.5, x1: 94.1, z1: 855.4 }, base: 68.0, top: 70.35, turn: 1.86 },
+      // North flank — tier 1 (71.5 -> 73.25 -> 75.0), >= 0.75 m east of L1.from (84.59, 851.41); z1 at 852.9 gives 0.8–1.0 m exposed depth for winter reds + clean L1 approach rim
+      { id: 'N2',  parent: 'N2', flank: 'north', tier: 1, kind: 'landing', rect: { x0: 85.6, z0: 851.0, x1: 89.0, z1: 852.9 }, base: 71.5, top: 73.25, turn: Math.PI / 2 },
+      { id: 'N2a', parent: 'N2', flank: 'north', tier: 1, kind: 'rubble',  rect: { x0: 86.0, z0: 852.5, x1: 88.6, z1: 853.3 }, base: 71.5, top: 72.40, turn: 1.84 },
+      { id: 'N2b', parent: 'N2', flank: 'north', tier: 1, kind: 'rubble',  rect: { x0: 88.7, z0: 851.6, x1: 90.3, z1: 853.1 }, base: 71.5, top: 72.85, turn: 1.24 },
+      { id: 'N2c', parent: 'N2', flank: 'north', tier: 1, kind: 'rubble',  rect: { x0: 85.3, z0: 850.5, x1: 86.2, z1: 852.0 }, base: 71.5, top: 73.70, turn: 2.02 },
+      // North flank — tier 2 (75.0 -> 76.75 -> 78.5), >= 0.6 m clear of L2.from (88.57, 851.06), A3 (93.1, 852.2), and archer2.entry (91.54, 852.55)
+      { id: 'N3',  parent: 'N3', flank: 'north', tier: 2, kind: 'landing', rect: { x0: 89.4, z0: 850.3, x1: 92.4, z1: 851.8 }, base: 75.0, top: 76.75, turn: Math.PI / 2 },
+      { id: 'N3a', parent: 'N3', flank: 'north', tier: 2, kind: 'rubble',  rect: { x0: 89.4, z0: 851.5, x1: 91.8, z1: 851.8 }, base: 75.0, top: 75.90, turn: 1.34 },
+      { id: 'N3b', parent: 'N3', flank: 'north', tier: 2, kind: 'rubble',  rect: { x0: 89.2, z0: 849.4, x1: 90.3, z1: 850.6 }, base: 75.0, top: 77.25, turn: 1.92 },
+    ] as readonly { id: string; parent: string; flank: 'west' | 'north'; tier: 0 | 1 | 2; kind: 'landing' | 'rubble'; rect: Rect; base: number; top: number; turn: number; shape?: 'cylinder' }[],
+    /** the top's low broken battlement, at its outermost rim, so that 12 m of floor stay clear: `thick`, it sheds him. Keeps NW corner (122..162) and SW ivy parapet (228..262) while leaving West & North climbs clear */
+    battlement: { high: 0.7, thick: 0.17, walls: [[122, 162], [228, 262], [274, 312], [326, 380]] as readonly (readonly [number, number])[] },
     /** the great tree in the breach: only this trunk is solid, from the foot's floor to 2.1 m over the open top, a column to go round (24 Dec: a quarter of a metre under the rim it was a step, and a red ran on the spot there for 11 s); it sheds him. Its roots lie outside the clear floor; branches and leaves are drawn */
     trunk: { at: [97.23, 849.68] as P2, r: 0.9, top: 80.6 },
     /** its drawn crown, leaf by leaf (measured on the drawing, 25 Dec): the sorcerer neither hovers nor casts with his head in it, or nobody could see him (`Battle.canopies`) */

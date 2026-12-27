@@ -23,7 +23,7 @@ function clip(rim:UV[],x:number,y:number) {
 
 /** Irregular fieldstone with a narrow joint and a worn, faceted shoulder.
  * Stagger the seed points, not the courses: there are no straight bed lines. */
-export function fieldstones(b:WatchBrush,p:Wall,length:number,height:number,tier:number) {
+export function fieldstones(b:WatchBrush,p:Wall,length:number,height:number,tier:number,broken?:(u:number,y:number)=>boolean) {
   const rng=b.random,rows=3+tier,cols=Math.round(length/[1.32,1.04,.82][tier]);
   const width=length/cols,rise=height/rows;
   const seeds=Array.from({length:rows},(_,j)=>Array.from({length:cols},(_,i):UV=>[
@@ -50,6 +50,18 @@ export function fieldstones(b:WatchBrush,p:Wall,length:number,height:number,tier
     }
     const c=rng.pick(grey),foot=tier===0&&j===0;
     const d=rng.range(.035,.064)+(foot?.046:0),tone=rng.range(.92,1.08)*(j===rows-1?.88:1);
+    if(broken?.(u,v)) {
+      // A missing facing stone exposes two smaller, dark split stones
+      // just above the mortar bed. The cylinder behind them stays closed.
+      for(const side of [-1,1]) {
+        const split=clip(rim,.075*Math.sin(u*3+v)*side,.047*side);
+        if(split.length<3) continue;
+        const back=split.map(([a,h])=>p(u+a*.979,v+h*.956,-.035));
+        const inner=split.map(([a,h])=>p(u+a*.85,v+h*.81,side===1?.034:-.005));
+        b.prism(side===1?'#90856f':'#6b6759',back,inner,tone,'top');
+      }
+      continue;
+    }
     const base=edge.map(([a,h])=>p(u+a*.983,v+h*.983,-.024));
     const cap=edge.map(([a,h])=>p(u+a*.88,v+h*.88,d));
     for(let k=0;k<edge.length;k++) {
@@ -63,11 +75,12 @@ export function fieldstones(b:WatchBrush,p:Wall,length:number,height:number,tier
 
 /** A dark string course under the ledge, pale abraded lip above. The
  * upper face has exactly the height of the platform's climbable edge. */
-export function coping(b:WatchBrush,p:Wall,length:number,height:number) {
+export function coping(b:WatchBrush,p:Wall,length:number,height:number,broken?:(u:number,y:number)=>boolean) {
   const count=Math.round(length/.81),rng=b.random;
   for(let i=0;i<count;i++) {
     const u=i*length/count,v=(i+1)*length/count;
-    const c=rng.pick(grey),d=rng.range(.082,.126),h=height-.38;
+    const damaged=broken?.((u+v)/2,height);
+    const c=rng.pick(grey),d=rng.range(.082,.126)*(damaged?.22:1),h=height-(damaged?.23+.08*Math.sin(7*u):.38);
     const profile=(a:number)=>[p(a,h-.055,-.022),p(a,h+.052,d*.65),p(a,height-.108,d),p(a,height-.031,d*.85),p(a,height,-.006)];
     const left=profile(u+.006),right=profile(v-.006);
     for(let j=0;j<4;j++) b.face(c,[.28,.52,.92,1.21][j],left[j],right[j],right[j+1],left[j+1]);

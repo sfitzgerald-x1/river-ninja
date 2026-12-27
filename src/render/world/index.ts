@@ -600,6 +600,9 @@ export class InkWorldRenderer implements WorldRenderer {
       if(gardenArt && s.tag==='summer-tower-tree') {
         batch(s.box.min,f=>f.markProp(()=>f.litter(gardenArt.summerNeedles(s),true)),true);
       }
+      if(gardenArt && s.tag===gardenArt.fallenTag && gardenArt.fallenPart(s).kind==='landing') {
+        batch(s.box.min,f=>f.markProp(()=>f.litter(gardenArt.fallenDetail(s),true)),true);
+      }
       if(gardenArt && s.tag==='garden-set-rock') {
         if(!curb) batch(s.box.min,f=>f.litter(gardenArt.gravelCurb(terrain),true));
         curb=true;

@@ -19,6 +19,7 @@ export { TempleKit } from './templeCourtArt';
 export { summerRuin } from './summerRuin';
 export { summerTower } from './summerTower';
 export { summerNeedles } from './summerTree';
+export { fallenTag, fallenDetail, fallenPart } from './summerFallen';
 export { gardenWater, joinedCourses, joinedWash } from './gardenWater';
 export { gardenSurface } from './gardenSurface';
 export { plantCourt } from './gardenPlants';
