@@ -16,8 +16,10 @@ export type GardenTreeAt = readonly [x: number, z: number, kind: GardenKind];
 export interface EdgeRun { along: 'x' | 'z'; line: number; from: number; to: number; side: '+x' | '-x' | '+z' | '-z' }
 
 /** HOW FAR ALONG THE SOUTH WALL THE PAGODA STANDS, its middle's x, and the one number to turn: its walls, balcony, archers, the Lady's place up there and her entrance's camera, its lanterns, the path to its door, the maple behind it and
- *  the ghosts' ground all go with it. Reckoned for -10 (52 m from the seal, 10.5 m clear round the lawn's middle) and for -4 (its archers nearer to him) */
-export const AUTUMN_PAGODA_X = -10;
+ *  the ghosts' ground all go with it. Reckoned for -10 (52 m from the seal, 10.5 m clear round the lawn's middle) and for -4 (its archers nearer to him).
+ *  NOT EVERY NUMBER WILL DO: the reds' planner looks at the ground every 1.5 m, and which risers of the inner stairs it catches hangs on where they stand on that grid. At -10 and -4 it found no
+ *  way up or down, and two reds stayed in the upper room for good; at -10.5, -9.5 and -4.5 it does (autumnWider.test.ts asks) */
+export const AUTUMN_PAGODA_X = -10.5;
 
 export const GARDEN_PLAN = {
   floor: 68,

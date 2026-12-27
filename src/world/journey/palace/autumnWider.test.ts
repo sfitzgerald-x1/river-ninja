@@ -1,8 +1,10 @@
 // AUTUMN, WIDER, on the finished level (`autumnWider.ts`), seed 1: one flat court over the old hall and lane, closed round about, autumn's gate tower in the yard's rampart, and the real player all over it.
 import { describe, expect, it } from 'vitest';
 import { box3 } from '../../../core/math';
+import { FIXED_DT } from '../../../core/contract';
 import { PhysicsWorld } from '../../../core/physics';
 import { Sim } from '../../../core/sim';
+import { indoorPlanner } from '../../../mechanics/enemies/indoorWay';
 import { createPlayer } from '../../../mechanics/player';
 import { driveRoute } from '../../../poc/world/routeDriver';
 import { buildJourney } from '../../ascent/journey';
@@ -86,6 +88,21 @@ describe('the wider autumn', () => {
       expect(d.foot.y - up, `${d.name}, foot`).toBeCloseTo(68, 2);
     }
     expect(GARDEN_PLAN.pagoda[1], 'the pagoda stands against the south wall').toBe(834.5);
+  });
+
+  it('a red finds his way from the lawn into the pagoda\'s upper room, onto its balcony and down again, also to somebody in the far west', T, () => {
+    // GUARDS AUTUMN_PAGODA_X: off the planner's grid the stairs are no way (two reds stood in the upper room for a whole season, and the next tides never came)
+    const [x, z] = GARDEN_PLAN.pagoda, inside = new PhysicsWorld({ ...L, solids: L.solids.filter((s) => !/pagoda-(door|shutter)/.test(s.tag ?? '')) });
+    const on = (px: number, pz: number, y: number) => ({ x: px, y: inside.groundHeight(px, pz, y + up).y, z: pz }), room = on(x - 4, z + 0.3, 73.5), lawn = on(x + 14, z + 9, 69), west = on(-45, 838, 69);
+    expect(room.y - up, 'the upper room').toBeGreaterThan(72);
+    const balcony = [[0, 6.4], [7.6, 6.4], [7.6, 0], [-7.6, 0], [0, -6.4]].map(([a, b]) => on(x + a, z + b, 73.5));
+    expect(balcony.every((q) => Math.abs(q.y - room.y) < 0.1), 'the balcony lies level with the room').toBe(true);
+    for (const [name, from, to] of [['down to the lawn', room, lawn], ['down to the far west', room, west], ['up', lawn, room], ...balcony.flatMap((q, i) => [[`balcony ${i + 1}, down`, q, lawn], [`balcony ${i + 1}, up`, lawn, q]] as const)] as const) {
+      const planner = indoorPlanner(inside);
+      let way: ReturnType<typeof planner.path> = 'unknown';
+      for (let n = 0; way === 'unknown' && n < 6000; n++) way = planner.path(from, to, 1 + n * FIXED_DT);
+      expect.soft(Array.isArray(way), `${name}: ${Array.isArray(way) ? 'a way' : way}`).toBe(true);
+    }
   });
 
   it('the real player walks from the maples through the old lane and hall to the west wall and back', T, () => {
