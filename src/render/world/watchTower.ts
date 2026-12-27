@@ -62,7 +62,7 @@ export function watchTower(walls:readonly Solid[]) {
   function draw(near:boolean) {
     const b=new WatchBrush(near);
     const walk=parts('watch-break-walk');
-    watchStone(b,x,z,drums,stairs);
+    watchStone(b,x,z,drums,stairs,parts('watch-bay'));
     wallWalk(b,walk,x,z);
     flights(b,stairs,parts('watch-landing'));
     const debris=parts('watch-break-rubble');
@@ -283,13 +283,23 @@ function hold(b:WatchBrush,s:Solid) {
 }
 function bayRail(b:WatchBrush,s:Solid) {
   const {p,board,high,low,length,depth}=strip(b,s);
-  const outer=length>3;
+  // The long, outward face is her firing rest. Leave the two roof
+  // supports at full height, but drop the rail between them and keep
+  // daylight beneath it even in the distant mesh, seen from the trail.
+  if(length>3) {
+    const rest=high-.24, end=length/2-depth/2;
+    board(oak,low+.065,.13,depth);
+    board(lacquer,rest-.045,.09,.14,0,2*end);
+    for(const sign of [-1,1]) {
+      const u=sign*end, [x,,z]=p(u,0);
+      b.beam(sumi,p(u,low+.13),p(u,high),.2);
+      b.beam(sumi,p(u/2,low+.13),p(u/2,rest-.09),.08);
+      lamp(b,x,z,high-.42,depth*.47);
+    }
+    return;
+  }
   if(!b.near) {
     board(oak,(low+high)/2,high-low,depth);
-    if(outer) for(const u of [-1,1]) {
-      const [x,,z]=p(u*(length/2-.23),0);
-      lamp(b,x,z,high-.394,.199);
-    }
     return;
   }
   board(lacquer,high-.063,.126,depth);
@@ -300,9 +310,6 @@ function bayRail(b:WatchBrush,s:Solid) {
   for(let i=0;i<=n;i++) {
     const u=(length-.23)*(i/n-.5);
     b.beam(sumi,p(u,low+.2),p(u,high-.08),.155);
-    if(!outer || (i!==0&&i!==n)) continue;
-    const [x,,z]=p(u,0);
-    lamp(b,x,z,high-.428,.186);
   }
 }
 function lamp(b:WatchBrush,x:number,z:number,y:number,r:number) {
