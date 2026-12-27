@@ -382,15 +382,27 @@ export function courtFloor(ph: PhysicsWorld, court: Box3, floorY = court.min.y +
         visit(i, j, y);
         flood();
       }
+  return packedFloor(reach, nx, nz, court.min.x, court.min.z);
+}
+
+/** What `courtFloor` keeps for its answers: each cell's heights and their areas in flat arrays. (A Map per cell, and the search's own
+ *  lists with them, held 80 MB for the garden's and the palace's courts. Its own function, so that nothing of the search stays alive.) */
+function packedFloor(reach: readonly ReadonlyMap<number, number>[], nx: number, nz: number, x0: number, z0: number): CourtFloor {
+  const from = new Uint32Array(reach.length + 1); // cell k's entries: from[k] up to from[k + 1]
+  reach.forEach((r, k) => (from[k + 1] = from[k] + r.size));
+  const ys = new Float64Array(from[reach.length]);
+  const areas = new Uint32Array(ys.length);
+  let e = 0;
+  for (const r of reach) for (const [y, area] of r) (ys[e] = y), (areas[e++] = area);
   return (p) => {
     const out = new Set<number>();
     const n = Math.ceil(FLOOR_SLACK / CELL);
-    const ci = Math.floor((p.x - court.min.x) / CELL);
-    const cj = Math.floor((p.z - court.min.z) / CELL);
+    const ci = Math.floor((p.x - x0) / CELL);
+    const cj = Math.floor((p.z - z0) / CELL);
     for (let j = Math.max(0, cj - n); j <= Math.min(nz - 1, cj + n); j++)
       for (let i = Math.max(0, ci - n); i <= Math.min(nx - 1, ci + n); i++) {
-        if (Math.hypot(X(i) - p.x, Z(j) - p.z) > FLOOR_SLACK) continue;
-        for (const [y, area] of reach[j * nx + i]) if (Math.abs(y - p.y) <= FLOOR_SLACK) out.add(area);
+        if (Math.hypot(x0 + (i + 0.5) * CELL - p.x, z0 + (j + 0.5) * CELL - p.z) > FLOOR_SLACK) continue;
+        for (let k = from[j * nx + i]; k < from[j * nx + i + 1]; k++) if (Math.abs(ys[k] - p.y) <= FLOOR_SLACK) out.add(areas[k]);
       }
     return out;
   };
