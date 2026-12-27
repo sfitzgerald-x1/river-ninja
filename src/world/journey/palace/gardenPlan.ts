@@ -229,7 +229,7 @@ export const GARDEN_PLAN = {
       { id: 'N2c', parent: 'N2', flank: 'north', tier: 1, kind: 'rubble',  rect: { x0: 85.3, z0: 850.5, x1: 86.2, z1: 852.0 }, base: 71.5, top: 73.70, turn: 2.02 },
       // North flank — tier 2 (75.0 -> 76.75 -> 78.5), >= 0.6 m clear of L2.from (88.57, 851.06), A3 (93.1, 852.2), and archer2.entry (91.54, 852.55)
       { id: 'N3',  parent: 'N3', flank: 'north', tier: 2, kind: 'landing', rect: { x0: 89.4, z0: 850.3, x1: 92.4, z1: 851.8 }, base: 75.0, top: 76.75, turn: Math.PI / 2 },
-      { id: 'N3a', parent: 'N3', flank: 'north', tier: 2, kind: 'rubble',  rect: { x0: 89.4, z0: 851.5, x1: 91.8, z1: 851.9 }, base: 75.0, top: 75.90, turn: 1.34 },
+      { id: 'N3a', parent: 'N3', flank: 'north', tier: 2, kind: 'rubble',  rect: { x0: 89.4, z0: 851.5, x1: 91.8, z1: 851.8 }, base: 75.0, top: 75.90, turn: 1.34 },
       { id: 'N3b', parent: 'N3', flank: 'north', tier: 2, kind: 'rubble',  rect: { x0: 89.2, z0: 849.4, x1: 90.3, z1: 850.6 }, base: 75.0, top: 77.25, turn: 1.92 },
     ] as readonly { id: string; parent: string; flank: 'west' | 'north'; tier: 0 | 1 | 2; kind: 'landing' | 'rubble'; rect: Rect; base: number; top: number; turn: number; shape?: 'cylinder' }[],
     /** the top's low broken battlement, at its outermost rim, so that 12 m of floor stay clear: `thick`, it sheds him. Keeps NW corner (122..162) and SW ivy parapet (228..262) while leaving West & North climbs clear */
