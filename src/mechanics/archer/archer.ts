@@ -453,6 +453,9 @@ export const ARCHER_AI = {
     friendFallbackSec: 2.0, // s: friend-blocked time without a clear spot before friend no longer blocks draw start
     perchDeckStep: 2.0,     // m: walk-along-deck probe step on raised perches (yard keeps 4.0, room keeps 2.0)
     perchDeckReach: 24.0,   // m: max walk-along-deck reach for general raised-perch fallback
+    leanAtDistance: true,                // allow leaning over hip-high cover beyond 6 m (within reach) in a battle (Lead 8dac3834)
+    leanOnClimb: false,                  // Watch switch (default false per Lead d9217dba): distant lean on meadow, old < 6 m at-bay lean on climb
+    leanOptOutGroups: new Set<number>(), // battle groupIds that opt out of distant lean
   },
   cornerMin: 1, // m: less retreat than this in every direction away = cornered
   surfaceDy: 1.0, // m: the player is "on its surface" within this height of its feet
@@ -748,6 +751,8 @@ export class ArcherActor implements EnemyActor, PressureArcher {
   private bandOutT = 0;
   /** Continuous seconds alert, in reach, clear of solids, and friend-blocked (does NOT reset on walk; Step B 3). */
   private friendBlkT = 0;
+  /** 0.3 m / 0.25 s spatial cache for begin-draw arc checks (now + led-at-lock) so waiting on the far lane never spams sweeps (Lead 4c404944). */
+  private arcCache: { bx: number; by: number; bz: number; cx: number; cy: number; cz: number; vx: number; vy: number; vz: number; dur: number; at: number; ok: boolean } | null = null;
   /** Starting Y of a raised deck in a yard battle: once set, she never leaves this deck (not even down a ramp/stair; Lead 7796ce86). */
   private deckY: number | null = null;
   private deckChecked = false;
@@ -1961,9 +1966,27 @@ export class ArcherActor implements EnemyActor, PressureArcher {
     return best;
   }
   // ---------------------------------------------------------------- leaning over her cover (at bay in a battle only)
-  /** Does the rule hold at all: in a battle, at bay, and he is under her floor? */
+  /** Is `P` inside any of the battle's standBy boxes (stair, landing, hang — "on the climb" vs meadow without a level edit)? */
+  private inStandByClimb(bat: NonNullable<ReturnType<typeof battleOf>>, P: Vec3): boolean {
+    const sb = bat.standBy;
+    if (!sb) return false;
+    const hit = (b: Box3) =>
+      P.x >= b.min.x && P.x <= b.max.x && P.z >= b.min.z && P.z <= b.max.z && P.y >= b.min.y - 0.3 && P.y <= b.max.y + 0.5;
+    for (const s of sb) {
+      if (s.on?.some(hit) || s.handsOn?.some(hit)) return true;
+    }
+    return false;
+  }
+  /** Does the rule hold at all: in a battle, he is under her floor, and either at bay (< 6 m) or within reach under aggression.leanAtDistance? */
   private leanScope(ctx: SimContext, P: Vec3): boolean {
-    return this.battleAtBay() && P.y < this.pos.y - ARCHER_AI.lean.below && !!battleOf(ctx.level, this.groupId);
+    if (P.y >= this.pos.y - ARCHER_AI.lean.below) return false;
+    const bat = battleOf(ctx.level, this.groupId);
+    if (!bat) return false;
+    if (this.battleAtBay()) return true;
+    if (!ARCHER_AI.aggression.leanAtDistance) return false;
+    if (ARCHER_AI.aggression.leanOptOutGroups.has(bat.groupId)) return false;
+    if (!ARCHER_AI.aggression.leanOnClimb && this.inStandByClimb(bat, P)) return false;
+    return dist3(this.pos, P) <= this.reachNow(ctx);
   }
   /** Where her bow would be if she leaned over her cover at him now; null: the rule does not hold, she has a line standing upright, or there is no such cover. */
   private leanNow(ctx: SimContext, P: Vec3): Vec3 | null {
@@ -2046,7 +2069,7 @@ export class ArcherActor implements EnemyActor, PressureArcher {
   }
   /** What she sees over her cover, leaning or about to (null: neither). Under it he is out of an upright archer's sight, and she shoots only at whom she sees. */
   private leanSight(ctx: SimContext, p: Actor, vision: Parameters<typeof canSee>[3]): Sighting | null {
-    if (this.aware !== 'alert' || (!this.leanBow && (this.shot !== 'none' || this.cooldown > 0 || !this.battleAtBay()))) return null;
+    if (this.aware !== 'alert' || (!this.leanBow && (this.shot !== 'none' || this.cooldown > 0 || !this.leanScope(ctx, p.pos)))) return null;
     if (this.shot !== 'draw' && this.edge(ctx, p)) return null;
     let bow = this.leanBow;
     if (!bow) {
@@ -3603,7 +3626,7 @@ export class ArcherActor implements EnemyActor, PressureArcher {
     if (!this.zoneAllows(ctx, false) || this.closedFight(ctx, range)) return false;
     const params = this.arrowParams();
     const shot = solveShot(bow, Pc, params);
-    return shot.reachable && flightClear(ctx.physics, bow, shot.vel, shot.flight, 0.6, params);
+    return shot.reachable && flightClear(ctx.physics, bow, shot.vel, shot.flight, 0, params);
   }
 
   private reachNow(ctx: SimContext): number {
@@ -3747,16 +3770,45 @@ export class ArcherActor implements EnemyActor, PressureArcher {
     // (the zones, the answer rule, the fort's hold and the squad's books are all evaluated first, in drawAdmits and before
     // it: an archer that may not draw holds no slot and waits in no queue)
     if (!this.drawAdmits(ctx, bow, chest)) return false;
-    // (Lead c9419562: ask the exact stopShort=0 arc BEFORE maySlot/myTurn so an arc-blocked bow never asks or hogs the far lane)
-    const params = this.arrowParams();
-    const arcShot = solveShot(bow, chest, params);
-    flightCheckStats.calls++;
-    if (!arcShot.reachable || !flightClear(ctx.physics, bow, arcShot.vel, arcShot.flight, 0, params)) return false;
+    // (Lead 4c404944: check BOTH chest NOW and led point from his position AT THE LOCK (real drawDur incl. climbDraw)
+    //  BEFORE maySlot/myTurn, with a 0.3 m / 0.25 s spatial cache so waiting on the far lane never doubles sweep cost.)
+    const drawDur = this.drawFor(ctx);
+    const vel = this.seen ? this.lastKnownVel : { x: 0, y: 0, z: 0 };
+    const ac = this.arcCache;
+    let arcOk: boolean;
+    if (
+      ac &&
+      ctx.time - ac.at <= 0.25 &&
+      Math.abs(drawDur - ac.dur) < 0.01 &&
+      Math.hypot(bow.x - ac.bx, bow.y - ac.by, bow.z - ac.bz) <= 0.3 &&
+      Math.hypot(chest.x - ac.cx, chest.y - ac.cy, chest.z - ac.cz) <= 0.3 &&
+      Math.hypot(vel.x - ac.vx, vel.y - ac.vy, vel.z - ac.vz) <= 0.3
+    ) {
+      arcOk = ac.ok;
+    } else {
+      const params = this.arrowParams();
+      const arcShot = solveShot(bow, chest, params);
+      flightCheckStats.calls++;
+      arcOk = arcShot.reachable && flightClear(ctx.physics, bow, arcShot.vel, arcShot.flight, 0, params);
+      if (arcOk && vel.x * vel.x + vel.y * vel.y + vel.z * vel.z > 0.04) {
+        const timeToLock = Math.max(0, drawDur - ARCHER.aimLock);
+        const chestAtLock = { x: chest.x + vel.x * timeToLock, y: chest.y + vel.y * timeToLock, z: chest.z + vel.z * timeToLock };
+        let ledShot = solveShot(bow, chestAtLock, params);
+        let ledAt = chestAtLock;
+        for (let i = 0; i < 3; i++) {
+          ledAt = this.leadOverride ? this.leadOverride(chestAtLock, vel, ledShot.flight) : this.leadPoint(chestAtLock, vel, ARCHER.aimLock + ledShot.flight, 0);
+          ledShot = solveShot(bow, ledAt, params);
+        }
+        flightCheckStats.calls++;
+        arcOk = ledShot.reachable && flightClear(ctx.physics, bow, ledShot.vel, ledShot.flight, 0, params);
+      }
+      this.arcCache = { bx: bow.x, by: bow.y, bz: bow.z, cx: chest.x, cy: chest.y, cz: chest.z, vx: vel.x, vy: vel.y, vz: vel.z, dur: drawDur, at: ctx.time, ok: arcOk };
+    }
+    if (!arcOk) return false;
     this.elig.admitAt = ctx.time;
     // PRESSURE (1): the budget — at most PRESSURE.k archers of any group at one target (from afar one: PRESSURE.far); the longest-waiting takes the next
     const tgt = ctx.player ? ctx.player.id : null;
     // (the turn it would hold: its draw, release and its longest cooldown — an engaged fort whose gap opens inside it competes)
-    const drawDur = this.drawFor(ctx);
     const turnLen = drawDur + ARCHER.release + ARCHER.cooldownMax * this.variance.cooldown;
     const single = !!ctx.player && isBusyHands(ctx, ctx.player); // (one at a time at one who climbs, hangs or is over a drop)
     if (tgt !== null && !maySlot(ctx.physics, ctx.actors, this, tgt, ctx.time, ctx.dt, this.fortVolleyLive(ctx), turnLen, dist3(bow, chest), single)) {

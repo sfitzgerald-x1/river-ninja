@@ -68,7 +68,7 @@ import { NinjaActor, squadFor, type Squad } from '../enemies';
 import { deliverHit, EVADED, Health, makeHit, NO_HIT, type HitResultEx } from '../shared/damage';
 import { BERSERK_RESPECT, BerserkRespect, inBerserk } from '../shared/berserkRespect';
 import { bossHoldsAlliesAt, classVariance, isEnemyActor, type AlertReason, type EnemyActor, type EnemyDeps } from '../shared/enemy';
-import { closedGround, edgeBetween, heldGround, standsBy, struckStandingBy, wrongSide } from '../shared/battle';
+import { battleOf, closedGround, edgeBetween, heldGround, standsBy, struckStandingBy, wrongSide } from '../shared/battle';
 import { arrivedInAct, onActiveGround } from '../shared/battle';
 import { applyGravity, arriveOnCap, isUnstandableTop, nearestOffCap, offTrunkTop } from '../shared/kinematics';
 import { isPhased, isStealthAttempt, canHear, canSee, detectionRate } from '../shared/perception';
@@ -1811,7 +1811,9 @@ export class SorcererActor implements EnemyActor, PressureArcher {
     const win = lands(pick);
     const warning = warningOf(pick.spell);
     const whole = warning + takes(pick.spell); // (s until the last of it has left him)
-    if (!holdingTurn) {
+    const farLane = battleOf(ctx.level, this.groupId)?.lanes?.far;
+    const bladesLane = !!sq.turn && !!farLane && !farLane.includes(this.id);
+    if (!holdingTurn && !bladesLane) {
       if (!maySlot(ctx.physics, ctx.actors, this, p.id, ctx.time, ctx.dt, false, whole + SORCERER.turnTail)) return no('turn');
       if (!sq.requestThrow(this.id)) return no('throw token');
     }
