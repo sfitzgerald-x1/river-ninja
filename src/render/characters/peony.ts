@@ -10,7 +10,7 @@ const tau = 2 * PI;
 // Her own band of swatches. Nothing else in the cast is numbered from 100.
 const [silk, petal, under, tail, wine, coral, night, gilt] = [100, 101, 102, 103, 104, 105, 106, 107];
 const [pearl, smoke, linen, eyes, socket, pleat, blush] = [108, 109, 110, 111, 112, 113, 114];
-const [obi, rose, shell, veil, poppy, feather, cuff] = [115, 116, 117, 118, 119, 120, 121];
+const [obi, rose, shell, veil, poppy, feather, cuff, mask] = [115, 116, 117, 118, 119, 120, 121, 122];
 
 /** The fan opens about its pivot: +Y up the middle rib, +Z out of the painted face. */
 export const fanSpread = 1.218;
@@ -52,6 +52,39 @@ export const peonyWash = `
     vec3 lining=mix(vec3(.16,.045,.11),vec3(.43,.11,.25),fold);
     vec3 leaf=mix(vec3(.62,.36,.10),vec3(1.,.87,.55),fold);
     vec3 ivory=mix(vec3(.627,.608,.682),vec3(1.,.973,.894),smoothstep(.20,.56,fold));
+    if(k==${mask}.) {
+      // Cut on the bias. Taper the lit panel towards the chin without
+      // changing the outer contour. The pleats follow the pull at the ears.
+      vec2 p=vec2(abs(rest.x),-rest.y)*1000.;
+      float across=p.x+.52*p.y;
+      float side=smoothstep(79.,112.,across);
+      float light=.42+.40*fold-.36*side+.05*stain;
+      float pull=p.x+.82*p.y+.002*p.y*p.y+rest.x*48.;
+      float pleat=1.-smoothstep(0.,9.,abs(pull-134.));
+      float crest=1.-smoothstep(0.,5.,abs(pull-125.));
+      light+=(.25*crest-.38*pleat)*smoothstep(27.,80.,p.x);
+      light+=.16*(1.-smoothstep(0.,15.,abs(p.x-.19*p.y)));
+      vec3 shade=autumn?vec3(.21,.053,.063):vec3(.16,.038,.114);
+      vec3 dye=autumn?vec3(.73,.228,.117):vec3(.76,.115,.292);
+      vec3 finish=mix(shade,dye,clamp(light,0.,1.));
+      vec3 thread=vec3(1.,.762,.362);
+      // One small sprig, high on the cheek rather than across the lips.
+      vec2 q=(rest.xy-vec2(.061,-.051))/.021;
+      if(rest.z>.06 && dot(q,q)<1.1) {
+        float stitch;
+        if(autumn) stitch=maple(q,vec2(.46,.888));
+        else {
+          float petal=cos(5.*atan(q.x,q.y+.0001));
+          float r=dot(q,q);
+          float edge=.38+.29*petal-.23*smoothstep(.78,1.,petal);
+          stitch=1.-smoothstep(edge-.04,edge+.04,r);
+          thread=vec3(1.,.76,.74);
+        }
+        finish=mix(finish,thread,.74*stitch);
+      }
+      finish=mix(finish,vec3(1.,.79,.41),smoothstep(.786,.834,st.y));
+      finishInk(finish+.04*grain); return;
+    }
     // Espresso in the shade of the folds, hot orange only on their ridges.
     if(autumn) {
       vec3 bark=vec3(.169,.094,.082), rust=vec3(.475,.169,.098);
@@ -279,48 +312,25 @@ function head(b: Brush) {
       0,
       [0, 1, 0],
     );
-    // The bound upper hem climbs from the jaw to the bridge of the nose.
-    b.loft(
-      coral,
-      [
-        [s * 0.116, -0.03, 0.03, 0.005],
-        [s * 0.092, -0.024, 0.098, 0.006, 0.005],
-        [s * 0.045, -0.02, 0.131, 0.006, 0.005],
-        [0, -0.012, 0.146, 0.005],
-      ],
-      6,
-      0,
-      [0, 1, 0],
-    );
   }
-  // Half mask, pulled into a ridge over the nose and creased across the cheek.
-  b.loft(
-    veil,
-    [
-      [0, -0.016, 0.012, 0.098, 0.112],
-      [0, -0.022, 0.014, 0.115, 0.123],
-      [0, -0.055, 0.02, 0.112, 0.127],
-      [0, -0.095, 0.02, 0.09, 0.11],
-      [0, -0.13, 0.016, 0.058, 0.078],
-      [0, -0.15, 0.008, 0.012, 0.018],
-    ],
-    18,
-    0.004,
-  );
-  b.loft(veil, [[0, -0.012, 0.138, 0.006], [0, -0.05, 0.149, 0.017, 0.012], [0, -0.088, 0.134, 0.002]], 6, 0.002);
-  for (let i = 0; i < 2; i++)
-    b.loft(
-      i ? coral : wine,
-      [
-        [0.104, -0.036 - 0.03 * i, 0.068, 0.002],
-        [0.055, -0.054 - 0.03 * i, 0.128 - 0.008 * i, 0.01, 0.005],
-        [-0.02, -0.078 - 0.025 * i, 0.139 - 0.012 * i, 0.011, 0.005],
-        [-0.084, -0.096 - 0.012 * i, 0.076, 0.002],
-      ],
-      6,
-      0,
-      [0, 1, 0],
-    );
+  // A single wrap, from the chin up to the turned-in gold binding. The
+  // bridge rises out of the cloth instead of a separate tube on the nose.
+  // Millimetres: height, half-width, centre Z, depth, nose, rise at bridge.
+  const wrap = [
+    [-150, 1, 15, 1, 0, 0],
+    [-130, 57, 16, 78, 0, 0],
+    [-95, 90, 20, 110, 1, 0],
+    [-72, 104, 20, 118, 6, 0],
+    [-55, 112, 20, 122, 13, 1],
+    [-29, 115, 16, 122, 12, 5],
+    [-24, 115, 15, 121, 8, 8],
+    [-24, 103, 12, 110, 3, 8],
+  ];
+  b.playerRows(mask, 24, wrap.length, .004, (a, i) => {
+    const [y, w, z, d, nose, rise] = wrap[i];
+    const front = -sin(a), bridge = max(0, front) ** 6;
+    return [w * cos(a) / 1000, (y + rise * bridge) / 1000, (z + d * front + nose * bridge * bridge) / 1000];
+  });
   b.loft(gilt, [[0, 0.052, 0.126, 0.001], [0, 0.036, 0.134, 0.0085, 0.006], [0, 0.012, 0.135, 0.001]], 6, 0.001);
   // Gathered over the free ear, then pinned with peonies.
   b.loft(
