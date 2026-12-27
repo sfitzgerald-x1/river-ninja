@@ -26,16 +26,17 @@ const r3 = (v: number) => Math.round(v * 1000) / 1000;
 
 const SOUTH: Span = [831.5, 833], WEST_X: Span = [-42, -41];
 /** the hall's new way out, over its landing: the opening, and the flight from it down into the lane */
-const OUT = { x: [-31, -29] as Span, y: [70.5, 73.5] as Span, z: SOUTH };
+// (x last: game/levelPack.ts, `cols`)
+const OUT = { z: SOUTH, x: [-31, -29] as Span, y: [70.5, 73.5] as Span };
 const FLIGHT = { n: 9, tread: 0.4, floor: 68, foot: 67.04 };
 
 export const HALL_FIRST = {
   /** how near a built piece must lie to its numbers here (m) */
   near: 0.05,
-  wayIn: { x: [-39.5, -35.5] as Span, y: [68, 72.5] as Span, z: SOUTH },
+  wayIn: { z: SOUTH, x: [-39.5, -35.5] as Span, y: [68, 72.5] as Span },
   wayOut: OUT,
   /** the flight below the way out, as one footprint */
-  flight: { x: OUT.x, z: [827.9, 831.5] as Span },
+  flight: { z: [827.9, 831.5] as Span, x: OUT.x },
   /** the spaces of the plan (`graph.ts`): [x0, z0, x1, z1] */
   hall: [-41, 833, -29, 852] as const,
   forecourt: [-40, 823.5, -32, 831.5] as const,
@@ -69,7 +70,7 @@ export const HALL_FIRST = {
   /** two walls cut into parts: `whole` with its coping, as built (`top`: the coping's). `rock`: its west end is where the rock begins, on seed 1 here */
   cuts: [
     {
-      whole: { x: [-62, 24] as Span, z: SOUTH, top: 81 }, rock: true,
+      whole: { z: SOUTH, top: 81, x: [-62, 24] as Span }, rock: true,
       parts: [
         { name: 'court-wall, west part', tag: 'court-wall', x: [-62, -42], z: SOUTH, top: 81, coped: true },
         { name: 'hall, west of the way in', tag: 'court-wall', x: [-42, -39.5], z: SOUTH, top: 82, coped: true },
@@ -83,7 +84,7 @@ export const HALL_FIRST = {
       ] as HallPart[],
     },
     {
-      whole: { x: WEST_X, z: [833, 869] as Span, top: 81 }, rock: false,
+      whole: { z: [833, 869] as Span, top: 81, x: WEST_X }, rock: false,
       parts: [
         { name: 'hall west wall, south part', tag: 'court-wall', x: WEST_X, z: [833, 853], top: 82, coped: true, keeps: true },
         { name: 'hall west wall, north part', tag: 'court-wall', x: WEST_X, z: [853, 869], top: 81, coped: true },

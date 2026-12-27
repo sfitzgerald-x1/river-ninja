@@ -59,7 +59,7 @@ describe('the compact form of a level', () => {
   it('refuses a column shorter or longer than its records', () => {
     for (const change of [(c: unknown[]) => void c.pop(), (c: unknown[]) => void c.push(0)]) {
       const file = JSON.parse(prebuiltJson(awkward()));
-      change(Object.values(file.level.decor.cols.seed)[0] as unknown[]);
+      change(Object.values(file.level.decor.cols.find(([k]: [string, object]) => k === 'seed')[1])[0] as unknown[]);
       expect(() => parsePrebuilt(JSON.stringify(file))).toThrow(/packed seed/);
     }
   });

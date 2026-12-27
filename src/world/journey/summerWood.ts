@@ -115,7 +115,7 @@ export const SUMMER_WOOD = {
   camp: { trunk: 4.2, slow: 3.5 },
   /** ... and where the three reds sleep, behind their fire: no bush or fern under the cloth, before it or at the weapon rack (`leaves`: a bush's own width).
    *  Trees stay: the cloth hangs between them */
-  sleep: { x: [-69.8, -64], z: [122.3, 127.5], leaves: 0.9 },
+  sleep: { z: [122.3, 127.5], leaves: 0.9, x: [-69.8, -64] }, // (x last: game/levelPack.ts, `cols`)
   /** THE CAMPS on the road's long lanes, one fight each, out of each other's sight: bandits, bandits, and three reds before the bridge.
    *  Groups 210, 211, 212 (`late` in leg4.ts); an id is never used again */
   camps: [

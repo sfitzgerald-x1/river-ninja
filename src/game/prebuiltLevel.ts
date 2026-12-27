@@ -11,7 +11,7 @@ import { packLevel, unpackLevel } from './levelPack';
 import { levelOf } from './runSave';
 
 /** Asset format version: bump when the wrapper or the level's packing (levelPack.ts) changes. */
-export const PREBUILT_FORMAT = 3;
+export const PREBUILT_FORMAT = 4;
 
 /** The wrapper written by the build: a header of counts checked after parsing, the level, and its stretch record (null on a
  *  level the stretch did not touch). The record lives beside the level in a WeakMap (`STRETCH_OF`), so JSON of the level
