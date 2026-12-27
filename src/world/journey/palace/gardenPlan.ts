@@ -222,13 +222,13 @@ export const GARDEN_PLAN = {
       { id: 'N1b', parent: 'N1', flank: 'north', tier: 0, kind: 'rubble',  rect: { x0: 87.8, z0: 853.6, x1: 89.6, z1: 855.9 }, base: 68.0, top: 69.30, turn: 1.98 },
       { id: 'N1c', parent: 'N1', flank: 'north', tier: 0, kind: 'rubble',  rect: { x0: 87.4, z0: 855.2, x1: 89.1, z1: 856.9 }, base: 68.0, top: 68.65, turn: 1.15, shape: 'cylinder' },
       { id: 'N1d', parent: 'N1', flank: 'north', tier: 0, kind: 'rubble',  rect: { x0: 92.8, z0: 853.5, x1: 94.1, z1: 855.4 }, base: 68.0, top: 70.35, turn: 1.86 },
-      // North flank — tier 1 (71.5 -> 73.25 -> 75.0), >= 0.75 m east of L1.from (84.59, 851.41); z1 pulled to 853.2 so reds stand beside player on N2 (no winter safe ledge)
-      { id: 'N2',  parent: 'N2', flank: 'north', tier: 1, kind: 'landing', rect: { x0: 85.6, z0: 851.0, x1: 89.0, z1: 853.2 }, base: 71.5, top: 73.25, turn: Math.PI / 2 },
-      { id: 'N2a', parent: 'N2', flank: 'north', tier: 1, kind: 'rubble',  rect: { x0: 86.0, z0: 852.8, x1: 88.4, z1: 853.6 }, base: 71.5, top: 72.40, turn: 1.84 },
+      // North flank — tier 1 (71.5 -> 73.25 -> 75.0), >= 0.75 m east of L1.from (84.59, 851.41); z1 at 852.9 gives 0.8–1.0 m exposed depth for winter reds + clean L1 approach rim
+      { id: 'N2',  parent: 'N2', flank: 'north', tier: 1, kind: 'landing', rect: { x0: 85.6, z0: 851.0, x1: 89.0, z1: 852.9 }, base: 71.5, top: 73.25, turn: Math.PI / 2 },
+      { id: 'N2a', parent: 'N2', flank: 'north', tier: 1, kind: 'rubble',  rect: { x0: 86.0, z0: 852.5, x1: 88.6, z1: 853.3 }, base: 71.5, top: 72.40, turn: 1.84 },
       { id: 'N2b', parent: 'N2', flank: 'north', tier: 1, kind: 'rubble',  rect: { x0: 88.7, z0: 851.6, x1: 90.3, z1: 853.1 }, base: 71.5, top: 72.85, turn: 1.24 },
       { id: 'N2c', parent: 'N2', flank: 'north', tier: 1, kind: 'rubble',  rect: { x0: 85.3, z0: 850.5, x1: 86.2, z1: 852.0 }, base: 71.5, top: 73.70, turn: 2.02 },
       // North flank — tier 2 (75.0 -> 76.75 -> 78.5), >= 0.6 m clear of L2.from (88.57, 851.06), A3 (93.1, 852.2), and archer2.entry (91.54, 852.55)
-      { id: 'N3',  parent: 'N3', flank: 'north', tier: 2, kind: 'landing', rect: { x0: 89.4, z0: 850.3, x1: 92.4, z1: 851.9 }, base: 75.0, top: 76.75, turn: Math.PI / 2 },
+      { id: 'N3',  parent: 'N3', flank: 'north', tier: 2, kind: 'landing', rect: { x0: 89.4, z0: 850.3, x1: 92.4, z1: 851.8 }, base: 75.0, top: 76.75, turn: Math.PI / 2 },
       { id: 'N3a', parent: 'N3', flank: 'north', tier: 2, kind: 'rubble',  rect: { x0: 89.4, z0: 851.7, x1: 90.8, z1: 852.5 }, base: 75.0, top: 75.90, turn: 1.34 },
       { id: 'N3b', parent: 'N3', flank: 'north', tier: 2, kind: 'rubble',  rect: { x0: 89.2, z0: 849.4, x1: 90.3, z1: 850.6 }, base: 75.0, top: 77.25, turn: 1.92 },
     ] as readonly { id: string; parent: string; flank: 'west' | 'north'; tier: 0 | 1 | 2; kind: 'landing' | 'rubble'; rect: Rect; base: number; top: number; turn: number; shape?: 'cylinder' }[],
