@@ -222,7 +222,7 @@ export function autumnCrowd(level: Level): AutumnCrowd | null {
   return {
     row: [...first.reds, first.fourth].map((id, i) => ({ id, ...AUTUMN_ROOM[i], after: i < 2 ? 0 : 0.3 })), reds: [...I.reds], whites: [...I.whites], bows: [...I.bows],
     // (`breathSec` and `endWithMains`, the captain, 27 Dec, after the user had played it: a tide falls, then nobody new shows a sign for a while, 5 s at first, 3 since he asked for it "a touch quicker"; and when the Lady is down only the last tide still comes, `lastAlways`. What is on the lawn by then is still to be beaten)
-    tides: { of: AUTUMN_TIDES.map((t) => [...t.reds, t.fourth]), from: AUTUMN_TIDES.map((t) => t.from), or: AUTUMN_TIDES.map((t) => t.or ?? null), opening: 2, entrance: true, lastManSec: 3, breathSec: 3, endWithMains: true, lastAlways: true }, ladyAt: I.ladyAt,
+    tides: { of: AUTUMN_TIDES.map((t) => [...t.reds, t.fourth]), from: AUTUMN_TIDES.map((t) => t.from), or: AUTUMN_TIDES.map((t) => t.or ?? null), opening: 2, entrance: true, lastManSec: 6, breathSec: 3, endWithMains: true, lastAlways: true }, ladyAt: I.ladyAt,
     hides: [
       { id: 'autumn-door', at: { x: D.mid, y, z: (D.inside.z0 + D.inside.z1) / 2 }, exit: { x: D.mid, y, z: D.face + 4 }, maxAtOnce: 4, sign: 'door' },
       // (out from behind the two maples on the lake's shore, opposite the gate: two behind each, in his line)
