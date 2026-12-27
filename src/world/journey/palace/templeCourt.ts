@@ -29,6 +29,7 @@ import { ARROW_WALK } from './arrowWalk';
 import { AUTUMN_WIDER, AUTUMN_WIDER_ON, NARROW_AUTUMN } from './autumnWider';
 import { copeWalls, COPING, COPINGS_OF, POCKET } from './copings';
 import { pagoda } from './courtPagoda';
+import { mapleHall } from './mapleHall';
 import { GARDEN } from './garden';
 import { gardenDoors, gateOpenings } from './gardenDoors';
 import { gardenEdge } from './gardenEdge';
@@ -640,6 +641,7 @@ const PARTS: [string, (S: Site) => void][] = [
   ['layouts', (S) => gardenLayouts(S)],
   ['pagoda', (S) => pagoda(S)],
   ['garden', (S) => gardenParts(S)],
+  ['maple hall', (S) => mapleHall(S)],
 ];
 
 export function buildTempleCourt(level: Level): TempleCourtBuilt {

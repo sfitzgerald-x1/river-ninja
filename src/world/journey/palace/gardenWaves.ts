@@ -6,6 +6,7 @@ import type { Box3, Vec3 } from '../../../core/math';
 import { PhysicsWorld } from '../../../core/physics';
 import { doorPlaces, doorTag } from './gardenDoors';
 import { GARDEN_PLAN as P, type P2 } from './gardenPlan';
+import { MAPLE_HALL } from './mapleHallData';
 import { palaceLift } from './graph';
 
 /** One of the crowd: `post`, his feet where he stands from the start or runs to; `from`: behind the door, for those who come later. */
@@ -200,14 +201,14 @@ export const AUTUMN_IDS = {
  *  sides: out of the gate behind her wave, and from the shore. The third comes out of the gate again: over the bridge it takes five seconds more, and she would stand by for longer than the captain's 20 s. THE ARCHERS always from the shore, where the lawn lies open before them. MEASURED from 24 places the bench's player really stood in, on the drawn picture (26 Dec): behind the
  *  shore's two maples all four are hidden from 24, behind the two pines beyond the bridge from 24, and 3 s later from 20 and 22 of 22; over the outer wall, the first idea, the maples' crowns hide whoever climbs down */
 export const AUTUMN_TIDES: readonly { reds: readonly number[]; fourth: number; from: string; or?: string }[] = ([
-  ['autumn-door'], ['autumn-shore'], ['autumn-door', 'autumn-bridge'], ['autumn-shore', 'autumn-door'], ['autumn-maples', 'autumn-door'],
+  ['autumn-door'], ['autumn-shore'], ['autumn-door', 'autumn-bridge'], ['autumn-maples', 'autumn-shore'], ['autumn-hall', 'autumn-maples'],
 ] as const).map(([from, or], k) => ({ reds: AUTUMN_IDS.reds.slice(3 * k, 3 * k + 3), fourth: (k % 2 ? AUTUMN_IDS.bows : AUTUMN_IDS.whites)[k >> 1], from, ...(or ? { or } : {}) }));
 /** AUTUMN's GHOSTS RISE IN AUTUMN (the captain, 25 Dec): on the lawn before the pagoda, under its maples, out of the fallen leaves; not by the pond, not on winter's snow, not in the pagoda. The first three as her entrance is over, the
  *  fourth is a place more. All within 10 m of the lawn's middle, at least 2 m from every trunk and 8 m from each other, so that they come from several sides. (The pond's shore keeps the plan's `wispsRise` for winter's hides) */
 export const AUTUMN_RISE: readonly P2[] = [[17.2, 853.8], [14, 841], [P.pagoda[0] + 9, 849.5], [5.5, 857.5]];
-/** ... AND NOWHERE ELSE (the Mechanics Lead c700e691): the lawn east of the pagoda, the strip before it, the maple wood in the west. One with no place here in his picture waits. Clear of the balcony, of the lake (from z 863) and of winter's ground
+/** ... AND NOWHERE ELSE (the Mechanics Lead c700e691): the lawn east of the pagoda, the strip before it, the maple wood in the west, round the hall there, not in it. One with no place here in his picture waits. Clear of the balcony, of the lake (from z 863) and of winter's ground
  *  (in the west from about z 855) */
-export const AUTUMN_GHOST_AREAS: readonly { x0: number; z0: number; x1: number; z1: number }[] = [{ x0: P.pagoda[0] + 10.5, z0: 824.5, x1: 28, z1: 858 }, { x0: P.pagoda[0] - 10.5, z0: 844, x1: P.pagoda[0] + 10.5, z1: 850 }, { x0: -56, z0: 824.5, x1: P.pagoda[0] - 10.5, z1: 850 }];
+export const AUTUMN_GHOST_AREAS: readonly { x0: number; z0: number; x1: number; z1: number }[] = [{ x0: P.pagoda[0] + 10.5, z0: 824.5, x1: 28, z1: 858 }, { x0: P.pagoda[0] - 10.5, z0: 844, x1: P.pagoda[0] + 10.5, z1: 850 }, ...[[-56, 824.5, -49.5, 850], [-39.5, 824.5, P.pagoda[0] - 10.5, 850], [-49.5, 844.5, -39.5, 850]].map(([x0, z0, x1, z1]) => ({ x0, z0, x1, z1 }))];
 /** beside the gate's middle line: where each of the first tide stands in the room (`back`: m behind its middle), where he passes the opening, and [beside, before the face] where he stops, clear of the maple to the
  *  east. The two in the middle of the front row run first: they are seen in the first crack */
 const AUTUMN_ROOM: readonly { u: number; back: number; through: number; to: P2 }[] = [
@@ -228,12 +229,14 @@ export function autumnCrowd(level: Level): AutumnCrowd | null {
       { id: 'autumn-door', at: { x: D.mid, y, z: (D.inside.z0 + D.inside.z1) / 2 }, exit: { x: D.mid, y, z: D.face + 4 }, maxAtOnce: 4, sign: 'door' },
       // (out from behind the two maples on the lake's shore, opposite the gate: two behind each, in his line)
       { id: 'autumn-shore', at: ground(12.9, 864), exit: ground(13, 861), maxAtOnce: 4, sign: 'wood', cover: behind(0.8, 1.7, [10.9, 862.6], [14.8, 863.2]) },
-      // (the last tide's: behind two maples of the western wood, as by the shore)
+      // (out of the maple hall, when its screens slide apart. If he stands before them, the last tide comes from behind the maples instead: from the west in every fight, the captain)
+      { id: MAPLE_HALL.hide, at: ground(-43.7, 836), exit: ground(-36.5, 836), maxAtOnce: 4, sign: 'door' },
+      // (behind two maples of the western wood, as by the shore)
       { id: 'autumn-maples', at: ground(-27.6, 848), exit: ground(-23.6, 848), maxAtOnce: 4, sign: 'wood', cover: behind(0.8, 1.7, [-26.2, 845.1], [-26.4, 851]) },
       // (behind the two pines beyond the red bridge, whose crest is too low to hide anybody; round the first of them on its far side, for they are led in straight lines, and over the bridge in the open)
       { id: 'autumn-bridge', at: ground(12.3, 891.5), exit: ground(5, 861), maxAtOnce: 4, sign: 'bridge', cover: behind(0.9, 1.8, [9.2, 889.6], [13, 892.5]), by: [ground(7.5, 892.5), ground(5, 885.5), ground(5, 873)] },
     ],
-    // (the opening's two tides, the Lady and the five posted archers. Her wisps are not in it, the runner does not count them: THREE rise once she is free and no more, for nobody of the tides calls one by his fall; by then the opening has fallen, but for whoever is lost)
-    maxAlive: 14,
+    // (the opening's two tides, the Lady and the six posted archers. Her wisps are not in it, the runner does not count them: THREE rise once she is free and no more, for nobody of the tides calls one by his fall; by then the opening has fallen, but for whoever is lost)
+    maxAlive: 15,
   };
 }

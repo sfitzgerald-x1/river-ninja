@@ -143,6 +143,7 @@ export class InkWorldRenderer implements WorldRenderer {
   private seasons?: GardenSeasons;
   private seal?: ReturnType<Garden['gardenSeal']>;
   private gardenCues?: GardenBundle.GardenCues;
+  private mapleScreens?: NonNullable<ReturnType<Garden['mapleHall']>>['paper'];
   private guardian?: ReturnType<Garden['waterGuardian']>;
   private gardenTrees?: (eye:T.Vector3,dt:number,actors?:readonly CharacterView[])=>void;
   private gardenShake?: GardenBundle.GardenShake;
@@ -562,7 +563,7 @@ export class InkWorldRenderer implements WorldRenderer {
     for(const span of arches.spans) batch(span.anchor.box.min,f=>f.litter(span.draw(),true));
     const guardian=this.guardian=gardenArt?.waterGuardian(walls,field);
     if(guardian) this.root.add(guardian.body,guardian.veil);
-    const gardenDoors:Solid[]=[];
+    const gardenDoors:Solid[]=[], mapleParts:Solid[]=[];
     let garden=false,curb=false;
     const watch=watchTower(walls);
     if(watch) for(const s of watch.cliffs) this.root.add(watchCliff(s,wash));
@@ -591,6 +592,7 @@ export class InkWorldRenderer implements WorldRenderer {
       if(gardenArt && (gardenArt.leafGroup(s.tag)||s.tag===gardenArt.DOOR_PARTS.shutter||s.tag===PAGODA.door.tag||s.tag===PAGODA.shutter.tag)) {
         gardenDoors.push(s); continue;
       }
+      if(gardenArt && s.tag?.startsWith('garden-hall-')) { mapleParts.push(s); continue; }
       if(s.tag?.startsWith('garden-tree-')) { garden=true; continue; }
       // The tower tree's main silhouette goes through solid() below. Only
       // its fine sprays fall away with the other close garden detail.
@@ -750,7 +752,7 @@ export class InkWorldRenderer implements WorldRenderer {
     finds.queue(batch,this.root);
     const hasRites = level.forts.some(f => f.seal?.length);
     const wellMarks=level.decor.filter(d=>d.kind==='routeMarker' && d.tag==='heart-well');
-    const formMaterial = this.formMaterial = watch || wellMarks.length || hasVillage || patio || batches.size || this.grove.stems.length || hasRites || level.pickups?.length || level.forts.some(f => f.gate) ? washMaterial(field, b, false, undefined, gardenArt?.gardenPigment) : null;
+    const formMaterial = this.formMaterial = watch || mapleParts.length || wellMarks.length || hasVillage || patio || batches.size || this.grove.stems.length || hasRites || level.pickups?.length || level.forts.some(f => f.gate) ? washMaterial(field, b, false, undefined, gardenArt?.gardenPigment) : null;
     const forms = new Waymarks(!!formMaterial?.defines.FROST,this.cover);
     this.papers=events && alarmPapers(level,events);
     forms.paperRanges=this.papers?.ranges;
@@ -758,6 +760,13 @@ export class InkWorldRenderer implements WorldRenderer {
     if(formMaterial) {
       gardenArt?.bindGarden(formMaterial,seasons);
       forms.hallEaves = hallFloor;
+      const maple = gardenArt?.mapleHall(mapleParts, formMaterial, this.sight);
+      if (maple) {
+        this.mapleScreens = maple.paper;
+        this.root.add(maple.near, maple.far, maple.paper.mesh);
+        this.detailPairs.push(maple);
+        this.cover.push(maple.cover);
+      }
       if(gardenArt && walls.some(s=>s.tag==='pagoda-stair')) {
         forms.dressTempleCourt(walls,gardenArt,gardenArt.dressGarden(level,wash,formMaterial));
         const cues=this.gardenCues=new gardenArt.GardenCues(formMaterial.uniforms.pagodaLight);
@@ -1093,6 +1102,7 @@ export class InkWorldRenderer implements WorldRenderer {
   setGardenDoorOpen(group:1|2|3|4,open:boolean|'waiting'|'closing') { this.cue(`door ${group}`, () => this.gardenCues?.setGateOpen(open,group)); }
   setGardenSeal(season:SealSeason,strength:number) { this.cue(`season ${season}`, () => this.seal?.set(season,strength)); }
   setPagodaOpen(open:boolean|'closing') { this.cue('pagoda', () => this.gardenCues?.setPagodaOpen(open)); }
+  setMapleHallOpen(open:boolean) { this.cue('maple hall', () => this.mapleScreens?.setOpen(open)); }
   setPagodaLit(lit:boolean) { this.cue('lamps', () => this.gardenCues?.setLit(lit)); }
 
   setBattles(list:readonly BattleView[]) {
@@ -1117,6 +1127,7 @@ export class InkWorldRenderer implements WorldRenderer {
     this.bars?.update(time,dt);
     // The berserker's entrance freezes sim time, not the shot. A real pause zeroes dt.
     this.gardenCues?.update(dt);
+    this.mapleScreens?.update(dt);
     this.guardian?.update(time,this.gardenCues?.doorProgress ?? 0);
     this.wheel?.update(time);
     if(this.finds?.any) this.finds.update(camera,time);
@@ -1219,6 +1230,7 @@ export class InkWorldRenderer implements WorldRenderer {
     this.gardenShake=undefined;
     this.seal=undefined;
     this.gardenCues=undefined;
+    this.mapleScreens=undefined;
     this.guardian=undefined;
     // The original owns the inkMap lease even if only its clones were drawn.
     if (this.formMaterial) resources.add(this.formMaterial);

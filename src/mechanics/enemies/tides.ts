@@ -80,6 +80,14 @@ export class TideChain {
     this.due = this.signed.has(last); // keep the final sign's own deadline if already showing
   }
 
+  /** At most one four beyond maxAlive. Only current loss frees a place, never a quiet survivor. */
+  freePlaces(living: readonly number[]): number {
+    if (!this.lost.size) return 0;
+    let free = 0;
+    for (const id of living) if (this.lost.has(id) && ++free === 4) break;
+    return free;
+  }
+
   /** A led crossing is not pursuit. Start again at hand-back; keep the actual body and its place under maxAlive. */
   track(id: number, now: number, admitted: number, distance: number, near: boolean, led: boolean): void {
     let p = this.pursuit.get(id);

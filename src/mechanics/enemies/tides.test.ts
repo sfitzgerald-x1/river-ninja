@@ -120,3 +120,54 @@ it('a breath after both opening fours, even with two lost; only a promised last 
   expect(run.signs).toEqual([23 + FIXED_DT]);
   expect(run.calls).toEqual([26 + FIXED_DT]);
 });
+
+it('five lost 30 m away free at most four places; closing again holds the next admission', () => {
+  const of = [[11, 12, 13, 14], [15, 16, 17, 18], [19, 20, 21, 22], [23, 24, 25, 26]];
+  const company = [27, 28, 29, 30, 31, 32], later = [33, 34, 35], maxAlive = 15;
+  const battle: Battle = { groupId: 1, gap: 0.4, ground: [box3(-50, -1, -10, 50, 8, 10)],
+    hides: ['a', 'b'].map((id, i) => ({ id, at: at(30, 0, i * 5), exit: at(27, 0, i * 5), maxAtOnce: 4, sign: 'door' })),
+    acts: [{ keeper: 10, mains: [10], ends: 'all', maxAlive, company,
+      later: [{ ids: later, when: { kind: 'allFallen', ids: [16, 17, 18] } }],
+      tides: { of, from: ['a', 'b', 'a', 'b'], opening: 2, entrance: true, breathSec: 3, endWithMains: true } }] };
+  expect(gardenProblems(battle)).toEqual([]);
+  const level = flatLevel();
+  level.battles = [battle];
+  level.spawns.enemies = [10, ...of.flat(), ...company, ...later].map(id => spawn(id, at(0, 0, 0), 0));
+  const w = setup(level.spawns.enemies, at(0, 0, 0), level), runner = new Battles(level);
+  const man = (id: number) => w.ninjas[id - 10], live = new Set([10]), signs: number[] = [], calls: number[] = [];
+  const kill = (...ids: number[]) => ids.forEach(id => { man(id).health.hp = 0; live.delete(id); });
+  let frame = 0, peak = 0;
+  const until = (s: number) => {
+    while (frame <= Math.round(s / FIXED_DT)) {
+      const time = frame++ * FIXED_DT, out = runner.step({ ...w.ctx(), time });
+      if (out.hideSigns?.length) signs.push(time);
+      for (const a of out.arrivals ?? []) {
+        if (a.ids.includes(19) || a.ids.includes(23)) calls.push(time);
+        for (const id of a.ids) { live.add(id); a.tide?.handBack(id); }
+      }
+      peak = Math.max(peak, live.size);
+    }
+  };
+  until(0);
+  const parked = [11, 12, 13, 14, 15];
+  for (const id of parked) man(id).pos.x = 30;
+  kill(16, 17, 18); // three replacements fill the cap before anyone is lost
+  until(18);
+  expect(calls).toEqual([18]); // 12 lost + 3 breath + full 3 s sign
+  expect(signs).toEqual([15]);
+  expect(live.size).toBe(maxAlive + 4);
+  kill(20, 21, 22);
+  until(28); // #19 is quiet, not lost. A fifth free place would let the fourth tide in.
+  expect(signs).toContain(24 + FIXED_DT);
+  expect(calls).toEqual([18]);
+  kill(19);
+  man(11).pos.x = man(12).pos.x = 29; // both close a metre: only three places free this very step
+  until(29);
+  expect(calls).toEqual([18]);
+  kill(27);
+  until(30);
+  expect(calls).toEqual([18, 29 + FIXED_DT]);
+  expect(parked.every(id => man(id).health.hp > 0)).toBe(true);
+  console.log('five parked at 30 m, cap', maxAlive, 'peak alive', peak, 'calls', calls);
+  expect(peak).toBe(maxAlive + 4);
+});

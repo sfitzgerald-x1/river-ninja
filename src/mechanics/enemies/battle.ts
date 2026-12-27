@@ -1161,17 +1161,19 @@ class Garden {
   }
   // -------------------------------------------------------------------------------- the big waves (GardenActV3)
   /** Who of the acts is up or on his way, or has his sign shown: `all`, without the mains, the keeper and his second (`fodder`), and those its swell counts (`swell`: its `ids`, or else the fodder). */
-  private living(up: ReadonlyMap<number, Member>, fallen: ReadonlySet<number>): { all: number; fodder: number; swell: number } {
+  private living(up: ReadonlyMap<number, Member>, fallen: ReadonlySet<number>): { all: number; free: number; fodder: number; swell: number } {
     const { keeper, second, mains = [], swell } = this.acts[this.act - 1];
     const ids = new Set([...this.called.keys()].filter((id) => !fallen.has(id) && (up.has(id) || this.coming(id, fallen))));
     for (const s of this.signs) for (const id of s.ids) ids.add(id);
     for (const id of [keeper, second, ...this.extras(this.act - 1)]) if (id !== undefined && up.has(id)) ids.add(id);
     const there = [...ids].filter((id) => !this.broken.has(id));
     const fodder = there.filter((id) => id !== keeper && id !== second && !mains.includes(id)).length;
-    return { all: there.length, fodder, swell: swell?.ids ? there.filter((id) => swell.ids!.includes(id)).length : fodder };
+    return { all: there.length, free: this.tides?.freePlaces(there) ?? 0, fodder, swell: swell?.ids ? there.filter((id) => swell.ids!.includes(id)).length : fodder };
   }
   private room(up: ReadonlyMap<number, Member>, fallen: ReadonlySet<number>): number {
-    return Math.min(this.acts[this.act - 1].maxAlive ?? GARDEN.maxAlive, this.tides ? GARDEN.maxAlive : GARDEN.maxAliveCap) - this.living(up, fallen).all;
+    // A pursuer closing again takes his place back immediately. Negative room holds admissions, never removes anyone.
+    const { all, free } = this.living(up, fallen);
+    return Math.min(this.acts[this.act - 1].maxAlive ?? GARDEN.maxAlive, this.tides ? GARDEN.maxAlive : GARDEN.maxAliveCap) - all + free;
   }
   /** WHO COMES NOW IN SUCH AN ACT, but for the hiding places: as call(), with its own limit (`maxAlive`), and its company and wave only as far as its `swell` lets them. The mains go first, and no swell holds them,
    *  unless its `ids` name them: then they wait for its second cap, and go first from there on. */

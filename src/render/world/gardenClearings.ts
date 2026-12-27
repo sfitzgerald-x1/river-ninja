@@ -1,4 +1,5 @@
 import { GARDEN_PLAN as p, type P2, type Rect } from '../../world/journey/palace/gardenPlan';
+import { MAPLE_HALL } from '../../world/journey/palace/mapleHallData';
 
 // Both planting batches test rectangles. Bound each bend separately.
 function corridor(line:readonly P2[],r:number):Rect[] {
@@ -13,6 +14,7 @@ function corridor(line:readonly P2[],r:number):Rect[] {
 const {descentClear:w,descentDeep:d,doors,berserkerGate:g,tower,lane,border,stream}=p;
 const [x,z]=tower.at,half=doors.wide/2;
 export const clearings:Rect[]=[
+  MAPLE_HALL,
   {x0:g.x-9,x1:g.back,z0:g.front.z0,z1:g.front.z1},
   ...doors.places.map(({at:[x,z],into})=>into==='+x'
     ? {x0:x-doors.deep,x1:x+9,z0:z-half,z1:z+half}

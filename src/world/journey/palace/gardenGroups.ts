@@ -14,6 +14,7 @@ import { COURT_GATE, COURT_POSTS } from './courtKeepers';
 import { PAGODA, pagodaAt } from './courtPagoda';
 import { DOOR_PARTS, doorPlaces, doorTag, stoneRolled, type GardenGroup } from './gardenDoors';
 import { GARDEN_PLAN as P, type P2, type Rect } from './gardenPlan';
+import { MAPLE_HALL as H } from './mapleHallData';
 import { SPRING_IDS, SPRING_WALLS, WALL_OUT, SUMMER_ROW, springCrowd, type CrowdHide, type CrowdMember, SIEGE_IDS, summerCrowd, AUTUMN_IDS, AUTUMN_RISE, autumnCrowd } from './gardenWaves';
 import { palaceLift } from './graph';
 import { WINTER_CLASS, WINTER_WALLS, winterCrowd } from './winterWaves';
@@ -34,7 +35,7 @@ export const GARDEN_COMPANY = {
   // (summer's crowd, `gardenWaves.ts`: 3222 and 3223 stand guard beside the knight on the tower; the siege and who comes back for it: SIEGE_IDS. The sorcerer comes with the siege)
   2: { keepers: [3110], door: [...SUMMER_ROW.map((m) => m.id), 3222, 3223], wall: [], posted: [3111, 3112, 3113], caster: 3105, ghost: undefined },
   // (autumn's fighters come in tides, `AUTUMN_TIDES`, the first two with the entrance)
-  3: { keepers: [3084], door: [], wall: [], posted: [3085, 3086, 3087, 3114, 3342], caster: undefined, ghost: undefined },
+  3: { keepers: [3084], door: [], wall: [], posted: [3085, 3086, 3087, 3114, 3342, 3364], caster: undefined, ghost: undefined },
   // (winter's crowd, `winterWaves.ts`: everybody but the two blades comes by `later`, the wraith too, and nobody with the entrance)
   4: { keepers: [3080, 3115], door: [], wall: [], posted: [], caster: undefined, ghost: 3118 },
 } as const;
@@ -79,6 +80,8 @@ export interface GardenGroups {
   grounds: Record<GardenGroup, Box3[]>;
   doors: Record<GardenGroup, GardenDoor>;
   pagoda: PagodaDoor;
+  /** THE MAPLE HALL's two sliding screens, the only solids with this tag; `hide`: the hiding place behind them; `places`: all of it he can be in, terrace and gallery too. They never shut on him */
+  hall: { tag: string; hide: string; places: Box3[] };
   /** the keepers; the first of them gets the close-up */
   entrances: Record<GardenGroup, GardenCome[]>;
   /** who else comes with them, but not down a wall and not by a spell */
@@ -126,9 +129,15 @@ function pagoda(up: number): { rooms: Box3; whole: Box3 } {
 }
 /** THE TWO ROOMS for whoever walks indoors (`Battle.indoorRooms`): to the walls' inner faces, the stair in the lower one, the balcony and the ground under it in neither. They meet at the underside of the
  *  floor between them, so that every tread lies in one of the two */
+function hallPlaces(up: number): Box3[] {
+  const line = P.floor + H.deck - H.slab + up;
+  return [flat(H, P.floor + up - 0.5, line), flat(H, line, P.floor + H.deck + H.roof.under + up)];
+}
 function roomsWithin(up: number): Box3[] {
   const A = pagodaAt(), t = PAGODA.wall, north = A.z + UPPER.z - t, mid = UPPER.under + up;
-  return [box3(A.x - ROOMS.x + t, P.floor + up - 0.5, A.z - ROOMS.z + t, A.x + ROOMS.x - t, mid, north), box3(A.x - UPPER.x + t, mid, A.z - UPPER.z + t, A.x + UPPER.x - t, UPPER.top + up, north)];
+  const under = P.floor + H.deck - H.slab + up, within = H.x0 + H.wall, south = H.z0 + H.wall, end = H.z1 - H.wall;
+  // (the maple hall's: its room with the stair's lower part, and over it the floor's back half, where the stair comes up. Its gallery is open, like the balcony)
+  return [box3(within, P.floor + up - 0.5, south, H.front - H.screens.thick, under, end), box3(within, under, south, H.stair.x1 + H.stair.divider, P.floor + H.deck + H.roof.under + up, end), box3(A.x - ROOMS.x + t, P.floor + up - 0.5, A.z - ROOMS.z + t, A.x + ROOMS.x - t, mid, north), box3(A.x - UPPER.x + t, mid, A.z - UPPER.z + t, A.x + UPPER.x - t, UPPER.top + up, north)];
 }
 /** a ground less what is never part of one: the way in from gate 3's house to the foot of its steps, with as much round the entrance shrine's quiet as
  *  the fight's strip is wide */
@@ -183,18 +192,20 @@ export function groupStage(level: Level): GardenGroups | null {
     const { at: [cx, cz], r } = P.tower.platforms[i ? 1 : 0], a = Math.atan2(z - cz, x - cx) + 1.8 / r, d = Math.hypot(x - cx, z - cz);
     return { from: at([cx + d * Math.cos(a), cz + d * Math.sin(a)], top), by: [], to: at([x, z], top) };
   });
-  // THE FIVE ARCHERS: three on the pagoda's balcony, on the sides toward the garden's middle (the third since the user had played it, 27 Dec: "you can put a 3rd archer on the pagoda"), and two on the bow stand at the lawn's far edge (`GARDEN_PLAN.bowStand`)
-  const sill = HER[1], [ax, az] = P.pagoda, F = P.bowStand, high = (x: number, z: number): Vec3 => at([x, z], sill), low = (x: number, z: number): Vec3 => at([x, z], P.floor + F.high);
+  // THE SIX ARCHERS: three on the pagoda's balcony, on the sides toward the garden's middle (the third since the user had played it, 27 Dec: "you can put a 3rd archer on the pagoda"), one on the bow stand at the lawn's far edge (`GARDEN_PLAN.bowStand`)
+  // and two on the maple hall's gallery (`mapleHallData.ts`). MEASURED, the share of the ground on which two of them have him in reach and in line: west 75 %, middle 82, east 95; without the hall 44, 71 and 96
+  const sill = HER[1], [ax, az] = P.pagoda, F = P.bowStand, high = (x: number, z: number): Vec3 => at([x, z], sill), low = (x: number, z: number): Vec3 => at([x, z], P.floor + F.high), hall = (x: number, z: number): Vec3 => at([x, z], P.floor + H.deck);
   /** `to`: where each stands from the start, the entrance's picture. `keeps`: AND FROM THERE EACH KEEPS TO HER OWN PIECE as the fight begins and never leaves it (the Mechanics Lead 85573158): all four used to crowd at the railing nearest to him, 0.1 to
-   *  3.4 m apart, and lowered four bows in ten for each other. Up there one has the whole north side and two share the east side, each her own half (measured: from its southern half a line onto 94 % of the lawn, from the north side's western one 77 %), down here each a half of the stand: room to look for a clear shot (the captain, 26 Dec). (The balcony's south side looks
+   *  3.4 m apart, and lowered four bows in ten for each other. Up there one has the whole north side and two share the east side, each her own half (measured: from its southern half a line onto 94 % of the lawn, from the north side's western one 77 %), up on the hall each a half of the gallery: room to look for a clear shot (the captain, 26 Dec). (The balcony's south side looks
    *  at the wall since the pagoda stands against it, and to its west side nobody finds the way: the upper room has no door there) */
   const over = (a: Vec3, b: Vec3): Box3 => ({ min: a, max: { ...b, y: a.y + 4 } }), half = (F.z0 + F.z1) / 2, across = (F.x0 + F.x1) / 2;
   const bows: Record<number, { to: Vec3; keeps: Box3 }> = {
     3085: { to: high(ax + 6.4, az + 7.3), keeps: over(high(ax - 9.1, az + 4.7), high(ax + 9.1, az + 7.7)) },
     3342: { to: high(ax + 8.7, az - 4.5), keeps: over(high(ax + 5.9, az - 7.7), high(ax + 9.1, az - 2.2)) },
-    3086: { to: low(across, half - 1.2), keeps: over(low(F.x0 + 0.3, F.z0 + 0.3), low(F.x1 - 0.3, half - 0.2)) },
+    3086: { to: low(across, half - 1.2), keeps: over(low(F.x0 + 0.3, F.z0 + 0.3), low(F.x1 - 0.3, F.z1 - 0.3)) },
     3087: { to: high(ax + 8.7, az + 3.3), keeps: over(high(ax + 5.9, az - 1.8), high(ax + 9.1, az + 3.6)) },
-    3114: { to: low(across, half + 1.2), keeps: over(low(F.x0 + 0.3, half + 0.2), low(F.x1 - 0.3, F.z1 - 0.3)) },
+    3114: { to: hall(H.x1 - 0.8, H.z0 + 3.5), keeps: over(hall(H.front - 0.9, H.z0 + 0.4), hall(H.x1 - 0.3, H.lady[1] - 0.6)) },
+    3364: { to: hall(H.x1 - 0.8, H.z1 - 3.5), keeps: over(hall(H.front - 0.9, H.lady[1] + 0.6), hall(H.x1 - 0.3, H.z1 - 0.4)) },
   };
 
   const pagodaLeaves = level.solids.filter((s) => s.tag === PAGODA.door.tag).map((s) => s.box);
@@ -208,6 +219,7 @@ export function groupStage(level: Level): GardenGroups | null {
   return {
     groupId: GARDEN_GROUP,
     pagoda: pagodaDoor,
+    hall: { tag: H.screens.tag, hide: H.hide, places: hallPlaces(up) },
     mark: flat(P.mark, P.floor + up - 0.5, P.floor + up + 6),
     grounds: { 1: groundOf(1, up), 2: groundOf(2, up), 3: groundOf(3, up), 4: groundOf(4, up) },
     doors,
@@ -279,7 +291,7 @@ export function placeGardenGroups(level: Level): Battle {
   const keepers = GROUPS.map((g): EnemySpawn => {
     // (HEALTH, the user on 24 Dec: the Butcher twice a berserker's, the other three seasons' leaders one and a half times)
     const id = first[g - 1], own = E.find((e) => e.id === id), base = { ...(own ?? { ...like, id }), hpMul: g === 1 ? 2 : 1.5, ...(LEADER[g] ? { gardenLeader: LEADER[g] } : {}) }, d = stage.doors[g];
-    if (g === 3) return { ...base, groupId: GARDEN_GROUP, class: 'sorceress', sorceressSeason: 'autumn', fightAt: { x: DUEL[0], y: P.floor + up, z: DUEL[1] } };
+    if (g === 3) return { ...base, groupId: GARDEN_GROUP, class: 'sorceress', sorceressSeason: 'autumn', fightAt: { x: DUEL[0], y: P.floor + up, z: DUEL[1] }, sorceressGallery: { at: { x: H.x1 + 0.55, y: P.floor + H.deck + up, z: H.lady[1] }, box: box3(H.x1 + 0.25, P.floor + H.deck + up - 0.2, H.rail.gap[0], H.x1 + 1.4, P.floor + H.deck + H.roof.under + up, H.rail.gap[1]), avoid: [box3(H.x0 - 0.4, P.floor + up - 1, H.z0 - 0.4, H.x1 + 0.05, P.floor + H.deck + H.roof.under + 4 + up, H.z1 + 0.4)] } };
     return { ...base, groupId: GARDEN_GROUP, class: CLASS.get(id), ...(g === 1 ? {} : { pos: { ...d.inside }, yaw: d.yaw }) };
   });
   level.spawns.enemies = [...E.filter((e) => !posted.includes(e.id)), ...keepers];
@@ -314,7 +326,7 @@ export function placeGardenGroups(level: Level): Battle {
     lanes: { far: [...far, ...bowsBack, 3084, C[4].ghost, ...WINTER_CLASS.archer], gap: 3 }, hides: [...W.hides, ...wallHides(level, SPRING_WALLS), ...M.hides, ...A.hides, ...N.hides, ...wallHides(level, WINTER_WALLS)],
     acts: GROUPS.map((g) => ({
       keeper: first[g - 1], ground: stage.grounds[g], press: g === 4 ? 3 : 4,
-      ...(g === 3 ? { closeQuarters: stage.pagoda.places } : {}),
+      ...(g === 3 ? { closeQuarters: [...stage.pagoda.places, ...stage.hall.places] } : {}),
       // (spring's: six bows, the walk's three and the gate's six at once; three bandits and three bows as there is room; the lieutenant comes by `later`)
       company: g === 1 ? W.company : [...C[g].keepers.slice(1), ...C[g].door, ...C[g].posted, ...(C[g].caster === undefined || g === 2 ? [] : [C[g].caster as number])],
       ...(C[g].caster === undefined ? {} : { caster: C[g].caster as number }), ...(g === 4 ? { ends: 'all' as const } : {}),
