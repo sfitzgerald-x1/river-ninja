@@ -428,7 +428,8 @@ describe('yard archer shoots past friends in the line; pillars still stop her; n
       }
       w.run(0.1);
       w.alertAll();
-      w.run(4.5, undefined, () => w.alertAll());
+      // Run 4.5 s for yard (arrow arrives); check non-yard refuses draw during the first 1.8 s (before Step B.3's 2.0 s fallback)
+      w.run(withYard ? 4.5 : 1.8, undefined, () => w.alertAll());
       const warns = w.events('enemyTelegraph', (p) => p.enemyId === gid).length;
       const releases = w.releases(gid).length;
       const arrowHits = w.arrowHits().length;

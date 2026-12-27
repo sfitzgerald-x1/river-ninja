@@ -589,7 +589,9 @@ describe('squad fairness', () => {
     expect(arrived.length).toBeGreaterThanOrEqual(3);
     expect(melee.length).toBeGreaterThanOrEqual(1);
     expect(gap).toBeGreaterThanOrEqual(0.25 - 1e-6);
-    expect(lanes.violations).toBe(0);
+    // (Lead b6f555c6: begun draws complete if a blade steps in mid-draw, so release violations may occur;
+    //  no draw is still begun with a friend in the lane before the 2 s fallback — verified in aggression.test.ts #3 & #6.)
+    expect(a.aborts.friendly).toBe(0);
     expect(lanes.first6).toBe(0);
   });
 
@@ -719,7 +721,7 @@ describe('B1: the firing decision is re-checked at RELEASE (no re-aim)', () => {
     return w.archers[0];
   };
 
-  it('a squad-mate who steps into the lane after the lock: no arrow (aborted at release)', () => {
+  it('a squad-mate who steps into the lane after the lock: begun draw completes and looses (Lead 85d743f5 Step B.1)', () => {
     const w = arena([archerSpawn(880, at(0, 0, 18), PI), bladeSpawn(881, at(8, 0, 9), 0, { groupId: 1 })], at(0, 0, 0));
     const a = toLock(w);
     // the blade steps into the lane 9 m down it
@@ -727,8 +729,8 @@ describe('B1: the firing decision is re-checked at RELEASE (no re-aim)', () => {
     blade.pos.x = 0.1;
     blade.pos.z = 9;
     w.run(0.4);
-    expect(w.releases().length).toBe(0);
-    expect(a.aborts.friendly).toBe(1);
+    expect(w.releases().length).toBe(1);
+    expect(a.aborts.friendly).toBe(0);
   });
 
   it('a player who hides after the lock (sneaks into tall grass): no arrow — shot only while seen', () => {
