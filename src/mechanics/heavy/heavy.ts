@@ -3375,9 +3375,8 @@ export class HeavyActor implements EnemyActor {
         const dev = (Math.ceil(k / 2) * Math.PI) / 12;
         for (const r of [cur, (E.holdMin + E.holdMax) / 2, E.holdMin, E.holdMax]) {
           const q = { x: tp.x + Math.sin(a) * r, y: this.pos.y, z: tp.z + Math.cos(a) * r };
-          if (!valid(q)) continue;
           const score = distXZ(this.pos, q) + dev * 1.5;
-          if (score < bestScore) {
+          if (score < bestScore && valid(q)) { // (last: it walks the whole way there)
             bestScore = score;
             best = q;
           }

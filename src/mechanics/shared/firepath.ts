@@ -32,9 +32,14 @@ export function fireLeavesPath(ctx: SimContext, from: Vec3, to: Vec3, o: FirePat
   return fireReachFrom(ctx, from, o).reaches(to);
 }
 
+const SIDES = [[1, 0], [-1, 0], [0, 1], [0, -1]] as const;
+
 /**
  * ONE flood from `from` (the same validated edges and start-patch rule as fireLeavesPath), then `reaches(to)` for as many
  * goals as needed — each with its own validated final edge. fireLeavesPath is this with one goal.
+ * It spreads towards the goal and only as far as that needs: a cell's ground and fire are read when the flood gets to it,
+ * and it stops once the goal is reached (neither the order nor more reached cells change the answer). Ask it in the step
+ * it was made in.
  */
 export function fireReachFrom(ctx: SimContext, from: Vec3, o: FirePathOptions): { reaches(to: Vec3): boolean } {
   const step = o.cell ?? 0.5;
@@ -66,15 +71,15 @@ export function fireReachFrom(ctx: SimContext, from: Vec3, o: FirePathOptions): 
   const groundY = new Float64Array(N);
   const other = new Uint8Array(N); // blocked for good
   const inS = new Uint8Array(N); // inside a start patch
-  for (let i = 0; i < nx; i++)
-    for (let j = 0; j < nz; j++) {
-      const g = ctx.physics.groundHeight(cx(i), cz(j), from.y + 1.0).y;
-      const k = i * nz + j;
-      groundY[k] = Number.isFinite(g) ? g : NaN;
-      const p = { x: cx(i), y: g, z: cz(j) };
-      other[k] = !Number.isFinite(g) || blocks(p) ? 1 : 0;
-      inS[k] = Number.isFinite(g) && startBurn(p) ? 1 : 0;
-    }
+  const known = new Uint8Array(N); // the three above are filled in
+  const look = (k: number): void => {
+    known[k] = 1;
+    const p = { x: cx(Math.floor(k / nz)), y: 0, z: cz(k % nz) };
+    const g = (p.y = ctx.physics.groundHeight(p.x, p.z, from.y + 1.0).y);
+    groundY[k] = Number.isFinite(g) ? g : NaN;
+    other[k] = !Number.isFinite(g) || blocks(p) ? 1 : 0;
+    inS[k] = Number.isFinite(g) && startBurn(p) ? 1 : 0;
+  };
   // a supported, player-wide, hazard-free connection between two ground points; `exited`: the route has already left
   // the start patches (they burn now)
   const segOpen = (ax: number, az: number, ya: number, bx: number, bz: number, yb: number, exited: boolean): boolean => {
@@ -98,6 +103,7 @@ export function fireReachFrom(ctx: SimContext, from: Vec3, o: FirePathOptions): 
   };
   // stepping into cell `b` in state s (0: still inside the start patches, 1: left them): the new state, or -1 (blocked)
   const enter = (b: number, s: number): number => {
+    if (!known[b]) look(b);
     if (other[b]) return -1;
     if (inS[b]) return s === 0 ? 0 : -1;
     return 1;
@@ -105,9 +111,22 @@ export function fireReachFrom(ctx: SimContext, from: Vec3, o: FirePathOptions): 
   const cell = (x: number, z: number) => clamp(Math.floor((x - r.x0) / step), 0, nx - 1) * nz + clamp(Math.floor((z - r.z0) / step), 0, nz - 1);
   const start = cell(from.x, from.z);
   const seen = new Uint8Array(N * 2);
-  const q = new Int32Array(N * 2);
-  let head = 0;
+  const q = new Int32Array(N * 2); // the reached cells
   let tail = 0;
+  // those still to spread from, by their distance in cells to the goal asked for (gi, gj): the nearest goes first
+  const spent = new Uint8Array(N * 2);
+  const first = new Int32Array(nx + nz);
+  const next = new Int32Array(N * 2);
+  let nearest = 0;
+  let gi = 0;
+  let gj = 0;
+  const waits = (n: number): void => {
+    const k = q[n] >> 1;
+    const d = Math.abs(Math.floor(k / nz) - gi) + Math.abs((k % nz) - gj);
+    next[n] = first[d];
+    first[d] = n;
+    if (d < nearest) nearest = d;
+  };
   // the flood starts from the player's ACTUAL position (a cell centre next to a wall may be unusable for a player-wide
   // edge while the player himself has room): it seeds every neighbouring cell it can step to (state 0: in his patch)
   const fromY = ctx.physics.groundHeight(from.x, from.z, from.y + 0.5).y;
@@ -122,18 +141,15 @@ export function fireReachFrom(ctx: SimContext, from: Vec3, o: FirePathOptions): 
       seen[kk * 2 + ns] = 1;
       q[tail++] = kk * 2 + ns;
     }
-  while (head < tail) {
-    const node = q[head++];
+  /** The neighbours of reached cell `n`. */
+  const spread = (n: number): void => {
+    spent[n] = 1;
+    const node = q[n];
     const k = node >> 1;
     const st = node & 1;
     const i = Math.floor(k / nz);
     const j = k % nz;
-    for (const [di, dj] of [
-      [1, 0],
-      [-1, 0],
-      [0, 1],
-      [0, -1],
-    ]) {
+    for (const [di, dj] of SIDES) {
       const a = i + di;
       const b = j + dj;
       if (a < 0 || b < 0 || a >= nx || b >= nz) continue;
@@ -142,29 +158,42 @@ export function fireReachFrom(ctx: SimContext, from: Vec3, o: FirePathOptions): 
       if (ns < 0 || seen[kk * 2 + ns]) continue;
       if (!segOpen(cx(i), cz(j), groundY[k], cx(a), cz(b), groundY[kk], st === 1)) continue; // (the edge that leaves may cross it)
       seen[kk * 2 + ns] = 1;
-      q[tail++] = kk * 2 + ns;
+      q[tail] = kk * 2 + ns;
+      waits(tail++);
     }
-  }
+  };
   return {
     reaches(to: Vec3): boolean {
       // success needs a VALIDATED final edge — supported, player-wide — from a reached cell to the goal's actual
       // position (adjacency is not enough: a thin wall may stand between them)
       const goal = cell(to.x, to.z);
-      const gi = Math.floor(goal / nz);
-      const gj = goal % nz;
+      gi = Math.floor(goal / nz);
+      gj = goal % nz;
       const goalY = ctx.physics.groundHeight(to.x, to.z, to.y + 0.5).y;
       // the goal's ACTUAL point must not burn (the final edge's midpoint may be clear while its end is inside a patch):
       // a blocking patch or candidate over it → unreachable; a start patch over it → reachable only without leaving them
       const end = { x: to.x, y: goalY, z: to.z };
       if (!Number.isFinite(goalY) || blocks(end)) return false;
       const endInStart = startBurn(end);
-      for (let a = gi - 1; a <= gi + 1; a++)
-        for (let b = gj - 1; b <= gj + 1; b++) {
-          if (a < 0 || b < 0 || a >= nx || b >= nz) continue;
-          const k = a * nz + b;
-          for (const st of [0, 1]) if (seen[k * 2 + st] && !(st === 1 && endInStart) && segOpen(cx(a), cz(b), groundY[k], to.x, to.z, goalY, st === 1)) return true;
+      nearest = 0;
+      first.fill(-1);
+      for (let n = 0; n < tail; n++) if (!spent[n]) waits(n);
+      // (every reached cell once, those of the goals before this one first)
+      for (let n = 0; ; n++) {
+        while (n >= tail) {
+          while (nearest < first.length && first[nearest] < 0) nearest++;
+          if (nearest === first.length) return false;
+          const from = first[nearest];
+          first[nearest] = next[from];
+          spread(from);
         }
-      return false;
+        const k = q[n] >> 1;
+        const st = q[n] & 1;
+        const a = Math.floor(k / nz);
+        const b = k % nz;
+        if (Math.abs(a - gi) > 1 || Math.abs(b - gj) > 1 || (st === 1 && endInStart)) continue;
+        if (segOpen(cx(a), cz(b), groundY[k], to.x, to.z, goalY, st === 1)) return true;
+      }
     },
   };
 }
