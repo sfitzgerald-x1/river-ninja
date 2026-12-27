@@ -869,6 +869,11 @@ export class InkCharacterRenderer implements CharacterRenderer {
       warm.name = 'cleaver-warm';
       warm.visible = false;
       actor.root.add(warm);
+      // (and the dart with its smear: the first one thrown in a fight brought two materials nothing else has)
+      const dart = new T.Group().add(new T.Mesh(this.dart, this.black), new T.Mesh(this.smear, this.wash));
+      dart.name = 'dart-warm';
+      dart.visible = false;
+      actor.root.add(dart);
     }
     return actor;
   }
@@ -883,9 +888,37 @@ export class InkCharacterRenderer implements CharacterRenderer {
         slot = newSlot(key);
         this.reserve.push(slot);
       }
-      if (!preparedFor(slot, renderer)) this.prepareSlot(slot, renderer);
+      if (preparedFor(slot, renderer)) continue;
+      this.prepareSlot(slot, renderer);
+      this.holdPrograms(slot.actor!, renderer);
     }
   }
+  /** `prepare` may dispose these figures again, and a program goes with the last material that uses it: the next one of its kind
+   *  compiled it anew in the middle of a fight. So one copy of each material stays for good, compiled for the game's own picture
+   *  (its lights are part of what picks a program) and for `upload`'s scene, which has none. */
+  private holdPrograms(actor: ActorInk, renderer: T.WebGLRenderer) {
+    const held = new T.Group(), { scene, camera, target } = this.stage!;
+    actor.root.traverse((o) => {
+      const { geometry, material } = o as T.Mesh;
+      if (!(material instanceof T.ShaderMaterial)) return;
+      const copy = material.clone();
+      copy.uniforms = material.uniforms;
+      copy.onBeforeCompile = material.onBeforeCompile;
+      copy.customProgramCacheKey = material.customProgramCacheKey;
+      // (skinned or not is part of it as well: the archer's body and outline are)
+      held.add(o instanceof T.SkinnedMesh ? new T.SkinnedMesh(geometry, copy) : new T.Mesh(geometry, copy));
+      this.heldInk.push(copy);
+    });
+    const previous = renderer.getRenderTarget(), face = renderer.getActiveCubeFace(), mip = renderer.getActiveMipmapLevel();
+    try {
+      renderer.setRenderTarget(target); // (a target as such is part of it too: the post draws into one)
+      renderer.compile(held, camera, this.scene);
+      renderer.compile(held, camera, scene);
+    } finally {
+      renderer.setRenderTarget(previous, face, mip);
+    }
+  }
+  private readonly heldInk: T.ShaderMaterial[] = [];
   private prepareSlot(slot: Slot, renderer?: T.WebGLRenderer) {
     if (!slot.actor) slot.actor = this.build(slot);
     else if (slot.used) slot.actor.renew(this.library!);
@@ -1416,6 +1449,8 @@ export class InkCharacterRenderer implements CharacterRenderer {
     this.actors.clear();
     this.wispWarm.forEach((m) => m.dispose());
     this.wispWarm.length = 0;
+    this.heldInk.forEach((m) => m.dispose());
+    this.heldInk.length = 0;
     this.bindMesh.dispose();
     this.hearths.length = this.lamps.length = 0;
     this.generation++;
