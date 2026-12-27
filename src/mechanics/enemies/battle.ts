@@ -141,7 +141,7 @@ export interface ActLater {
     | { readonly kind: 'healthAt'; readonly id: number; readonly fraction: number };
 }
 /** Holds `caster` (far-lane turn.hold) while `whileAlive` lives and the player's last grounded floor lies inside `box`. */
-export interface ActCasterHold { readonly caster: number; readonly whileAlive: number; readonly box: Box3 }
+export interface ActCasterHold { readonly caster: number; readonly whileAlive: number; readonly box: Box3; readonly rest?: number }
 /** A LEADER WHO STANDS BY AT FIRST: until `count` of `fallen` are down, `id`, a main of the act, begins nothing and turns every blow and star of the player's as whoever stands by
  *  does (setStandsBy: a parry). Unlike Battle.standBy no blow makes them join. Free from the step in which the last of the `count` falls,
  *  or, with `withTide`, as soon as that tide of the act (1 the first) comes out of its place, whichever is first. */
@@ -495,6 +495,8 @@ class Garden {
   /** (casterHold) whether the player's last grounded floor lay inside the open act's casterHold.box, and which caster is currently held */
   private casterFloor = false;
   private casterHeld: number | null = null;
+  private casterPaceUntil = -Infinity;
+  private casterWasCasting = false;
   /** (leaderHold) who stands by for it now */
   private leaderHeld: number | null = null;
   /** who has come out of which hiding place; and of them, who has not been seen long enough yet: s in the picture, s there */
@@ -636,6 +638,8 @@ class Garden {
     this.outOf.clear();
     this.unseen.clear();
     this.casterFloor = false;
+    this.casterPaceUntil = -Infinity;
+    this.casterWasCasting = false;
     this.casterHeld = null;
   }
   /** Is `id` in any act's company or wave (brought in when its act opens, not pre-spawned at level load)? */
@@ -756,6 +760,8 @@ class Garden {
       this.casterHeld = null;
     }
     this.casterFloor = false;
+    this.casterPaceUntil = -Infinity;
+    this.casterWasCasting = false;
     if (this.quarters) {
       const { turn } = squadFor(world, this.groupId);
       for (const id of [...this.benched, ...(this.standing ? [this.standing.id] : [])]) turn?.hold(id, now);
@@ -950,7 +956,20 @@ class Garden {
     if (ch && p?.alive() && p.view().grounded) this.casterFloor = standsOn(p, [ch.box]);
     const ready = !!ch && (!this.actOf.has(ch.caster) || this.landed.has(ch.caster));
     const hold = !!ch && ready && this.casterFloor && !fallen.has(ch.whileAlive) && up.has(ch.whileAlive) && up.has(ch.caster) && !this.waiting.has(ch.caster) && !this.broken.has(ch.caster) && !this.stands.has(ch.caster);
-    if (hold) {
+    let resting = false;
+    if (hold && ch.rest !== undefined) {
+      const casting = !!turn?.holds(ch.caster);
+      if (this.casterWasCasting && !casting) this.casterPaceUntil = ctx.time + ch.rest;
+      this.casterWasCasting = casting;
+      resting = !!turn?.holds(ch.whileAlive) || ctx.time < this.casterPaceUntil - 1e-9;
+      // hold() replaces, not extends. Don't take over the warp's 1.5 s of quiet:
+      // a short knight turn would otherwise release the caster early.
+      if (this.casterHeld === null && turn?.heldBack(ch.caster, ctx.time)) return;
+    } else {
+      this.casterWasCasting = false;
+      this.casterPaceUntil = -Infinity;
+    }
+    if (hold && (ch.rest === undefined || resting)) {
       this.casterHeld = ch.caster;
       turn?.hold(ch.caster, Infinity);
     } else if (this.casterHeld !== null) {
@@ -1648,6 +1667,8 @@ class Garden {
       this.casterHeld = null;
     }
     this.casterFloor = false;
+    this.casterPaceUntil = -Infinity;
+    this.casterWasCasting = false;
     this.claim(ctx.physics);
     if (act.ground) {
       this.grace = GARDEN.actGraceSec;

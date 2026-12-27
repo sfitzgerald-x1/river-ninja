@@ -1382,8 +1382,9 @@ export interface Battle {
     };
     /** Stair heads, bridges and feet of climbs (feet positions): blade fodder off its turn takes them and stands there in his view, at most 3 at once, one always left free. Absent = none. */
     holds?: Vec3[];
-    /** Holds `caster` (far-lane turn.hold): he begins nothing while `whileAlive` lives and the player's last grounded floor lies inside `box` (a jump on the top keeps the hold; hanging at the rim does not). Absent = none. */
-    casterHold?: { caster: number; whileAlive: number; box: Box3 };
+    /** While `whileAlive` lives and the player's last grounded floor lies inside `box`, `caster` begins nothing.
+     *  With `rest`, hold only during `whileAlive`'s turn and for `rest` seconds after each cast ends. An open cast finishes. */
+    casterHold?: { caster: number; whileAlive: number; box: Box3; rest?: number };
     /** Max active white (phantom) ninjas in this act while a main still lives (excess whites stay hidden in their hiding place, never waiting in plain view). Absent = 1 (GARDEN.whitesUp). */
     whitesUp?: number;
     /** (`mains` with `ends: 'all'`) These never keep the act open: as it ends they break off with the stragglers (archers left at their posts). Absent = everybody counts. */

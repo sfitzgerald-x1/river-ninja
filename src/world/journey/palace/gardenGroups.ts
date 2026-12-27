@@ -321,9 +321,9 @@ export function placeGardenGroups(level: Level): Battle {
       // (the mains by the Mechanics Lead's table, both ronins at once. Summer's, autumn's and winter's crowds follow; until then these are the companies the user named first)
       // (THE SIEGE: when the knight is engaged, wherever that is, or the player has stood on the top for 5 s. Out of the wood and the bamboo, only the sorcerer by himself; its fodder is restored once, as the first of the two mains falls)
       // (whitesUp: the user asked for the siege "with 2 white ninjas", so both take part while the knight lives; every other act keeps to one)
-      // (casterHold: while the knight lives the sorcerer casts nothing, wherever the player is, the Mechanics Lead)
+      // (casterHold: while the knight lives the sorcerer rests 10 s after a cast and never starts one during the knight's turn)
       // (laneSep: two different attackers' hits keep 1.5 s from each other in this act, where it is 1 s everywhere else: the captain's one change for summer's fourth count. At home 14 and 20 of 20 won where it was 9 and 17)
-      ...(g === 2 ? { laneSep: 1.5, ends: 'all' as const, leaves: [...C[2].posted, ...M.bows], whitesUp: 2, casterHold: { caster: M.caster, whileAlive: M.mains[0], box: M.anywhere }, tides: M.tides, later: [
+      ...(g === 2 ? { roams: true as const, laneSep: 1.5, ends: 'all' as const, leaves: [...C[2].posted, ...M.bows], whitesUp: 2, casterHold: { caster: M.caster, whileAlive: M.mains[0], box: M.anywhere, rest: 10 }, tides: M.tides, later: [
         { ids: [M.caster], when: engaged },
       ] } : {}),
       ...(g === 1 ? {} : { mains: g === 2 ? M.mains : g === 3 ? [3084] : N.mains, maxAlive: g === 3 ? A.maxAlive : g === 4 ? N.maxAlive : 16 }),
