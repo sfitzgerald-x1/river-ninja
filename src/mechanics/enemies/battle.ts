@@ -1024,6 +1024,9 @@ class Garden {
   private bows(ctx: SimContext, up: ReadonlyMap<number, Member>, turn: SharedTurn | null): void {
     const order = this.roster(this.act - 1), b = this.bow;
     const all = order.filter((id) => !this.stands.has(id) && this.called.has(id) && !this.broken.has(id) && up.has(id) && isArcher(up.get(id)!));
+    // Freeze the nomination and its clock, not a draw or arrow already in progress.
+    // reserved includes the full wall sign even though its four are already admitted.
+    const rest = this.tides?.spec.breathHoldsBows && this.tides.spec.breathSec !== undefined && this.tides.reserved(this.t);
     const landed = all.filter((id) => this.landed.has(id));
     for (const id of landed) if (!this.bowTurns.has(id)) this.bowTurns.set(id, { joinAt: ctx.time + BATTLE.joinAfter, held: -Infinity, drew: -Infinity });
     if (b && landed.includes(b.id) && turn?.holds(b.id)) {
@@ -1031,7 +1034,7 @@ class Garden {
         this.bowTurns.get(b.id)!.drew = this.t;
         b.shot = true;
       }
-    } else {
+    } else if (!rest) {
       if (b) b.t += ctx.dt;
       const expired = !!b && !b.shot && b.t >= GARDEN.archerSec - 1e-9;
       const keep = b && !b.shot && !expired && landed.includes(b.id);
@@ -1066,7 +1069,7 @@ class Garden {
         if (next !== undefined) this.bowTurns.get(next)!.held = this.t;
       }
     }
-    for (const id of all) if (id !== this.bow?.id) {
+    for (const id of all) if (id !== this.bow?.id || (rest && !turn?.holds(id))) {
       this.benched.add(id);
       turn?.hold(id, Infinity);
     } else if (this.benched.delete(id)) {

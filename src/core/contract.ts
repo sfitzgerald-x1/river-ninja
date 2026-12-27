@@ -1368,6 +1368,8 @@ export interface Battle {
       /** s from the fall of a tide's last man to the next tide's sign: a break in which nobody new comes (the sign's own time comes on top). A last man who hides holds it up for
        *  `lastManSec` at the most. Absent = the sign shows while one of the tide is left, as ever. */
       breathSec?: number;
+      /** With breathSec, no bow of this act starts a draw from the break through the next tide's sign. Open draws finish. */
+      breathHoldsBows?: true;
       /** Once every main of the act has fallen no further tide is called. Absent = they still come, as ever. Not together with `afterMains`. */
       endWithMains?: true;
       /** With `endWithMains`: the last tide is not cancelled once every main has fallen; it shows its sign next (after the tide that is still up, and its breath). Absent = as without it. */
