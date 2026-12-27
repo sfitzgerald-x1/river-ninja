@@ -4,6 +4,7 @@ import { blankMap } from './blankMap';
 import { LooseSpans, looseProp } from './looseCover';
 import { Rng, type Box3 } from '../../core/math';
 import { loadAtlas } from './atlas';
+import { forgeMouth } from './forge';
 
 const buildings = new Set(['stable-long', 'stable-barn', 'stable-shed']);
 const props = new Set(['stable-crates', 'stable-cart', 'stable-trough', 'stable-hay', 'stable-rail', 'stable-fence', 'stable-lookout']);
@@ -31,8 +32,7 @@ type Patch = readonly [number, number, number, number];
 const plain: Patch = [2024, 2024, 0, 0],
   cloth: Patch = [1553, 5, 226, 412],
   straw: Patch = [1553, 431, 476, 300];
-const fire: Patch = [1553, 749, 476, 378],
-  tack: Patch = [1553, 1143, 470, 506],
+const tack: Patch = [1553, 1143, 470, 506],
   snow: Patch = [1554, 1668, 474, 312];
 const ink = '#211c21',
   tar = '#352627',
@@ -239,7 +239,7 @@ class Timber {
       }
     }
     for (const v of [0.33, 0.11]) this.box(ink, front, top - v, z, 0.31, 0.21, d + 0.24);
-    if (smith) this.forge(front, y, z, h);
+    if (smith) this.forge(body, front, y, z, h);
     if (!smith && !barn) {
       this.lantern(front - 0.24, top - 0.82, box.min.z + 0.24);
       this.panel(cloth, front - 0.16, top - 1.91, z, 0.76, 1.58, true);
@@ -258,17 +258,47 @@ class Timber {
     }
   }
 
-  private forge(front: number, y: number, z: number, h: number) {
-    // Coals recessed under the masonry hood, not a free-standing campfire.
-    const f = z - 1.34;
+  private mouth?: T.Vector3;
+  private forge(shed: Solid, front: number, y: number, z: number, h: number) {
+    const mouth = this.mouth = forgeMouth(shed), f = mouth.z;
     this.box(ink, front + 1.93, y + h / 2, z, 0.14, h, 5.9);
-    this.box('#633425', front + 0.55, y + 0.51, f, 1.3, 1.02, 2.6);
-    this.box('#cf6428', front + 0.5, y + 1.055, f, 1.21, 0.08, 2.45);
-    this.panel(fire, front + 0.21, y + 1.09, f, 2.36, 1.54, true);
-    for (const side of [-1, 1])
-      for (let i = 0; i < 8; i++)
-        this.box(i % 2 ? '#6c4b3c' : '#84523a', front + 0.53, y + 0.14 + i * 0.31, f + side * 1.2, 1.25, 0.3, 0.33);
-    this.box('#402a24', front + 0.55, y + 2.72, f, 1.31, 0.51, 2.8);
+    // The worn sill, return walls and staggered, soot-dark firebricks
+    // surround a metre of open air. Mortar closes the joints from behind.
+    const start = this.xyz.length;
+    this.box('#49352f', front + .55, y + .48, f, 1.30, .96, 2.6);
+    for (let i = -2; i <= 2; i++) {
+      this.box(i % 2 ? '#82533c' : '#694639', front + .55, mouth.y - .07, f + i * .413, 1.33, .14, .405);
+      this.box('#432922', front + .51, y + 2.635, f + i * .421, 1.21, .32, .41);
+    }
+    this.box('#241e24', front + 1.14, y + 1.78, f, .14, 1.42, 2.18);
+    for (let row = 0; row < 6; row++) {
+      const n = 4 + row % 2;
+      for (let j = 0; j < n; j++) this.box(row < 3 ? '#492c28' : '#2c2224', front + 1.06,
+        mouth.y + (row + .5) * .23, f + ((j + .5) / n - .5) * 2.11, .076, .218, 2.11 / n - .015);
+    }
+    for (const side of [-1, 1]) {
+      this.box('#2a1f22', front + .57, y + 1.23, f + side * 1.22, 1.15, 2.46, .19);
+      for (let i = 0; i < 8; i++) {
+        const seam = i % 2 ? .38 : .66;
+        this.box(i % 2 ? '#654334' : '#70503e', front + seam / 2 - .092, y + .155 + i * .31,
+          f + side * 1.2, seam, .302, .335);
+        this.box('#3e2d2a', front + .56 + seam / 2, y + .155 + i * .31, f + side * 1.2, 1.29 - seam, .302, .33);
+      }
+    }
+    this.box('#382323', front + .55, y + 2.88, f, 1.31, .19, 2.72);
+    this.box('#251d20', front + .55, y + 2.47, f, 1.31, .056, 2.72);
+    // A quiet red clinker bed still reads from the road after the moving
+    // detail drops out. Paint reflected amber on the inside edges only.
+    for (let i = -2; i <= 2; i++) this.stamp(sphere, '#ac3415', front + .56, mouth.y, f + i * .265,
+      .39 - i * i * .03, .14 - i * i * .019, .32);
+    for (let i = start; i < this.xyz.length; i += 3) {
+      const dx = this.xyz[i] - front, dy = this.xyz[i + 1] - mouth.y, dz = this.xyz[i + 2] - f;
+      const reach = (Math.abs(dz) * .77) ** 2 + ((dx - .52) * .89) ** 2;
+      const heat = Math.exp(-2.35 * (reach + (dy - .18) ** 2)) + .24 * Math.exp(-2 * (reach + (dy - 1.3) ** 2));
+      this.rgb[i] += heat * .97;
+      this.rgb[i + 1] += heat * .21;
+      this.rgb[i + 2] += heat * .025;
+    }
     const anvil = front + 0.25;
     this.box(cedar, anvil, y + 0.43, z + 0.71, 0.52, 0.86, 0.51);
     this.box(iron, anvil, y + 0.93, z + 0.71, 0.43, 0.2, 0.8);
@@ -447,7 +477,9 @@ class Timber {
           const X = pos.getX(k),
             Z = pos.getZ(k);
           this.xyz.push(X, pos.getY(k), Z);
-          this.rgb.push(1, 1, 1);
+          // Tint the yard wash on the actual ground, not a floating disc.
+          const spill = this.mouth ? Math.max(0, 1 - ((X - this.mouth.x + .32) / 2.44) ** 2 - ((Z - this.mouth.z) / 1.93) ** 2) ** 2 : 0;
+          this.rgb.push(1 + 1.74 * spill, 1 + .41 * spill, 1 - .31 * spill);
           this.uv.push(T.MathUtils.clamp((X - left) * 1536 / width, 2, 1534) / 2048, 1 - T.MathUtils.clamp((Z - start) * 32, 2, 1918) / 2048);
         }
         this.decals.push(n);

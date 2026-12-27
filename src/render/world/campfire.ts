@@ -14,6 +14,31 @@ export function sakuraCamp(decor: readonly Decor[]) {
   }
 }
 
+// Both open fires and the smith's sheltered draft use the same moving ink
+// grain, brush edge, flame colours and smoke. Negative strokes are smoke.
+export const fireWash = /* glsl */ `
+      uniform sampler2D field;
+      uniform float time;
+      varying vec3 brush;
+      varying float fade;
+      void main(){
+        float x=brush.x,t=brush.y,k=brush.z;
+        vec3 tooth=texture2D(field,vec2(.34*x+k*.72,t*(k<0.?2.6:.41)-time*.26)).rgb;
+        float edge=1.-smoothstep(.38,1.,abs(x)+.43*(.51-tooth.g));
+        if(k<0.){
+          float dry=smoothstep(.12,.64,tooth.r*.61+tooth.g*.56-.29*t);
+          float wet=k< -7.5?.55:(k< -5.5?.51:.94);
+          vec3 tone=k< -7.5||k== -4.?vec3(.76,.72,.67):vec3(.012,.016,.028);
+          gl_FragColor=vec4(tone,min(.95,fade*edge*dry*wet));
+        }else{
+          float heat=clamp(1.-t+.3*step(9.5,k)+.19*tooth.g-.28*abs(x),0.,1.);
+          vec3 ink=mix(vec3(.57,.024,.008),vec3(1.,.26,.021),smoothstep(.12,.58,heat));
+          ink=mix(ink,vec3(1.,.82,.32),smoothstep(.6,1.,heat));
+          gl_FragColor=vec4(ink,fade*edge*(.62+.48*tooth.g));
+        }
+        #include <colorspace_fragment>
+      }`;
+
 // One indexed strip batch for the whole valley. The brush tip follows a
 // rising centreline in world space; only the width faces the viewer.
 export function campfires(decor: Decor[], field: T.Texture, camp = sakuraCamp(decor), atToll?: (d:Decor)=>boolean) {
@@ -114,28 +139,7 @@ export function campfires(decor: Decor[], field: T.Texture, camp = sakuraCamp(de
         }
         gl_Position=projectionMatrix*viewMatrix*vec4(root+p*s,1.);
       }`,
-    fragmentShader:`
-      uniform sampler2D field;
-      uniform float time;
-      varying vec3 brush;
-      varying float fade;
-      void main(){
-        float x=brush.x,t=brush.y,k=brush.z;
-        vec3 tooth=texture2D(field,vec2(.34*x+k*.72,t*(k<0.?2.6:.41)-time*.26)).rgb;
-        float edge=1.-smoothstep(.38,1.,abs(x)+.43*(.51-tooth.g));
-        if(k<0.){
-          float dry=smoothstep(.12,.64,tooth.r*.61+tooth.g*.56-.29*t);
-          float wet=k< -7.5?.55:(k< -5.5?.51:.94);
-          vec3 tone=k< -7.5||k== -4.?vec3(.76,.72,.67):vec3(.012,.016,.028);
-          gl_FragColor=vec4(tone,min(.95,fade*edge*dry*wet));
-        }else{
-          float heat=clamp(1.-t+.3*step(9.5,k)+.19*tooth.g-.28*abs(x),0.,1.);
-          vec3 ink=mix(vec3(.57,.024,.008),vec3(1.,.26,.021),smoothstep(.12,.58,heat));
-          ink=mix(ink,vec3(1.,.82,.32),smoothstep(.6,1.,heat));
-          gl_FragColor=vec4(ink,fade*edge*(.62+.48*tooth.g));
-        }
-        #include <colorspace_fragment>
-      }`,
+    fragmentShader: fireWash,
   });
   const mesh = new T.InstancedMesh(geometry,material,Math.min(sites.length,16));
   mesh.frustumCulled=false; mesh.name='hearth-ink'; mesh.renderOrder=3;
