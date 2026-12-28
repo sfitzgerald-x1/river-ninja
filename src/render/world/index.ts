@@ -691,7 +691,8 @@ export class InkWorldRenderer implements WorldRenderer {
     if(shoots.length) for(const drift of mixedDrifts(level.decor,terrain,paths))
       batch(drift.pos,f=>f.litter(drift.geometry,true),true);
     const covered=new Set<Level['decor'][number]>();
-    const slopes=woods==='off'?[]:mountainside(level,terrain,paths,woods==='light',covered);
+    const dressBanks:((kit:Awaited<ReturnType<typeof readForest>>)=>void)[]=[];
+    const slopes=woods==='off'?[]:mountainside(level,terrain,paths,woods==='light',covered,dressBanks,field);
     for(const stand of slopes) {
       // Leave the mesh's own visibility to terrain occlusion.
       const group=new T.Group();
@@ -1060,6 +1061,7 @@ export class InkWorldRenderer implements WorldRenderer {
       // Let only the distant autumn crowns recede behind the winter veil.
       if(memorial) for(const parts of kit.variants.values()) for(const {material} of parts)
         if(material.defines?.INK_MAPLE) material.defines.INK_WINTER_VEIL=1;
+      for(const dress of dressBanks)dress(kit);
       const meshes = grove.install(kit);
       if (grove.crestMesh) this.root.add(grove.crestMesh);
       this.forest = { meshes, dispose: kit.dispose };

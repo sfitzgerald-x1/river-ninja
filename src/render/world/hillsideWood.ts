@@ -138,22 +138,57 @@ export function plantBanks(level:Level,terrain:Heightfield,blocked:(x:number,y:n
       const snowy=colors===cedar;
       // Spend the snow budget on whole trees. Thin placements rather
       // than changing the shape of any whorl as the camera approaches.
-      if(snowy&&!density.chance(.256))continue;
+      if(snowy&&!density.chance(fullCrowns?.42:.256))continue;
       if(z<230&&!density.chance(z< -10?.64:.57))continue;
       plant({x,y,z,w,ink,frost,snowy,height:snowy?w*(4.2+fold*.4):height,pine:snowy?swale>-.95:pine});
     }
   }
 }
 
+// The crags next to the two overlooks are much steeper than the long
+// banks. Grow only in the high, inaccessible seams, with a stone socket
+// where the trunk emerges over the drop. No trees along the falls.
+export function snowSeams(terrain:Heightfield,blocked:(x:number,y:number,z:number)=>boolean,
+  plant:(x:number,y:number,z:number,h:number,full:boolean,ledge:boolean)=>void) {
+  function scatter(seed:number,x0:number,x1:number,z0:number,z1:number,low:number,high:number,
+    gap:number,full:boolean,minH:number,maxH:number) {
+    const r=new Rng(seed),roots:T.Vector3[]=[];
+    for(let i=0;i<(x1-x0)*(z1-z0)*3;i++) {
+      const x=r.range(x0,x1),z=r.range(z0,z1),y=terrain.height(x,z);
+      if(y<low||y>high||blocked(x,y,z))continue;
+      // Above the north bay, leave the opening over the entire gallery.
+      if(z<540&&x>100&&x<116&&y<86)continue;
+      const p=new T.Vector3(x,y,z);
+      if(roots.some(q=>q.distanceToSquared(p)<gap*gap))continue;
+      roots.push(p);
+      plant(x,y,z,r.range(minH,maxH),full,terrain.slopeDeg(x,z)>68);
+    }
+  }
+  scatter(845,73.4,76.9,492,529,61,98,6.5,true,6,12);
+  scatter(846,70,73.4,490,528,94,108,3.2,false,8,15);
+  scatter(847,79,129,528.2,530,66,99,5.2,true,5.7,12.4);
+  scatter(849,127,132.5,519.6,532,60,79,3.25,true,5.4,11);
+  scatter(848,80,129,530,536,94,107,3.1,false,8,15);
+  // The stables: the uphill face behind the yard, the cut-off shelf
+  // behind the barn and the continuation past the cave's ice roof.
+  scatter(851,49.2,54.8,702,744,81.4,91,2.7,true,3.2,9.7);
+  scatter(855,48.5,50.2,702,744,80.4,84,2.8,false,1.7,4.5);
+  // Only two pockets on the low seam; keep the open line between them.
+  scatter(856,49.05,49.5,707,711,78.7,81,1.9,false,2.7,4.3);
+  scatter(857,49.05,49.5,715,719,78.7,81,1.9,false,2.4,4.1);
+  scatter(852,-56,-38.5,712,752,86,108,3.8,false,8,16);
+  scatter(853,-69,-53,678,709,92,108,4.3,false,8,15);
+}
+
 // One submission per bank. Sort its immutable triangles into short
 // reaches at load. At draw time only move the two ends of the index
 // window; nothing is uploaded or rebuilt. Bounds include complete faces,
 // and the shader has already dissolved them before the distance cut.
-export function windowBank(mesh:T.Mesh,reach:number) {
+export function windowBank(mesh:T.Mesh,reach:number,across=false) {
   const g=mesh.geometry,index=g.index!,p=g.attributes.position,point=new T.Vector3();
   const strips=new Map<number,{bounds:T.Box3;indices:number[]}>();
   for(let j=0;j<index.count;j+=3) {
-    const z=Math.floor(p.getZ(index.getX(j))/4);
+    const z=Math.floor((across?p.getX(index.getX(j)):p.getZ(index.getX(j)))/2);
     let strip=strips.get(z);
     if(!strip)strips.set(z,strip={bounds:new T.Box3(),indices:[]});
     for(let k=j;k<j+3;k++) {
