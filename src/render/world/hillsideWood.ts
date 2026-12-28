@@ -68,15 +68,51 @@ export function canopy(z:number,draw:number) {
 
 export interface Copse {
   x:number; y:number; z:number; w:number; ink:number; frost:number;
-  height:number; pine:boolean; snowy:boolean;
+  height:number; pine:boolean; snowy:boolean; hanging?:boolean; sapling?:boolean;
+}
+
+// One planting on both sides of the pass instead of layering brush,
+// cane and trees at the same root.
+export function crownBank(_x:number,z:number) {
+  return z>=230&&z<532;
 }
 
 export function plantBanks(level:Level,terrain:Heightfield,blocked:(x:number,y:number,z:number)=>boolean,
-  plant:(tree:Copse)=>void) {
+  plant:(tree:Copse)=>void,fullCrowns=false) {
   const protectedSpots=level.spawns.enemies.flatMap(e=>[e.pos,...e.patrol??[]]);
   for(const p of level.checkpoints??[])if(p.shrine)protectedSpots.push(p.pos);
   for(const bank of banks) {
     const {x0,x1,z0,z1,low,high,step}=bank,r=new Rng(bank.seed),density=new Rng(7919*bank.seed);
+    if(fullCrowns&&crownBank(x0,z0)) {
+      const watch=z0===423,r=new Rng(bank.seed),floor=watch?56:low-5;
+      // Scatter in surface metres. The bank rises up to three metres
+      // per metre across; horizontal spacing alone leaves stripes.
+      const roots:Copse[]=[];
+      // The two low limbs beside the watch grow out over the drop,
+      // not closer to the archer. Check their sites like any other.
+      const lip=watch?[[133.1,515.4],[132.45,509.9]]:[];
+      const attempts=(z1-z0)*(x1-x0);
+      for(let i=0;i<attempts*(watch?1.95:1);i++) {
+        const [x,z]=lip[i]??[r.range(x0,x1),r.range(z0,z1)],y=terrain.height(x,z);
+        if(y<floor||y>high||onCrag(x,z))continue;
+        const slope=terrain.slopeDeg(x,z);
+        if(slope<53||slope>77||blocked(x,y,z))continue;
+        if(protectedSpots.some(p=>(x-p.x)**2+(z-p.z)**2<12*12))continue;
+        const fold=Math.sin(.24*z-.22*x)+.66*Math.sin(.34*x+.13*z);
+        // Grow young trees between the mature ones. Each has its own
+        // root; never stick a pad of greenery to the foot of a bole.
+        const sapling=i>=attempts*.46;
+        const pine=!sapling&&!lip[i]&&r.chance(fold<-.7?.27:.08);
+        const height=lip[i]?4.7:sapling?r.range(2.6,5.2):r.range(5.9,11.2)*(pine?1.24:1)*(1+.13*fold);
+        const w=lip[i]?3.1:height*(pine?.22:sapling?.49:r.range(.34,.45));
+        const spacing=sapling&&watch?.49:.64;
+        if(roots.some(t=>(x-t.x)**2+(z-t.z)**2+(y-t.y)**2<(spacing*(w+t.w)+(sapling?.12:.36))**2))continue;
+        const ink=lip[i]?maple[2-2*i]:r.pick(pine?cedar:maple);
+        const tree={x,y,z,w,ink,height,pine,snowy:false,frost:0,hanging:!!lip[i],sapling};
+        roots.push(tree);plant(tree);
+      }
+      continue;
+    }
     for(let v=z0;v<z1;v+=step*1.33)for(let u=x0;u<x1;u+=step*.76) {
       const x=u+r.range(-.32,.32)*step,z=v+r.range(-.54,.54)*step,y=terrain.height(x,z);
       if(y<low||y>high||onCrag(x,z))continue;
