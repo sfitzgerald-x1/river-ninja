@@ -74,7 +74,7 @@ export interface Copse {
 // One planting on both sides of the pass instead of layering brush,
 // cane and trees at the same root.
 export function crownBank(_x:number,z:number) {
-  return z>=230&&z<532;
+  return z>=60&&z<532;
 }
 
 export function plantBanks(level:Level,terrain:Heightfield,blocked:(x:number,y:number,z:number)=>boolean,
@@ -84,7 +84,11 @@ export function plantBanks(level:Level,terrain:Heightfield,blocked:(x:number,y:n
   for(const bank of banks) {
     const {x0,x1,z0,z1,low,high,step}=bank,r=new Rng(bank.seed),density=new Rng(7919*bank.seed);
     if(fullCrowns&&crownBank(x0,z0)) {
-      const watch=z0===423,r=new Rng(bank.seed),floor=watch?56:low-5;
+      const summer=z0<230,watch=z0===423,r=new Rng(bank.seed);
+      const floor=watch?56:summer?(z0>=141&&x0<0?38:34):low-5;
+      // The palace faces the lower shoulder of the switchbacks. Follow
+      // this bank down to its summer neighbour, not a horizontal line.
+      const spur=z0===230&&x0<0;
       // Scatter in surface metres. The bank rises up to three metres
       // per metre across; horizontal spacing alone leaves stripes.
       const roots:Copse[]=[];
@@ -92,9 +96,10 @@ export function plantBanks(level:Level,terrain:Heightfield,blocked:(x:number,y:n
       // not closer to the archer. Check their sites like any other.
       const lip=watch?[[133.1,515.4],[132.45,509.9]]:[];
       const attempts=(z1-z0)*(x1-x0);
-      for(let i=0;i<attempts*(watch?1.95:1);i++) {
+      for(let i=0;i<attempts*(watch?1.95:summer||spur?1.32:1);i++) {
         const [x,z]=lip[i]??[r.range(x0,x1),r.range(z0,z1)],y=terrain.height(x,z);
-        if(y<floor||y>high||onCrag(x,z))continue;
+        const foot=spur?Math.min(floor,38+(z-230)*.64):floor;
+        if(y<foot||y>high||onCrag(x,z))continue;
         const slope=terrain.slopeDeg(x,z);
         if(slope<53||slope>77||blocked(x,y,z))continue;
         if(protectedSpots.some(p=>(x-p.x)**2+(z-p.z)**2<12*12))continue;
@@ -105,9 +110,9 @@ export function plantBanks(level:Level,terrain:Heightfield,blocked:(x:number,y:n
         const pine=!sapling&&!lip[i]&&r.chance(fold<-.7?.27:.08);
         const height=lip[i]?4.7:sapling?r.range(2.6,5.2):r.range(5.9,11.2)*(pine?1.24:1)*(1+.13*fold);
         const w=lip[i]?3.1:height*(pine?.22:sapling?.49:r.range(.34,.45));
-        const spacing=sapling&&watch?.49:.64;
+        const spacing=sapling&&watch?.49:summer||spur&&z<260?(sapling?.5:.68):.64;
         if(roots.some(t=>(x-t.x)**2+(z-t.z)**2+(y-t.y)**2<(spacing*(w+t.w)+(sapling?.12:.36))**2))continue;
-        const ink=lip[i]?maple[2-2*i]:r.pick(pine?cedar:maple);
+        const ink=lip[i]?maple[2-2*i]:r.pick(pine?cedar:summer||z<245+fold*9?green:maple);
         const tree={x,y,z,w,ink,height,pine,snowy:false,frost:0,hanging:!!lip[i],sapling};
         roots.push(tree);plant(tree);
       }
@@ -148,7 +153,7 @@ export function windowBank(mesh:T.Mesh,reach:number) {
   const g=mesh.geometry,index=g.index!,p=g.attributes.position,point=new T.Vector3();
   const strips=new Map<number,{bounds:T.Box3;indices:number[]}>();
   for(let j=0;j<index.count;j+=3) {
-    const z=Math.floor(p.getZ(index.getX(j))/8);
+    const z=Math.floor(p.getZ(index.getX(j))/4);
     let strip=strips.get(z);
     if(!strip)strips.set(z,strip={bounds:new T.Box3(),indices:[]});
     for(let k=j;k<j+3;k++) {
