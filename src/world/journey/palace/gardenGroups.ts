@@ -105,7 +105,8 @@ const DUEL: P2 = [(P.duel.x0 + P.duel.x1) / 2, (P.duel.z0 + P.duel.z1) / 2 - 2.5
 /** the sorceress's post on the balcony, as built */
 const HER = COURT_POSTS.find((p) => p.id === 3084)!.at;
 /** 1 m under the balcony's floor, as built: no jump from the floor below brings his feet there, and whoever stands on the balcony is over it */
-const LINE = P.tower.platforms[0].top;
+/** The pagoda's own: 1 m under its balcony's floor, between the lower room and the upper one with the balcony. */
+const LINE = 71.5;
 /** half the pagoda's lower storey, main's, to its outer faces */
 const ROOMS = { x: 5.92, z: 4.854 };
 /** half its upper storey, main's, to its outer faces; the underside of the floor between the two rooms and the upper room's top, as built */
