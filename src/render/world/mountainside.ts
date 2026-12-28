@@ -490,6 +490,8 @@ class Stand {
     const g=new T.BufferGeometry();g.setAttribute('position',new T.Float32BufferAttribute(this.xyz,3));
     g.setAttribute('uv',new T.Float32BufferAttribute(this.uv,2));g.setAttribute('color',new T.Float32BufferAttribute(this.color,3));
     g.setAttribute('fanWash',new T.BufferAttribute(new Uint8Array(this.wash),1));g.setIndex(this.tris);g.computeVertexNormals();
+    // The mesh has copies of its own, and a bank may live on, held by the ink's functions: let its lists go.
+    this.xyz=[];this.color=[];this.uv=[];this.tris=[];this.wash=[];this.forks=undefined;
     const m=new T.Mesh(g,ink);m.name='Mountain grove';return m;
   }
 }
