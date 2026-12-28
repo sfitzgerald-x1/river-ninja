@@ -99,7 +99,7 @@ it('ignores denied storage, learns wall and air actions, and distinguishes proje
   expect(save).toHaveBeenCalledTimes(3);
 });
 
-it('teaches E for auto-aimed shuriken and Click for assassinations in cues and the sheet', () => {
+it('keeps the shuriken hint and shows each binding once on the desktop sheet', () => {
   const { view, tick, q } = setup(); view.mouseLocked = true; view.affordances = ['throw']; tick(25);
   const text: string[] = [];
   const c = new Proxy({ globalAlpha: 1, fillText: (s: string) => text.push(s) }, {
@@ -107,18 +107,18 @@ it('teaches E for auto-aimed shuriken and Click for assassinations in cues and t
   }) as unknown as CanvasRenderingContext2D;
   drawCues(c, 1280, 720, q, view); expect(text.slice(0, 2)).toEqual(['E', 'Throw shuriken (auto-aims)']);
   text.length = 0; pauseSheet(c, 1280, 720, false);
-  expect(text[text.indexOf('Throw shuriken (auto-aims)') - 1]).toBe('E');
+  for (const key of ['W A S D', 'Space', 'Shift', 'Ctrl / C', 'Left click', 'Right click', 'E', 'Q / Middle', 'Mouse', 'V', 'Tab / P']) {
+    expect(text.filter(s => s === key)).toHaveLength(1);
+  }
+  expect(text.slice(text.indexOf('E') + 1, text.indexOf('E') + 3)).toEqual(['Throw a shuriken', 'Auto-aim']);
   expect(text[text.indexOf('Right click') + 1]).toContain('Heavy');
-  expect(text[text.indexOf('Left, Left, Right') + 1]).toContain('Launcher');
-  expect(text[text.indexOf('Assassinate from behind') - 1]).toBe('Left click');
-  expect(text[text.indexOf('Plunge from above an unaware foe') - 1]).toBe('Left click');
-  expect(text.filter(s => s === 'E')).toHaveLength(1);
+  expect(text[text.indexOf('V') + 1]).toBe('Drink at the open wellspring');
+  expect(text).not.toContain('Assassinate from behind');
   for (const [key, name] of [['X', 'Berserk'], ['R', 'Dragon’s Breath'], ['F', 'Phase']]) {
     expect(text.filter(s => s === key)).toHaveLength(1);
     expect(text[text.indexOf(key) + 1].startsWith(name)).toBe(true);
   }
-  expect(text[text.indexOf('Hold to sprint across water') - 1]).toBe('Shift');
-  expect(text[text.indexOf('Hold beside a wall to wall-run') - 1]).toBe('Shift');
+  expect(text[text.indexOf('Shift') + 1]).toBe('Dodge');
   expect(text.join(' ')).not.toMatch(/Click \/ F|F \/ Click|Shadow Step|Ink Fire/);
   expect(text.join(' ')).not.toMatch(/bell|shrine/i);
 });
@@ -293,7 +293,8 @@ it('the pause sheet greys and padlocks the powers not won yet, saying how to ear
   for (const key of ['X', 'R', 'F']) expect(alphaAt[key]).toBeLessThan(0.5);
   // After the Bandit King: Berserk reads as today, the other two stay locked.
   text.length = 0; pauseSheet(c, 1280, 720, false, skills(true, false, false));
-  expect(text.join(' | ')).toContain('Berserk · invincible for 5 s');
+  expect(text[text.indexOf('X') + 1]).toBe('Berserk');
+  expect(text[text.indexOf('X') + 2]).toContain('5 s');
   expect(text.join(' | ')).not.toContain('defeat the Bandit King');
   expect(alphaAt.X).toBe(1); expect(alphaAt.R).toBeLessThan(0.5);
   // A practice start with every power granted, and a view without abilities: today's sheet.
@@ -310,7 +311,7 @@ it('one Esc opens the menu: the sheet says so, and closes with Esc', () => {
     get(target, key) { return Reflect.get(target, key) ?? (() => {}); },
   }) as unknown as CanvasRenderingContext2D;
   pauseSheet(c, 1280, 720, false);
-  expect(text[text.indexOf('Esc') + 1]).toBe('Menu · frees the mouse');
+  expect(text[text.indexOf('Pause or resume') + 1]).toBe('Esc also frees the mouse');
   expect(text).toContain('Esc  ·  Resume');
   expect(text.some(s => s.includes('Free the mouse') || s.includes('Tab  ·  Resume'))).toBe(false);
 });
@@ -379,17 +380,16 @@ it('a touch sheet on its side stands the powers and New run on the left, the tip
   }
 });
 
-it('with keys the sheet keeps its lists: what a boss gives is a line under the powers, not a key', () => {
+it('aligns actions and powers above exactly two named techniques', () => {
   const p = page(); pauseSheet(p.c, 1280, 720, false);
   const words = p.words();
-  expect(words).not.toContain('Beat a mini-boss'); expect(words).not.toContain('Win a power and full hearts');
-  for (const s of ['Movement & powers', 'Sword & camera', BOSS_LINE]) expect(words).toContain(s);
-  expect(p.x(BOSS_LINE)).toBeCloseTo(p.x('Movement & powers'), 6);
-  // a vine is taken hold of by running at it; everything else that is climbed needs the jump
-  expect(words).toContain('Run up to a vine to climb it'); expect(p.y('Run up to a vine to climb it')).toBeGreaterThan(p.y('Jump toward a tree or wall to climb')); expect(p.y('Run up to a vine to climb it')).toBeLessThan(p.y('Climb or swim · Space to leap'));
-  expect(p.y(BOSS_LINE)).toBeGreaterThan(p.y('Phase · move: phase jump · still: vanish'));
-  // the second list, two rows shorter, keeps step with the first: its last row lies beside the first list's fifteenth
-  expect(p.y('Pause or resume')).toBeCloseTo(p.y('Berserk · invincible for 5 s'), 6);
+  expect(p.y('Movement')).toBe(p.y('Combat'));
+  expect(p.y('Powers')).toBe(p.y('Camera & actions'));
+  expect(p.y('Pause or resume')).toBe(p.y('Phase'));
+  expect(p.y('Techniques')).toBeGreaterThan(p.y('Phase'));
+  expect(words.slice(words.indexOf('Techniques') + 1, words.indexOf('Techniques') + 5)).toEqual([
+    'Launcher', 'Chaining', expect.stringContaining('Left, left, right'), expect.stringContaining('gold glint'),
+  ]);
   // and New run stays where it was: midway between the last key and the footer
   const L = pauseLayout(1280, 720, false), scale = 0.96;
   expect(L.scale).toBeCloseTo(scale, 9); expect(L.newRunX).toBe(640);

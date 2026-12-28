@@ -103,19 +103,26 @@ export function drawCues(c: Ctx, w: number, h: number, q: CueQueue, v: HudView) 
   mouseHint(c, w, narrowBoss ? h - 89 : h, scale, q);
 }
 
-// The sheet is the only full reference. In portrait, flow both columns into one.
-const movement: Label[] = [
-  ['W A S D', 'Move relative to the camera'], ['Space', 'Jump · press again in air'],
-  ['Shift', 'Dodge or dash now · hold to sprint'], ['Shift', 'Hold to sprint across water'],
-  ['Ctrl / C', 'Hold Ctrl or tap C to sneak'], ['Ctrl / C', 'Slide while running · drop from wall'],
-  ['Space', 'Jump toward a tree or wall to climb'], ['W', 'Run up to a vine to climb it'],
-  ['W A S D', 'Climb or swim · Space to leap'],
-  ['Shift', 'Hold beside a wall to wall-run'], ['Space', 'Jump diagonally at a wall in a sprint'],
-  ['Space', 'Kick off · repeat on the facing wall'], ['S + Space', 'Jump away from climb or ledge'],
-  ['W / Space', 'Pull up from a ledge'],
-  [powers.berserk[0], 'Berserk · invincible for 5 s'], [powers.fire[0], 'Dragon’s Breath · blast foes back'],
-  [powers.phase[0], 'Phase · move: phase jump · still: vanish'],
+// One ink key per desktop binding. The short blue phrase shares its baseline.
+type Binding = readonly [key: string, action: string, detail: string];
+const movement: Binding[] = [
+  ['W A S D', 'Move', 'Climb or swim'], ['Space', 'Jump', 'Press again in air'],
+  ['Shift', 'Dodge', 'Hold to sprint across water or along walls'],
+  ['Ctrl / C', 'Sneak', 'Hold Ctrl or toggle C · slide at speed'],
 ];
+const combat: Binding[] = [
+  ['Left click', 'Strike', 'Hold and release to spin'], ['Right click', 'Heavy strike', 'Pierce armour and guard'],
+  ['E', 'Throw a shuriken', 'Auto-aim'], ['Q / Middle', 'Lock or release', 'Aim at another foe and press again'],
+];
+const camera: Binding[] = [
+  ['Mouse', 'Click to capture', 'Move to look · wheel to zoom'],
+  ['V', 'Drink at the open wellspring', 'Hold V'], ['Tab / P', 'Pause or resume', 'Esc also frees the mouse'],
+];
+const powerDetails = {
+  berserk: 'Invincible · double attack speed for 5 s', fire: 'Blast foes back · hold to charge',
+  phase: 'Move to phase jump · stand still to vanish',
+};
+const desktopPowers: Binding[] = ABILITY_ORDER.map(id => [...powers[id], powerDetails[id]]);
 /** A touch screen's buttons name themselves, so its sheet lists no movement: only the powers, in ABILITY_ORDER like
  *  the end of the list above, so locked hints align on either input. */
 const touchPowers: Label[] = [
@@ -131,15 +138,7 @@ const touchTips: Label[] = [
 /** Under the powers on either sheet: what a boss gives is news, not a control. */
 const BOSS_NOTE = 'Beat a mini-boss to win his power and full hearts';
 const lockedRows = ABILITY_ORDER.map(id => `${powers[id][1]} · ${earnedFrom[id]}`);
-const combat: Label[] = [
-  [labels.attack[0], 'Strike · time it to cut an arrow or a bolt'], [labels.attack[0], 'Strike on gold glint for a strong chain'],
-  [labels.heavy[0], 'Heavy · pierce armour and guard'], [labels.launcher[0], 'Launcher · send a light foe airborne'],
-  [labels.charge[0], 'Hold, then release to spin'], [labels.dropAttack[0], 'Dive from a high fall or wall kick'],
-  labels.throw, [labels.assassinate[0], 'Assassinate from behind'], [labels.plunge[0], 'Plunge from above an unaware foe'],
-  ['Q / Middle', 'Lock on or release'], ['Aim + Q', 'Switch to a centered enemy'],
-  ['Click', 'Capture mouse · move to look'], ['Wheel', 'Adjust camera distance'],
-  ['Esc', 'Menu · frees the mouse'], ['Tab / P', 'Pause or resume'],
-];
+
 
 /** A small padlock in ink beside a power not yet won. */
 function lock(c: Ctx) {
@@ -149,7 +148,7 @@ function lock(c: Ctx) {
   c.fillStyle = P.paper; c.fillRect(-1, -1, 2, 4);
   c.restore();
 }
-/** Negative indices are movement rows; nonnegative indices address the powers. */
+/** Nonnegative indices address the powers in ABILITY_ORDER. */
 function lockedPower(abilities: readonly AbilityView[] | undefined, index: number): boolean {
   if (index < 0 || !abilities) return false;
   for (const a of abilities) if (a.id === ABILITY_ORDER[index]) return !a.unlocked;
@@ -175,6 +174,53 @@ function column(c: Ctx, title: string, rows: Label[], x: number, y: number, span
 }
 function note(c: Ctx, text: string, x: number, y: number) {
   c.save(); c.font = `italic 16px ${serif}`; c.fillStyle = P.washDeep; c.textAlign = 'left'; c.fillText(text, x, y, 402); c.restore();
+}
+
+const COLUMN = 535;
+function heading(c: Ctx, name: string, x: number, y: number, width = COLUMN) {
+  c.save(); c.translate(x, y); c.font = `italic bold 26px ${serif}`; c.fillStyle = P.enemyRedDark;
+  c.fillText(name, 0, 0); c.translate(0, 9); streak(c, width, 3, P.ink, 188); c.restore();
+}
+function bindings(c: Ctx, name: string, rows: Binding[], x: number, y: number, abilities?: readonly AbilityView[]) {
+  const skills = rows === desktopPowers;
+  heading(c, name, x, y);
+  if (skills) note(c, 'Defeat a mini-boss for a power and full hearts.', x + 109, y - 2);
+  rows.forEach(([key, action, detail], i) => {
+    const shut = skills && lockedPower(abilities, i), baseline = y + 38 + 36 * i;
+    c.save(); c.translate(x, baseline); c.scale(.89, .89);
+    if (shut) c.globalAlpha *= .38;
+    keycap(c, key); c.restore();
+    if (shut) {
+      c.save(); c.translate(x + 60, baseline); lock(c); c.restore();
+      c.font = `italic 18px ${serif}`; c.fillStyle = P.washDeep;
+      c.fillText(lockedRows[i], x + 79, baseline + 6, COLUMN - 79);
+      return;
+    }
+    const start = skills ? 58 : 126;
+    c.font = `bold 18px ${serif}`; c.fillStyle = P.ink;
+    c.fillText(action, x + start, baseline + 6);
+    const next = skills ? 215 : start + (c.measureText(action)?.width ?? 140) + 10;
+    c.font = `16.5px ${serif}`; c.fillStyle = P.washDeep;
+    c.fillText(detail, x + next, baseline + 6, COLUMN - next);
+  });
+}
+function desktopSheet(c: Ctx, width: number, tall: boolean, title: number, second: number, abilities?: readonly AbilityView[]) {
+  c.save(); c.textAlign = 'left';
+  // Only the reference narrows in small windows. Keep the title, buttons and secrets anchored.
+  c.scale(Math.min(1, width / (tall ? 580 : 1180)), 1);
+  const left = tall ? -COLUMN / 2 : -566, right = tall ? left : 29;
+  bindings(c, 'Movement', movement, left, title);
+  bindings(c, 'Powers', desktopPowers, left, title + 199, abilities);
+  bindings(c, 'Combat', combat, right, second);
+  bindings(c, 'Camera & actions', camera, right, second + 199);
+  const x = tall ? left : -351, y = second + 361, w = tall ? COLUMN : 702;
+  heading(c, 'Techniques', x, y, w);
+  c.font = `bold 18px ${serif}`; c.fillStyle = P.ink;
+  c.fillText('Launcher', x, y + 40); c.fillText('Chaining', x, y + 71);
+  c.font = `17px ${serif}`; c.fillStyle = P.washDeep;
+  c.fillText('Left, left, right · launch a light foe into the air.', x + 116, y + 40, w - 116);
+  c.fillText('Strike again on the gold glint. Time a swing to cut arrows or bolts.', x + 116, y + 71, w - 116);
+  c.restore();
 }
 
 // The touch sheet under its title: New run, the powers, the combat tips, the secrets. Sheet units, from the lists' top.
@@ -230,13 +276,14 @@ export function pauseLayout(w: number, h: number, touch: boolean, secrets?: HudV
   const fit = (height: number) => Math.min(w / (tall ? 480 : 960), height / ((tall ? 1270 : 750) + more), 1.55);
   const top = (tall ? -575 : -317) - more / 2, title = top + 65, second = tall ? top + 649 + more : title, footer = 20 - top;
   const size = fit(h), span = tall ? 430 : 440; // the height of a column's rows
-  const rows = tall ? movement.length : Math.max(movement.length, combat.length);
-  const end = title + 34 + span * (1 - 1 / rows), noteY = end + 33; // the last key, and the line about bosses under it
+  // Preserve the original reserved area for the reference, independently of the number of keys.
+  const clearance = span / 17;
+  const end = title + 34 + span - clearance, noteY = end + 33;
   const secretsY = band ? noteY + 8 : end + 14, above = secretsY + band;
   const below = tall ? second - 21 : footer - 15;
   // The pill's smallest height in CSS px (.rn-newrun in style.css); where its type grows, the gap has room to spare.
   const pill = 39;
-  const squeezed = size * (below - above - 2 * span / rows) < pill + 2; // 2px for rounding
+  const squeezed = size * (below - above - 2 * clearance) < pill + 2; // 2px for rounding
   const strip = squeezed ? Math.min(60, h / 2) : 0; // at most half, so the scale stays positive
   const scale = fit(h - strip), centerY = (h - strip) / 2;
   // (In one column, with no band, that line lies in the pill's gap: the pill is centred in what is left under it.)
@@ -246,7 +293,7 @@ export function pauseLayout(w: number, h: number, touch: boolean, secrets?: HudV
 export function pauseSheet(c: Ctx, w: number, h: number, reset: boolean, abilities?: readonly AbilityView[], touch = false,
   secrets?: HudView['secrets']) {
   c.save(); c.globalAlpha = 0.94; c.fillStyle = P.paper; c.fillRect(0, 0, w, h);
-  const { tall, scale, top, title, second, footer, span, centerY, noteY, secretsY, band, inline } = pauseLayout(w, h, touch, secrets);
+  const { tall, scale, top, title, second, footer, centerY, band, secretsY, inline } = pauseLayout(w, h, touch, secrets);
   c.translate(w / 2, centerY); c.scale(scale, scale);
   c.save(); c.translate(0, top); c.globalAlpha = 0.18; crescent(c, 59, -1, 6.2, 20, P.scarfRed, 18); c.restore();
   c.globalAlpha = 1; c.fillStyle = P.ink; c.textAlign = 'center'; c.font = `italic bold 56px ${serif}`;
@@ -265,9 +312,7 @@ export function pauseSheet(c: Ctx, w: number, h: number, reset: boolean, abiliti
     drawSecrets(c, secrets, 0, inline);
     c.restore();
   } else {
-    column(c, 'Movement & powers', movement, tall ? -211 : -445, title, span, abilities);
-    column(c, 'Sword & camera', combat, tall ? -211 : 18, second, span * combat.length / movement.length); // row for row with the first list
-    note(c, BOSS_NOTE, tall ? -211 : -445, noteY);
+    desktopSheet(c, w / scale, tall, title, second, abilities);
     drawSecrets(c, secrets, secretsY, inline);
   }
   c.translate(0, footer); c.font = `italic bold 19px ${serif}`;
