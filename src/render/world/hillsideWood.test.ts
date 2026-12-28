@@ -45,12 +45,12 @@ it('keeps the ford and its bamboo floor clear below the summer woods',()=>{
   expect(canopy(245,.9)).toBe(canopy(70,0));
 });
 
-function plant(angle:number) {
+function plant(angle:number,fullCrowns=false) {
   const high={height:()=>83,slopeDeg:()=>angle} as unknown as Heightfield;
   const level={spawns:{enemies:[{pos:{x:130,z:480},patrol:[{x:130,z:430}]}]},
     checkpoints:[{shrine:true,pos:{x:130,z:460}}]} as unknown as Level;
   const out:Copse[]=[];
-  plantBanks(level,high,(_x,_y,z)=>z<423||z>510,t=>out.push(t));
+  plantBanks(level,high,(_x,_y,z)=>z<423||z>510,t=>out.push(t),fullCrowns);
   return out;
 }
 
@@ -62,6 +62,22 @@ it('plants the watch slope, never the road, sheer wall, archers, patrol or shrin
   expect(wood.some(t=>!t.pine)).toBe(true);
   expect(wood.every(t=>t.z>=423&&t.z<=510&&[430,460,480].every(z=>Math.hypot(t.x-130,t.z-z)>=12))).toBe(true);
   expect(plant(60)).toEqual(wood);
+});
+
+it('gives each watch crown its own root clear of the guard, shrine and patrol',()=>{
+  const trees=plant(69,true).filter(t=>t.x>110);
+  expect(trees.length).toBeGreaterThan(20);
+  expect(trees.some(t=>t.pine)).toBe(true);
+  expect(trees.some(t=>!t.pine)).toBe(true);
+  for(const [i,t] of trees.entries()) {
+    expect(t.height).toBeGreaterThan(0);
+    expect([430,460,480].every(z=>Math.hypot(t.x-130,t.z-z)>=12)).toBe(true);
+    const spacing=t.sapling?.49:.64;
+    expect(trees.slice(0,i).every(p=>Math.hypot(t.x-p.x,t.y-p.y,t.z-p.z)>spacing*(t.w+p.w))).toBe(true);
+  }
+  expect(trees.some(t=>t.sapling&&t.height<5)).toBe(true);
+  expect(plant(42,true)).toHaveLength(0);
+  expect(plant(80,true)).toHaveLength(0);
 });
 
 it('only cuts fully faded reaches, including triangles that straddle a strip boundary',()=>{

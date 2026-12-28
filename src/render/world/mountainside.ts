@@ -3,8 +3,9 @@ import type { Decor, Level } from '../../core/contract';
 import { nibPass } from '../ink/nib';
 import type { WalkingPaths } from './paths';
 import { groundLimit } from './treeFit';
+import { sprig } from './sprig';
 import { onCrag } from './cragHill';
-import { plantBanks, windowBank } from './hillsideWood';
+import { crownBank, plantBanks, windowBank } from './hillsideWood';
 import { Rng } from '../../core/math';
 import type { Heightfield } from '../../core/terrain';
 import { createInkMaterial } from '../ink/material';
@@ -51,6 +52,27 @@ function stipple() {
   return stamp;
 }
 
+// Small leaf prints within a branch tip. Sparse outer flecks and pools
+// of several leaves inside; no straight, cut edge on the six-sided fans.
+function spray() {
+  const pixels=new Uint8Array(256*256*4),r=new Rng(3160);
+  for(let i=0;i<146;i++) {
+    const a=i*2.4,rad=90*Math.pow(r.next(),.69),x=128+rad*Math.cos(a),y=128+rad*Math.sin(a);
+    const tone=r.range(.21,.83);
+    for(let j=0;j<31;j++) {
+      const d=r.next()*25,px=x+d*Math.cos(j*2.4),py=y+d*Math.sin(j*2.4),s=r.range(1.4,4.3);
+      const lean=r.range(-.96,.96),value=255*r.range(.71,1.2)*tone;
+      for(let v=Math.floor(py-s);v<=py+s;v++)for(let u=Math.floor(px-2*s);u<=px+2*s;u++) {
+        if(((u-px)+(v-py)*lean)**2+1.7*(v-py)**2>s*s)continue;
+        const b=(v*256+u)*4;pixels[b]=value;pixels[b+3]=255;
+      }
+    }
+  }
+  const map=new T.DataTexture(pixels,256,256);
+  map.magFilter=T.LinearFilter;map.minFilter=T.LinearMipmapLinearFilter;map.generateMipmaps=true;map.needsUpdate=true;
+  return map;
+}
+
 const pine=[0x254844,0x315541,0x193d3b,0x385543];
 const spring=[0xef94a0,0xfdb0af,0xd58593,0xffcfc7];
 const maple=[0xb43220,0xc94425,0xe66d23,0xe19a2d,0x9c2621];
@@ -64,8 +86,10 @@ class Stand {
   private uv:number[]=[];
   private tris:number[]=[];
   private tint=new T.Color();
+  private wash:number[]=[];
+  private sunlight=0;
   private pt(x:number,y:number,z:number,light:number,u=.04,v=.04) {
-    this.xyz.push(x,y,z);this.uv.push(u,v);
+    this.xyz.push(x,y,z);this.uv.push(u,v);this.wash.push(this.sunlight);
     this.color.push(this.tint.r*light,this.tint.g*light,this.tint.b*light);
   }
   // Three-sided timber, the root buried on the low side of the bank.
@@ -77,6 +101,128 @@ class Stand {
       this.pt(x+c,foot,z+s,.4);this.pt(x+dx+c*.22,y+h,z+dz+s*.22,1);
       this.tris.push(k,k+1,n,n,k+1,n+1);
     }
+  }
+  // A tapered sweep through the elbow of a limb. The first ring lives
+  // inside the leader and the last is buried in its own crown.
+  private sweep(start:T.Vector3,elbow:T.Vector3,end:T.Vector3,radius:number,collar=.17) {
+    const up=new T.Vector3(0,1,0),axis=end.clone().sub(start).normalize();
+    const u=axis.clone().cross(Math.abs(axis.y)>.95?new T.Vector3(1,0,0):up).normalize();
+    const v=u.clone().cross(axis),p=new T.Vector3();
+    this.tint.setHex(0x382321);this.sunlight=1;
+    for(const [j,knot] of [start,elbow,end].entries()) {
+      const base=this.xyz.length/3,w=radius*[1,.76,collar][j];
+      for(let i=0;i<3;i++) {
+        const a=i*tau/3,k=base+i,n=base+(i+1)%3;
+        p.copy(knot).addScaledVector(u,w*Math.cos(a)).addScaledVector(v,w*Math.sin(a));
+        this.pt(p.x,p.y,p.z,.56+.27*j);
+        if(j)this.tris.push(k-3,n-3,k,k,n-3,n);
+      }
+    }
+  }
+  // Overlapping, bowed sprays wrap each branch tip. Every spray rolls
+  // independently; light is measured from the centre of the whole tuft.
+  private tuft(r:Rng,tip:T.Vector3,size:number,flat:number,ink:number,lit:number,count:number) {
+    this.tint.setHex(ink);
+    const spin=r.next()*tau;
+    for(let i=0;i<count;i++) {
+      const a=spin+2.4*i,c=Math.cos(a),s=Math.sin(a),tilt=(i%3-1)*.96+r.range(-.32,.32);
+      const rise=Math.sin(tilt),out=Math.cos(tilt),base=this.xyz.length/3;
+      const offset=i===0?0:r.range(.12,.44),roll=r.next()*tau;
+      for(let j=-1;j<6;j++) {
+        const angle=roll+j*tau/6,span=j<0?0:r.range(.8,1.23);
+        const u=span*Math.cos(angle),v=span*Math.sin(angle);
+        const x=offset+out*u-(j<0?.38:0)*rise,y=rise*u+(j<0?.38:0)*out;
+        this.sunlight=Math.round(T.MathUtils.clamp(116+lit+107*y+19*(s*x+c*v)+r.range(-14,14),4,255));
+        this.pt(tip.x+size*(c*x-s*v),tip.y+flat*size*y,tip.z+size*(s*x+c*v),1,
+          .58+.42*(j<0?0:Math.cos(angle)),.5+.5*(j<0?0:Math.sin(angle)));
+        if(j>=0)this.tris.push(base,base+j+1,base+(j+1)%6+1);
+      }
+    }
+  }
+  // Graft the valley's own fork and leaf clusters onto the slope bole.
+  // Bake both into the bank in tree space so there's no new draw or LOD.
+  private forks?:ReturnType<typeof sprig>[];
+  private graft(r:Rng,bend:T.Vector3,h:number,w:number,ink:number,hanging:boolean) {
+    const forks=this.forks??=Array.from({length:6},(_,i)=>sprig(268+i,false,true));
+    const {leaf,branch}=r.pick(forks),a=r.next()*tau;
+    const c=w*Math.cos(a)*(hanging?4.85:6.05),s=w*Math.sin(a)*(hanging?4.85:6.05);
+    for(const g of [branch,leaf]) {
+      const {position:p,uv,sprayLight}=g.attributes;
+      this.tint.setHex(g===leaf?ink:0x382321);
+      for(let j=0;j<p.count;j+=g===leaf?1:2) {
+        // Keep three samples per six-sided ring and three sprays in four.
+        if(g===leaf&&j%16>=12)continue;
+        const rise=p.getY(j)-.405,dx=p.getX(j)*c-p.getZ(j)*s,dz=p.getZ(j)*c+p.getX(j)*s;
+        const b=this.xyz.length/3;
+        if(g===leaf) {
+          this.sunlight=Math.round(T.MathUtils.clamp(255*(sprayLight.getX(j)+.39*(rise-.38)),4,255));
+          if(j%4===0)this.tris.push(b,b+1,b+2,b+2,b+1,b+3);
+        } else {
+          this.sunlight=1;
+          if(uv.getY(j)>0) {
+            const n=j%6===4?b-2:b+1;
+            this.tris.push(b-3,n-3,b,b,n-3,n);
+          }
+        }
+        // Turn the two wind-bent crowns out from the cliff, preserving
+        // depth even as seen from beneath the watch gallery.
+        this.pt(bend.x+(hanging?.22*dx-rise*h*1.54:dx),bend.y+(hanging?.93*dx+rise*h*.38:rise*h*1.62),bend.z+dz,1,
+          g===leaf?.16+.84*uv.getX(j):.04,g===leaf?uv.getY(j):.04);
+      }
+    }
+    this.sunlight=0;
+  }
+  tree(r:Rng,x:number,y:number,z:number,h:number,w:number,ink:number,cedar:boolean,hanging=false,sapling=false) {
+    const down=this.terrain.normal(x,z),spin=tau*r.next();
+    const lean=h*(cedar?.09:hanging?.55:r.range(.16,.33));
+    const root=new T.Vector3(x-down.x,y-2,z-down.z);
+    // The uphill end of even a leaning trunk cuts into the rock, rather
+    // than ending at a sample of the smoothed height field.
+    root.y=Math.min(root.y,groundLimit(this.terrain,root.x-.55,root.x+.55,root.z-.55,root.z+.55,false)-.65);
+    const bend=new T.Vector3(x+down.x*lean*.74,y+h*(hanging?.05:r.range(.23,.38)),z+down.z*lean*.74);
+    bend.z+=Math.sin(spin+.9)*w*.29;
+    if(sapling) {
+      const fork=bend.clone().add(new T.Vector3(down.x*.6,h*.33,down.z*.6));
+      this.sweep(root,bend,fork,h*.04,.36);
+      for(let i=0;i<4;i++) {
+        const a=spin+i*2.4,tip=fork.clone();
+        if(i<3) {
+          tip.add(new T.Vector3(w*.56*Math.cos(a),h*r.range(-.13,.03),w*.56*Math.sin(a)));
+          this.sweep(bend,fork,tip,h*.017);
+        } else tip.y+=.17*h;
+        this.tuft(r,tip,w*.72,.86,ink,i*14-21,3);
+      }
+      this.sunlight=0;
+      return;
+    }
+    if(!cedar) {
+      const elbow=root.clone().lerp(bend,.5).add(new T.Vector3(.25,0,.29*Math.cos(spin)));
+      this.sweep(root,elbow,bend,h*(hanging?.061:.037),.76);
+      // Splayed roots grip the near rock either side of the bole. Carry
+      // the taper through the face, even across a crease in the wall.
+      if(z>470&&x>110)for(const sign of [-1,1]) {
+        const end=new T.Vector3(x-down.z*sign*1.12,y-.5,z+down.x*sign*1.12);
+        end.y=Math.min(end.y,this.terrain.height(end.x,end.z)-.65);
+        const start=elbow.clone().lerp(bend,.36);
+        this.sweep(start,start.clone().lerp(end,.54).addScaledVector(new T.Vector3(down.x,0,down.z),.48),end,.023*h);
+      }
+      this.graft(r,bend,h,w,ink,hanging);
+      return;
+    }
+    const top=new T.Vector3(x+down.x*lean+.26*w*Math.cos(spin),y+h*.9,z+down.z*lean+.26*w*Math.sin(spin));
+    this.sweep(root,bend,top,h*.032);
+    w*=1.48;
+    for(let j=0;j<10;j++) {
+      const t=j/10,a=spin+2.4*j+r.range(-.31,.31),dir=new T.Vector3(Math.cos(a),0,Math.sin(a));
+      const start=bend.clone().lerp(top,t);
+      const tip=start.clone().addScaledVector(dir,w*.54*(1-.7*t));
+      tip.y=y+h*(.3+.67*t+r.range(-.066,.066));
+      const wrist=start.clone().lerp(tip,.52);wrist.y-=.043*h;
+      this.sweep(start,wrist,tip,h*.009*(1-.45*t));
+      this.tuft(r,tip,w*.79*(1-.63*t),.73,0x214359,55*t-26,3);
+    }
+    this.tuft(r,top,w*.31,1.9,0x214359,32,4);
+    this.sunlight=0;
   }
   // Alternate four-sided caps with cheaper two-sided folds. Both carry
   // the same brush impression; neither is a flat camera-facing card.
@@ -236,7 +382,7 @@ class Stand {
   mesh(ink:T.Material) {
     const g=new T.BufferGeometry();g.setAttribute('position',new T.Float32BufferAttribute(this.xyz,3));
     g.setAttribute('uv',new T.Float32BufferAttribute(this.uv,2));g.setAttribute('color',new T.Float32BufferAttribute(this.color,3));
-    g.setAttribute('fanWash',new T.BufferAttribute(new Uint8Array(this.xyz.length/3),1));g.setIndex(this.tris);g.computeVertexNormals();
+    g.setAttribute('fanWash',new T.BufferAttribute(new Uint8Array(this.wash),1));g.setIndex(this.tris);g.computeVertexNormals();
     const m=new T.Mesh(g,ink);m.name='Mountain grove';return m;
   }
 }
@@ -347,6 +493,7 @@ export function mountainside(level:Level,terrain:Heightfield,paths:WalkingPaths,
   const omitted=new Stand(terrain);
   const original=new Rng(60609),sin=Math.sin;
   if(!light)for(const {lo,hi,left,right,foot,crest,season,seed,spacing=2.9,maxSlope=season==='snow'?80:73} of reaches) {
+    if(seed&&crownBank(left,lo)&&crownBank(right,hi-1))continue;
     const r=seed?new Rng(seed):original;
     for(let row=lo;row<hi;row+=spacing)for(let col=left;col<right;col+=spacing) {
       const x=col+r.range(-1.22,1.22),z=row+r.range(-1.22,1.22),y=terrain.height(x,z);
@@ -360,7 +507,7 @@ export function mountainside(level:Level,terrain:Heightfield,paths:WalkingPaths,
       const run=.19*z+.085*x+.7*sin(.21*x),fold=sin(run)+.56*sin(.127*x-.086*z)+.38*sin(.38*z+.24*x);
       const fringe=Math.max(0,1-Math.min(x-left,right-x,z-lo,hi-z)/14);
       if(fold+r.range(-.55,.55)<(ridge?.22:-1.19)+fringe*2.45)continue;
-      const s=occupied(x,z)||onCrag(x,z)||!aboveShelf(x,y,z)?omitted:stand(x,z);
+      const s=occupied(x,z)||onCrag(x,z)||!aboveShelf(x,y,z)||crownBank(x,z)?omitted:stand(x,z);
       const h=(ridge?6.9:7.4)*r.range(.74,1.27)*(1+.16*fold)*(1-.48*fringe);
       const red=season==='autumn',sakura=season==='cherry';
       if(season==='snow') {
@@ -394,12 +541,16 @@ export function mountainside(level:Level,terrain:Heightfield,paths:WalkingPaths,
   // Sample whole trees, not individual faces. Keep the desktop random
   // streams independent and the touch silhouettes fixed at every range.
   const touch=new Rng(40731);
-  plantBanks(level,terrain,blocked,({x,y,z,w,ink,frost,height,pine,snowy})=>{
+  plantBanks(level,terrain,blocked,({x,y,z,w,ink,frost,height,pine,snowy,hanging,sapling})=>{
     if(light&&!touch.chance(snowy?.63:.52))return;
     const east=x>0;
     let s=banks.get(east);
     if(!s)banks.set(east,s=new Stand(terrain));
     const r=new Rng(Math.round(x*773+z*34917));
+    if(!light&&crownBank(x,z)) {
+      s.tree(r,x,y,z,height,w,ink,pine,hanging,sapling);
+      return;
+    }
     cells.add(key(x,z));
     if(snowy) {
       // Dwarf trees on the near lip. The bare forks need no floating
@@ -428,7 +579,7 @@ export function mountainside(level:Level,terrain:Heightfield,paths:WalkingPaths,
     s.copse(r,x+(east?-.48:.48),y-.8,z,w,ink,frost);
     if(pine)s.evergreen(r,x,y,z,height,frost>.61);
     else if(height)s.copse(r,x,y+w*.3,z,w*.88,ink,frost);
-  });
+  },!light);
   // Three pockets on the lip above the lantern road. The wall beneath
   // them is intentionally bare and the trail's archers keep their view.
   const eastBank=banks.get(true);
@@ -473,18 +624,30 @@ export function mountainside(level:Level,terrain:Heightfield,paths:WalkingPaths,
     if(light&&(d.kind==='bamboo'||d.kind==='maple'||d.kind==='blossom')&&cells.has(key(x,z)))covered.add(d);
     if(light)continue;
     if(!reaches.some(b=>!b.seed&&z>b.lo&&z<b.hi&&x>b.left&&x<b.right&&y>b.foot-8&&y<b.foot+9))continue;
-    if(terrain.slopeDeg(x,z)<54||paths.overlaps(x,z,5)||!clear(x,y,z))continue;
+    if(crownBank(x,z)||terrain.slopeDeg(x,z)<54||paths.overlaps(x,z,5)||!clear(x,y,z))continue;
     stand(x,z).cloud(original,x,y-.45,z,original.range(1.6,3.6),hardwood,false);
   }
   if(!stands.size&&!banks.size)return [];
   const ink=createInkMaterial({color:0xffffff,vertexColors:true,side:T.DoubleSide,foliage:true,scale:.52});
   const stamp=ink.map=stipple();ink.alphaTest=.38;
-  ink.addEventListener('dispose',()=>stamp.dispose());
+  const leaves=spray();
+  ink.addEventListener('dispose',()=>{stamp.dispose();leaves.dispose();});
   const brush=ink.onBeforeCompile,inkPass=nibPass(ink);
   ink.onBeforeCompile=(shader,renderer)=>{
     brush.call(ink,shader,renderer);
     shader.uniforms.inkPass=inkPass;
-    shader.fragmentShader='uniform bool inkPass;\n'+shader.fragmentShader.replace('#include <alphatest_fragment>',`
+    shader.uniforms.leafPrint={value:leaves};
+    shader.fragmentShader='uniform bool inkPass; uniform sampler2D leafPrint;\n'+shader.fragmentShader.replace('#include <alphatest_fragment>',`
+      float leafLight=0.;
+      if(vFanWash>2.) {
+        // Select the print by range. Derivatives across grazing facets
+        // would average a whole cluster into one opaque pointed streak.
+        vec2 uv=vec2((vMapUv.x-.16)/.84,vMapUv.y);
+        float lod=clamp(log2(length(vViewPosition)*.115),0.,3.8);
+        vec4 mark=textureLod(leafPrint,uv,lod);
+        diffuseColor.a=mark.a;
+        leafLight=mark.r/max(.05,mark.a);
+      }
       float valleyDistance=length(vViewPosition);
       // Keep the near brush opaque. Dissolve into the paper over 34 m,
       // finishing before the stand drops out of the submission list.
@@ -504,7 +667,24 @@ export function mountainside(level:Level,terrain:Heightfield,paths:WalkingPaths,
         -19.*smoothstep(222.,277.,inkPos.z)-34.*smoothstep(510.,575.,inkPos.z);
       float bank=texture2D(inkMap,inkPos.xz*.014).r;
       float mist=(1.-smoothstep(12.,44.,basin+bank*10.))*(.10+.13*bank);
-      outgoingLight=mix(outgoingLight,grey,.04+.25*wash+.16*air+mist);
+      if(vFanWash>.5) {
+        if(vFanWash>2.) {
+          // Same pigments as the valley scions. Carry the top-light
+          // around each branch instead of shading separate facets.
+          vec3 grain=texture2D(inkMap,inkPos.xz*.18+inkPos.y*vec2(.14,.07)).rgb;
+          float sun=smoothstep(.12,1.,vFanWash/255.+.54*(grain.r-.5)+1.15*(leafLight-.5));
+          vec3 dusk=vec3(.009,.035,.024),light=vec3(.21,.43,.055)*(vColor.g*2.+.76);
+          if(vColor.r>vColor.g*1.6) {
+            float gold=smoothstep(.04,.26,vColor.g+grain.r*.23-.12+.27*(leafLight-.5));
+            dusk=mix(vec3(.115,.004,.003),vec3(.24,.021,.003),gold);
+            light=mix(vec3(1.,.06,.009),vec3(1.,.42,.045),gold);
+          } else if(vColor.b>vColor.g) {
+            dusk=vec3(.007,.021,.02);light=vec3(.085,.18,.121);
+          }
+          outgoingLight=mix(dusk,light,sun)*(.86+.27*grain.r);
+        }
+        outgoingLight=mix(outgoingLight,grey,.44*smoothstep(52.,132.,valleyDistance));
+      } else outgoingLight=mix(outgoingLight,grey,.04+.25*wash+.16*air+mist);
       outgoingLight+=vec3(.22,.24,.26)*smoothstep(535.,560.,inkPos.z)*smoothstep(.38,.8,vColor.r);
       #include <opaque_fragment>
       if(inkPass) {
