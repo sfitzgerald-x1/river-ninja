@@ -139,6 +139,9 @@ export interface BarredGatesOptions {
   /** (keepers) WHO HOLDS THIS GATE ALTHOUGH NONE OF ITS KEEPERS LIVES: ids, the one to be marked first; empty = nobody, its keepers alone decide. Asked in every
    *  step and in `restore`. The temple's garden: until its last season is won. */
   held?: (gateId: number) => readonly number[];
+  /** (keepers) DOES HE WAIT AWAY FROM HIS POST ON PURPOSE? Then no time off it makes him lost (`stranded`). The garden's Lady: behind autumn's gate until autumn
+   *  opens. Absent = nobody does. */
+  waits?: (enemyId: number) => boolean;
   /** (shutsAtAlarm) Has the alarm gone off in this battle, and is it not won yet? Absent = never: such a gate then stays open. */
   alarm?: (groupId: number) => boolean;
   /** (keepers) Gates whose "open" in a save, or at the save point, is believed although a keeper stands there again. */
@@ -479,6 +482,7 @@ export class BarredGates {
   private readonly warn: (message: string) => void;
   private readonly putBack: (enemyId: number, woken: boolean) => boolean;
   private readonly held: (gateId: number) => readonly number[];
+  private readonly waits: (enemyId: number) => boolean;
   private readonly alarm: (groupId: number) => boolean;
   /** The ground around the courts and the keepers' posts, every bar down (absent: no gates), and its areas joined through the
    *  open gates. `grounds`: the courts' share of it. */
@@ -505,6 +509,7 @@ export class BarredGates {
     };
     this.putBack = opts.putBack ?? (() => false);
     this.held = opts.held ?? (() => NONE);
+    this.waits = opts.waits ?? (() => false);
     this.alarm = opts.alarm ?? (() => false);
     this.last = sim.time;
     this.gates = (sim.level.barredGates ?? []).map((def) => ({
@@ -928,7 +933,7 @@ export class BarredGates {
     const now = this.sim.time;
     const post = g.posts.get(a.id);
     const o = g.still.get(a.id);
-    if (!o || !post || atPost(g, a) || this.hovers(a) || o.fought !== fought || Math.hypot(a.pos.x - o.at.x, a.pos.y - o.at.y, a.pos.z - o.at.z) > STUCK_MOVE) {
+    if (!o || !post || atPost(g, a) || this.waits(a.id) || this.hovers(a) || o.fought !== fought || Math.hypot(a.pos.x - o.at.x, a.pos.y - o.at.y, a.pos.z - o.at.z) > STUCK_MOVE) {
       g.still.set(a.id, { at: { ...a.pos }, fought, since: now, lost: false });
       return false;
     }

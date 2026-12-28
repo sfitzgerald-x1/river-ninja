@@ -838,6 +838,21 @@ describe('a gate with keepers who stand far apart', () => {
     expect([r.shut(), r.released]).toEqual([false, []]);
   });
 
+  it('one who waits away from his post on purpose has no clock; it begins when he is due there', { timeout: 60_000 }, () => {
+    const r = wide();
+    let away = true;
+    Object.assign(r.barred, { waits: (id: number) => away && id === 101 });
+    r.men[1].life = r.men[2].life = 0;
+    Object.assign(r.men[0].pos, { x: 9.5, y: 6, z: 21.5 }); // up on the block, with no way back
+    r.run(STRANDED_S * 3);
+    expect([r.shut(), r.backs, r.warnings]).toEqual([true, [], []]);
+    away = false;
+    r.run(STRANDED_S - 1);
+    expect(r.backs).toEqual([]);
+    r.run(2);
+    expect(r.backs).toEqual([101]);
+  });
+
   it('one who flies is never stranded: hovering far from his post, over the ground, a pond or a sheer drop, he holds the gate', { timeout: 60_000 }, () => {
     const r = wide();
     r.men[1].life = r.men[2].life = 0;
