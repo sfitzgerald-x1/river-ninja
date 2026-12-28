@@ -303,7 +303,10 @@ export function looseSlope(d:Decor) {
 
 export function mountainside(level:Level,terrain:Heightfield,paths:WalkingPaths,light=false,covered=new Set<Decor>()) {
   if(!level.paths?.some(p=>p.id==='sakura-maze'))return [];
-  const keep=level.solids.filter(s=>s.tag!=='trunk'&&(s.climbable||s.runSide||s.runLineId||s.tag==='king-wall')).map(s=>s.box);
+  // The cave roof is walkable ice over a steep drop. Its solid is not
+  // climbable, so a slope test alone plants the stables' firs on the ice.
+  const keep=level.solids.filter(s=>s.tag!=='trunk'&&(s.climbable||s.runSide||s.runLineId||
+    s.tag==='king-wall'||s.tag==='winter-cave-ridge')).map(s=>s.box);
   for(const zone of level.zones) if(zone.kind==='climb')keep.push(zone.box);
   const stands=new Map<string,Stand>();
   function stand(x:number,z:number) {
