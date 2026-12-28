@@ -45,6 +45,20 @@ it('keeps the ford and its bamboo floor clear below the summer woods',()=>{
   expect(canopy(245,.9)).toBe(canopy(70,0));
 });
 
+it('staggers summer canopy and understory on both walls, leaving the low benches alone',()=>{
+  const terrain={height:(x:number)=>Math.abs(x)>76?52:32,slopeDeg:()=>60} as unknown as Heightfield;
+  const level={spawns:{enemies:[]}} as unknown as Level;
+  const trees:Copse[]=[];
+  plantBanks(level,terrain,(_x,_y,z)=>z<60||z>229,t=>trees.push(t),true);
+  expect(trees.every(t=>t.y>32&&t.ink<0x800000&&!t.snowy)).toBe(true);
+  for(const side of [-1,1]) {
+    const stand=trees.filter(t=>t.x*side>0);
+    expect(stand.some(t=>t.sapling)).toBe(true);
+    expect(stand.some(t=>t.pine)).toBe(true);
+    expect(stand.some(t=>!t.pine&&t.height>9)).toBe(true);
+  }
+});
+
 function plant(angle:number,fullCrowns=false) {
   const high={height:()=>83,slopeDeg:()=>angle} as unknown as Heightfield;
   const level={spawns:{enemies:[{pos:{x:130,z:480},patrol:[{x:130,z:430}]}]},

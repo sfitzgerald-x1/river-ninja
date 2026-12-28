@@ -119,6 +119,18 @@ class Stand {
       }
     }
   }
+  // A single short twig, from inside the fork into the leaf mass. No
+  // second stroke back down the same trunk for each of its three tips.
+  private twig(start:T.Vector3,tip:T.Vector3,w:number) {
+    this.sunlight=1;this.tint.setHex(0x382321);
+    const k=this.xyz.length/3,angle=Math.atan2(tip.z-start.z,tip.x-start.x);
+    this.pt(tip.x,tip.y,tip.z,1);
+    for(let i=0;i<3;i++) {
+      const a=i*tau/3,r=w*Math.cos(a);
+      this.pt(start.x+r*Math.sin(angle),start.y+w*Math.sin(a),start.z-r*Math.cos(angle),.76);
+      this.tris.push(k,k+i+1,k+(i+1)%3+1);
+    }
+  }
   // Overlapping, bowed sprays wrap each branch tip. Every spray rolls
   // independently; light is measured from the centre of the whole tuft.
   private tuft(r:Rng,tip:T.Vector3,size:number,flat:number,ink:number,lit:number,count:number) {
@@ -188,7 +200,7 @@ class Stand {
         const a=spin+i*2.4,tip=fork.clone();
         if(i<3) {
           tip.add(new T.Vector3(w*.56*Math.cos(a),h*r.range(-.13,.03),w*.56*Math.sin(a)));
-          this.sweep(bend,fork,tip,h*.017);
+          this.twig(fork,tip,h*.024);
         } else tip.y+=.17*h;
         this.tuft(r,tip,w*.72,.86,ink,i*14-21,3);
       }
@@ -389,7 +401,7 @@ class Stand {
 
 // The ink runs out before the CPU stops submitting the stand.
 export const hillsideEnd=138;
-export const hillsideCull=hillsideEnd+5;
+export const hillsideCull=hillsideEnd+1;
 
 // Only steep slide faces can take a bole below the upper shoulder.
 // The three dense stands share a seed; the lighter stretches each have
