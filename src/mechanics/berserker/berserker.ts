@@ -76,6 +76,9 @@ const deg = (d: number) => (d * Math.PI) / 180;
 /** m to his goal, seen from above: beyond the first the far planner takes over, and within the second the near one again, once no far way is left to walk. */
 const FAR_ENTER = 40;
 const FAR_LEAVE = 32;
+/** s without headway on a planned way, pressed against a wall, before the leg he jams on is shut (`shunLeg`): before he hides (cover.after); and s it stays shut. */
+const SHUN_AFTER = 2.5;
+const SHUN_FOR = 30;
 /** Is `id` one of this act's own people, whatever his part in it? */
 const actNames = (a: NonNullable<Battle['acts']>[number], id: number): boolean =>
   a.keeper === id || a.second === id || a.caster === id || !!a.mains?.includes(id) || !!a.company?.includes(id) || !!a.later?.some((l) => l.ids.includes(id)) || !!a.refill?.ids.includes(id) || !!a.tides?.of.some((t) => t.includes(id));
@@ -271,6 +274,7 @@ export class BerserkerActor implements EnemyActor {
   /** THE WAY TO A PLAYER OVERHEAD: his own question and planner, and the climb under way (null: none, and nothing differs). */
   private readonly wayAsker = newWayAsker();
   private wayPlanner: WayPlanner | null = null;
+  private wayGround: GroundPlanner | null = null;
   private climb: Climb | null = null;
   /** climbGoal's last answer for a player in the air (`top` null: no floor by him), kept for a moment while he hangs still. */
   private ledge: { at: Vec3; top: Vec3 | null; until: number } | null = null;
@@ -426,6 +430,7 @@ export class BerserkerActor implements EnemyActor {
     this.dropAttack();
     this.dry = null;
     this.endClimb();
+    this.openLegs();
     this.endFar();
     const own = this.mine();
     if (own) {
@@ -529,6 +534,7 @@ export class BerserkerActor implements EnemyActor {
     this.farThrow = null;
     this.waiting = false;
     this.endClimb();
+    this.openLegs();
     this.endFar();
     this.setAwareness(ctx, 'unaware', 'sight');
   }
@@ -555,6 +561,7 @@ export class BerserkerActor implements EnemyActor {
     this.lostBehind = false;
     const own = this.mine();
     if (own) own.center = null;
+    this.openLegs();
     this.becomeUnaware(ctx);
     for (const a of ctx.actors) if (!a.alive()) this.bodiesSeen.add(a.id);
   }
@@ -748,6 +755,7 @@ export class BerserkerActor implements EnemyActor {
     this.dropAttack();
     this.dry = null;
     this.endClimb();
+    this.openLegs();
     this.endFar();
     this.dead = true;
     this.assassinated = silent;
@@ -2367,6 +2375,16 @@ export class BerserkerActor implements EnemyActor {
           this.routeUntil = ctx.time + AI.routeFor;
         }
       }
+      // HE JAMS ON IT, held by a wall: that leg is shut, and the way round it asked for at once (`stuck` was counted before this step's headway)
+      if (plan?.path?.length && this.walls.length > 0 && ctx.time - this.prog.t >= SHUN_AFTER && this.shunLeg(afar ? this.farPlanner : this.planner, this.pos, plan.path[0], plan.path[1], ctx.time + SHUN_FOR)) {
+        if (afar) {
+          this.farPlan = this.farAsk = null;
+          this.farPending = false;
+        } else this.plan = null;
+        this.routeUntil = ctx.time + AI.routeFor;
+        this.prog.t = ctx.time;
+        this.prog.left = undefined;
+      }
     } else if (afar) {
       // (he sees his goal and needs no way round: the one in hand is over, and near enough the near planner has him again)
       if (d <= FAR_LEAVE) this.endFar();
@@ -2390,7 +2408,7 @@ export class BerserkerActor implements EnemyActor {
     }
     const p = this.plan;
     if (!p || ctx.time - p.at >= (p.path ? 1 : 2) || dist3(p.goal, goal) > 3) {
-      const r = this.planner.path(this.pos, goal, Infinity, ctx.time);
+      const r = this.planner.path(this.pos, goal, Infinity, ctx.time, true);
       if (r !== PENDING) this.plan = { goal: { ...goal }, path: isPartial(r) ? (r.partial.length ? r.partial : null) : r, whole: !isPartial(r), at: ctx.time };
     }
     const path = this.plan?.path;
@@ -2466,7 +2484,7 @@ export class BerserkerActor implements EnemyActor {
     const ask = this.farAsk;
     if (ask) {
       ask.at = ctx.time;
-      const r = this.farPlanner.path(ask.from, ask.goal, Infinity, ctx.time);
+      const r = this.farPlanner.path(ask.from, ask.goal, Infinity, ctx.time, true);
       this.farPending = r === PENDING;
       if (r !== PENDING) {
         const whole = !isPartial(r);
@@ -2619,10 +2637,10 @@ export class BerserkerActor implements EnemyActor {
   private askWay(ctx: SimContext, c: Climb, at: Vec3): void {
     const K = AI.climb;
     if (!this.wayPlanner) {
-      const ground = gentlePlanner(ctx.physics, R, H, AI.maxDrop, true, 2);
+      const ground = (this.wayGround = gentlePlanner(ctx.physics, R, H, AI.maxDrop, true, 2));
       this.wayPlanner = {
         path: (a, b, now) => {
-          const r = ground.path(a, b, 1, now); // (1: it ends on a floor within 1 m of the player's height)
+          const r = ground.path(a, b, 1, now, true); // (1: it ends on a floor within 1 m of the player's height; true: round the legs he jammed on, `shunLeg`)
           return r === PENDING ? 'unknown' : isPartial(r) ? 'unproven' : (r ?? 'none');
         },
       };
@@ -2658,6 +2676,27 @@ export class BerserkerActor implements EnemyActor {
     c.path = path;
     c.i = i;
     c.best = this.wayLeft(path, i);
+  }
+  /** HE JAMMED ON THE LEG a -> b (the planner tries a body a little narrower than his): it is no way until `until`. The planner shuts legs between two
+   *  neighbouring cells only, so where a and b are none, the leg he stands on, the next one if he is in b's cell already, or one cell on from him toward b
+   *  (b may lie beyond the gap, `skipPassed`: the leg after it is then not the one that holds him). Was one shut? */
+  private shunLeg(g: GroundPlanner | null, a: Vec3, b: Vec3, next: Vec3 | undefined, until: number): boolean {
+    if (!g) return false;
+    if (g.excludeLeg(a, b, until) || g.excludeLeg(this.pos, b, until)) return true;
+    const cell = (v: number) => Math.round(v / GRID.cell);
+    if (next && cell(this.pos.x) === cell(b.x) && cell(this.pos.z) === cell(b.z) && g.excludeLeg(b, next, until)) return true;
+    const d = Math.max(distXZ(this.pos, b), 1e-3);
+    const u = { x: (b.x - this.pos.x) / d, z: (b.z - this.pos.z) / d };
+    if (g.excludeLeg(this.pos, { x: this.pos.x + u.x * GRID.cell, y: this.pos.y, z: this.pos.z + u.z * GRID.cell }, until)) return true;
+    // (a slanting step may end in his own cell: a whole cell along its longer side never does)
+    const alongX = Math.abs(u.x) >= Math.abs(u.z);
+    return g.excludeLeg(this.pos, { x: this.pos.x + (alongX ? Math.sign(u.x) * GRID.cell : 0), y: this.pos.y, z: this.pos.z + (alongX ? 0 : Math.sign(u.z) * GRID.cell) }, until);
+  }
+  /** Every leg he was sent round is open again, for all three planners. */
+  private openLegs(): void {
+    this.wayGround?.clearExcluded();
+    this.planner?.clearExcluded();
+    this.farPlanner?.clearExcluded();
   }
   /** m of the way still before him. */
   private wayLeft(path: Vec3[], i: number): number {
@@ -2709,8 +2748,11 @@ export class BerserkerActor implements EnemyActor {
     }
     const stuck = ctx.time - c.t;
     if (stuck > K.giveUp) {
-      c.path = null; // (no use, whatever the planner says: for a while there is none)
-      c.asked = ctx.time;
+      // (no use, whatever the planner says: round the leg that holds him, asked for at once; where none could be shut, for a while there is no way)
+      const shunned = this.shunLeg(this.wayGround, path[c.i - 1], p, n, ctx.time + SHUN_FOR);
+      this.wayAsker.held = null;
+      c.path = null;
+      c.asked = shunned ? -Infinity : ctx.time;
       return;
     }
     if (stuck > K.stuck && ctx.time - c.asked > K.stuck / 2) c.asked = -Infinity;
