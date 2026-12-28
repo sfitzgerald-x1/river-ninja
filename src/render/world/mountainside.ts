@@ -850,7 +850,10 @@ export function mountainside(level:Level,terrain:Heightfield,paths:WalkingPaths,
           float sun=smoothstep(.12,1.,vFanWash/255.+.54*(grain.r-.5)+1.15*(leafLight-.5));
           vec3 dusk=vec3(.009,.035,.024),light=vec3(.21,.43,.055)*(vColor.g*2.+.76);
           if(vColor.r>.58&&vColor.b>.22) {
-            dusk=vec3(.29,.046,.077);light=vec3(1.,.7,.74);
+            // Preserve the tree's own pigment from rose to paper white.
+            float petal=smoothstep(.2,.84,vColor.g);
+            dusk=mix(vec3(.23,.023,.059),vec3(.52,.19,.24),petal);
+            light=mix(vec3(1.,.48,.58),vec3(1.,.96,.93),petal);
           } else if(inkPos.z<60.&&vColor.g>vColor.r) {
             light=mix(light,vec3(.39,.59,.11),1.-smoothstep(-12.,60.,inkPos.z));
             float gate=(1.-smoothstep(-115.,-95.,inkPos.z))*(1.-smoothstep(33.,50.,inkPos.y));

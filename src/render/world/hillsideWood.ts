@@ -55,7 +55,14 @@ const green=[0x375e40,0x547355,0x36584a,0x678044];
 
 const cedar=[0x274345,0x476061,0x364a4b];
 const spring=[0x8ea852,0x709453,0x98ba65,0x5f8855,0x9dac56];
-const cherry=[0xf8afa9,0xe98e9d,0xf9c7be,0xdf8296];
+const cherry=[0xf8afa9,0xe98e9d,0xf9c7be,0xdf8296,0xffe9e1];
+
+// Follow the folds of the hill rather than rolling a colour per tree.
+// Both generations share the drift; the last flowers thin past the pond.
+function inBloom(x:number,y:number,z:number) {
+  const drift=Math.sin(.15*x+.22*z+.09*y)+.54*Math.sin(.12*z-.23*x-.17*y);
+  return drift>-.56+2.1*T.MathUtils.smoothstep(z,4,60);
+}
 
 // Stagger whole crowns across 30 m instead of tinting opposite sides of
 // one tree differently. Keep the same scatter on touch and desktop.
@@ -114,7 +121,7 @@ export function plantBanks(level:Level,terrain:Heightfield,blocked:(x:number,y:n
         const w=lip[i]?3.1:height*(pine?.22:sapling?.49:r.range(.34,.45));
         const spacing=blossom?(sapling?.54:.71):sapling&&watch?.49:summer||spur&&z<260?(sapling?.5:.68):.64;
         if(roots.some(t=>(x-t.x)**2+(z-t.z)**2+(y-t.y)**2<(spacing*(w+t.w)+(sapling?.12:.36))**2))continue;
-        const bloom=blossom&&z<12+fold*14&&Math.sin(.15*z-.11*x)+.43*Math.sin(.46*z+.32*x)>.48;
+        const bloom=blossom&&inBloom(x,y,z);
         const ink=lip[i]?maple[2-2*i]:r.pick(pine?cedar:bloom?cherry:blossom?spring:summer||z<245+fold*9?green:maple);
         const tree={x,y,z,w,ink,height,pine,snowy:false,frost:0,hanging:!!lip[i],sapling};
         roots.push(tree);plant(tree);
@@ -167,7 +174,7 @@ export function gateWood(terrain:Heightfield,blocked:(x:number,y:number,z:number
       const height=crack?r.range(1.2,3.4):rim?r.range(3,7.6):r.range(6.3,12.6)*(x<0&&z> -129?1.38:1);
       const w=height*(crack?.65:.5),spacing=rim?.42:.31+.17*Math.max(0,(y-31)/14);
       if(roots.some(t=>(x-t.x)**2+(z-t.z)**2+(y-t.y)**2<(spacing*(w+t.w))**2))continue;
-      const bloom=!crack&&Math.sin(.15*x+.22*z)+.54*Math.sin(.12*z-.23*x)>.89;
+      const bloom=!crack&&inBloom(x,y,z);
       const ink=r.pick(bloom?cherry:spring);
       const site={x,y,z,height,w,ink,frost:0,snowy:false,pine:false,sapling:!rim||crack||height<5};
       roots.push(site);plant(site);

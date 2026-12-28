@@ -39,7 +39,11 @@ it('keeps raised spring roots outside the pond and mixes blossom with green shoo
   const trees:Copse[]=[];
   plantBanks({spawns:{enemies:[]}} as unknown as Level,bank,(_x,_y,z)=>z>59,t=>trees.push(t),true);
   expect(trees.every(t=>t.height>0&&Math.abs(t.x)>19)).toBe(true);
-  expect(trees.some(t=>t.ink>=0xd00000)).toBe(true);
+  const share=(stand:Copse[])=>stand.filter(t=>t.ink>=0xd00000).length/stand.length;
+  const peak=share(trees.filter(t=>t.z<4));
+  expect(peak).toBeGreaterThan(.6);
+  expect(peak).toBeLessThan(.8);
+  expect(share(trees.filter(t=>t.z>4))).toBeLessThan(peak);
   expect(trees.some(t=>t.sapling&&t.ink<0xd00000)).toBe(true);
 });
 
@@ -50,12 +54,13 @@ it('links the two gate hills without planting the maze, moat floor or protected 
   expect(trees.every(t=>t.x>=-95&&t.x<=110&&t.z>=-215&&t.y===27)).toBe(true);
   for(const side of [-1,1]) {
     const hill=trees.filter(t=>side*t.x>50);
-    expect(hill.some(t=>t.ink>=0xd00000)).toBe(true);
-    expect(hill.some(t=>t.ink<0xd00000)).toBe(true);
+    const bloom=hill.filter(t=>t.ink>=0xd00000).length/hill.length;
+    expect(bloom).toBeGreaterThan(.55);
+    expect(bloom).toBeLessThan(.85);
   }
   const cliff=trees.filter(t=>t.x>=-47&&t.x<71);
   expect(cliff.length).toBeGreaterThan(0);
-  expect(cliff.every(t=>t.z< -171&&t.z> -185&&t.height<4)).toBe(true);
+  expect(cliff.every(t=>t.z< -171&&t.z> -185&&t.height<4&&t.ink<0xd00000)).toBe(true);
 });
 
 it('keeps the ford and its bamboo floor clear below the summer woods',()=>{
