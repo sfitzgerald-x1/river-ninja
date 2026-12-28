@@ -96,6 +96,10 @@ export class PalaceBuilder {
     this.record(s.id, true);
     return s;
   }
+  /** `n` numbers used up without a solid, where solids stood that are gone for good: every later one keeps its number, and with it its look (the renderer draws by it) */
+  reserve(n: number): void {
+    this.next += n;
+  }
   /** a BUILT solid given the slide-off flag IN PLACE (its id kept), listed in `replaced` */
   flag(s: Solid): Solid {
     s.slideTop = true;

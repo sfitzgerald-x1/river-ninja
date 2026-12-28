@@ -92,7 +92,7 @@ describe('the wider autumn', () => {
 
   it('a red finds his way from the lawn into the pagoda\'s upper room, onto its balcony and down again, also to somebody in the far west', T, () => {
     // GUARDS AUTUMN_PAGODA_X: off the planner's grid the stairs are no way (two reds stood in the upper room for a whole season, and the next tides never came)
-    const [x, z] = GARDEN_PLAN.pagoda, inside = new PhysicsWorld({ ...L, solids: L.solids.filter((s) => !/pagoda-(door|shutter)/.test(s.tag ?? '')) });
+    const [x, z] = GARDEN_PLAN.pagoda, inside = new PhysicsWorld(L);
     const on = (px: number, pz: number, y: number) => ({ x: px, y: inside.groundHeight(px, pz, y + up).y, z: pz }), room = on(x - 4, z + 0.3, 73.5), lawn = on(x + 14, z + 9, 69), west = on(-52, 838, 69);
     expect(room.y - up, 'the upper room').toBeGreaterThan(72);
     const balcony = [[0, 6.4], [7.6, 6.4], [7.6, 0], [-7.6, 0], [0, -6.4]].map(([a, b]) => on(x + a, z + b, 73.5));

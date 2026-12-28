@@ -2920,8 +2920,6 @@ export interface WorldRenderer {
   setGardenDoorOpen?(group: 1 | 2 | 3 | 4, open: boolean | 'waiting' | 'closing'): void;
   /** Spring's niche only: true stands open for the next entrance, 'closing' drops it within 0.5 s, false is shut. Absent = always shut. */
   setGardenShutterOpen?(open: boolean | 'closing'): void;
-  /** Autumn: lower doors and balcony shutters open together in 1.2 s. 'closing' reverses, false resets shut immediately. */
-  setPagodaOpen?(open: boolean | 'closing'): void;
   /** Autumn's maple hall: the paper screens along its front slide apart in 1 s as the last wave's sign ends, and stay so; false resets shut immediately. Never called = shut. Safe to repeat every frame before update. */
   setMapleHallOpen?(open: boolean): void;
   /** The pagoda's lamps go out within a second as its last archer falls: from then on it counts as outside the battle (the Mechanics Lead). They are lit again

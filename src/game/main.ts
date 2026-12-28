@@ -140,7 +140,7 @@ if (court && inSeasons) court.placeGardenGroups(level);
 if (court && inSeasons && gardenStart === 'autumn' && params.get('wave') === 'last') onlyLastWave(level, court.GARDEN_BATTLE_GROUP, 3);
 const seasonsSetup = court && inSeasons ? court.prepareGardenGroupDoors(level) : null;
 /** The leaves that stand shut until the battle is made; null: this level has none. */
-const gardenLeaves: Solid[] | null = seasonsSetup ? [...Object.values(seasonsSetup.doorSolids).flat(), ...seasonsSetup.shutterSolids, ...seasonsSetup.pagodaSolids, ...seasonsSetup.hallSolids] : null;
+const gardenLeaves: Solid[] | null = seasonsSetup ? [...Object.values(seasonsSetup.doorSolids).flat(), ...seasonsSetup.shutterSolids, ...seasonsSetup.hallSolids] : null;
 let garden: GardenBattle | null = null; // (made once the world is there to show its gate)
 let seasons: GardenGroupsBattle | null = null; // (the same one, where it is fought in seasons)
 const sim = new Sim(level, { activation: true });
@@ -397,7 +397,6 @@ if (court && seasonsSetup) {
     placed: (id) => prevPos.delete(id),
     onDoorChange: (group, state) => world.setGardenDoorOpen?.(group, state),
     onShutterChange: (state) => world.setGardenShutterOpen?.(state),
-    onPagodaOpen: (state) => world.setPagodaOpen?.(state),
     onMapleHallOpen: (open) => world.setMapleHallOpen?.(open),
     onPagodaLit: (lit) => world.setPagodaLit?.(lit),
     wonSeasons: gardenSeasons,

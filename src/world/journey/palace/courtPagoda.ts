@@ -53,14 +53,10 @@ export function pagoda(S: Site): void {
   const W = above[0].box;
   reshape(S, above[0], box3(r3(W.min.x - c), W.min.y, r3(W.min.z - c), r3(W.max.x + c), W.max.y, r3(W.max.z + c)));
 
-  const y0 = r3(ring.box.min.y);
   rooms(S, ground, ring, upper);
   railing(S, ring.box.max.y);
-  const { thick: q, under: u } = PAGODA.shutter, e = second.box, y1 = e.min.y, board = (x0: number, a: number, z0: number, x1: number, z1: number) => wood(S, x0, a, z0, x1, y1, z1, PAGODA.shutter.tag);
-  for (const [x0, z0, x1, z1] of [[B.x0 - q, B.z0 - q, B.x0, B.z1 + q], [B.x1, B.z0 - q, B.x1 + q, B.z1 + q], [B.x0, B.z0 - q, B.x1, B.z0], [B.x0, B.z1, B.x1, B.z1 + q]]) board(x0, y0, z0, x1, z1);
-  // (the lid, `u` m in under the eave)
-  const lid = { x0: e.min.x + u, z0: e.min.z + u, x1: e.max.x - u, z1: e.max.z - u };
-  for (const [x0, z0, x1, z1] of [[B.x0, B.z0, lid.x0, B.z1], [lid.x1, B.z0, B.x1, B.z1], [lid.x0, B.z0, lid.x1, lid.z0], [lid.x0, lid.z1, lid.x1, B.z1]]) board(x0, y1 - q, z0, x1, z1);
+  // (the numbers of the eight shutters that stood round the balcony until 28 Dec stay used, and so do the two of the door's leaves below: the renderer draws rocks, rails and lanterns after them by their number)
+  S.b.reserve(8);
   moveDecor(S, 'pagoda', to(MAINS.pagoda.pos));
 }
 
@@ -94,9 +90,7 @@ function rooms(S: Site, ground: Solid, ring: Solid, upper: Solid): void {
   wood(S, g.x1, foot, g.z0, gx1, under, T.z0, 'pagoda-wall');
   wood(S, g.x1, foot, north, gx1, under, g.z1, 'pagoda-wall');
   wood(S, g.x1, P.door.head, T.z0, gx1, under, north, 'pagoda-wall');
-  const seam = r3((T.z0 + north) / 2);
-  wood(S, g.x1, foot, T.z0, gx1, P.door.head, seam, P.door.tag);
-  wood(S, g.x1, foot, seam, gx1, P.door.head, north, P.door.tag);
+  S.b.reserve(2);
   // (solid behind the stair's head, and between the stair and the north wall, where a slot of 0.6 m would stay)
   wood(S, g.x0, foot, T.z0, T.x0, under, north, 'pagoda-wall');
   // THE WALL NORTH OF THE STAIR runs from the foot to the upper room's top in ONE piece, and the one east of the stairwell from under the floor: a floor's edge
