@@ -2,7 +2,7 @@ import * as T from 'three';
 import { look } from '../look/state';
 import { reserveSurface } from '../look/powder';
 import { nibTargets, withNib } from '../ink/nib';
-import type { Fall, River } from '../../core/contract';
+import type { Fall, River, Solid } from '../../core/contract';
 import type { Heightfield } from '../../core/terrain';
 
 // The approach and pool are capped at their own radii, not the sheet's.
@@ -45,6 +45,13 @@ export function capContact(r:River,upper:boolean,span:number,u:number,fall?:Fall
   const along=atFoot ? 0 : Math.sqrt(Math.max(0,safe**2-cross**2))*(upper?.95:.56);
   return {x:a.x+(dx*along-dz*cross)/len,z:a.y+(dz*along+dx*cross)/len,y:r.surfaceY[i],width,
     tangentX:dx/len,tangentZ:dz/len,radius:safe,along};
+}
+
+/** Its spray would begin inside something solid: the soft quads would come out on the other side, as on the garden's
+ * north wall, where nobody can see the fall behind it. Such a fall is drawn without its spray. */
+export function sprayWalled({foot,dir}:Fall,solids:readonly Solid[]) {
+  const x=foot.x+dir.x*.75,y=foot.y+.6,z=foot.z+dir.z*.75;
+  return solids.some(({box:{min,max}})=>x>min.x&&x<max.x&&y>min.y&&y<max.y&&z>min.z&&z<max.z);
 }
 
 // Use the upper reach's world-space ink right through the turn.

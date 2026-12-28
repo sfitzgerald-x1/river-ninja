@@ -61,7 +61,7 @@ import { Pond, stillWater } from './pond';
 import { MirrorSight } from './mirrorSight';
 import { Koi } from './koi';
 import { cobbleBridges } from './cobbleBridge';
-import { waterfall } from './falls';
+import { sprayWalled, waterfall } from './falls';
 import { inkCaches, Waymarks } from './waymarks';
 import { isPortalPost, matchingPost, portalPosts } from './portal';
 import { treeSight } from './foliageFade';
@@ -1011,7 +1011,7 @@ export class InkWorldRenderer implements WorldRenderer {
       const spray=spring[1].geometry;
       spray.setIndex(Array.from(spray.index!.array).filter((_,i)=>i%24<6));
     }
-    for (const m of [...water,...spring,...falls.flatMap(f=>waterfall(f,field,level.rivers,terrain)), mist(level, field, toll)]) {
+    for (const m of [...water,...spring,...falls.flatMap(f=>waterfall(f,field,level.rivers,terrain).slice(0,sprayWalled(f,level.solids)?1:2)), mist(level, field, toll)]) {
       m.receiveShadow = true;
       this.root.add(m); this.animated.push(m.material);
     }
