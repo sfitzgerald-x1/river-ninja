@@ -35,6 +35,7 @@ import { winterCave } from './winterCave';
 import { keepRooms } from './keepRooms';
 import { gardenTunnel } from './gardenTunnel';
 import { hillsideCull, hillsideEnd, looseSlope, mountainside, woodsMode } from './mountainside';
+import type { BankMesh } from './hillsideWood';
 import { trodden } from './trodden';
 import { forestWay } from './furrow';
 import { snowBanks } from './snowBanks';
@@ -139,7 +140,7 @@ export class InkWorldRenderer implements WorldRenderer {
   private bars?: CourtBars;
   private stables: T.Mesh[] = [];
   private opening?:ReturnType<typeof drift>[];
-  private slopes:{group:T.Group;bounds:T.Box3}[]=[];
+  private slopes:{group:T.Group;bounds:T.Box3;bank:BankMesh}[]=[];
   private tracks?: SnowTracks;
   private seasons?: GardenSeasons;
   private seal?: ReturnType<Garden['gardenSeal']>;
@@ -326,7 +327,7 @@ export class InkWorldRenderer implements WorldRenderer {
     const woods=woodsMode();
     if (level.paths?.some(p=>p.id==='sakura-maze')) {
       wash.defines.SAKURA_MAZE=1;
-      if(woods==='full')wash.defines.WOODED_BANK=1;
+      if(woods!=='off')wash.defines.WOODED_BANK=1;
       const wood=new T.Box2();
       for(const d of level.decor) if(d.kind==='blossom' && (d.tag==='sakura-trail'||d.tag==='sakura-wall')) {
         const {x,z}=d.pos,r=6*d.scale;
@@ -698,10 +699,10 @@ export class InkWorldRenderer implements WorldRenderer {
       const group=new T.Group();
       stand.geometry.computeBoundingBox();
       group.add(stand);this.root.add(group);
-      this.slopes.push({group,bounds:stand.geometry.boundingBox!});
+      this.slopes.push({group,bounds:stand.geometry.boundingBox!,bank:stand});
     }
     const planted=court||shoots.length||slopes.length?{...level,decor:level.decor.filter(d=>
-      !covered.has(d) && !(woods==='full'&&slopes.length&&looseSlope(d)) && !isShoot(d) && (d.kind!=='grass'||d.tag||!paved(d.pos)))}:level;
+      !covered.has(d) && !(slopes.length&&looseSlope(d)) && !isShoot(d) && (d.kind!=='grass'||d.tag||!paved(d.pos)))}:level;
     // The dedicated trees include their own trunks. Exclude the elder only
     // from generic planting; leave the shared well and weather cover intact.
     const forest=memorials||memorial ? {...planted,
@@ -1160,9 +1161,14 @@ export class InkWorldRenderer implements WorldRenderer {
     this.village?.update(camera,time);
     this.villageGates?.update(time);
     for (const mesh of this.stables) mesh.visible = mesh.geometry.boundingSphere!.distanceToPoint(camera.position) < 250;
-    for(const {group,bounds} of this.slopes) {
+    let cameraReady=false;
+    for(const {group,bounds,bank} of this.slopes) {
       const distance=bounds.distanceToPoint(camera.position);
       group.visible=distance<(group.visible?hillsideCull:hillsideEnd+1);
+      if(group.visible&&bank.selectWindow) {
+        if(!cameraReady){camera.updateMatrixWorld();cameraReady=true;}
+        group.visible=bank.selectWindow(camera);
+      }
     }
     const simDt=this.rustle?.update(time);
     this.hills?.update(camera.position, !!camera.userData.overview);

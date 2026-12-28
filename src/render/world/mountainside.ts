@@ -10,7 +10,7 @@ import type { readForest } from './nature';
 type Kit=Awaited<ReturnType<typeof readForest>>;
 interface FirSite {x:number; y:number; z:number; h:number; dx:number; dz:number; ledge:boolean}
 import { CRAG_HILL, hillY, onCrag, stones } from './cragHill';
-import { crownBank, gateWood, plantBanks, snowSeams, windowBank } from './hillsideWood';
+import { crownBank, gateWood, plantBanks, snowSeams, windowBank, type BankMesh } from './hillsideWood';
 import { Rng } from '../../core/math';
 import type { Heightfield } from '../../core/terrain';
 import { createInkMaterial } from '../ink/material';
@@ -140,19 +140,19 @@ class Stand {
   // independently; light is measured from the centre of the whole tuft.
   private tuft(r:Rng,tip:T.Vector3,size:number,flat:number,ink:number,lit:number,count:number) {
     this.tint.setHex(ink);
-    const spin=r.next()*tau;
+    const spin=r.next()*tau,sides=this.light?5:6;
     for(let i=0;i<count;i++) {
       const a=spin+2.4*i,c=Math.cos(a),s=Math.sin(a),tilt=(i%3-1)*.96+r.range(-.32,.32);
       const rise=Math.sin(tilt),out=Math.cos(tilt),base=this.xyz.length/3;
       const offset=i===0?0:r.range(.12,.44),roll=r.next()*tau;
-      for(let j=-1;j<6;j++) {
-        const angle=roll+j*tau/6,span=j<0?0:r.range(.8,1.23);
+      for(let j=-1;j<sides;j++) {
+        const angle=roll+j*tau/sides,span=j<0?0:r.range(.8,1.23);
         const u=span*Math.cos(angle),v=span*Math.sin(angle);
         const x=offset+out*u-(j<0?.38:0)*rise,y=rise*u+(j<0?.38:0)*out;
         this.sunlight=Math.round(T.MathUtils.clamp(116+lit+107*y+19*(s*x+c*v)+r.range(-14,14),4,255));
         this.pt(tip.x+size*(c*x-s*v),tip.y+flat*size*y,tip.z+size*(s*x+c*v),1,
           .58+.42*(j<0?0:Math.cos(angle)),.5+.5*(j<0?0:Math.sin(angle)));
-        if(j>=0)this.tris.push(base,base+j+1,base+(j+1)%6+1);
+        if(j>=0)this.tris.push(base,base+j+1,base+(j+1)%sides+1);
       }
     }
   }
@@ -167,8 +167,9 @@ class Stand {
       const {position:p,uv,sprayLight}=g.attributes;
       this.tint.setHex(g===leaf?ink:0x382321);
       for(let j=0;j<p.count;j+=g===leaf?1:2) {
-        // Keep three samples per six-sided ring and three sprays in four.
-        if(g===leaf&&j%16>=12)continue;
+        // Preserve every fork. On touch keep two sprays per four instead
+        // of three except at the pair overhanging the Watch gallery.
+        if(g===leaf&&j%16>=(this.light&&!hanging?8:12))continue;
         const rise=p.getY(j)-.405,dx=p.getX(j)*c-p.getZ(j)*s,dz=p.getZ(j)*c+p.getX(j)*s;
         const b=this.xyz.length/3;
         if(g===leaf) {
@@ -207,13 +208,15 @@ class Stand {
           tip.add(new T.Vector3(w*.56*Math.cos(a),h*r.range(-.13,.03),w*.56*Math.sin(a)));
           this.twig(fork,tip,h*.024);
         } else tip.y+=.17*h;
-        this.tuft(r,tip,w*.72,.86,ink,i*14-21,3);
+        this.tuft(r,tip,w*(this.light?.8:.72),.86,ink,i*14-21,this.light?2:3);
       }
       this.sunlight=0;
       return;
     }
     if(!cedar) {
-      if(z>500&&z<530&&x>126&&y<80)this.ledge(x,y,z,down.x,down.z,w*.41);
+      // In the lighter stand the exposed roots alone seat the tree;
+      // the dark wedge below them reads as a pad at phone resolution.
+      if(!this.light&&z>500&&z<530&&x>126&&y<80)this.ledge(x,y,z,down.x,down.z,w*.41);
       const elbow=root.clone().lerp(bend,.5).add(new T.Vector3(.25,0,.29*Math.cos(spin)));
       this.sweep(root,elbow,bend,h*(hanging?.061:.037),.76);
       // Splayed roots grip the near rock either side of the bole. Carry
@@ -235,8 +238,12 @@ class Stand {
       const start=bend.clone().lerp(top,t);
       const tip=start.clone().addScaledVector(dir,w*.54*(1-.7*t));
       tip.y=y+h*(.3+.67*t+r.range(-.066,.066));
-      const wrist=start.clone().lerp(tip,.52);wrist.y-=.043*h;
-      this.sweep(start,wrist,tip,h*.009*(1-.45*t));
+      const radius=h*.009*(1-.45*t);
+      if(this.light)this.twig(start,tip,radius);
+      else {
+        const wrist=start.clone().lerp(tip,.52);wrist.y-=.043*h;
+        this.sweep(start,wrist,tip,radius);
+      }
       this.tuft(r,tip,w*.79*(1-.63*t),.73,0x214359,55*t-26,3);
     }
     this.tuft(r,top,w*.31,1.9,0x214359,32,4);
@@ -244,10 +251,10 @@ class Stand {
   }
   // Low, shaded sprays grow from the same fissure as the young tree.
   // They ground the first line of trunks against the pale morning haze.
-  brushwood(r:Rng,x:number,y:number,z:number,w:number) {
+  brushwood(r:Rng,x:number,y:number,z:number,w:number,ink=0x405839) {
     const n=this.terrain.normal(x,z),size=w*.94;
     const tip=new T.Vector3(x+n.x*size*.46,y+size*.16,z+n.z*size*.46);
-    this.tuft(r,tip,size,1.17,0x405839,-77,6);
+    this.tuft(r,tip,size,1.17,ink,-77,this.light?4:6);
     this.sunlight=0;
   }
   // Alternate four-sided caps with cheaper two-sided folds. Both carry
@@ -412,45 +419,6 @@ class Stand {
     }
     this.sunlight=0;
   }
-  // Deep, closed whorls on the near slope. Each needle skirt has its own
-  // underside, irregular drooping tips and a separate overhanging snow cap.
-  fir(r:Rng,x:number,y:number,z:number,h:number) {
-    const dx=r.range(-.06,.06)*h,dz=r.range(-.06,.06)*h,width=r.range(.23,.32)*h;
-    this.stem(x,y-.7,z,dx,h+.5,dz,.026*h);
-    const green=r.pick(pine),spin=r.next()*tau;
-    // Both hunting trails look straight up into the lower whorls.
-    // Separate the spokes there: the sky must show between boughs,
-    // rather than one dark disc from the trunk to the tips.
-    const overhead=z>557&&z<699&&y<112&&(x>95||x< -52);
-    for(let j=0;j<4;j++) {
-      const n=12-2*j,t=.22+j*.173,w=width*(1-.21*j),a=spin+j*2.4;
-      const cx=x+dx*t,cy=y+h*t,cz=z+dz*t,b=this.xyz.length/3;
-      this.tint.setHex(green);
-      this.pt(cx,cy+(overhead?-.036:.06)*h,cz,.34);
-      this.tint.setHex(0xf1f8ff);
-      this.pt(cx+dx*.29,cy+h*(j===3?.31:.34),cz+dz*.29,1.46);
-      for(let k=0;k<n;k++) {
-        const angle=a+(k+r.range(-.22,.22))*tau/n;
-        const span=k%2 ? w*(overhead?r.range(.11,.26):r.range(.39,.73)) : w*r.range(.81,1.26);
-        const px=Math.cos(angle)*span,pz=Math.sin(angle)*span;
-        const py=cy-.34*span+r.range(-.032,.032)*h;
-        this.tint.setHex(green);
-        this.pt(cx+px,py,cz+pz,k%2?.51:1.14);
-        this.tint.setHex(0xe2eff9);
-        this.pt(cx+.94*px,py+h*r.range(.026,.094),cz+.94*pz,k%2?.38:1.06);
-        // Broken brush edge over the solid whorl, not an uninterrupted
-        // white cone. Keep the spine UV in the opaque gutter.
-        if(!(k%2)) {
-          const tip=this.xyz.length/3;
-          this.pt(cx+px*1.2,py-.039*h,cz+pz*1.2,.76,.9,.74);
-          this.pt(cx+px*.79-pz*.46,py+.13*h,cz+pz*.79+px*.46,1.17,.18,.13);
-          this.tris.push(b+3+3*k,tip,tip+1);
-        }
-        const i=b+2+3*k+k%2,l=k+1===n?b+2:i+(k%2?2:4);
-        this.tris.push(b,i,l,b+1,l+1,i+1,i,i+1,l,l,i+1,l+1);
-      }
-    }
-  }
   evergreen(r:Rng,x:number,y:number,z:number,h:number,snow=false) {
     const dx=r.range(-.13,.13)*h,dz=r.range(-.08,.08)*h,w=h*r.range(.18,.29);
     this.stem(x,y-1.3,z,dx,h+1,dz,.024*h);
@@ -486,7 +454,7 @@ class Stand {
       this.dab(x+dx*t+Math.cos(a)*d,y+h*t,z+dz*t+Math.sin(a)*d,a,d*1.65,h*.08,-d,.74+t*.82);
     }
   }
-  mesh(ink:T.Material) {
+  mesh(ink:T.Material):BankMesh {
     const g=new T.BufferGeometry();g.setAttribute('position',new T.Float32BufferAttribute(this.xyz,3));
     g.setAttribute('uv',new T.Float32BufferAttribute(this.uv,2));g.setAttribute('color',new T.Float32BufferAttribute(this.color,3));
     g.setAttribute('fanWash',new T.BufferAttribute(new Uint8Array(this.wash),1));g.setIndex(this.tris);g.computeVertexNormals();
@@ -639,13 +607,10 @@ export function mountainside(level:Level,terrain:Heightfield,paths:WalkingPaths,
       if(!ridge&&!seed) s.cloud(r,x,y,z,h*.51,hardwood,false);
     }
   }
-  // A second, independent planting fills the holes without disturbing
-  // existing landmarks or their tile bounds. Preserve standalone slope
-  // marks on phones except in cells now covered by a crown.
+  // Both devices draw from the same sites. Thin whole trees once at load,
+  // never on approach, and keep the low trees that overlap the gallery.
   const banks=new Map<boolean,Stand>(),cells=new Set<number>();
   const blocked=(x:number,y:number,z:number,brush=false)=>nearPath(x,z)||!!occupied(x,z)||(!brush&&!aboveShelf(x,y,z))||!clear(x,y,z);
-  // Sample whole trees, not individual faces. Keep the desktop random
-  // streams independent and the touch silhouettes fixed at every range.
   const touch=new Rng(40731);
   const models=new Map<Stand,FirSite[]>();
   function snowTree(s:Stand,x:number,y:number,z:number,h:number,full:boolean,ledge=false) {
@@ -660,36 +625,35 @@ export function mountainside(level:Level,terrain:Heightfield,paths:WalkingPaths,
     } else s.silver(r,x,y,z,h);
   }
   plantBanks(level,terrain,blocked,({x,y,z,w,ink,frost,height,pine,snowy,hanging,sapling})=>{
-    if(light&&!touch.chance(snowy?.63:.52))return;
+    // From the watch the nearby face is at eye level. Keep the full
+    // stand down low and all its young maples higher up the slope.
+    const watchFace=x>125&&z>470&&z<532;
+    if(light) {
+      const keep=watchFace&&(sapling||y<94)?1:snowy?.74:sapling?.46:.59;
+      if(!hanging&&!touch.chance(keep))return;
+      // Don't double-plant loose slope marks beneath these trees. Keep
+      // the smaller cherries that fringe the spring crowns by the pond.
+      const radius=z<60?w*.5:w;
+      for(let i=Math.floor((x-radius)/4);i<=Math.floor((x+radius)/4);i++)
+        for(let j=Math.floor((z-radius)/4);j<=Math.floor((z+radius)/4);j++)cells.add(i+j*65536);
+    }
     const east=x>0;
     let s=banks.get(east);
-    if(!s)banks.set(east,s=new Stand(terrain));
+    if(!s)banks.set(east,s=new Stand(terrain,light));
     const r=new Rng(Math.round(x*773+z*34917));
-    if(!light&&crownBank(x,z)) {
+    if(crownBank(x,z)) {
       s.tree(r,x,y,z,height,w,ink,pine,hanging,sapling);
+      if(light&&watchFace&&sapling&&y<94)s.brushwood(r,x,y,z,w*.79,ink);
       return;
     }
-    cells.add(key(x,z));
     if(snowy) {
       // Dwarf trees on the near lip. The bare forks need no floating
       // tuft at their roots when silhouetted against the sky.
       const lip=z>557&&z<699&&y<99&&(x>95||x< -52);
-      if(!light&&pine) {
+      if(pine) {
         const near=x<0&&z>651&&z<690&&x> -76&&y<113;
         snowTree(s,x,y,z,lip?Math.min(height,6.2+(y-78)*.29):height,near);
-      } else if(pine)s.fir(r,x,y,z,lip?Math.min(height,6.2+(y-78)*.29):height);
-      else {
-        s.winterFork(r,x,y,z,height*.85);
-        if(light&&!lip)s.copse(r,x,y-.6,z,w*.83,ink,1);
-      }
-      return;
-    }
-    if(light) {
-      // At the watch, the near shoulder lies just above the roof. Large
-      // individual crowns there, joined three-crest groups above the lip.
-      const far=y>(z<230?56:96);
-      if(pine)s.evergreen(r,x,y,z,height*1.15,frost>.61);
-      else s.broadleaf(r,x,y,z,w*(far?1.12:1.26),ink,far);
+      } else s.winterFork(r,x,y,z,height*.85);
       return;
     }
     if(z<230) {
@@ -700,15 +664,17 @@ export function mountainside(level:Level,terrain:Heightfield,paths:WalkingPaths,
     s.copse(r,x+(east?-.48:.48),y-.8,z,w,ink,frost);
     if(pine)s.evergreen(r,x,y,z,height,frost>.61);
     else if(height)s.copse(r,x,y+w*.3,z,w*.88,ink,frost);
-  },!light);
-  const headland=new Stand(terrain);
-  if(!light) {
+  },true);
+  // On phones fold the snowy headland into the east bank rather than
+  // submitting a third draw for the crosswise ridge.
+  const headland=light?undefined:new Stand(terrain);
+  {
     const guard=level.spawns.enemies.flatMap(e=>[e.pos,...e.patrol??[]]);
     for(const p of level.checkpoints??[])if(p.shrine)guard.push(p.pos);
     gateWood(terrain,(x,y,z,brush)=>blocked(x,y,z,brush)||guard.some(p=>(x-p.x)**2+(z-p.z)**2<144),
       ({x,y,z,height,w,ink,sapling})=>{
         const bank=banks.get(x>70);
-        if(!bank)return;
+        if(!bank||(light&&!touch.chance(.72)))return;
         const r=new Rng(Math.round(x*773+z*34917));
         if(height)bank.tree(r,x,y,z,height,w,ink,false,false,sapling);
         if(y<38)bank.brushwood(r,x,y,z,w);
@@ -722,7 +688,7 @@ export function mountainside(level:Level,terrain:Heightfield,paths:WalkingPaths,
           y=hillY(x,z,y,buried(x,z));
           if(blocked(x,y,z)||guard.some(p=>(x-p.x)**2+(y-p.y)**2+(z-p.z)**2<100))return;
         }
-        const bank=z<540?headland:banks.get(x>0);
+        const bank=headland&&z<540?headland:banks.get(x>0);
         if(bank)snowTree(bank,x,y,z,h,full,ledge);
       });
   }
@@ -730,38 +696,9 @@ export function mountainside(level:Level,terrain:Heightfield,paths:WalkingPaths,
   // them is intentionally bare and the trail's archers keep their view.
   const eastBank=banks.get(true);
   if(eastBank)for(const [x,z,h] of [[116,659,4.4],[114.1,664,3.6],[115.7,671,5.6]]) {
-    const y=terrain.height(x,z),r=new Rng(31*z);
+    const y=terrain.height(x,z);
     if(y<77||terrain.slopeDeg(x,z)<53||paths.overlaps(x,z,6)||!clear(x,y,z)||occupied(x,z))continue;
-    if(!light) {snowTree(eastBank,x,y,z,h,true);continue;}
-    eastBank.fir(r,x,y,z,h);
-    for(const offset of [-1.1,1.3]) {
-      const v=z+offset;
-      eastBank.fir(r,x,terrain.height(x,v),v,1.65);
-    }
-  }
-  // From the stables the west escarpment is seen in profile. The crest
-  // is a high, cut-off shelf. The lower trees root in the rock above the
-  // bamboo, not on the yard floor or in its four lines of sight.
-  const westBank=banks.get(false);
-  if(light&&westBank) {
-    const r=new Rng(718054);
-    const fir=(x:number,z:number,h:number,low:number)=>{
-      const y=terrain.height(x,z);
-      if(y<low||blocked(x,y,z)||(light&&!touch.chance(.65)))return;
-      westBank.fir(r,x,y,z,h);
-    };
-    for(let row=0;row<3;row++)for(let z=713+row;z<750;z+=3.9) {
-      fir(-40.5-row*3.1+r.range(-.55,.55),z+r.range(-.91,.91),r.range(8,14),102);
-    }
-    for(let z=714;z<746;z+=2.65) {
-      fir(-38.65+r.range(-.13,.07),z+r.range(-.7,.7),r.range(7.8,13.5),83);
-    }
-    // The opposite wing rises behind the cave. Stagger the rows up the
-    // slope so successive skirts cover the gaps when seen from the turn.
-    for(let row=0;row<5;row++)for(let z=669;z<711;z+=3.8) {
-      const x=-57-row*3.4+r.range(-1,1);
-      fir(x,z+row%2*1.8+r.range(-.86,.86),r.range(12,17),90);
-    }
+    snowTree(eastBank,x,y,z,h,true);
   }
   // On the lower bank, tie the isolated marks together with low, soft
   // brush. No boles or collision on the fringe below the timber line.
@@ -771,12 +708,14 @@ export function mountainside(level:Level,terrain:Heightfield,paths:WalkingPaths,
     if(d.kind==='maple'&&d.tag==='shrub'&&d.pos.y>CRAG_HILL.from&&onCrag(d.pos.x,d.pos.z))covered.add(d);
     // Only the decorative high fronds on the sheer south bank of the
     // moat. No cover zones or brush beside the player's route.
-    if(!light&&d.kind==='grass'&&(d.tag==='shrub'||d.tag==='fern')&&d.pos.x> -47&&d.pos.x<7&&
+    if(d.kind==='grass'&&(d.tag==='shrub'||d.tag==='fern')&&d.pos.x> -47&&d.pos.x<7&&
       d.pos.z> -185&&d.pos.z< -171&&d.pos.y>17)covered.add(d);
     if(d.tag!=='slope')continue;
     const {x,z}=d.pos,y=terrain.height(x,z);
-    if(light&&(d.kind==='bamboo'||d.kind==='maple'||d.kind==='blossom')&&cells.has(key(x,z)))covered.add(d);
-    if(light)continue;
+    if(light) {
+      if((d.kind==='bamboo'||d.kind==='maple'||d.kind==='blossom')&&cells.has(key(x,z)))covered.add(d);
+      continue;
+    }
     if(!reaches.some(b=>!b.seed&&z>b.lo&&z<b.hi&&x>b.left&&x<b.right&&y>b.foot-8&&y<b.foot+9))continue;
     if(crownBank(x,z)||terrain.slopeDeg(x,z)<54||paths.overlaps(x,z,5)||!clear(x,y,z))continue;
     stand(x,z).cloud(original,x,y-.45,z,original.range(1.6,3.6),hardwood,false);
@@ -890,10 +829,10 @@ export function mountainside(level:Level,terrain:Heightfield,paths:WalkingPaths,
   };
   const meshes=Array.from(stands.values(),s=>s.mesh(ink));
   const groves=[...banks.values()];
-  if(!light)groves.push(headland);
+  if(headland)groves.push(headland);
   for(const s of groves) {
     const bank=s.mesh(ink),across=s===headland;
-    windowBank(bank,hillsideCull,across);meshes.push(bank);
+    windowBank(bank,hillsideCull,across,light);meshes.push(bank);
     const sites=models.get(s);
     if(sites)dressBanks.push(kit=>{
       // Still in the existing load barrier. Grow into the same submission
@@ -905,7 +844,7 @@ export function mountainside(level:Level,terrain:Heightfield,paths:WalkingPaths,
       const original=bank.geometry,added=full.mesh(ink).geometry;
       bank.geometry=mergeGeometries([original,added]);
       bank.geometry.boundingBox=original.boundingBox;bank.geometry.computeBoundingBox();
-      windowBank(bank,hillsideCull,across);
+      windowBank(bank,hillsideCull,across,light);
       original.dispose();added.dispose();
     });
   }
