@@ -196,7 +196,7 @@ const NOBODY_HOLDS: readonly number[] = [];
 const passedGates = savedRun ? gatesPassed(level, savedRun) : [];
 const barred = level.barredGates?.length ? new BarredGates(sim, { opened: savedRun ? [...(savedRun.opened ?? []), ...passedGates] : undefined, putBack: (id, woken) => putKeeperBack(id, woken),
   // (the fortress's rooms: the door behind him shuts at the alarm. `battles` is made further down and asked from the first step on)
-  alarm: (id) => battles.roomAlarm(id),
+  alarm: (id) => battles.roomAlarm(id), waits: (id) => !!seasons?.waitsAway(id),
   // the temple's gate waits until the garden is won, not only for its four by name; a run that has it open already keeps it
   held: (id) => (court && id === courtGate?.id && court.GARDEN_GROUPS_ON.on && !gardenWon() ? court.GARDEN_GATE_HELD : NOBODY_HOLDS), staysOpen: [...passedGates, ...(courtGate && court?.GARDEN_GROUPS_ON.on ? [courtGate.id] : [])],
 }) : null;

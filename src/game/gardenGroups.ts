@@ -207,6 +207,8 @@ export interface GardenGroupsBattle extends GardenBattle {
   openers(): readonly GardenNext[];
   /** After a death has put the level's people back (worldReset.ts does so AFTER `rewind`): the keepers of the seasons he has won go again. */
   settle(): void;
+  /** Is this the Lady, who waits behind autumn's gate, off her post, until autumn opens? (`BarredGatesOptions.waits`) */
+  waitsAway(id: number): boolean;
 }
 
 /** One on his way to his post, over `path`; if `dropSecs > 0`, the first leg (`path[0] -> path[1]`) is a real DROP_S wall drop before running the rest; the last leg is an arc where `leaps`. */
@@ -1822,6 +1824,7 @@ export function createGardenGroupsBattle(opts: GardenGroupsOptions): GardenGroup
     upcoming,
     openers,
     settle,
+    waitsAway: (id) => !ladyOut && id === stage.entrances[3][0].id,
     onStep(out, ctx) {
       stepLeaving(ctx.dt);
       payForMains(ctx);
