@@ -232,7 +232,8 @@ export function snowSeams(terrain:Heightfield,blocked:(x:number,y:number,z:numbe
 // reaches at load. At draw time only move the two ends of the index
 // window; nothing is uploaded or rebuilt. Bounds include complete faces,
 // and the shader has already dissolved them before the distance cut.
-export function windowBank(mesh:T.Mesh,reach:number,across=false) {
+export type BankMesh=T.Mesh<T.BufferGeometry,T.Material> & { selectWindow?:(camera:T.Camera)=>boolean };
+export function windowBank(mesh:BankMesh,reach:number,across=false,early=false) {
   const g=mesh.geometry,index=g.index!,p=g.attributes.position,point=new T.Vector3();
   const strips=new Map<number,{bounds:T.Box3;indices:number[]}>();
   for(let j=0;j<index.count;j+=3) {
@@ -252,7 +253,7 @@ export function windowBank(mesh:T.Mesh,reach:number,across=false) {
   });
   strips.clear();
   const view=new T.Frustum(),matrix=new T.Matrix4();
-  mesh.onBeforeRender=(_renderer,_scene,camera)=>{
+  const select=(camera:T.Camera)=>{
     view.setFromProjectionMatrix(matrix.multiplyMatrices(camera.projectionMatrix,camera.matrixWorldInverse));
     let lo=index.count,hi=0;
     for(const w of windows) {
@@ -260,5 +261,10 @@ export function windowBank(mesh:T.Mesh,reach:number,across=false) {
       lo=Math.min(lo,w.start);hi=w.end;
     }
     g.setDrawRange(lo,Math.max(0,hi-lo));
+    return hi>lo;
   };
+  // On touch, a single bank spans the valley and the crosswise ridge.
+  // Reject an empty range before Three queues even a zero-triangle draw.
+  if(early)mesh.selectWindow=select;
+  else mesh.onBeforeRender=(_renderer,_scene,camera)=>select(camera);
 }

@@ -1,15 +1,57 @@
 import { expect, it } from 'vitest';
 import * as T from 'three';
 import type { Level } from '../../core/contract';
-import type { Heightfield } from '../../core/terrain';
+import { Heightfield, terrainFromFn } from '../../core/terrain';
+import { WalkingPaths } from './paths';
 import { canopy, gateWood, plantBanks, snowSeams, windowBank, type Copse } from './hillsideWood';
-import { hillsideCull, hillsideEnd, woodsMode } from './mountainside';
+import { hillsideCull, hillsideEnd, mountainside, woodsMode } from './mountainside';
 
 it('loads the light slopes on touch, preserving the meter and off switches',()=>{
   expect(woodsMode('',true)).toBe('light');
   expect(woodsMode('',false)).toBe('full');
   expect(woodsMode('?woods=1',true)).toBe('full');
   expect(woodsMode('?woods=0',false)).toBe('off');
+});
+
+it('keeps rooted, individually shaded cherry trees in one light draw per bank',()=>{
+  const terrain=new Heightfield(terrainFromFn(-110,-100,2,111,21,(x,z)=>
+    z< -98||z> -62?0:Math.max(0,Math.abs(x)-68)*2));
+  const level={paths:[{id:'sakura-maze'}],spawns:{enemies:[]},solids:[],zones:[],forts:[],decor:[]} as unknown as Level;
+  const paths=new WalkingPaths();
+  const light=mountainside(level,terrain,paths,true),full=mountainside(level,terrain,paths);
+  expect(light).toHaveLength(2);
+  const camera=new T.PerspectiveCamera(70,1,.1,500);
+  for(const bank of light) {
+    const g=bank.geometry;
+    // An empty bank must not be submitted. Turning back restores every
+    // matching strip, including after the first render of a second bank.
+    expect(bank.selectWindow).toBeDefined();
+    camera.position.set(0,45,-80);
+    const sign=Math.sign(g.attributes.position.getX(0));
+    camera.lookAt(-80*sign,45,-80);camera.updateMatrixWorld();
+    expect(bank.selectWindow!(camera)).toBe(false);
+    expect(g.drawRange.count).toBe(0);
+    camera.lookAt(80*sign,45,-80);camera.updateMatrixWorld();
+    expect(bank.selectWindow!(camera)).toBe(true);
+    expect(g.drawRange.count).toBeGreaterThan(0);
+    const {position,color,fanWash}=g.attributes;
+    let roots=0,rose=0,shade=0;
+    for(let i=0;i<position.count;i++) {
+      if(fanWash.getX(i)===1&&position.getY(i)<terrain.height(position.getX(i),position.getZ(i)))roots++;
+      if(fanWash.getX(i)>3&&color.getX(i)>.58&&color.getZ(i)>.22) {
+        if(fanWash.getX(i)>155)rose++;
+        if(fanWash.getX(i)<85)shade++;
+      }
+    }
+    expect(Math.min(roots,rose,shade)).toBeGreaterThan(0);
+    expect(g.index!.array.every(i=>i<position.count)).toBe(true);
+  }
+  const faces=(bank:typeof light)=>bank.reduce((n,m)=>n+m.geometry.index!.count/3,0);
+  expect(faces(light)).toBeLessThan(faces(full));
+  for(const bank of [full,light]) {
+    for(const m of bank)m.geometry.dispose();
+    bank[0].material.dispose();
+  }
 });
 
 it('scatters snow trees among maples over 30 m at the pass',()=>{
