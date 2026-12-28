@@ -4,8 +4,13 @@ import { nibPass } from '../ink/nib';
 import type { WalkingPaths } from './paths';
 import { groundLimit } from './treeFit';
 import { sprig } from './sprig';
-import { onCrag } from './cragHill';
-import { crownBank, plantBanks, windowBank } from './hillsideWood';
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
+import type { readForest } from './nature';
+
+type Kit=Awaited<ReturnType<typeof readForest>>;
+interface FirSite {x:number; y:number; z:number; h:number; dx:number; dz:number; ledge:boolean}
+import { CRAG_HILL, hillY, onCrag, stones } from './cragHill';
+import { crownBank, plantBanks, snowSeams, windowBank } from './hillsideWood';
 import { Rng } from '../../core/math';
 import type { Heightfield } from '../../core/terrain';
 import { createInkMaterial } from '../ink/material';
@@ -119,6 +124,18 @@ class Stand {
       }
     }
   }
+  // A single short twig, from inside the fork into the leaf mass. No
+  // second stroke back down the same trunk for each of its three tips.
+  private twig(start:T.Vector3,tip:T.Vector3,w:number) {
+    this.sunlight=1;this.tint.setHex(0x382321);
+    const k=this.xyz.length/3,angle=Math.atan2(tip.z-start.z,tip.x-start.x);
+    this.pt(tip.x,tip.y,tip.z,1);
+    for(let i=0;i<3;i++) {
+      const a=i*tau/3,r=w*Math.cos(a);
+      this.pt(start.x+r*Math.sin(angle),start.y+w*Math.sin(a),start.z-r*Math.cos(angle),.76);
+      this.tris.push(k,k+i+1,k+(i+1)%3+1);
+    }
+  }
   // Overlapping, bowed sprays wrap each branch tip. Every spray rolls
   // independently; light is measured from the centre of the whole tuft.
   private tuft(r:Rng,tip:T.Vector3,size:number,flat:number,ink:number,lit:number,count:number) {
@@ -188,7 +205,7 @@ class Stand {
         const a=spin+i*2.4,tip=fork.clone();
         if(i<3) {
           tip.add(new T.Vector3(w*.56*Math.cos(a),h*r.range(-.13,.03),w*.56*Math.sin(a)));
-          this.sweep(bend,fork,tip,h*.017);
+          this.twig(fork,tip,h*.024);
         } else tip.y+=.17*h;
         this.tuft(r,tip,w*.72,.86,ink,i*14-21,3);
       }
@@ -196,6 +213,7 @@ class Stand {
       return;
     }
     if(!cedar) {
+      if(z>500&&z<530&&x>126&&y<80)this.ledge(x,y,z,down.x,down.z,w*.41);
       const elbow=root.clone().lerp(bend,.5).add(new T.Vector3(.25,0,.29*Math.cos(spin)));
       this.sweep(root,elbow,bend,h*(hanging?.061:.037),.76);
       // Splayed roots grip the near rock either side of the bole. Carry
@@ -305,6 +323,87 @@ class Stand {
       this.pt(cx+span*Math.cos(u),cy+span*1.45,cz+span*Math.sin(u),1.7);
     }
   }
+  // Snow settles in several ragged clumps per bough. The underside is
+  // still dark wood and needles, not the back of a solid white skirt.
+  silver(r:Rng,x:number,y:number,z:number,h:number) {
+    const n=this.terrain.normal(x,z),spin=r.next()*tau;
+    const root=new T.Vector3(x-n.x,y-1.2,z-n.z);
+    const top=new T.Vector3(x+n.x*h*.13,y+h,z+n.z*h*.13);
+    this.sweep(root,root.clone().lerp(top,.47),top,.025*h);
+    for(let j=0;j<9;j++) {
+      const t=j/9,a=spin+2.4*j+r.range(-.3,.3),d=h*(.19-.15*t);
+      const start=root.clone().lerp(top,.4+.59*t);
+      const tip=start.clone().add(new T.Vector3(Math.cos(a)*d,-.047*h,Math.sin(a)*d));
+      this.twig(start,tip,h*.015);
+      this.tuft(r,tip,d*1.11,.68,0x93b7cd,20*t,2);
+    }
+    this.tuft(r,top,h*.071,1.93,0x93b7cd,32,3);
+    this.sunlight=0;
+  }
+  // A broken seam of slate, embedded in the cliff along its whole back
+  // edge. The shallow snow lip carries a family of different-aged pines.
+  shelf(r:Rng,x:number,y:number,z:number,h:number,nx:number,nz:number) {
+    const a=Math.atan2(nz,nx),dx=Math.cos(a),dz=Math.sin(a);
+    const span=r.range(2.7,4.3),depth=r.range(.84,1.5),cant=r.range(-.56,.56);
+    const point=(u:number,v:number)=>new T.Vector3(x+dx*v-dz*u,y+cant*u/span,z+dz*v+dx*u);
+    const chip=new Rng(Math.round(71*x+127*z));
+    this.sunlight=3;this.tint.setHex(0xffffff);
+    // Two draws at each of sixteen cuts preserve the old trees' seed.
+    for(let j=0;j<16;j++) {
+      const u=(j/7.5-1)*span,k=this.xyz.length/3;
+      const lip=depth*(1-1.66*(u/span)**2)*r.range(.61,1.39);
+      const end=point(u,-1.4),jut=point(u,lip),strata=point(u+chip.range(-.25,.25),lip*.76),heel=point(u,-1.8);
+      const edge=r.range(-.39,.26)+.16*Math.sin(u*1.8);
+      this.pt(end.x,end.y+.29,end.z,1);
+      this.pt(jut.x,jut.y+edge,jut.z,.88);
+      this.pt(strata.x,strata.y+edge-chip.range(.31,1.08),strata.z,.23);
+      this.pt(heel.x,heel.y-chip.range(1.1,2.6),heel.z,0);
+      if(j)for(const i of [0,1,2])this.tris.push(k+i-4,k+i-3,k+i,k+i,k+i-3,k+i+1);
+    }
+    this.sunlight=0;
+    for(const sign of [-1,1]) {
+      const p=point(span*sign*r.range(.39,.7),depth*.44);
+      this.silver(r,p.x,p.y,p.z,h*r.range(.3,.72));
+      const bush=point(span*sign*.29,depth*.79);
+      this.tuft(r,bush,.85,.88,0x93b7cd,4,6);this.sunlight=0;
+    }
+  }
+  // Small splinter of stone tied into a near-vertical wall. The pine's
+  // socket is behind the tip; the underside runs back under the wall.
+  ledge(x:number,y:number,z:number,dx:number,dz:number,w:number) {
+    const a=Math.atan2(dz,dx),b=this.xyz.length/3;
+    this.tint.setHex(0x535861);this.sunlight=1;
+    this.pt(x+dx*.29,y+.12,z+dz*.29,2.3);
+    this.pt(x-dx*1.55,y-w*2.2,z-dz*1.55,.48);
+    for(let i=0;i<7;i++) {
+      const t=a+i*tau/7,r=w*(1+.23*Math.sin(i*7.1+x)),k=b+2+i,next=b+2+(i+1)%7;
+      this.pt(x+Math.cos(t)*r-dx*.32,y-.32*r*(1+Math.sin(2*t)),z+Math.sin(t)*r-dz*.32,.74+.3*Math.sin(t));
+      this.tris.push(b,k,next,b+1,next,k);
+    }
+    this.sunlight=0;
+  }
+  // Preserve the complete Quaternius branch and needle geometry at the
+  // close overlooks. The same kit and texture are shared with the road.
+  model(site:FirSite,kit:Kit) {
+    const {x,y,z,h,dx,dz,ledge}=site,r=new Rng(Math.round(x*773+z*34917));
+    const parts=kit.variants.get(r.pick(['Pine_5','Pine_2','Pine_5','Pine_4']))!;
+    const spin=r.next()*tau,c=Math.cos(spin)*h,s=Math.sin(spin)*h;
+    const lean=ledge?1.24:.48;
+    const start=new T.Vector3(x-dx,y-1,z-dz),foot=new T.Vector3(x+dx*.36,y+.18,z+dz*.36);
+    this.sweep(start,foot,new T.Vector3(x+dx*(.36+lean*.51),y+.51*h,z+dz*(.36+lean*.51)),.03*h,.51);
+    for(const {geometry,material} of parts) {
+      const leaf=material.alphaTest>0,{position:p,uv}=geometry.attributes;
+      this.tint.setHex(leaf?0x354954:0x362b26);this.sunlight=leaf?2:1;
+      const base=this.xyz.length/3;
+      for(let j=0;j<p.count;j++) {
+        const t=p.getY(j),u=p.getX(j),v=p.getZ(j);
+        this.pt(foot.x+u*c-v*s+dx*lean*t,y+t*h*(.74+.26*t),foot.z+v*c+u*s+dz*lean*t,.7+.44*t,
+          leaf?uv.getX(j):.04,leaf?uv.getY(j):.04);
+      }
+      for(const i of geometry.index!.array)this.tris.push(base+i);
+    }
+    this.sunlight=0;
+  }
   // Deep, closed whorls on the near slope. Each needle skirt has its own
   // underside, irregular drooping tips and a separate overhanging snow cap.
   fir(r:Rng,x:number,y:number,z:number,h:number) {
@@ -383,13 +482,15 @@ class Stand {
     const g=new T.BufferGeometry();g.setAttribute('position',new T.Float32BufferAttribute(this.xyz,3));
     g.setAttribute('uv',new T.Float32BufferAttribute(this.uv,2));g.setAttribute('color',new T.Float32BufferAttribute(this.color,3));
     g.setAttribute('fanWash',new T.BufferAttribute(new Uint8Array(this.wash),1));g.setIndex(this.tris);g.computeVertexNormals();
+    // The mesh has copies of its own, and a bank may live on, held by the ink's functions: let its lists go.
+    this.xyz=[];this.color=[];this.uv=[];this.tris=[];this.wash=[];this.forks=undefined;
     const m=new T.Mesh(g,ink);m.name='Mountain grove';return m;
   }
 }
 
 // The ink runs out before the CPU stops submitting the stand.
 export const hillsideEnd=138;
-export const hillsideCull=hillsideEnd+5;
+export const hillsideCull=hillsideEnd+1;
 
 // Only steep slide faces can take a bole below the upper shoulder.
 // The three dense stands share a seed; the lighter stretches each have
@@ -447,7 +548,8 @@ export function looseSlope(d:Decor) {
   return reaches.some(b=>z>b.lo&&z<b.hi&&x>b.left&&x<b.right&&y>=b.foot&&y<=b.crest+19);
 }
 
-export function mountainside(level:Level,terrain:Heightfield,paths:WalkingPaths,light=false,covered=new Set<Decor>()) {
+export function mountainside(level:Level,terrain:Heightfield,paths:WalkingPaths,light=false,covered=new Set<Decor>(),
+  dressBanks:((kit:Kit)=>void)[]=[],rockGrain?:T.Texture) {
   if(!level.paths?.some(p=>p.id==='sakura-maze'))return [];
   // The cave roof is walkable ice over a steep drop. Its solid is not
   // climbable, so a slope test alone plants the stables' firs on the ice.
@@ -493,7 +595,7 @@ export function mountainside(level:Level,terrain:Heightfield,paths:WalkingPaths,
   const omitted=new Stand(terrain);
   const original=new Rng(60609),sin=Math.sin;
   if(!light)for(const {lo,hi,left,right,foot,crest,season,seed,spacing=2.9,maxSlope=season==='snow'?80:73} of reaches) {
-    if(seed&&crownBank(left,lo)&&crownBank(right,hi-1))continue;
+    if(season==='snow'||seed&&crownBank(left,lo)&&crownBank(right,hi-1))continue;
     const r=seed?new Rng(seed):original;
     for(let row=lo;row<hi;row+=spacing)for(let col=left;col<right;col+=spacing) {
       const x=col+r.range(-1.22,1.22),z=row+r.range(-1.22,1.22),y=terrain.height(x,z);
@@ -510,10 +612,6 @@ export function mountainside(level:Level,terrain:Heightfield,paths:WalkingPaths,
       const s=occupied(x,z)||onCrag(x,z)||!aboveShelf(x,y,z)||crownBank(x,z)?omitted:stand(x,z);
       const h=(ridge?6.9:7.4)*r.range(.74,1.27)*(1+.16*fold)*(1-.48*fringe);
       const red=season==='autumn',sakura=season==='cherry';
-      if(season==='snow') {
-        s.evergreen(r,x,y,z,h*(ridge?1.39:1.66),true);
-        continue;
-      }
       if(season==='pine'&&r.chance(.74)) {
         s.evergreen(r,x,y,z,h*1.15);
         continue;
@@ -541,6 +639,18 @@ export function mountainside(level:Level,terrain:Heightfield,paths:WalkingPaths,
   // Sample whole trees, not individual faces. Keep the desktop random
   // streams independent and the touch silhouettes fixed at every range.
   const touch=new Rng(40731);
+  const models=new Map<Stand,FirSite[]>();
+  function snowTree(s:Stand,x:number,y:number,z:number,h:number,full:boolean,ledge=false) {
+    const {x:dx,z:dz}=terrain.normal(x,z);
+    const r=new Rng(Math.round(x*773+z*34917));
+    if(full&&(z<540||z>700)) {
+      if(ledge&&z<540&&x<126)s.shelf(r,x,y,z,h,dx,dz);
+      s.silver(r,x,y,z,h);
+    } else if(full) {
+      let list=models.get(s);if(!list)models.set(s,list=[]);
+      list.push({x,y,z,h,dx,dz,ledge});
+    } else s.silver(r,x,y,z,h);
+  }
   plantBanks(level,terrain,blocked,({x,y,z,w,ink,frost,height,pine,snowy,hanging,sapling})=>{
     if(light&&!touch.chance(snowy?.63:.52))return;
     const east=x>0;
@@ -556,10 +666,13 @@ export function mountainside(level:Level,terrain:Heightfield,paths:WalkingPaths,
       // Dwarf trees on the near lip. The bare forks need no floating
       // tuft at their roots when silhouetted against the sky.
       const lip=z>557&&z<699&&y<99&&(x>95||x< -52);
-      if(pine)s.fir(r,x,y,z,lip?Math.min(height,6.2+(y-78)*.29):height);
+      if(!light&&pine) {
+        const near=x<0&&z>651&&z<690&&x> -76&&y<113;
+        snowTree(s,x,y,z,lip?Math.min(height,6.2+(y-78)*.29):height,near);
+      } else if(pine)s.fir(r,x,y,z,lip?Math.min(height,6.2+(y-78)*.29):height);
       else {
         s.winterFork(r,x,y,z,height*.85);
-        if(!lip)s.copse(r,x,y-.6,z,w*.83,ink,1);
+        if(light&&!lip)s.copse(r,x,y-.6,z,w*.83,ink,1);
       }
       return;
     }
@@ -580,12 +693,30 @@ export function mountainside(level:Level,terrain:Heightfield,paths:WalkingPaths,
     if(pine)s.evergreen(r,x,y,z,height,frost>.61);
     else if(height)s.copse(r,x,y+w*.3,z,w*.88,ink,frost);
   },!light);
+  const headland=new Stand(terrain);
+  if(!light) {
+    const guard=level.spawns.enemies.flatMap(e=>[e.pos,...e.patrol??[]]);
+    for(const p of level.checkpoints??[])if(p.shrine)guard.push(p.pos);
+    const buried=stones(level,terrain);
+    snowSeams(terrain,(x,y,z)=>blocked(x,y,z)||guard.some(p=>(x-p.x)**2+(y-p.y)**2+(z-p.z)**2<100),
+      (x,y,z,h,full,ledge)=>{
+        // As with the existing Watch trees, anchor to the *drawn* crag,
+        // not to the old plateau (sometimes 18 m above its new slope).
+        if(onCrag(x,z)) {
+          y=hillY(x,z,y,buried(x,z));
+          if(blocked(x,y,z)||guard.some(p=>(x-p.x)**2+(y-p.y)**2+(z-p.z)**2<100))return;
+        }
+        const bank=z<540?headland:banks.get(x>0);
+        if(bank)snowTree(bank,x,y,z,h,full,ledge);
+      });
+  }
   // Three pockets on the lip above the lantern road. The wall beneath
   // them is intentionally bare and the trail's archers keep their view.
   const eastBank=banks.get(true);
   if(eastBank)for(const [x,z,h] of [[116,659,4.4],[114.1,664,3.6],[115.7,671,5.6]]) {
     const y=terrain.height(x,z),r=new Rng(31*z);
     if(y<77||terrain.slopeDeg(x,z)<53||paths.overlaps(x,z,6)||!clear(x,y,z)||occupied(x,z))continue;
+    if(!light) {snowTree(eastBank,x,y,z,h,true);continue;}
     eastBank.fir(r,x,y,z,h);
     for(const offset of [-1.1,1.3]) {
       const v=z+offset;
@@ -596,7 +727,7 @@ export function mountainside(level:Level,terrain:Heightfield,paths:WalkingPaths,
   // is a high, cut-off shelf. The lower trees root in the rock above the
   // bamboo, not on the yard floor or in its four lines of sight.
   const westBank=banks.get(false);
-  if(westBank) {
+  if(light&&westBank) {
     const r=new Rng(718054);
     const fir=(x:number,z:number,h:number,low:number)=>{
       const y=terrain.height(x,z);
@@ -619,6 +750,9 @@ export function mountainside(level:Level,terrain:Heightfield,paths:WalkingPaths,
   // On the lower bank, tie the isolated marks together with low, soft
   // brush. No boles or collision on the fringe below the timber line.
   for(const d of level.decor) {
+    // Tiny orange maple sprays, not trees. Their forks start below the
+    // snow skin of the reshaped Watch crag, leaving just the tips in air.
+    if(d.kind==='maple'&&d.tag==='shrub'&&d.pos.y>CRAG_HILL.from&&onCrag(d.pos.x,d.pos.z))covered.add(d);
     if(d.tag!=='slope')continue;
     const {x,z}=d.pos,y=terrain.height(x,z);
     if(light&&(d.kind==='bamboo'||d.kind==='maple'||d.kind==='blossom')&&cells.has(key(x,z)))covered.add(d);
@@ -630,16 +764,20 @@ export function mountainside(level:Level,terrain:Heightfield,paths:WalkingPaths,
   if(!stands.size&&!banks.size)return [];
   const ink=createInkMaterial({color:0xffffff,vertexColors:true,side:T.DoubleSide,foliage:true,scale:.52});
   const stamp=ink.map=stipple();ink.alphaTest=.38;
-  const leaves=spray();
+  const leaves=spray(),needles={value:stamp as T.Texture};
   ink.addEventListener('dispose',()=>{stamp.dispose();leaves.dispose();});
   const brush=ink.onBeforeCompile,inkPass=nibPass(ink);
   ink.onBeforeCompile=(shader,renderer)=>{
     brush.call(ink,shader,renderer);
     shader.uniforms.inkPass=inkPass;
     shader.uniforms.leafPrint={value:leaves};
-    shader.fragmentShader='uniform bool inkPass; uniform sampler2D leafPrint;\n'+shader.fragmentShader.replace('#include <alphatest_fragment>',`
+    shader.uniforms.needlePrint=needles;
+    shader.uniforms.slateGrain={value:rockGrain??stamp};
+    shader.fragmentShader='uniform bool inkPass; uniform sampler2D leafPrint, needlePrint, slateGrain;\n'+shader.fragmentShader.replace('#include <alphatest_fragment>',`
       float leafLight=0.;
-      if(vFanWash>2.) {
+      bool kitPine=vFanWash>1.5&&vFanWash<2.5;
+      if(kitPine)diffuseColor.a=texture2D(needlePrint,vMapUv).a;
+      if(vFanWash>3.5) {
         // Select the print by range. Derivatives across grazing facets
         // would average a whole cluster into one opaque pointed streak.
         vec2 uv=vec2((vMapUv.x-.16)/.84,vMapUv.y);
@@ -668,13 +806,38 @@ export function mountainside(level:Level,terrain:Heightfield,paths:WalkingPaths,
       float bank=texture2D(inkMap,inkPos.xz*.014).r;
       float mist=(1.-smoothstep(12.,44.,basin+bank*10.))*(.10+.13*bank);
       if(vFanWash>.5) {
-        if(vFanWash>2.) {
+        if(kitPine) {
+          float up=normalize(cross(dFdx(inkPos),dFdy(inkPos))).y;
+          float dust=texture2D(inkMap,inkPos.xz*.15+inkPos.y*.08).r;
+          outgoingLight=mix(vec3(.014,.044,.052),vec3(.84,.91,1.),smoothstep(.04,.65,up+.54*(dust-.5)));
+        } else if(vFanWash>2.5&&vFanWash<3.5) {
+          // Continue the Watch cliff's wind, fractures and snow line
+          // across the shelf, using the same field as pigment.ts.
+          vec3 p=inkPos;
+          vec2 wind=texture2D(slateGrain,vec2(p.x*.027+p.z*.019,p.y*.025-p.z*.006)).rg;
+          vec2 face=vec2(p.x+p.z,p.y);
+          vec2 f=texture2D(slateGrain,face*.104).rg;
+          float grain=f.r-.5, pool=.62*grain+.38*(texture2D(slateGrain,face*.187).g-.5);
+          float drift=.39*p.y+.093*p.x-.079*p.z+.58*pool+.22*grain+1.84*wind.r;
+          float fault=.31*p.x+.22*p.z-.09*p.y+.42*f.g+.76*wind.g;
+          float seam=fract(drift+.34*abs(fract(fault)-.5)+.47*floor(fault));
+          float tooth=texture2D(slateGrain,face*.51).r-.5;
+          float snow=smoothstep(.54,.76,vColor.r+.6*pool+.25*(wind.g-.5)+.18*seam+.44*tooth);
+          vec3 slate=vec3(.72,.85,1.04)*(.042+.15*pool+.06*smoothstep(.01,.095,seam)+.09*tooth);
+          outgoingLight=mix(slate,vec3(.82,.9,.96),snow)*(.96+.35*grain);
+        } else if(vFanWash>3.5) {
           // Same pigments as the valley scions. Carry the top-light
           // around each branch instead of shading separate facets.
           vec3 grain=texture2D(inkMap,inkPos.xz*.18+inkPos.y*vec2(.14,.07)).rgb;
           float sun=smoothstep(.12,1.,vFanWash/255.+.54*(grain.r-.5)+1.15*(leafLight-.5));
           vec3 dusk=vec3(.009,.035,.024),light=vec3(.21,.43,.055)*(vColor.g*2.+.76);
-          if(vColor.r>vColor.g*1.6) {
+          if(vColor.b>vColor.g&&vColor.r>.2) {
+            dusk=vec3(.018,.045,.052);light=vec3(.91,.94,1.);
+            sun=smoothstep(.11,.96,sun);
+            float watch=1.-smoothstep(536.,560.,inkPos.z);
+            dusk=mix(dusk,vec3(.003,.039,.027),watch);
+            sun=mix(sun,smoothstep(.21,.98,sun),watch);
+          } else if(vColor.r>vColor.g*1.6) {
             float gold=smoothstep(.04,.26,vColor.g+grain.r*.23-.12+.27*(leafLight-.5));
             dusk=mix(vec3(.115,.004,.003),vec3(.24,.021,.003),gold);
             light=mix(vec3(1.,.06,.009),vec3(1.,.42,.045),gold);
@@ -695,9 +858,25 @@ export function mountainside(level:Level,terrain:Heightfield,paths:WalkingPaths,
     `);
   };
   const meshes=Array.from(stands.values(),s=>s.mesh(ink));
-  for(const s of banks.values()) {
-    const bank=s.mesh(ink);
-    windowBank(bank,hillsideCull);meshes.push(bank);
+  const groves=[...banks.values()];
+  if(!light)groves.push(headland);
+  for(const s of groves) {
+    const bank=s.mesh(ink),across=s===headland;
+    windowBank(bank,hillsideCull,across);meshes.push(bank);
+    const sites=models.get(s);
+    if(sites)dressBanks.push(kit=>{
+      // Still in the existing load barrier. Grow into the same submission
+      // as the bank, with the same ink shader and distance window.
+      const part=kit.variants.get('Pine_1')!.find(p=>p.material.alphaTest>0)!;
+      needles.value=(part.material as T.MeshLambertMaterial).map!;
+      const full=new Stand(terrain);
+      for(const site of sites)full.model(site,kit);
+      const original=bank.geometry,added=full.mesh(ink).geometry;
+      bank.geometry=mergeGeometries([original,added]);
+      bank.geometry.boundingBox=original.boundingBox;bank.geometry.computeBoundingBox();
+      windowBank(bank,hillsideCull,across);
+      original.dispose();added.dispose();
+    });
   }
   stands.clear();banks.clear();
   return meshes;
