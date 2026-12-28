@@ -145,9 +145,7 @@ export function prepareGardenGroupDoors(level: Level): GardenGroupsSetup | null 
   level.solids = level.solids.filter((s) => !all.has(s));
   // THE BUTCHER's POST IS HIS NICHE (the level has him in the yard behind the gate): there he stands at a load, after a death and as the battle starts over, and he would walk off to any other
   const butcher = stage.entrances[1][0];
-  // THE LADY's POST IS THE ROOM BEHIND AUTUMN's GATE, out of which her scene has her come: the level has her on the pagoda's balcony, where shutters hid her until autumn. It is open in every season now, and he would meet her there in spring
-  const lady = stage.entrances[3][0], room = stage.doors[3];
-  level.spawns.enemies = level.spawns.enemies.map((e) => (e.id === butcher.id ? { ...e, pos: copy3(butcher.from), yaw: butcher.yaw } : e.id === lady.id ? { ...e, pos: copy3(room.inside), yaw: room.yaw } : e));
+  level.spawns.enemies = level.spawns.enemies.map((e) => (e.id === butcher.id ? { ...e, pos: copy3(butcher.from), yaw: butcher.yaw } : e));
   // THE FOOT OF THE STEPS BEGINS IT TOO: the Shogun's scene chains into spring, and after a death the same place opens it again (gardenOpening.ts), but the level's mark begins some metres farther in
   const battle = level.battles?.find((b) => b.groupId === stage.groupId);
   if (battle?.starts) {
@@ -1319,6 +1317,7 @@ export function createGardenGroupsBattle(opts: GardenGroupsOptions): GardenGroup
   /** A season opens: its first keeper comes in, its door opens if he or any of them comes through it, and `called`, whoever the runner lets in with him. */
   function begin(act: Season, called: readonly { ids: readonly number[]; caster?: number }[]): void {
     needReturn = false;
+    if (act === 3) ladyToPost();
     if (act === 1) {
       // Unified Spring opening + Butcher leap right at the start (Captain 7b5b3975).
       openSpring(called);
@@ -1709,10 +1708,31 @@ export function createGardenGroupsBattle(opts: GardenGroupsOptions): GardenGroup
     Object.assign(man, { yaw: butcher.yaw });
     opts.placed?.(man.id);
   }
+  /** THE LADY WAITS BEHIND AUTUMN's GATE until autumn opens. Her post is and stays the pagoda's balcony (her class keeps what it is made with, and fights by it), but its shutters hid her there, and it is open in every season now (the user, 28 Dec): he would meet her in spring. */
+  let ladyOut = false;
+  /** false while the garden is being made: nothing has been drawn yet, and who hears `placed` is not there either */
+  let made = false;
+  function seatLady(): void {
+    const she = ladyOut ? undefined : inSim(stage.entrances[3][0].id), { inside, yaw } = stage.doors[3];
+    if (!she || !(she.hp() > 0)) return;
+    if (made && dist3(she.pos, inside) > 0.5) opts.placed?.(she.id);
+    put(she, inside);
+    Object.assign(she, { yaw });
+  }
+  /** Autumn opens: she is at her post, as if she had waited there; her scene takes her from it. */
+  function ladyToPost(): void {
+    const { id } = stage.entrances[3][0], post = sim.level.spawns.enemies.find((e) => e.id === id), she = ladyOut ? undefined : inSim(id);
+    ladyOut = true;
+    if (!she || !post) return;
+    put(she, post.pos);
+    Object.assign(she, { yaw: post.yaw });
+    opts.placed?.(id);
+  }
   /** The keepers of the seasons he has won are not there. (The runner expects none of them: setClearedActs.) */
   function settle(): void {
     const gone = new Set(SEASONS.filter(isWon).flatMap((g) => stage.entrances[g].map((e) => e.id)));
     remove(new Set(sim.actors.filter((a) => a.faction === 'enemy' && gone.has(a.id))));
+    seatLady();
   }
   /** All four are shut, at the start and as it starts over. (But not on a living player who stands in one as the battle starts over without his death: it shuts behind him, or he would be locked in.) */
   function setDoors(): void {
@@ -1748,6 +1768,7 @@ export function createGardenGroupsBattle(opts: GardenGroupsOptions): GardenGroup
     atGate = [];
     springOpened = wonSeasons >= 1;
     lampsCame = false;
+    ladyOut = false;
     wisps?.reset(context()); // (it ends them first)
     remove(new Set(sim.actors.filter((a) => a.faction === 'enemy' && (latecomers.has(a.id) || (isWisp(a) && a.groupId === groupId)))));
     settle();
@@ -1763,6 +1784,7 @@ export function createGardenGroupsBattle(opts: GardenGroupsOptions): GardenGroup
 
   battles.setClearedActs(groupId, wonSeasons);
   settle();
+  made = true;
   if (shutterSolids.length) opts.onShutterChange?.(shutterState);
   hallOpen = hallWanted = wonSeasons >= 3;
   if (hallSolids.length) opts.onMapleHallOpen?.(hallOpen);
@@ -1834,6 +1856,7 @@ export function createGardenGroupsBattle(opts: GardenGroupsOptions): GardenGroup
       if (!entrance.active) handBack();
       stepWisps(ctx);
       stepShutter(ctx.dt);
+      seatLady();
       if (hallOpen && !hallWanted) setHall(false);
       stepDoors(ctx.dt); // (last: whoever has come or gone in this step has)
       stepLamps();

@@ -46,7 +46,8 @@ describe("the garden's gates in its scenes", () => {
     const player = components.createPlayer(sim, level) as Player;
     components.spawnEnemies(sim, level);
     prepareNav(sim.physics);
-    const garden = (made.garden = createGardenGroupsBattle({ sim, setup, battles, spawn, wonSeasons: g - 1 }));
+    // (`placed`: main.ts has nobody to tell while the garden is being made, and its page never came up when it was told)
+    const garden = (made.garden = createGardenGroupsBattle({ sim, setup, battles, spawn, wonSeasons: g - 1, placed: () => { if (!made.garden) throw new Error('placed, while the garden is being made'); } }));
     barred.restore();
     /** `skip`: he presses jump in this step */
     const step = (skip = false): void => {
@@ -175,6 +176,10 @@ describe("the garden's gates in its scenes", () => {
         if (!she) bad.push('the Lady is not in the garden at all');
         else for (const [x, z, h] of [[7, 5, 6.3], [-2, 0, 6.3], [2.5, 0.5, 1.6], [15, 14, 1.6], [41.5, 31.5, 1.6]]) if (ph.lineOfSight({ x: px + x, y: y + h, z: pz + z }, { x: she.pos.x, y: she.pos.y + 1.4, z: she.pos.z })) bad.push(`the Lady is seen from (${x}, ${z})`);
       }
+      if (before && she) { const { x, z } = p.setup.stage.doors[3].inside; if (Math.hypot(she.pos.x - x, she.pos.z - z) > 0.6) bad.push("the Lady is not behind autumn's gate"); }
+      // (her class fights by the place she was made at: moved behind the gate, she did not cast once in 90 s)
+      const post = (she as unknown as { post?: { x: number; y: number; z: number } } | undefined)?.post;
+      if (she && !(post && Math.abs(post.x - px - 8.7) < 0.1 && Math.abs(post.z - pz - 7.3) < 0.1 && post.y > y + 4)) bad.push("the Lady's post is not the pagoda's balcony");
       return bad;
     };
     for (const g of [1, 2, 3, 4, 5] as const) {
