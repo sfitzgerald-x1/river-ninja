@@ -2,7 +2,7 @@ import { expect, it } from 'vitest';
 import * as T from 'three';
 import type { Level } from '../../core/contract';
 import type { Heightfield } from '../../core/terrain';
-import { canopy, plantBanks, windowBank, type Copse } from './hillsideWood';
+import { canopy, plantBanks, snowSeams, windowBank, type Copse } from './hillsideWood';
 import { hillsideCull, hillsideEnd, woodsMode } from './mountainside';
 
 it('loads the light slopes on touch, preserving the meter and off switches',()=>{
@@ -94,15 +94,28 @@ it('gives each watch crown its own root clear of the guard, shrine and patrol',(
   expect(plant(80,true)).toHaveLength(0);
 });
 
-it('only cuts fully faded reaches, including triangles that straddle a strip boundary',()=>{
+it('keeps the winter seams on high rock and the gallery clear under the pines',()=>{
+  const terrain={height:(x:number,z:number)=>z>700?x>0?87:104:81,slopeDeg:()=>82} as unknown as Heightfield;
+  const trees:T.Vector3[]=[];
+  snowSeams(terrain,x=>x<0,(x,y,z)=>trees.push(new T.Vector3(x,y,z)));
+  expect(trees.some(p=>p.x<60&&p.z>702)).toBe(true);
+  expect(trees.some(p=>p.x>90&&p.z<530)).toBe(true);
+  expect(trees.every(p=>p.x>=0&&(p.z>540||p.x<=100||p.x>=116||p.y>=86))).toBe(true);
+  snowSeams(terrain,()=>true,()=>{throw Error('planted in a keep-out');});
+});
+
+it.each([false,true])('only cuts fully faded reaches, even across strip boundaries (cross-cliff %s)',across=>{
   const g=new T.BufferGeometry(),mesh=new T.Mesh(g,new T.MeshBasicMaterial());
   g.setAttribute('position',new T.Float32BufferAttribute([
     -1,-1,-400,1,-1,-400,0,1,-400, -1,-1,-150,1,-1,-137,0,1,-137,
   ],3));g.setIndex([0,1,2,3,4,5]);
-  windowBank(mesh,hillsideCull);
+  if(across)g.rotateY(Math.PI/2);
+  windowBank(mesh,hillsideCull,across);
   const camera=new T.PerspectiveCamera(60,1,.1,500);
+  if(across)camera.rotateY(Math.PI/2);
   const draw=(z:number)=>{
-    camera.position.z=z;camera.updateMatrixWorld();
+    if(across)camera.position.x=z;else camera.position.z=z;
+    camera.updateMatrixWorld();
     mesh.onBeforeRender({} as T.WebGLRenderer,new T.Scene(),camera,g,mesh.material,new T.Group());
     return Array.from(g.index!.array.slice(g.drawRange.start,g.drawRange.start+g.drawRange.count));
   };
