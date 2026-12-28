@@ -38,15 +38,13 @@ export const PAGODA = {
   free: 3,
   /** THE WAY UP: door and stair lie in one line, from `z0` to the upper room's north wall, so that the camera behind him follows without a turn */
   stair: { x0: -3.3, x1: 3.5, z0: 1.4, steps: 17 },
-  door: { head: 71.4, /** no solid has this tag any more: the door stands open in every season (the user, 28 Dec) */ tag: 'pagoda-door' },
+  door: { head: 71.4 },
   upperDoor: { z0: -3.6, z1: -1, head: 75.765 },
   /** along the stairwell's south edge, over the stair only: from the stair's foot to the east wall he may drop or jump through */
   wellRail: { high: 0.9, thick: 0.15 },
   /** LOW: the archers shoot over it (their bow is at 1.35; at 0.95 it cost them a tenth of the way), and the camera looks over it from his shoulder, 1.5 m over
    *  his feet: with the handrail at 1.5 to 1.65 the lens jumped to his back wherever he stood beside it */
   rail: { thick: 0.2, sill: 0.3, hand: [0.6, 0.7] as [number, number] },
-  /** none stand any more: the balcony is open over its railing in every season (the user, 28 Dec) */
-  shutter: { tag: 'pagoda-shutter', thick: 0.2, under: 0.2 },
 } as const;
 
 export const ARROW_WALK = {

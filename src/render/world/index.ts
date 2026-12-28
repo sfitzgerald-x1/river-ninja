@@ -67,7 +67,7 @@ import { isPortalPost, matchingPost, portalPosts } from './portal';
 import { treeSight } from './foliageFade';
 import { SwingGate } from './gate';
 import type { SealSeason } from './gardenSeal';
-import { courtStands, PAGODA } from '../../world/journey/palace/courtData';
+import { courtStands } from '../../world/journey/palace/courtData';
 import { SealedRooms } from './sealedRoom';
 import { CourtBars } from './palaceGates';
 import { VillageGates } from './villageGates';
@@ -590,7 +590,7 @@ export class InkWorldRenderer implements WorldRenderer {
       if(shafts.has(s)) continue;
       // (the run on the gate tops: these pieces lie inside the drawn beams and only carry the player)
       if(s.tag==='torii-top'||tomb?.parts.has(s)||(memorial && isMemorial(s))||summerFork?.parts.has(s)) continue;
-      if(gardenArt && (gardenArt.leafGroup(s.tag)||s.tag===gardenArt.DOOR_PARTS.shutter||s.tag===PAGODA.door.tag||s.tag===PAGODA.shutter.tag)) {
+      if(gardenArt && (gardenArt.leafGroup(s.tag)||s.tag===gardenArt.DOOR_PARTS.shutter)) {
         gardenDoors.push(s); continue;
       }
       if(gardenArt && s.tag?.startsWith('garden-hall-')) { mapleParts.push(s); continue; }
@@ -1115,7 +1115,6 @@ export class InkWorldRenderer implements WorldRenderer {
   setGardenShutterOpen(open:boolean|'closing') { this.cue('shutter', () => this.gardenCues?.setShutterOpen(open)); }
   setGardenDoorOpen(group:1|2|3|4,open:boolean|'waiting'|'closing') { this.cue(`door ${group}`, () => this.gardenCues?.setGateOpen(open,group)); }
   setGardenSeal(season:SealSeason,strength:number) { this.cue(`season ${season}`, () => this.seal?.set(season,strength)); }
-  setPagodaOpen(open:boolean|'closing') { this.cue('pagoda', () => this.gardenCues?.setPagodaOpen(open)); }
   setMapleHallOpen(open:boolean) { this.cue('maple hall', () => this.mapleScreens?.setOpen(open)); }
   setPagodaLit(lit:boolean) { this.cue('lamps', () => this.gardenCues?.setLit(lit)); }
 
