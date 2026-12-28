@@ -2,7 +2,7 @@ import { expect, it } from 'vitest';
 import * as T from 'three';
 import type { Level } from '../../core/contract';
 import type { Heightfield } from '../../core/terrain';
-import { canopy, plantBanks, snowSeams, windowBank, type Copse } from './hillsideWood';
+import { canopy, gateWood, plantBanks, snowSeams, windowBank, type Copse } from './hillsideWood';
 import { hillsideCull, hillsideEnd, woodsMode } from './mountainside';
 
 it('loads the light slopes on touch, preserving the meter and off switches',()=>{
@@ -32,6 +32,30 @@ it('blends the spring growth across the pond exit without planting the bamboo ap
   expect(trees.every(t=>t.z>-200&&(t.x< -58||t.x>67))).toBe(true);
   expect(trees.some(t=>t.ink>=0xd00000)).toBe(true);
   expect(trees.some(t=>t.ink<0xd00000)).toBe(true);
+});
+
+it('keeps raised spring roots outside the pond and mixes blossom with green shoots',()=>{
+  const bank={height:()=>43,slopeDeg:()=>60} as unknown as Heightfield;
+  const trees:Copse[]=[];
+  plantBanks({spawns:{enemies:[]}} as unknown as Level,bank,(_x,_y,z)=>z>59,t=>trees.push(t),true);
+  expect(trees.every(t=>t.height>0&&Math.abs(t.x)>19)).toBe(true);
+  expect(trees.some(t=>t.ink>=0xd00000)).toBe(true);
+  expect(trees.some(t=>t.sapling&&t.ink<0xd00000)).toBe(true);
+});
+
+it('links the two gate hills without planting the maze, moat floor or protected openings',()=>{
+  const slope={height:(x:number)=>x>110?9:27,slopeDeg:(x:number)=>x< -95?20:66} as unknown as Heightfield;
+  const trees:Copse[]=[];
+  gateWood(slope,(_x,_y,z)=>z< -215,t=>trees.push(t));
+  expect(trees.every(t=>t.x>=-95&&t.x<=110&&t.z>=-215&&t.y===27)).toBe(true);
+  for(const side of [-1,1]) {
+    const hill=trees.filter(t=>side*t.x>50);
+    expect(hill.some(t=>t.ink>=0xd00000)).toBe(true);
+    expect(hill.some(t=>t.ink<0xd00000)).toBe(true);
+  }
+  const cliff=trees.filter(t=>t.x>=-47&&t.x<71);
+  expect(cliff.length).toBeGreaterThan(0);
+  expect(cliff.every(t=>t.z< -171&&t.z> -185&&t.height<4)).toBe(true);
 });
 
 it('keeps the ford and its bamboo floor clear below the summer woods',()=>{
