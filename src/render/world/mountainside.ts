@@ -10,7 +10,7 @@ import type { readForest } from './nature';
 type Kit=Awaited<ReturnType<typeof readForest>>;
 interface FirSite {x:number; y:number; z:number; h:number; dx:number; dz:number; ledge:boolean}
 import { CRAG_HILL, hillY, onCrag, stones } from './cragHill';
-import { crownBank, plantBanks, snowSeams, windowBank } from './hillsideWood';
+import { crownBank, gateWood, plantBanks, snowSeams, windowBank } from './hillsideWood';
 import { Rng } from '../../core/math';
 import type { Heightfield } from '../../core/terrain';
 import { createInkMaterial } from '../ink/material';
@@ -240,6 +240,14 @@ class Stand {
       this.tuft(r,tip,w*.79*(1-.63*t),.73,0x214359,55*t-26,3);
     }
     this.tuft(r,top,w*.31,1.9,0x214359,32,4);
+    this.sunlight=0;
+  }
+  // Low, shaded sprays grow from the same fissure as the young tree.
+  // They ground the first line of trunks against the pale morning haze.
+  brushwood(r:Rng,x:number,y:number,z:number,w:number) {
+    const n=this.terrain.normal(x,z),size=w*.94;
+    const tip=new T.Vector3(x+n.x*size*.46,y+size*.16,z+n.z*size*.46);
+    this.tuft(r,tip,size,1.17,0x405839,-77,6);
     this.sunlight=0;
   }
   // Alternate four-sided caps with cheaper two-sided folds. Both carry
@@ -635,7 +643,7 @@ export function mountainside(level:Level,terrain:Heightfield,paths:WalkingPaths,
   // existing landmarks or their tile bounds. Preserve standalone slope
   // marks on phones except in cells now covered by a crown.
   const banks=new Map<boolean,Stand>(),cells=new Set<number>();
-  const blocked=(x:number,y:number,z:number)=>nearPath(x,z)||!!occupied(x,z)||!aboveShelf(x,y,z)||!clear(x,y,z);
+  const blocked=(x:number,y:number,z:number,brush=false)=>nearPath(x,z)||!!occupied(x,z)||(!brush&&!aboveShelf(x,y,z))||!clear(x,y,z);
   // Sample whole trees, not individual faces. Keep the desktop random
   // streams independent and the touch silhouettes fixed at every range.
   const touch=new Rng(40731);
@@ -697,6 +705,14 @@ export function mountainside(level:Level,terrain:Heightfield,paths:WalkingPaths,
   if(!light) {
     const guard=level.spawns.enemies.flatMap(e=>[e.pos,...e.patrol??[]]);
     for(const p of level.checkpoints??[])if(p.shrine)guard.push(p.pos);
+    gateWood(terrain,(x,y,z,brush)=>blocked(x,y,z,brush)||guard.some(p=>(x-p.x)**2+(z-p.z)**2<144),
+      ({x,y,z,height,w,ink,sapling})=>{
+        const bank=banks.get(x>70);
+        if(!bank)return;
+        const r=new Rng(Math.round(x*773+z*34917));
+        if(height)bank.tree(r,x,y,z,height,w,ink,false,false,sapling);
+        if(y<38)bank.brushwood(r,x,y,z,w);
+      });
     const buried=stones(level,terrain);
     snowSeams(terrain,(x,y,z)=>blocked(x,y,z)||guard.some(p=>(x-p.x)**2+(y-p.y)**2+(z-p.z)**2<100),
       (x,y,z,h,full,ledge)=>{
@@ -753,6 +769,10 @@ export function mountainside(level:Level,terrain:Heightfield,paths:WalkingPaths,
     // Tiny orange maple sprays, not trees. Their forks start below the
     // snow skin of the reshaped Watch crag, leaving just the tips in air.
     if(d.kind==='maple'&&d.tag==='shrub'&&d.pos.y>CRAG_HILL.from&&onCrag(d.pos.x,d.pos.z))covered.add(d);
+    // Only the decorative high fronds on the sheer south bank of the
+    // moat. No cover zones or brush beside the player's route.
+    if(!light&&d.kind==='grass'&&(d.tag==='shrub'||d.tag==='fern')&&d.pos.x> -47&&d.pos.x<7&&
+      d.pos.z> -185&&d.pos.z< -171&&d.pos.y>17)covered.add(d);
     if(d.tag!=='slope')continue;
     const {x,z}=d.pos,y=terrain.height(x,z);
     if(light&&(d.kind==='bamboo'||d.kind==='maple'||d.kind==='blossom')&&cells.has(key(x,z)))covered.add(d);
@@ -831,7 +851,17 @@ export function mountainside(level:Level,terrain:Heightfield,paths:WalkingPaths,
           vec3 grain=texture2D(inkMap,inkPos.xz*.18+inkPos.y*vec2(.14,.07)).rgb;
           float sun=smoothstep(.12,1.,vFanWash/255.+.54*(grain.r-.5)+1.15*(leafLight-.5));
           vec3 dusk=vec3(.009,.035,.024),light=vec3(.21,.43,.055)*(vColor.g*2.+.76);
-          if(vColor.b>vColor.g&&vColor.r>.2) {
+          if(vColor.r>.58&&vColor.b>.22) {
+            // Preserve the tree's own pigment from rose to paper white.
+            float petal=smoothstep(.2,.84,vColor.g);
+            dusk=mix(vec3(.23,.023,.059),vec3(.52,.19,.24),petal);
+            light=mix(vec3(1.,.48,.58),vec3(1.,.96,.93),petal);
+          } else if(inkPos.z<60.&&vColor.g>vColor.r) {
+            light=mix(light,vec3(.39,.59,.11),1.-smoothstep(-12.,60.,inkPos.z));
+            float gate=(1.-smoothstep(-115.,-95.,inkPos.z))*(1.-smoothstep(33.,50.,inkPos.y));
+            light=mix(light,vec3(.16,.48,.05),gate);
+            sun*=1.-.25*gate;
+          } else if(vColor.b>vColor.g&&vColor.r>.2) {
             dusk=vec3(.018,.045,.052);light=vec3(.91,.94,1.);
             sun=smoothstep(.11,.96,sun);
             float watch=1.-smoothstep(536.,560.,inkPos.z);
@@ -846,7 +876,8 @@ export function mountainside(level:Level,terrain:Heightfield,paths:WalkingPaths,
           }
           outgoingLight=mix(dusk,light,sun)*(.86+.27*grain.r);
         }
-        outgoingLight=mix(outgoingLight,grey,.44*smoothstep(52.,132.,valleyDistance));
+        float shade=(1.-smoothstep(-115.,-95.,inkPos.z))*(1.-smoothstep(32.,54.,inkPos.y));
+        outgoingLight=mix(outgoingLight,grey,(.44-.33*shade)*smoothstep(52.,132.,valleyDistance));
       } else outgoingLight=mix(outgoingLight,grey,.04+.25*wash+.16*air+mist);
       outgoingLight+=vec3(.22,.24,.26)*smoothstep(535.,560.,inkPos.z)*smoothstep(.38,.8,vColor.r);
       #include <opaque_fragment>

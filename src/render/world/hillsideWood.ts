@@ -55,7 +55,14 @@ const green=[0x375e40,0x547355,0x36584a,0x678044];
 
 const cedar=[0x274345,0x476061,0x364a4b];
 const spring=[0x8ea852,0x709453,0x98ba65,0x5f8855,0x9dac56];
-const cherry=[0xf8afa9,0xe98e9d,0xf9c7be,0xdf8296];
+const cherry=[0xf8afa9,0xe98e9d,0xf9c7be,0xdf8296,0xffe9e1];
+
+// Follow the folds of the hill rather than rolling a colour per tree.
+// Both generations share the drift; the last flowers thin past the pond.
+function inBloom(x:number,y:number,z:number) {
+  const drift=Math.sin(.15*x+.22*z+.09*y)+.54*Math.sin(.12*z-.23*x-.17*y);
+  return drift>-.56+2.1*T.MathUtils.smoothstep(z,4,60);
+}
 
 // Stagger whole crowns across 30 m instead of tinting opposite sides of
 // one tree differently. Keep the same scatter on touch and desktop.
@@ -74,7 +81,7 @@ export interface Copse {
 // One planting on both sides of the pass instead of layering brush,
 // cane and trees at the same root.
 export function crownBank(_x:number,z:number) {
-  return z>=60&&z<532;
+  return z>=-195&&z<532;
 }
 
 export function plantBanks(level:Level,terrain:Heightfield,blocked:(x:number,y:number,z:number)=>boolean,
@@ -84,8 +91,10 @@ export function plantBanks(level:Level,terrain:Heightfield,blocked:(x:number,y:n
   for(const bank of banks) {
     const {x0,x1,z0,z1,low,high,step}=bank,r=new Rng(bank.seed),density=new Rng(7919*bank.seed);
     if(fullCrowns&&crownBank(x0,z0)) {
-      const summer=z0<230,watch=z0===423,r=new Rng(bank.seed);
-      const floor=watch?56:summer?(z0>=141&&x0<0?38:34):low-5;
+      const blossom=z0<60,summer=z0<230,watch=z0===423;
+      // Leave the waterfall reveal and pond crossing open below the
+      // treeline. Only the outer shoulders gain cherry and young shoots.
+      const floor=blossom?low:watch?56:summer?(z0>=141&&x0<0?38:34):low-5;
       // The palace faces the lower shoulder of the switchbacks. Follow
       // this bank down to its summer neighbour, not a horizontal line.
       const spur=z0===230&&x0<0;
@@ -96,7 +105,7 @@ export function plantBanks(level:Level,terrain:Heightfield,blocked:(x:number,y:n
       // not closer to the archer. Check their sites like any other.
       const lip=watch?[[133.1,515.4],[132.45,509.9]]:[];
       const attempts=(z1-z0)*(x1-x0);
-      for(let i=0;i<attempts*(watch?1.95:summer||spur?1.32:1);i++) {
+      for(let i=0;i<attempts*(blossom?.92:watch?1.95:summer||spur?1.32:1);i++) {
         const [x,z]=lip[i]??[r.range(x0,x1),r.range(z0,z1)],y=terrain.height(x,z);
         const foot=spur?Math.min(floor,38+(z-230)*.64):floor;
         if(y<foot||y>high||onCrag(x,z))continue;
@@ -110,9 +119,10 @@ export function plantBanks(level:Level,terrain:Heightfield,blocked:(x:number,y:n
         const pine=!sapling&&!lip[i]&&r.chance(fold<-.7?.27:.08);
         const height=lip[i]?4.7:sapling?r.range(2.6,5.2):r.range(5.9,11.2)*(pine?1.24:1)*(1+.13*fold);
         const w=lip[i]?3.1:height*(pine?.22:sapling?.49:r.range(.34,.45));
-        const spacing=sapling&&watch?.49:summer||spur&&z<260?(sapling?.5:.68):.64;
+        const spacing=blossom?(sapling?.54:.71):sapling&&watch?.49:summer||spur&&z<260?(sapling?.5:.68):.64;
         if(roots.some(t=>(x-t.x)**2+(z-t.z)**2+(y-t.y)**2<(spacing*(w+t.w)+(sapling?.12:.36))**2))continue;
-        const ink=lip[i]?maple[2-2*i]:r.pick(pine?cedar:summer||z<245+fold*9?green:maple);
+        const bloom=blossom&&inBloom(x,y,z);
+        const ink=lip[i]?maple[2-2*i]:r.pick(pine?cedar:bloom?cherry:blossom?spring:summer||z<245+fold*9?green:maple);
         const tree={x,y,z,w,ink,height,pine,snowy:false,frost:0,hanging:!!lip[i],sapling};
         roots.push(tree);plant(tree);
       }
@@ -142,6 +152,44 @@ export function plantBanks(level:Level,terrain:Heightfield,blocked:(x:number,y:n
       if(z<230&&!density.chance(z< -10?.64:.57))continue;
       plant({x,y,z,w,ink,frost,snowy,height:snowy?w*(4.2+fold*.4):height,pine:snowy?swale>-.95:pine});
     }
+  }
+}
+
+// The gate looks into two long, concave spring slopes. Carry a second
+// generation down their gullies, behind the maze and the moat. The last
+// face is the south rim of the moat itself: bare stone under the lip,
+// tiny groups in its high cracks and trees on the wooded crest.
+export function gateWood(terrain:Heightfield,blocked:(x:number,y:number,z:number,brush?:boolean)=>boolean,
+  plant:(site:Copse)=>void) {
+  function fill(seed:number,x0:number,x1:number,z0:number,z1:number,rim=false) {
+    const r=new Rng(seed),roots:Copse[]=[];
+    for(let i=0;i<(x1-x0)*(z1-z0);i++) {
+      const x=r.range(x0,x1),z=r.range(z0,z1),y=terrain.height(x,z);
+      const fold=Math.sin(.32*x-.09*z)+.66*Math.sin(.33*z+.12*x);
+      if(y<(rim?22:15)+fold*1.2||y>51+fold*3)continue;
+      const angle=terrain.slopeDeg(x,z);
+      if(angle>83||angle<(y>42?38:52)||blocked(x,y,z))continue;
+      const crack=rim&&y<33+3*fold;
+      if(crack&&fold<-.2)continue;
+      const height=crack?r.range(1.2,3.4):rim?r.range(3,7.6):r.range(6.3,12.6)*(x<0&&z> -129?1.38:1);
+      const w=height*(crack?.65:.5),spacing=rim?.42:.31+.17*Math.max(0,(y-31)/14);
+      if(roots.some(t=>(x-t.x)**2+(z-t.z)**2+(y-t.y)**2<(spacing*(w+t.w))**2))continue;
+      const bloom=!crack&&inBloom(x,y,z);
+      const ink=r.pick(bloom?cherry:spring);
+      const site={x,y,z,height,w,ink,frost:0,snowy:false,pine:false,sapling:!rim||crack||height<5};
+      roots.push(site);plant(site);
+    }
+  }
+  fill(1773,71,130,-279,-100);
+  fill(1774,-111,-47,-182,-81);
+  fill(1775,-47,7,-185,-171,true);
+  // The pass behind the maze is lower than the rest of this face.
+  // Keep trunks above its bench, with only low brush on the steep cut.
+  const r=new Rng(1776);
+  for(let i=0;i<1000;i++) {
+    const x=r.range(79,116),z=r.range(-164,-110),y=terrain.height(x,z);
+    if(y<15||y>=26||terrain.slopeDeg(x,z)<56||blocked(x,y,z,true))continue;
+    plant({x,y,z,height:0,w:r.range(1.8,3.2),ink:green[0],frost:0,snowy:false,pine:false});
   }
 }
 
