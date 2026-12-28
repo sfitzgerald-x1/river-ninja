@@ -108,6 +108,36 @@
           var large = !upright && !limited && innerWidth >= 1000;
           var path = './loading/' + scene + (upright ? '-phone' : large ? '-hd' : '');
           still.fetchPriority = 'high';
+          // THE START MENU (the user, 28 Dec: the trailer's opening shot). A trial behind ?menu=1.
+          if (!offline && new URLSearchParams(location.search).get('menu') === '1') return startMenu();
+          /** The page loads behind the first picture of the shot. main.ts calls `ready` once its longest blocking step is over, so a click is answered at
+           *  once; it steps into play when `entered` settles: the shot has played, or could not. */
+          function startMenu() {
+            var veil = document.getElementById('boot-veil'), ui = veil.querySelector('.rn-boot-ui'), go = document.createElement('button');
+            var film = document.createElement('video'), enter, calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
+            veil.className = 'rn-menu';
+            still.src = './loading/menu.jpg';
+            film.muted = film.playsInline = true;
+            film.disablePictureInPicture = true;
+            film.preload = 'auto';
+            film.onplaying = function () { film.className = 'playing'; };
+            if (!calm) { film.src = './loading/menu-go.mp4'; still.parentNode.appendChild(film); }
+            go.type = 'button';
+            go.id = 'menu-go';
+            go.textContent = 'Begin your ascent';
+            go.onclick = function () {
+              go.disabled = true;
+              veil.className = 'rn-menu rn-menu-gone';
+              if (calm) return setTimeout(enter, 400);
+              film.onended = film.onerror = enter;
+              setTimeout(enter, 8000); // (a film that stalls never keeps him from the game)
+              film.play().catch(enter);
+            };
+            window.__rnMenu = {
+              entered: new Promise(function (done) { enter = function () { done(); }; }),
+              ready: function () { if (go.isConnected) return; veil.classList.add('rn-menu-ready'); ui.appendChild(go); go.focus({ preventScroll: true }); },
+            };
+          }
           still.src = offline ? offline[scene] : path + '.webp';
           // Start decoding in parallel. Waiting for image.onload lets the level build delay playback by seconds.
           if (!offline && !limited && !matchMedia('(prefers-reduced-motion: reduce)').matches) startFilm();

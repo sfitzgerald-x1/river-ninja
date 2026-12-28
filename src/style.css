@@ -542,3 +542,23 @@ canvas#overlay {
   #boot-stage { margin-top: 7px; }
 }
 #boot-veil.rn-boot-hold { opacity: 1 !important; }
+
+/* THE START MENU over the first picture of the opening shot: title and button on the right, clear of the ninja and the castle. */
+.rn-menu .rn-boot-ui { left: auto; right: 7%; bottom: 24%; transform: none; font-size: 44px; transition: opacity 0.4s ease; }
+.rn-menu.rn-menu-gone .rn-boot-ui { opacity: 0; pointer-events: none; }
+.rn-menu.rn-menu-ready #boot-bar, .rn-menu.rn-menu-ready #boot-stage { display: none; }
+#menu-go {
+  display: block;
+  margin: 22px auto 0;
+  padding: 14px 34px;
+  border: 0;
+  border-radius: 3px 14px 4px 12px;
+  background: #151515;
+  color: #efe9dc;
+  font: 600 22px 'Iowan Old Style', Georgia, serif;
+  letter-spacing: 0.05em;
+  cursor: pointer;
+}
+#menu-go:hover, #menu-go:focus-visible { background: #a81c17; outline: none; }
+@media (max-height: 460px) { .rn-menu .rn-boot-ui { bottom: 14%; font-size: 28px; } #menu-go { margin-top: 12px; padding: 12px 26px; font-size: 18px; } }
+@media (orientation: portrait) { .rn-menu .rn-boot-ui { right: 50%; bottom: 9%; transform: translateX(50%); font-size: 32px; } }
