@@ -161,4 +161,31 @@ describe("the garden's gates in its scenes", () => {
     all['after a death'] = pictures(p, 1);
     expect(all).toEqual({ '20 pictures a second': [], '60 pictures a second': [], 'after a death': [] });
   });
+
+  // (the user, 2026-12-28, on autumn's pagoda being shut in spring and summer: "no reason for the pagoda to have this state ever". The shutters hid the Lady too, who waited on its balcony)
+  it('the pagoda stands open in every season, with the garden won and after a death, and the Lady is nowhere to be seen before autumn', T, () => {
+    const all: Record<string, string[]> = {}, [px, pz] = P.pagoda;
+    const look = (p: Page, before: boolean): string[] => {
+      const ph = p.sim.physics, y = P.floor + palaceLift(p.sim.level), bad: string[] = [];
+      const box = (x0: number, y0: number, z0: number, x1: number, y1: number, z1: number) => ({ min: { x: px + x0, y: y + y0, z: pz + z0 }, max: { x: px + x1, y: y + y1, z: pz + z1 } });
+      if (!ph.isFree(box(5.2, 0.2, 1.7, 7, 2.2, 3.4))) bad.push('its door is shut');
+      for (const [n, b] of [['east', box(9.2, 5.8, -3, 9.8, 9, 3)], ['west', box(-9.8, 5.8, -3, -9.2, 9, 3)], ['north', box(-3, 5.8, 7.8, 3, 9, 8.4)], ['south', box(-3, 5.8, -8.4, 3, 9, -7.8)]] as const) if (!ph.isFree(b)) bad.push(`its balcony is shut to the ${n}`);
+      const she = p.sim.actors.find((a) => a.id === 3084);
+      if (before) {
+        if (!she) bad.push('the Lady is not in the garden at all');
+        else for (const [x, z, h] of [[7, 5, 6.3], [-2, 0, 6.3], [2.5, 0.5, 1.6], [15, 14, 1.6], [41.5, 31.5, 1.6]]) if (ph.lineOfSight({ x: px + x, y: y + h, z: pz + z }, { x: she.pos.x, y: she.pos.y + 1.4, z: she.pos.z })) bad.push(`the Lady is seen from (${x}, ${z})`);
+      }
+      return bad;
+    };
+    for (const g of [1, 2, 3, 4, 5] as const) {
+      const p = page(g as Season), n = g === 5 ? 'won' : NAMES[g];
+      all[n] = look(p, g < 3);
+      for (let k = 0; k < 2 / FIXED_DT; k++) p.step();
+      all[`${n}, begun`] = look(p, g < 3);
+      p.battles.rewind();
+      p.garden.settle();
+      all[`${n}, after a death`] = look(p, g < 3);
+    }
+    expect(Object.fromEntries(Object.entries(all).filter(([, bad]) => bad.length))).toEqual({});
+  });
 });
