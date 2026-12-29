@@ -137,6 +137,7 @@
           /** The game loads behind it. main.ts calls `ready` once its longest blocking step is over, so that a click is answered at once, and steps into play
            *  when `entered` settles: the shot has played, and the loading screen has stood for a moment. */
           function startMenu() {
+            var size = large && document.createElement('video').canPlayType('video/mp4; codecs="avc1.640032"') ? '-hd' : '';
             var menu = document.createElement('div'), calmFilm = clip('calm'), film = clip('phase'), paper = document.createElement('div'), enter, line = '', kept = false;
             try {
               var n = Math.floor(Number(ask.get('seed'))), run = JSON.parse(localStorage.getItem('river-ninja.run.journey.' + (Number.isFinite(n) && n > 0 ? n : 1)));
@@ -148,7 +149,7 @@
             } catch (_) { kept = false; }
             menu.id = 'start-menu';
             menu.className = 'rn-menu';
-            menu.innerHTML = '<img class="rn-ascent-picture" src="./loading/menu-calm.webp" alt="" />';
+            menu.innerHTML = '<img class="rn-ascent-picture" src="./loading/menu-calm' + size + '.webp" alt="" />';
             if (films) {
               calmFilm.loop = true;
               menu.appendChild(calmFilm);
@@ -191,7 +192,7 @@
               v.disablePictureInPicture = true;
               v.preload = 'auto';
               v.onplaying = function () { v.classList.add('playing'); };
-              if (films) v.src = './loading/menu-' + name + '.mp4';
+              if (films) v.src = './loading/menu-' + name + size + '.mp4';
               return v;
             }
             window.__rnMenu = {
