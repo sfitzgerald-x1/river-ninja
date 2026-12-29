@@ -366,6 +366,7 @@ async function warmUpInner(renderer: WarmRenderer, scene: THREE.Scene, camera: T
   //    the post target's colour space)
   const stats = { objects: 0, batches: 0 };
   withExposure(renderer, [scene], draw, stats);
+  await breath();
   // 3. the off-scene paths, each into its own target
   for (const x of extra)
     withExposure(
@@ -377,6 +378,7 @@ async function warmUpInner(renderer: WarmRenderer, scene: THREE.Scene, camera: T
       },
       stats,
     );
+  await breath();
   // 4. play-only material states: one draw each, the state restored whatever happens
   for (const v of variants) {
     try {
@@ -385,6 +387,7 @@ async function warmUpInner(renderer: WarmRenderer, scene: THREE.Scene, camera: T
     } finally {
       v.restore(); // (after a partial apply too)
     }
+    await breath();
   }
   // 5. shadow-depth variants (see exposeShadowVariants): one more draw with every caster on its own depth material.
   //    ONLY into maps that redraw from scratch every frame (the renderer's map and the light auto-updating: see the
@@ -404,6 +407,7 @@ async function warmUpInner(renderer: WarmRenderer, scene: THREE.Scene, camera: T
     } finally {
       undo();
     }
+    await breath(); // (none between the two draws of (b): the second needs the light state the first leaves)
     // (b) three runs a frame's shadow pass BEFORE it sets up that frame's lights, so the depth programs it picks carry
     //     the PREVIOUS render's light counts. After a render that saw no lights (the post's sight-through passes render
     //     the scene on layers without them) those counts are all 0, and the next shadow pass compiled zero-light depth
@@ -425,6 +429,17 @@ async function warmUpInner(renderer: WarmRenderer, scene: THREE.Scene, camera: T
   lastWarm = { ms: performance.now() - t0, programs: p2 - p0, drawPrograms: p2 - p1, objects: stats.objects, batches: stats.batches, extras: extra.length, variants: variants.length, shadowCasters: casters };
   return lastWarm;
 }
+
+/** Lets clicks and pictures through between two long steps. No timer: in a tab behind others one takes a second. */
+export const breath = (): Promise<void> =>
+  new Promise((go) => {
+    const { port1, port2 } = new MessageChannel();
+    port1.onmessage = () => {
+      port1.close();
+      go();
+    };
+    port2.postMessage(0);
+  });
 
 /** Resolve after `n` animation frames (let a renderer build what it creates lazily on its first sync). */
 export function frames(n: number): Promise<void> {

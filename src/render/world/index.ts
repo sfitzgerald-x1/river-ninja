@@ -46,7 +46,7 @@ import { forestReeds } from './forestReeds';
 import { isCrag } from './snowCrag';
 import { gateBridge, naturalRock, outcrops, rockJoints } from './forms';
 import { moatCulvert } from './moatCulvert';
-import { tunnelMouths, tunnelRoof } from './tunnelMouth';
+import { tunnelMouths, type Mouth, tunnelRoof } from './tunnelMouth';
 import { escarpments } from './escarpment';
 import { moatBanks } from './moatBanks';
 import { moatShingle } from './moatShingle';
@@ -121,6 +121,14 @@ import { clearElevation, wetWash } from './wetWash';
 type Garden=typeof GardenBundle;
 
 /** What the court's bars and the village's gates go by (palaceGates.ts, villageGates.ts). */
+/** ms the building of the world goes on before it lets the page answer once. */
+const BUILD_SLICE = 24;
+/** Lets clicks and pictures through. No timer: in a tab behind others one takes a second. */
+const breath = () => new Promise<void>((go) => {
+  const { port1, port2 } = new MessageChannel();
+  port1.onmessage = () => { port1.close(); go(); };
+  port2.postMessage(0);
+});
 const GATE_NEWS = ['barredGate', 'barredGateShut', 'hidingSign', 'worldReset'] as const;
 
 export class InkWorldRenderer implements WorldRenderer {
@@ -194,13 +202,13 @@ export class InkWorldRenderer implements WorldRenderer {
   private forestLoad?: AbortController;
 
   /** Only while the garden's drawing is on its way. The game may already open a gate: keep each part's last cue. */
-  private arriving?: { load: AbortController; cues: Map<string, () => void> };
+  private arriving?: { load: AbortController; cues: Map<string, () => void>; /** Once the building has begun: the rest of it in one go. */ finish?: () => void };
 
   /** Without the court the scene stands when this returns. With it, the drawing is downloaded first (gardenBundle.ts)
    * and the whole scene is built within `ready`, so the boot veil and the GPU warm-up wait for it. */
   init(level: Level, scene: T.Scene, renderer: T.WebGLRenderer, events?: EventBus<GameEvents>, eventTime?: () => number) {
     this.dispose();
-    if (!courtStands(level)) { this.withHill(level, level.solids, () => this.buildScene(level, undefined, scene, renderer, events, eventTime)); return; }
+    if (!courtStands(level)) { for (const _ of this.withHill(level, level.solids, this.buildScene(level, undefined, scene, renderer, events, eventTime))); return; }
     const load = new AbortController(), { signal } = load, cues = new Map<string, () => void>();
     // (the level as it stands at this call: the game has the garden's doors in it for no longer than that, main.ts)
     const solids = [...level.solids];
@@ -222,20 +230,40 @@ export class InkWorldRenderer implements WorldRenderer {
           return this.loadGarden();
         });
       });
-    const built: Promise<{ ready: Promise<void> }> = Promise.race([fetchWithRetry(), cancelled]).then(gardenArt => {
+    const built: Promise<{ ready: Promise<void> }> = Promise.race([fetchWithRetry(), cancelled]).then(async gardenArt => {
       signal.throwIfAborted();
-      // The build chains its own loads on `ready`. Give it a fresh one: ours would wait for itself.
-      this.ready = Promise.resolve();
-      let scenery: Promise<void>;
-      deaf.forEach((off) => off?.());
-      const late: [string, (e: never) => void][] = [];
+      // Whoever starts to listen in the build hears from its end on, and first what the gates were told until then.
+      const late: { kind: string; heard: (e: never) => void; off?: () => void }[] = [];
+      let stands = false;
       const bus = events && Object.assign(Object.create(events) as EventBus<GameEvents>, {
-        on: ((kind, heard) => { late.push([kind, heard as (e: never) => void]); return events.on(kind, heard); }) as EventBus<GameEvents>['on'],
+        on: ((kind, heard) => {
+          if (stands) return events.on(kind, heard);
+          const l: (typeof late)[number] = { kind, heard: heard as (e: never) => void };
+          late.push(l);
+          return () => { if (l.off) l.off(); else late.splice(late.indexOf(l), 1); };
+        }) as EventBus<GameEvents>['on'],
       });
-      try { this.withHill(level, solids, () => this.buildScene(level, gardenArt, scene, renderer, bus, eventTime)); }
-      finally { scenery = this.ready; this.ready = ready; }
+      // The build chains its own loads on `ready`. Give it one of its own: ours would wait for itself.
+      let scenery: Promise<void> = Promise.resolve(), from = performance.now();
+      const steps = this.withHill(level, solids, this.buildScene(level, gardenArt, scene, renderer, bus, eventTime));
+      let done = false;
+      const step = () => {
+        this.ready = scenery;
+        try { done = !!steps.next().done; } catch (e) { done = true; throw e; } finally { scenery = this.ready; this.ready = ready; }
+      };
+      if (this.arriving) this.arriving.finish = () => { while (!done) step(); };
+      while (!done) {
+        step();
+        if (done || performance.now() - from < BUILD_SLICE) continue;
+        await breath();
+        signal.throwIfAborted();
+        from = performance.now();
+      }
+      deaf.forEach((off) => off?.());
       this.arriving = undefined;
-      for (const [kind, e] of missed) for (const [k, heard] of late) if (k === kind) heard(e as never);
+      stands = true;
+      for (const l of late) l.off = events!.on(l.kind as keyof GameEvents, l.heard as never);
+      for (const [kind, e] of missed) for (const l of [...late]) if (l.kind === kind) l.heard(e as never);
       for (const play of cues.values()) play();
       return { ready: scenery };
     });
@@ -246,10 +274,18 @@ export class InkWorldRenderer implements WorldRenderer {
   }
 
   /** Builds with these solids, and with what grows on the crag at the height its hill is drawn; the level gets its own back. */
-  private withHill(level: Level, solids: readonly Solid[], build: () => void) {
-    const now = level.solids, grown = level.decor;
-    Object.assign(level, onHill(level, solids));
-    try { build(); } finally { level.solids = now; level.decor = grown; }
+  private *withHill(level: Level, solids: readonly Solid[], build: Generator<void, void, void>): Generator<void, void, void> {
+    let drawn: Pick<Level, 'solids' | 'decor'> = onHill(level, solids);
+    for (let done = false; !done;) {
+      // (for one step of the building at a time: in a pause the game has the level as it is)
+      const { solids: now, decor: grown } = level;
+      Object.assign(level, drawn);
+      try { done = !!build.next().done; } finally {
+        drawn = { solids: level.solids, decor: level.decor };
+        level.solids = now; level.decor = grown;
+      }
+      if (!done) yield;
+    }
   }
 
   /** Now, or as soon as the scene stands. */
@@ -257,7 +293,8 @@ export class InkWorldRenderer implements WorldRenderer {
     if (this.arriving) this.arriving.cues.set(part, play); else play();
   }
 
-  private buildScene(level: Level, gardenArt: Garden | undefined, scene: T.Scene, renderer: T.WebGLRenderer, events?: EventBus<GameEvents>, eventTime?: () => number) {
+  /** `yield`: a place to pause, for whoever builds behind the loading screen (a click there must not wait for seconds). */
+  private *buildScene(level: Level, gardenArt: Garden | undefined, scene: T.Scene, renderer: T.WebGLRenderer, events?: EventBus<GameEvents>, eventTime?: () => number): Generator<void, void, void> {
     const b = level.backdrop, prevFog = scene.fog, prevBackground = scene.background;
     const shadows = renderer.shadowMap, enabled = shadows.enabled, type = shadows.type;
     this.restore = () => {
@@ -309,6 +346,7 @@ export class InkWorldRenderer implements WorldRenderer {
     const spill=surfaces.find(pond=>pond.mouth?.spill)?.mouth?.spill;
     const wash = washMaterial(field, b, true, spill, gardenArt?.gardenPigment);
     gardenArt?.bindGarden(wash,seasons);
+    yield;
     const memorial=this.memorial=GRAVEYARD.on ? mourners(level,terrain,field) : undefined;
     if(memorial) {
       this.root.add(memorial.root);
@@ -375,10 +413,12 @@ export class InkWorldRenderer implements WorldRenderer {
     const hunt=huntFloor(level);
     const snow=hunt && snowFloor(level,hunt);
     const paths = new WalkingPaths(level.paths,level.solids,snow);
+    yield;
     const stand=hunt && plantFloor(level,hunt,terrain,paths,memorial?.tree.pos);
     const ways=level.paths ?? [];
     const lines=ways.filter(p=>p.surface==='earth' && forestWay(p.id) && snow?.trails.includes(p.id));
     const pressed=new Set(lines.map(p=>p.id));
+    yield;
     const pathMap = paths.texture(level.terrain, solids, level.rivers,stand?.roots,id=>pressed.has(id));
     const way=pathMap ? denWay(level.decor) : undefined;
     Object.assign(wash.uniforms, contact(level, field, solids, way));
@@ -421,6 +461,7 @@ export class InkWorldRenderer implements WorldRenderer {
     const moat=moatBanks(level.terrain,scarps.mask);
     if(moat) wash.defines.MOAT_BANKS=1;
     const cherry=level.decor.find(d=>d.kind==='blossom' && d.tag==='snow-sakura');
+    yield;
     const floor = ground(level.terrain, wash, solids, pathMap ? level.rivers : undefined, moat??scarps.mask,
       mountainLeg ? ridge??cherry?.pos : undefined, crossing?.deck, gardenArt);
     if(floor.geometry.hasAttribute('ice')) {
@@ -436,9 +477,16 @@ export class InkWorldRenderer implements WorldRenderer {
       if(ridge) line=ridge.y-1.3;
       wash.uniforms.islandY={value:new T.Vector2(line,Math.max(.1,(cherry?.pos.y??line)-line))};
     }
-    if(breakRock(level,floor.geometry).length) { lowerRim(level,floor.geometry); toneRock(wash); }
+    yield;
+    let broken=false;
+    for(const _ of breakRock(level,floor.geometry)) { broken=true; yield; }
+    if(broken) { lowerRim(level,floor.geometry); toneRock(wash); }
+    yield;
     const audience = audienceHall(level, terrain, floor.geometry);
-    const brookMouths=tunnelMouths(level,wash,floor.geometry);
+    yield;
+    const brookMouths:Mouth[]=[];
+    for(const mouth of tunnelMouths(level,wash,floor.geometry)) { brookMouths.push(mouth); yield; }
+    yield;
     const underpaint=courtWash(level,floor.geometry);
     const blocks = terrainBlocks(floor, 80);
     for (const { mesh, tiles } of blocks) {
@@ -481,6 +529,7 @@ export class InkWorldRenderer implements WorldRenderer {
       batch(span.deck.points[0], f=>f.streamBridge(span.deck,span.slice,terrain,span.sill));
     // The solid owns the complete contact surface. Paired decor contributes
     // branches only; changing its scale, yaw or LOD must never move the bark.
+    yield;
     const town=townWall(level.solids);
     if(town) this.root.add(town.mesh);
     const summerFork=forkBridge(level.solids);
@@ -638,6 +687,7 @@ export class InkWorldRenderer implements WorldRenderer {
         if(s.material==='rock') f.moss(s,terrain);
       }, true);
     }
+    yield;
     if(pathMap) for(const stone of paths.stones(level,terrain)) batch(stone.pos,f=>f.decor(stone,terrain),true);
     const paved=(p:Vec3)=>court && p.x>court.min.x && p.x<court.max.x && p.z>court.min.z && p.z<court.min.z+30;
     for (const d of level.decor) {
@@ -693,7 +743,9 @@ export class InkWorldRenderer implements WorldRenderer {
       batch(drift.pos,f=>f.litter(drift.geometry,true),true);
     const covered=new Set<Level['decor'][number]>();
     const dressBanks:((kit:Awaited<ReturnType<typeof readForest>>)=>void)[]=[];
+    yield;
     const slopes=woods==='off'?[]:mountainside(level,terrain,paths,woods==='light',covered,dressBanks,field);
+    yield;
     for(const stand of slopes) {
       // Leave the mesh's own visibility to terrain occlusion.
       const group=new T.Group();
@@ -712,6 +764,7 @@ export class InkWorldRenderer implements WorldRenderer {
     // (a copy has no stretch record of its own: without it the crest pines are planted by the old coordinates)
     const stretch=STRETCH_OF.get(level);
     if(stretch) STRETCH_OF.set(forest,stretch);
+    yield;
     this.grove = new Grove(forest, paths, camp?.tree.pos, camp?.fire.pos, crop.cover,this.sight,events);
     if(morning()) {
       this.opening=[drift(terrain,level),bracken(this.grove.stems,terrain,paths,wash,level)];
@@ -763,6 +816,7 @@ export class InkWorldRenderer implements WorldRenderer {
     const forms = new Waymarks(!!formMaterial?.defines.FROST,this.cover);
     this.papers=events && alarmPapers(level,events);
     forms.paperRanges=this.papers?.ranges;
+    yield;
     const hallFloor = formMaterial ? courtFloor(level, wash, formMaterial) : undefined;
     if(formMaterial) {
       gardenArt?.bindGarden(formMaterial,seasons);
@@ -811,6 +865,7 @@ export class InkWorldRenderer implements WorldRenderer {
       Object.assign(variant.defaultAttributeValues,{sightFade:[0]});
       return variant;
     };
+    yield;
     if(hasVillage) {
       this.village=new Village(level,plainInstances ??= instanceWash(),crop.stamps,this.sight,stable);
       for(const mesh of this.village.meshes) if(mesh.instanceColor) mesh.material=tintedInstances ??= instanceWash();
@@ -905,6 +960,7 @@ export class InkWorldRenderer implements WorldRenderer {
     const sill = crossing?.deck && new T.Box2().setFromPoints(crossing.deck.points.map(p => new T.Vector2(p.x,p.z))).expandByScalar(crossing.deck.width/2+2);
     const hills = this.hills = new BehindHills(level.terrain, sill ? [sill] : []);
     if(this.ponds.length) this.mirrorSight=new MirrorSight(terrain,rampart?.panels,sill);
+    yield;
     // The ground itself: whole valleys lie behind the next ridge.
     this.valleys = new BehindHills(level.terrain, [], hills);
     for (const { mesh } of blocks) this.valleys.add(mesh);
@@ -916,6 +972,7 @@ export class InkWorldRenderer implements WorldRenderer {
     if (elder instanceof T.Mesh) hills.add(elder);
     if (lips instanceof T.Mesh) void this.snowBanks?.ready.then(() => hills.add(lips));
     for (const [key, draws] of batches) {
+      yield;
       for (const draw of draws) draw(forms);
       const mesh = forms.mesh(formMaterial!);
       if(key==='tunnel') {
@@ -1030,7 +1087,8 @@ export class InkWorldRenderer implements WorldRenderer {
     if(shake && events) this.coverListeners.push(events.on('hidingSign',e=>shake.push(e,eventTime?.())),events.on('worldReset',()=>shake.reset()));
     // Use the forest’s own cutouts for the 16 garden cultivars; no second fetch.
     const plant=(forest:Promise<Awaited<ReturnType<typeof readForest>>|undefined>)=>{
-      if(gardenArt && garden && formMaterial) this.ready=Promise.all([this.ready,forest]).then(([,trees])=>{
+      if(gardenArt && garden && formMaterial) this.ready=Promise.all([this.ready,forest]).then(async ([,trees])=>{
+        await breath(); // (the forest has just been put up in one go)
         if(this.grove===grove) this.gardenTrees=gardenArt.plantCourt(level,terrain,formMaterial,this.sight,grove.fade,this.root,this.rubble,seasons,trees,grove.bodyCover,shake);
       });
     };
@@ -1209,6 +1267,8 @@ export class InkWorldRenderer implements WorldRenderer {
   }
 
   dispose() {
+    // Only a whole world can be cleared away: half of one has things on the graphics chip that hang on nothing yet.
+    try { this.arriving?.finish?.(); } catch { /* (a building that fails is told through `ready`) */ }
     this.arriving?.load.abort(); this.arriving = undefined;
     this.gardenView?.dispose(); this.gardenView = undefined;
     for(const off of this.coverListeners) off();
