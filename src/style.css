@@ -544,8 +544,9 @@ canvas#overlay {
 #boot-veil.rn-boot-hold { opacity: 1 !important; }
 
 /* THE START MENU, a page before the season's loading screen (title and choices: VFX & HUD). */
-#start-menu { position: fixed; inset: 0; z-index: 51; overflow: hidden; background: #6d6a45; transition: opacity 0.6s ease; }
+#start-menu { position: fixed; inset: 0; z-index: 51; overflow: hidden; background: #6d6a45; transition: opacity 0.33s ease; }
 #start-menu.left { opacity: 0; pointer-events: none; }
+.rn-paper { position: absolute; inset: 0; background: #efe5ce; opacity: 0; transition: opacity 0.2s linear; }
 .rn-ascent-picture { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
 video.rn-ascent-picture { opacity: 0; }
 video.rn-ascent-picture.playing { opacity: 1; }

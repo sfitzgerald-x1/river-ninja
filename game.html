@@ -137,7 +137,7 @@
           /** The game loads behind it. main.ts calls `ready` once its longest blocking step is over, so that a click is answered at once, and steps into play
            *  when `entered` settles: the shot has played, and the loading screen has stood for a moment. */
           function startMenu() {
-            var menu = document.createElement('div'), film = document.createElement('video'), enter, line = '', kept = false;
+            var menu = document.createElement('div'), calmFilm = clip('calm'), film = clip('phase'), paper = document.createElement('div'), enter, line = '', kept = false;
             try {
               var n = Math.floor(Number(ask.get('seed'))), run = JSON.parse(localStorage.getItem('river-ninja.run.journey.' + (Number.isFinite(n) && n > 0 ? n : 1)));
               kept = !!run && run.v === 1 && run.level === 'journey' && Number.isFinite(run.time) && Number.isFinite(run.kills);
@@ -148,30 +148,47 @@
             } catch (_) { kept = false; }
             menu.id = 'start-menu';
             menu.className = 'rn-menu';
-            menu.innerHTML = '<img class="rn-ascent-picture" src="./loading/menu.jpg" alt="" />';
-            film.className = 'rn-ascent-picture';
-            film.muted = film.playsInline = true;
-            film.disablePictureInPicture = true;
-            film.preload = 'auto';
-            film.onplaying = function () { film.classList.add('playing'); };
-            if (films) { film.src = './loading/menu-go.mp4'; menu.appendChild(film); }
+            menu.innerHTML = '<img class="rn-ascent-picture" src="./loading/menu-calm.webp" alt="" />';
+            if (films) {
+              calmFilm.loop = true;
+              menu.appendChild(calmFilm);
+              menu.appendChild(film);
+              calmFilm.play().catch(function () { /* the still picture stays */ });
+            }
             menu.appendChild(document.getElementById('start-menu-page').content.cloneNode(true));
             document.body.appendChild(menu);
             var show = wireAscent(kept, line, function (intent) {
               if (intent === 'restart') { ask.set('newrun', '1'); return location.assign(location.pathname + '?' + ask + location.hash); }
+              // The shot, then warm paper for a moment (summer's loading screen shows the same rock), then the loading screen of his season, as ever.
               var over = false, leave = function () {
                 if (over) return;
                 over = true;
-                menu.classList.add('left'); // the loading screen of his season, as ever
+                paper.className = 'rn-paper';
+                menu.appendChild(paper);
+                void paper.offsetWidth; // (so that it fades in)
+                paper.style.opacity = '1';
                 if (films) startFilm();
-                setTimeout(function () { film.removeAttribute('src'); film.load(); menu.remove(); }, 700);
+                setTimeout(function () { menu.classList.add('left'); }, 220);
+                setTimeout(function () { [calmFilm, film].forEach(function (v) { v.removeAttribute('src'); v.load(); }); menu.remove(); }, 650);
                 setTimeout(enter, 2200); // (never only a flash of it)
               };
               if (!films) return setTimeout(leave, 400);
               film.onended = film.onerror = leave;
-              setTimeout(leave, 8000); // (a film that stalls never keeps him from the game)
-              film.play().catch(leave);
+              setTimeout(leave, 9000); // (a film that stalls never keeps him from the game)
+              // The shot joins the calm loop without a jump at every 40th picture of its 30 a second.
+              var beat = 4 / 3, wait = calmFilm.paused ? 0 : beat - (calmFilm.currentTime % beat);
+              setTimeout(function () { film.play().catch(leave); }, wait * 1000);
             });
+            function clip(name) {
+              var v = document.createElement('video');
+              v.className = 'rn-ascent-picture';
+              v.muted = v.playsInline = true;
+              v.disablePictureInPicture = true;
+              v.preload = 'auto';
+              v.onplaying = function () { v.classList.add('playing'); };
+              if (films) v.src = './loading/menu-' + name + '.mp4';
+              return v;
+            }
             window.__rnMenu = {
               entered: new Promise(function (done) { enter = function () { done(); }; }),
               ready: show,
