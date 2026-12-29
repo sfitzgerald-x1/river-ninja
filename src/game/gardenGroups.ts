@@ -235,6 +235,8 @@ interface Doorway { x0: number; x1: number; z0: number; z1: number; top: number;
 export function createGardenGroupsBattle(opts: GardenGroupsOptions): GardenGroupsBattle {
   const { sim, battles } = opts, { stage, doorSolids, shutterSolids, hallSolids } = opts.setup, { groupId } = stage;
   let hallOpen = false, hallWanted = false;
+  /** Autumn's last tide has come, wherever from. From then on nobody else opens the maple hall's screens, and he gets in over the gallery: they open for him as soon as he is in the hall. */
+  let lastTideCame = false;
   /** Seal center for `HudView.battleReturn` ("Return to the seal") after a live restart while alive (Garrison deb03081). */
   const sealPos: Vec3 = {
     x: GARDEN_SEAL_XZ.x,
@@ -258,6 +260,7 @@ export function createGardenGroupsBattle(opts: GardenGroupsOptions): GardenGroup
   /** Who comes later in a season (`later`): spring's Butcher, its lieutenant and its reds. */
   /** the members of every season's tides (`Battle.acts[].tides`) */
   const inTide: ReadonlySet<number> = new Set(acts.flatMap((a) => (a.tides?.of ?? []).flat()));
+  const lastTide: readonly number[] = acts[2].tides?.of.at(-1) ?? [];
   /** whoever comes in the course of a season: its tides in their order, then the others */
   const laterOf = (act: Season): number[] => [...(acts[act - 1].tides?.of ?? []).flat(), ...(acts[act - 1].later ?? []).flatMap((l) => l.ids)];
   /** ... and of them those who are one of many. */
@@ -1770,6 +1773,7 @@ export function createGardenGroupsBattle(opts: GardenGroupsOptions): GardenGroup
     atGate = [];
     springOpened = wonSeasons >= 1;
     lampsCame = false;
+    lastTideCame = false;
     ladyOut = false;
     wisps?.reset(context()); // (it ends them first)
     remove(new Set(sim.actors.filter((a) => a.faction === 'enemy' && (latecomers.has(a.id) || (isWisp(a) && a.groupId === groupId)))));
@@ -1844,6 +1848,7 @@ export function createGardenGroupsBattle(opts: GardenGroupsOptions): GardenGroup
       else if (opens) openSpring(spring);
       for (const a of direct) if (!((leaps || opens) && spring.includes(a))) {
         if (a.hideId === stage.hall.hide) setHall(true);
+        if (a.ids.some((id) => lastTide.includes(id))) lastTideCame = true;
         if (a.tide?.spots) {
           if (a.tide.opening && entrance.active) shore.push(a);
           else covered(a);
@@ -1860,6 +1865,7 @@ export function createGardenGroupsBattle(opts: GardenGroupsOptions): GardenGroup
       stepWisps(ctx);
       stepShutter(ctx.dt);
       seatLady();
+      if (lastTideCame && !hallOpen && playerInHall()) setHall(true);
       if (hallOpen && !hallWanted) setHall(false);
       stepDoors(ctx.dt); // (last: whoever has come or gone in this step has)
       stepLamps();

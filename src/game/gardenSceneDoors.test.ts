@@ -10,6 +10,7 @@ import { Sim } from '../core/sim';
 import type { BattleStep } from '../mechanics/enemies/battle';
 import { prepareNav } from '../mechanics/enemies';
 import type { Player } from '../mechanics/player';
+import { deliverHit, makeHit } from '../mechanics/shared/damage';
 import { buildJourney } from '../world/ascent/journey';
 import { COURT_GATE } from '../world/journey/palace/courtKeepers';
 import { GARDEN_GROUP as G, placeGardenGroups } from '../world/journey/palace/gardenGroups';
@@ -33,10 +34,12 @@ describe("the garden's gates in its scenes", () => {
     level.battles = level.battles!.filter((b) => b.groupId === G);
     level.barredGates = level.barredGates!.filter((b) => b.id === COURT_GATE.id);
     level.spawns.player = { x: GARDEN_SEAL_XZ.x, y: P.floor + palaceLift(level) + 0.05, z: GARDEN_SEAL_XZ.z };
-    const setup = prepareGardenGroupDoors(level)!, sim = new Sim(level, { activation: true }), barred = new BarredGates(sim, { opened: [] }), called = new Set<number>();
+    const setup = prepareGardenGroupDoors(level)!, sim = new Sim(level, { activation: true }), barred = new BarredGates(sim, { opened: [] }), called = new Set<number>(), signed = new Set<number>(), outOf = new Map<number, string>(), screens: boolean[] = [];
     const made: { garden: GardenGroupsBattle | null } = { garden: null };
     const spawn = (s: EnemySpawn[]): void => components.spawnSome(sim, level, s);
     const onStep = (out: BattleStep, c: Parameters<GardenGroupsBattle['onStep']>[1]): void => {
+      for (const s of out.hideSigns ?? []) for (const id of s.ids) signed.add(id);
+      for (const a of out.arrivals ?? []) if (a.hideId) for (const id of a.ids) outOf.set(id, a.hideId);
       if (out.entrance?.length) for (const a of out.arrivals ?? []) for (const id of a.ids) if (id !== a.caster) called.add(id);
       made.garden?.onStep(out, c);
     };
@@ -47,7 +50,7 @@ describe("the garden's gates in its scenes", () => {
     components.spawnEnemies(sim, level);
     prepareNav(sim.physics);
     // (`placed`: main.ts has nobody to tell while the garden is being made, and its page never came up when it was told)
-    const garden = (made.garden = createGardenGroupsBattle({ sim, setup, battles, spawn, wonSeasons: g - 1, placed: () => { if (!made.garden) throw new Error('placed, while the garden is being made'); } }));
+    const garden = (made.garden = createGardenGroupsBattle({ sim, setup, battles, spawn, wonSeasons: g - 1, onMapleHallOpen: (open) => screens.push(open), placed: () => { if (!made.garden) throw new Error('placed, while the garden is being made'); } }));
     barred.restore();
     /** `skip`: he presses jump in this step */
     const step = (skip = false): void => {
@@ -65,7 +68,7 @@ describe("the garden's gates in its scenes", () => {
       gates.step();
       barred.step();
     };
-    return { setup, sim, player, garden, battles, step, called };
+    return { setup, sim, player, garden, battles, step, called, signed, outOf, screens };
   }
   type Page = ReturnType<typeof page>;
 
@@ -192,5 +195,59 @@ describe("the garden's gates in its scenes", () => {
       all[`${n}, after a death`] = look(p, g < 3);
     }
     expect(Object.fromEntries(Object.entries(all).filter(([, bad]) => bad.length))).toEqual({});
+  });
+
+  /** THE MAPLE HALL's SCREENS. Autumn, its scene over, everybody but the Lady felled 2 s after he has come, he at x, z: the steps in which the last tide shows its sign, is let out and the screens open, and where it comes from. */
+  function lastTide(x: number, z: number) {
+    const p = page(3), { sim, player, garden, setup: { stage } } = p, last = sim.level.battles!.find((b) => b.groupId === G)!.acts![2].tides!.of.at(-1)!, since = new Map<number, number>(), floor = P.floor + palaceLift(sim.level);
+    const at: { sign?: number; out?: number; open?: number } = {};
+    let n = 0;
+    const open = (): boolean => {
+      const shut = garden.solids().some((s) => s.tag === stage.hall.tag);
+      expect(p.screens.at(-1), 'the picture shows what is there').toBe(!shut);
+      return !shut;
+    };
+    const stand = (sx: number, sz: number): void => player.teleport({ x: sx, y: floor + 0.12, z: sz }, sim.context(emptyInput(), FIXED_DT), 0);
+    const run = (seconds: number, until: () => boolean = () => false): void => {
+      for (const end = n + seconds / FIXED_DT; n < end && !until(); n++) {
+        p.step();
+        if (last.some((id) => p.signed.has(id))) at.sign ??= n;
+        if (last.some((id) => p.outOf.has(id))) at.out ??= n;
+        if (open()) at.open ??= n;
+        for (const a of sim.actors) if (a.faction === 'enemy' && a.hp() > 0 && a.id !== stage.entrances[3][0].id) {
+          if (!since.has(a.id)) since.set(a.id, sim.time);
+          else if (sim.time - since.get(a.id)! > 2) deliverHit(sim.context(emptyInput(), FIXED_DT), a, makeHit({ id: player.id, pos: { ...a.pos, z: a.pos.z - 1 } }, a, { kind: 'swipe', damage: 9999, knockback: 0 }));
+        }
+      }
+    };
+    scene(p, 3);
+    stand(x, z);
+    run(60, () => at.sign !== undefined);
+    return { p, at, stand, run, open, from: () => p.outOf.get(last.find((id) => p.outOf.has(id))!) };
+  }
+
+  // (the captain, 29 Dec: the wave that bursts out of the hall never finds its screens open)
+  for (const [where, x, z, from] of [['on the lawn', 20, 852, 'autumn-hall'], ["in the room's far corner", -47, 829.9, 'autumn-hall'], ['in the middle of the room', -43.7, 836, 'autumn-maples']] as const)
+    it(`the maple hall, he is ${where}: the last tide comes from ${from}, and the screens open in the step it is let out, not at its sign`, T, () => {
+      const { at, run, from: came } = lastTide(x, z);
+      run(8);
+      expect(came()).toBe(from);
+      expect(at.out! - at.sign!, 'its sign runs before it').toBeGreaterThan(2.5 / FIXED_DT);
+      expect(at.open, `sign ${at.sign}, out ${at.out}`).toBe(at.out);
+    });
+
+  it('the maple hall, the last tide has come from the maples: the screens stay shut with nobody in the hall, open as he steps onto its terrace, and shut as autumn starts over', T, () => {
+    const { p, at, stand, run, open, from } = lastTide(-43.7, 836);
+    stand(-30, 836);
+    run(8);
+    expect([from(), at.out !== undefined, open()], 'it is out, and he is on the lawn').toEqual(['autumn-maples', true, false]);
+    stand(-41, 836);
+    run(0.1);
+    expect(open(), 'he is on the terrace').toBe(true);
+    stand(-30, 836);
+    run(1);
+    expect(open(), 'and he has left again').toBe(true);
+    p.garden.rewind();
+    expect(open(), 'autumn starts over').toBe(false);
   });
 });

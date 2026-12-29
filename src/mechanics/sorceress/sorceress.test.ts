@@ -6,13 +6,14 @@ import { yawOf } from '../../core/math';
 import { bodyBox } from '../../core/physics';
 import { Sim } from '../../core/sim';
 import { createCombatKit } from '../combat';
+import { Battles } from '../enemies/battle';
 import { buildJourney } from '../../world/ascent/journey';
 import { TEMPLE_COURT_GROUND_ON } from '../../world/palaceGround';
 import { placeGardenGroups } from '../../world/journey/palace/gardenGroups';
 import { HALL_FIRST_ON } from '../../world/journey/palace/hallIsFirst';
 import { TEMPLE_COURT_ON } from '../../world/journey/palace/templeCourt';
 import { byClass, spawnEnemies } from '../shared/enemy';
-import { FIXED_DT } from '../../core/contract';
+import { FIXED_DT, type Level } from '../../core/contract';
 import { emptyInput } from '../../core/input';
 import type { Vec3 } from '../../core/math';
 import { box3, dist3, distXZ, forwardFromYaw } from '../../core/math';
@@ -1648,4 +1649,249 @@ describe('maple hall gallery flight (`sorceressGallery`, Sakura coder 263793b6)'
     expect(warns, 'warns player inside pagoda lower room').toBeGreaterThanOrEqual(2);
     expect(hits, 'hits player inside pagoda lower room').toBeGreaterThanOrEqual(1);
   }, 60_000);
+});
+
+
+describe('aggressive Lady v2 switches (`sorceressTune`, Lead 33a7f907)', () => {
+  it('A. all switches OFF: casts identically step-for-step to default (#2158, #2251 & default #3084 untouched)', () => {
+    const run = (tune?: Record<string, unknown>) => {
+      const d = duel(at(0, 0, 0), at(10, 0, 0), { hearts: 5000, extra: tune ? { sorceressTune: tune } : {} });
+      d.she.notice(d.w.ctx(), at(0, 0, 0), 'hit');
+      const times: number[] = [];
+      d.w.sim.events.on('enemyTelegraph', (e) => { if (e.enemyId === d.she.id) times.push(Number(d.w.sim.time.toFixed(3))); });
+      for (let k = 0; k < Math.round(20 / FIXED_DT); k++) {
+        const yaw = yawOf({ x: d.she.pos.x - d.w.player.pos.x, y: 0, z: d.she.pos.z - d.w.player.pos.z });
+        const inp = scriptedInput([], [], [], yaw);
+        inp.cameraPos = { x: d.w.player.pos.x - Math.sin(yaw) * 6.5, y: d.w.player.pos.y + 2.5, z: d.w.player.pos.z - Math.cos(yaw) * 6.5 };
+        inp.fovY = Math.PI / 3; inp.aspect = 16 / 9;
+        d.w.step(inp);
+      }
+      return times;
+    };
+    const base = run(undefined);
+    const allOff = run({ restWhileMoving: false, seekPagodaLower: false, fastStall: false, fastUp: false });
+    console.log(`[aggressiveLadyV2] A. invariance: base=[${base.join(',')}], allOff=[${allOff.join(',')}]`);
+    expect(allOff).toEqual(base);
+  });
+
+  it('B. rest:1.5 + restWhileMoving: alone cadence tightens to ~4.3 s (fails without switches)', () => {
+    const run = (on: boolean) => {
+      const d = duel(at(0, 0, 0), at(10, 0, 0), {
+        hearts: 5000,
+        extra: on ? { sorceressTune: { rest: 1.5, restWhileMoving: true } } : {},
+      });
+      d.she.notice(d.w.ctx(), at(0, 0, 0), 'hit');
+      let n = 0;
+      d.w.sim.events.on('enemyTelegraph', (e) => { if (e.enemyId === d.she.id) n++; });
+      for (let k = 0; k < Math.round(30 / FIXED_DT); k++) {
+        const yaw = yawOf({ x: d.she.pos.x - d.w.player.pos.x, y: 0, z: d.she.pos.z - d.w.player.pos.z });
+        const inp = scriptedInput([], [], [], yaw);
+        inp.cameraPos = { x: d.w.player.pos.x - Math.sin(yaw) * 6.5, y: d.w.player.pos.y + 2.5, z: d.w.player.pos.z - Math.cos(yaw) * 6.5 };
+        inp.fovY = Math.PI / 3; inp.aspect = 16 / 9;
+        d.w.step(inp);
+      }
+      return n;
+    };
+    const off = run(false), on = run(true);
+    console.log(`[aggressiveLadyV2] B. cadence (30s alone): off=${off}, on=${on}`);
+    expect(on).toBeGreaterThan(off);
+  });
+
+  it('C. maple hall ground room invariance (Lead efd2678e): with seekPagodaLower on, positions & casts in the hall box are identical to all switches off', () => {
+    const prev = [TEMPLE_COURT_ON.on, TEMPLE_COURT_GROUND_ON.on, HALL_FIRST_ON.on];
+    [TEMPLE_COURT_ON.on, TEMPLE_COURT_GROUND_ON.on, HALL_FIRST_ON.on] = [true, true, true];
+    let lv;
+    try { lv = buildJourney(1); placeGardenGroups(lv); } finally { [TEMPLE_COURT_ON.on, TEMPLE_COURT_GROUND_ON.on, HALL_FIRST_ON.on] = prev; }
+    const s3084 = lv.spawns.enemies.find((e) => e.id === 3084)!;
+    const bat = lv.battles!.find((b) => b.groupId === s3084.groupId)!;
+    const hallBox = s3084.sorceressGallery!.avoid![0];
+    const run = (withPagLower: boolean) => {
+      const sub = {
+        ...lv,
+        solids: lv.solids.filter((s) => s.tag !== 'garden-hall-door'),
+        spawns: { ...lv.spawns, enemies: [{ ...s3084, pos: { x: -24, y: hallBox.min.y + 1, z: 836 }, fightAt: undefined, sorceressTune: withPagLower ? { seekPagodaLower: true } : {} }] },
+        battles: [{ groupId: bat.groupId, gap: 0.4, ground: [box3(-60, 60, 810, 40, 100, 890)], sorceressCastsUp: true, indoorRooms: (bat as unknown as { indoorRooms: unknown }).indoorRooms } as unknown as NonNullable<Level['battles']>[number]],
+      };
+      const sim = new Sim(sub);
+      const kit = createCombatKit();
+      const py = sim.physics.terrainHeight(-43.7, 836);
+      const player = createPlayer({ spawn: { x: -43.7, y: py, z: 836 }, yaw: Math.PI / 2, combat: kit.combat, maxHp: 5000 });
+      sim.add(player);
+      const lady = spawnEnemies(sub, { ninja: byClass({ blade: createNinja, sorceress: createSorceress }) }, { shuriken: kit.shuriken }, (a) => sim.add(a))[0];
+      const battles = new Battles(sub);
+      sim.step(scriptedInput(), FIXED_DT);
+      battles.step(sim.context(scriptedInput(), FIXED_DT));
+      const c0 = sim.context(scriptedInput(), FIXED_DT);
+      (lady as unknown as { enter: (c: typeof c0, a: { x: number; y: number; z: number }, b: { x: number; y: number; z: number }) => void; skipEnter: (c: typeof c0) => void }).enter(c0, { x: -24, y: py + 3, z: 836 }, { x: -24, y: py, z: 836 });
+      (lady as unknown as { skipEnter: (c: typeof c0) => void }).skipEnter(c0);
+      lady.notice(sim.context(scriptedInput(), FIXED_DT), player.pos, 'hit');
+      const casts: number[] = [];
+      const trace: string[] = [];
+      sim.events.on('enemyTelegraph', (e) => { if (e.enemyId === lady.id) casts.push(Number(sim.time.toFixed(3))); });
+      for (let k = 0; k < Math.round(20 / FIXED_DT); k++) {
+        const yaw = yawOf({ x: lady.pos.x - player.pos.x, y: 0, z: lady.pos.z - player.pos.z });
+        const inp = scriptedInput([], [], [], yaw);
+        inp.cameraPos = { x: player.pos.x - Math.sin(yaw) * 4.5, y: player.pos.y + 1.6, z: player.pos.z - Math.cos(yaw) * 4.5 };
+        inp.fovY = Math.PI / 3; inp.aspect = 16 / 9;
+        sim.step(inp, FIXED_DT);
+        battles.step(sim.context(inp, FIXED_DT));
+        if (k % 120 === 0) trace.push(`${lady.pos.x.toFixed(2)},${lady.pos.y.toFixed(2)},${lady.pos.z.toFixed(2)}`);
+      }
+      return { casts, trace };
+    };
+    const off = run(false), on = run(true);
+    console.log(`[aggressiveLadyV4] C. hall invariance: casts=${JSON.stringify(on.casts)}, match=${JSON.stringify(on) === JSON.stringify(off)}`);
+    expect(on).toEqual(off);
+  }, 60_000);
+
+  it('D. fastStall (1.5/3.0 s & cramped 4.5 s): staring at wall opens marked lights sooner', () => {
+    const wallLv = flat({
+      solids: [{ id: 950, box: box3(-2.5, 0, -18, -1.5, 14, 18), tag: 'wall', material: 'stone' }],
+      extra: { battles: [{ groupId: 88, gap: 0.4, ground: [box3(-25, -5, -25, 25, 20, 25)], acts: [{ ground: [box3(-25, -5, -25, 25, 20, 25)] }] } as unknown as NonNullable<Level['battles']>[number]] },
+    });
+    const run = (on: boolean) => {
+      const d = duel(at(0, 0, 0), at(10, 0, 0), {
+        level: wallLv, id: 3084, hearts: 5000,
+        extra: { groupId: 88, sorceressSeason: 'autumn', ...(on ? { sorceressTune: { fastStall: true } } : {}) },
+      });
+      d.she.notice(d.w.ctx(), at(0, 0, 0), 'hit');
+      let firstAt = -1;
+      d.w.sim.events.on('enemyTelegraph', (e) => { if (e.enemyId === d.she.id && firstAt < 0) firstAt = d.w.sim.time; });
+      for (let k = 0; k < Math.round(10 / FIXED_DT); k++) {
+        const inp = scriptedInput([], [], [], -Math.PI / 2);
+        inp.cameraPos = { x: 2.0, y: 1.6, z: 0 }; inp.fovY = Math.PI / 3; inp.aspect = 16 / 9;
+        d.w.step(inp);
+        if (firstAt >= 0) break;
+      }
+      return firstAt;
+    };
+    const off = run(false), on = run(true);
+    console.log(`[aggressiveLadyV2] D. fastStall: off=${off.toFixed(2)}s, on=${on.toFixed(2)}s`);
+    expect(on).toBeLessThan(5.2);
+    expect(off).toBeGreaterThan(5.8);
+  });
+
+  it('E. fastUp (outsideSince 3.0 -> 1.0 s): balcony/upper-room casts outside picture drop from ~8-10 s to <= 7.5 s', () => {
+    const upLv = flat({
+      solids: [{ id: 960, box: box3(-4, 0, -4, 4, 5.0, 4), tag: 'pagoda-balc', material: 'wood' }],
+      extra: { battles: [{ groupId: 88, gap: 0.4, ground: [box3(-30, -5, -30, 30, 20, 30)], sorceressCastsUp: true, indoorRooms: [box3(-2, 4.5, -2, 2, 9, 2)] } as unknown as NonNullable<Level['battles']>[number]] },
+    });
+    const run = (on: boolean) => {
+      const d = duel(at(0, 5.0, 0), at(12, 0, 0), {
+        level: upLv, id: 3084, hearts: 5000,
+        extra: { groupId: 88, sorceressSeason: 'autumn', fightAt: at(12, 0, 0), ...(on ? { sorceressTune: { rest: 1.5, restWhileMoving: true, fastUp: true } } : {}) },
+      });
+      const c0 = d.w.ctx();
+      (d.she as unknown as { enter: (c: typeof c0, a: { x: number; y: number; z: number }, b: { x: number; y: number; z: number }) => void; skipEnter: (c: typeof c0) => void }).enter(c0, at(12, 3, 0), at(12, 0, 0));
+      (d.she as unknown as { skipEnter: (c: typeof c0) => void }).skipEnter(c0);
+      d.she.notice(d.w.ctx(), at(0, 5.0, 0), 'hit');
+      const times: number[] = [];
+      d.w.sim.events.on('enemyTelegraph', (e) => { if (e.enemyId === d.she.id) times.push(d.w.sim.time); });
+      // Player on upper deck looking AWAY (-X) so she is outside his picture -> outsideSince clock decides!
+      for (let k = 0; k < Math.round(25 / FIXED_DT); k++) {
+        const inp = scriptedInput([], [], [], -Math.PI / 2);
+        inp.cameraPos = { x: 4.5, y: 6.8, z: 0 }; inp.fovY = Math.PI / 3; inp.aspect = 16 / 9;
+        d.w.step(inp);
+      }
+      const maxGap = times.length >= 2 ? Math.max(...times.slice(1).map((t, i) => t - times[i])) : 99;
+      return { n: times.length, first: Number((times[0] ?? -1).toFixed(2)), maxGap: Number(maxGap.toFixed(2)) };
+    };
+    const off = run(false), on = run(true);
+    console.log(`[aggressiveLadyV2] E. fastUp (25s looking away up high): off=${JSON.stringify(off)}, on=${JSON.stringify(on)}`);
+    expect(on.maxGap, 'shorter max gap with fastUp').toBeLessThan(off.maxGap);
+    expect(on.maxGap, 'max gap <= 8.0 s with fastUp').toBeLessThanOrEqual(8.0);
+  });
+
+  it('F. seekPagodaLower on real pagoda lower room back wall (-14.5, 834.8): 0 casts off vs >=2 casts on', () => {
+    const prev = [TEMPLE_COURT_ON.on, TEMPLE_COURT_GROUND_ON.on, HALL_FIRST_ON.on];
+    [TEMPLE_COURT_ON.on, TEMPLE_COURT_GROUND_ON.on, HALL_FIRST_ON.on] = [true, true, true];
+    let lv;
+    try { lv = buildJourney(1); placeGardenGroups(lv); } finally { [TEMPLE_COURT_ON.on, TEMPLE_COURT_GROUND_ON.on, HALL_FIRST_ON.on] = prev; }
+    const s3084 = lv.spawns.enemies.find((e) => e.id === 3084)!;
+    const bat = lv.battles!.find((b) => b.groupId === s3084.groupId)!;
+    const run = (on: boolean) => {
+      const sub = {
+        ...lv,
+        solids: lv.solids.filter((s) => s.tag !== 'pagoda-door'),
+        spawns: { ...lv.spawns, enemies: [{ ...s3084, pos: { x: -0.1, y: 80, z: 837.3 }, fightAt: undefined, sorceressTune: on ? { seekPagodaLower: true, fastStall: true, rest: 1.5, restWhileMoving: true } : {} }] },
+        battles: [{ groupId: bat.groupId, gap: 0.4, ground: [box3(-60, 60, 810, 40, 100, 890)], sorceressCastsUp: true, indoorRooms: (bat as unknown as { indoorRooms: unknown }).indoorRooms } as unknown as NonNullable<Level['battles']>[number]],
+      };
+      const sim = new Sim(sub);
+      const kit = createCombatKit();
+      const py = sim.physics.terrainHeight(-14.5, 834.8);
+      const player = createPlayer({ spawn: { x: -14.5, y: py, z: 834.8 }, yaw: Math.PI, combat: kit.combat, maxHp: 5000 });
+      sim.add(player);
+      const lady = spawnEnemies(sub, { ninja: byClass({ blade: createNinja, sorceress: createSorceress }) }, { shuriken: kit.shuriken }, (a) => sim.add(a))[0];
+      const battles = new Battles(sub);
+      sim.step(scriptedInput(), FIXED_DT);
+      battles.step(sim.context(scriptedInput(), FIXED_DT));
+      const c0 = sim.context(scriptedInput(), FIXED_DT);
+      (lady as unknown as { enter: (c: typeof c0, a: { x: number; y: number; z: number }, b: { x: number; y: number; z: number }) => void; skipEnter: (c: typeof c0) => void }).enter(c0, { x: -0.1, y: py + 3, z: 837.3 }, { x: -0.1, y: py, z: 837.3 });
+      (lady as unknown as { skipEnter: (c: typeof c0) => void }).skipEnter(c0);
+      lady.notice(sim.context(scriptedInput(), FIXED_DT), player.pos, 'hit');
+      let warns = 0;
+      sim.events.on('enemyTelegraph', (e) => { if (e.enemyId === lady.id) warns++; });
+      for (let k = 0; k < Math.round(25 / FIXED_DT); k++) {
+        // Player facing south/back wall (yaw = PI) so Lady outside east doorway is out of his picture!
+        const inp = scriptedInput([], [], [], Math.PI);
+        inp.cameraPos = { x: -14.5, y: py + 1.6, z: 839.3 }; inp.fovY = Math.PI / 3; inp.aspect = 16 / 9;
+        sim.step(inp, FIXED_DT);
+        battles.step(sim.context(inp, FIXED_DT));
+      }
+      return warns;
+    };
+    const off = run(false), on = run(true);
+    console.log(`[aggressiveLadyV2] F. seekPagodaLower (-14.5,834.8 back wall, 25s): off=${off}, on=${on}`);
+    expect(off, '0 casts at pagoda lower back wall without seekPagodaLower').toBe(0);
+    expect(on, 'casts at pagoda lower back wall with seekPagodaLower').toBeGreaterThanOrEqual(2);
+  }, 60_000);
+
+  it('G. pagoda lower room middle (-10.5, 836) alone, 60 s (Lead 2dac0198): lights only, no two casts closer than 4.5 s', () => {
+    const prev = [TEMPLE_COURT_ON.on, TEMPLE_COURT_GROUND_ON.on, HALL_FIRST_ON.on];
+    [TEMPLE_COURT_ON.on, TEMPLE_COURT_GROUND_ON.on, HALL_FIRST_ON.on] = [true, true, true];
+    let lv;
+    try { lv = buildJourney(1); placeGardenGroups(lv); } finally { [TEMPLE_COURT_ON.on, TEMPLE_COURT_GROUND_ON.on, HALL_FIRST_ON.on] = prev; }
+    const s3084 = lv.spawns.enemies.find((e) => e.id === 3084)!;
+    const bat = lv.battles!.find((b) => b.groupId === s3084.groupId)!;
+    const sub = {
+      ...lv,
+      solids: lv.solids.filter((s) => s.tag !== 'pagoda-door'),
+      spawns: { ...lv.spawns, enemies: [{ ...s3084, pos: { x: -0.1, y: 80, z: 837.3 }, fightAt: undefined, sorceressTune: { rest: 1.5, restWhileMoving: true, seekPagodaLower: true, fastStall: true } }] },
+      battles: [{ groupId: bat.groupId, gap: 0.4, ground: [box3(-60, 60, 810, 40, 100, 890)], sorceressCastsUp: true, indoorRooms: (bat as unknown as { indoorRooms: unknown }).indoorRooms } as unknown as NonNullable<Level['battles']>[number]],
+    };
+    const sim = new Sim(sub);
+    const kit = createCombatKit();
+    const py = sim.physics.terrainHeight(-10.5, 836);
+    const player = createPlayer({ spawn: { x: -10.5, y: py, z: 836 }, yaw: Math.PI / 2, combat: kit.combat, maxHp: 5000 });
+    sim.add(player);
+    const lady = spawnEnemies(sub, { ninja: byClass({ blade: createNinja, sorceress: createSorceress }) }, { shuriken: kit.shuriken }, (a) => sim.add(a))[0];
+    const battles = new Battles(sub);
+    sim.step(scriptedInput(), FIXED_DT);
+    battles.step(sim.context(scriptedInput(), FIXED_DT));
+    const c0 = sim.context(scriptedInput(), FIXED_DT);
+    (lady as unknown as { enter: (c: typeof c0, a: { x: number; y: number; z: number }, b: { x: number; y: number; z: number }) => void; skipEnter: (c: typeof c0) => void }).enter(c0, { x: -0.1, y: py + 3, z: 837.3 }, { x: -0.1, y: py, z: 837.3 });
+    (lady as unknown as { skipEnter: (c: typeof c0) => void }).skipEnter(c0);
+    lady.notice(sim.context(scriptedInput(), FIXED_DT), player.pos, 'hit');
+    const times: number[] = [];
+    let waves = 0;
+    sim.events.on('enemyTelegraph', (e) => {
+      if (e.enemyId !== lady.id) return;
+      times.push(sim.time);
+      if ((lady as unknown as { debug: () => { act: string } }).debug().act === 'wave') waves++;
+    });
+    for (let k = 0; k < Math.round(60 / FIXED_DT); k++) {
+      const yaw = yawOf({ x: lady.pos.x - player.pos.x, y: 0, z: lady.pos.z - player.pos.z });
+      const inp = scriptedInput([], [], [], yaw);
+      inp.cameraPos = { x: player.pos.x - Math.sin(yaw) * 4.5, y: player.pos.y + 1.6, z: player.pos.z - Math.cos(yaw) * 4.5 };
+      inp.fovY = Math.PI / 3; inp.aspect = 16 / 9;
+      sim.step(inp, FIXED_DT);
+      battles.step(sim.context(inp, FIXED_DT));
+    }
+    const minGap = times.length >= 2 ? Math.min(...times.slice(1).map((t, i) => t - times[i])) : Infinity;
+    console.log(`[aggressiveLadyV3] G. lower room middle (60s alone): casts=${times.length}, minGap=${minGap.toFixed(2)}s (>=4.5s), waves=${waves}`);
+    expect(times.length, 'casts steadily into lower room middle').toBeGreaterThanOrEqual(8);
+    expect(minGap, 'no two casts closer than 4.5 s').toBeGreaterThanOrEqual(4.5 - 1e-3);
+    expect(waves, 'no wave into doorway').toBe(0);
+  }, 60_000);
+
 });
