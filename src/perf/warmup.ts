@@ -306,6 +306,46 @@ export function exposeAll(roots: readonly THREE.Object3D[], stats = { objects: 0
   return restore;
 }
 
+/** `scene`'s drawn objects in `n` shares of about the same weight (bytes of shapes and textures not in an earlier share): for each share, everybody else. */
+export function shares(scene: THREE.Object3D, n: number): THREE.Object3D[][] {
+  const all: [THREE.Object3D, number][] = [];
+  const known = new Set<object>();
+  let sum = 0;
+  const once = (o: object | null | undefined, bytes: number) => (!o || known.has(o) ? 0 : (known.add(o), bytes));
+  scene.traverse((o) => {
+    const r = o as Renderable & { geometry?: THREE.BufferGeometry; material?: THREE.Material | THREE.Material[] };
+    if (!(r.isMesh || r.isPoints || r.isLine || r.isSprite)) return;
+    let w = 0;
+    for (const a of [...Object.values(r.geometry?.attributes ?? {}), r.geometry?.index]) w += once(a?.array, a?.array.byteLength ?? 0);
+    for (const m of [r.material ?? []].flat())
+      for (const t of [...Object.values(m), ...Object.values((m as THREE.ShaderMaterial).uniforms ?? {}).map((u) => u?.value)])
+        if ((t as THREE.Texture | null)?.isTexture) {
+          const { source, image } = t as THREE.Texture & { image: { width?: number; height?: number } | null };
+          w += once(source, 4 * (image?.width ?? 0) * (image?.height ?? 0));
+        }
+    all.push([o, w]);
+    sum += w;
+  });
+  const of: number[] = [];
+  let at = 0;
+  for (const [, w] of all) {
+    of.push(Math.min(n - 1, Math.floor((n * at) / (sum || 1))));
+    at += w;
+  }
+  return Array.from({ length: n }, (_, k) => all.filter((__, i) => of[i] !== k).map(([o]) => o));
+}
+
+/** Run `fn` while `objects` are on no layer (their children keep theirs, and the lights shine as ever). */
+function withoutObjects(objects: readonly THREE.Object3D[], fn: () => void): void {
+  const masks = objects.map((o) => o.layers.mask);
+  try {
+    for (const o of objects) o.layers.mask = 0;
+    fn();
+  } finally {
+    objects.forEach((o, i) => (o.layers.mask = masks[i]));
+  }
+}
+
 /** Run `fn` with `roots` exposed and the renderer's target / cube face / mip level saved; restore all of it after. */
 export function withExposure<T>(renderer: WarmRenderer, roots: readonly THREE.Object3D[], fn: () => T, stats?: { objects: number; batches: number }): T {
   const target = renderer.getRenderTarget();
@@ -331,13 +371,13 @@ export function withExposure<T>(renderer: WarmRenderer, roots: readonly THREE.Ob
 /** The last warm-up's stats (read by the perf page's load report). */
 export let lastWarm: WarmStats | null = null;
 
-export async function warmUp(renderer: WarmRenderer, scene: THREE.Scene, camera: THREE.Camera, draw: () => void, extra: readonly WarmExtra[] = [], variants: readonly WarmVariant[] = []): Promise<WarmStats> {
+export async function warmUp(renderer: WarmRenderer, scene: THREE.Scene, camera: THREE.Camera, draw: () => void, extra: readonly WarmExtra[] = [], variants: readonly WarmVariant[] = [], parts = 1): Promise<WarmStats> {
   // the shadow update flags (the renderer's and each light's) as the caller left them: every on-demand map is held
   // still during the warm-up and every flag comes back after, whatever happens (Sol, #453)
   const flags = saveShadowFlags(renderer, scene, [scene, ...extra.map((x) => x.scene)]);
   try {
     flags.hold();
-    return await warmUpInner(renderer, scene, camera, draw, extra, variants, flags.mapAuto ? flags.lights : null, flags.hold);
+    return await warmUpInner(renderer, scene, camera, draw, extra, variants, flags.mapAuto ? flags.lights : null, flags.hold, parts);
   } finally {
     flags.restore();
   }
@@ -354,7 +394,7 @@ function hasShadowLight(scene: THREE.Object3D): boolean {
 
 /** `lights`: the main scene's auto-updating shadow lights; null = the renderer's map is on demand (no shadow-variant
  *  step). `hold`: re-stills the on-demand maps (after the compile, which a context restore may give a new map). */
-async function warmUpInner(renderer: WarmRenderer, scene: THREE.Scene, camera: THREE.Camera, draw: () => void, extra: readonly WarmExtra[], variants: readonly WarmVariant[], lights: readonly ShadowLight[] | null, hold: () => void): Promise<WarmStats> {
+async function warmUpInner(renderer: WarmRenderer, scene: THREE.Scene, camera: THREE.Camera, draw: () => void, extra: readonly WarmExtra[], variants: readonly WarmVariant[], lights: readonly ShadowLight[] | null, hold: () => void, parts: number): Promise<WarmStats> {
   const t0 = performance.now();
   const p0 = renderer.info.programs?.length ?? 0;
   // 1. compile: the synchronous part of compileAsync creates every program for the CURRENT target; it then waits
@@ -366,7 +406,14 @@ async function warmUpInner(renderer: WarmRenderer, scene: THREE.Scene, camera: T
   // 2. one real draw of everything through the game's own passes and targets (pipeline states, shadow depth,
   //    the post target's colour space)
   const stats = { objects: 0, batches: 0 };
+  // (this draw also sends every shape and texture to the graphics chip, 0.9 s in one go on a phone: `parts` sends them ahead)
+  if (parts > 1)
+    for (const others of shares(scene, parts)) {
+      withExposure(renderer, [scene], () => withoutObjects(others, draw));
+      await breath();
+    }
   withExposure(renderer, [scene], draw, stats);
+  await breath();
   // 3. the off-scene paths, each into its own target
   for (const x of extra)
     withExposure(
@@ -378,6 +425,7 @@ async function warmUpInner(renderer: WarmRenderer, scene: THREE.Scene, camera: T
       },
       stats,
     );
+  await breath();
   // 4. play-only material states: one draw each, the state restored whatever happens
   for (const v of variants) {
     try {
@@ -386,6 +434,7 @@ async function warmUpInner(renderer: WarmRenderer, scene: THREE.Scene, camera: T
     } finally {
       v.restore(); // (after a partial apply too)
     }
+    await breath();
   }
   // 5. shadow-depth variants (see exposeShadowVariants): one more draw with every caster on its own depth material.
   //    ONLY into maps that redraw from scratch every frame (the renderer's map and the light auto-updating: see the
@@ -405,6 +454,7 @@ async function warmUpInner(renderer: WarmRenderer, scene: THREE.Scene, camera: T
     } finally {
       undo();
     }
+    await breath(); // (none between the two draws of (b): the second needs the light state the first leaves)
     // (b) three runs a frame's shadow pass BEFORE it sets up that frame's lights, so the depth programs it picks carry
     //     the PREVIOUS render's light counts. After a render that saw no lights (the post's sight-through passes render
     //     the scene on layers without them) those counts are all 0, and the next shadow pass compiled zero-light depth
@@ -426,6 +476,17 @@ async function warmUpInner(renderer: WarmRenderer, scene: THREE.Scene, camera: T
   lastWarm = { ms: performance.now() - t0, programs: p2 - p0, drawPrograms: p2 - p1, objects: stats.objects, batches: stats.batches, extras: extra.length, variants: variants.length, shadowCasters: casters };
   return lastWarm;
 }
+
+/** Lets clicks and pictures through between two long steps. No timer: in a tab behind others one takes a second. */
+export const breath = (): Promise<void> =>
+  new Promise((go) => {
+    const { port1, port2 } = new MessageChannel();
+    port1.onmessage = () => {
+      port1.close();
+      go();
+    };
+    port2.postMessage(0);
+  });
 
 /** Resolve after `n` animation frames (let a renderer build what it creates lazily on its first sync). */
 export function frames(n: number): Promise<void> {

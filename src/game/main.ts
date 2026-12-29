@@ -1359,6 +1359,7 @@ void Promise.all([bounded(charsReady), bounded(worldReady), sceneCompile])
           warmDraw,
           [...((world as { warmExtras?(): WarmExtra[] }).warmExtras?.() ?? []), ...((post as { warmExtras?(): WarmExtra[] } | null)?.warmExtras?.() ?? [])],
           [...((chars as { warmVariants?(): WarmVariant[] }).warmVariants?.() ?? []), ...((vfx as { warmVariants?(): WarmVariant[] } | null | undefined)?.warmVariants?.() ?? [])],
+          4, // (in four parts to the graphics chip: clicks are answered in between)
         ),
       ),
     ),

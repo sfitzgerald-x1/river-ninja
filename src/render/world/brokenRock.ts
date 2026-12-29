@@ -209,19 +209,17 @@ function limits(level: Level, rock: Rock) {
 
 export interface Skin { rock: string; first: number; count: number; triangles: number; removed: number }
 
-/** Replace the drawn cells of the rocks in `geometry` (made by `ground()`: its first cols × rows vertices are the grid's). */
-export function breakRock(level: Level, geometry: T.BufferGeometry): Skin[] {
-  const t = level.terrain, skins: Skin[] = [];
-  if (!BROKEN_ROCK_ON.on) return skins;
+/** Replace the drawn cells of the rocks in `geometry` (made by `ground()`: its first cols × rows vertices are the grid's), one rock a step. */
+export function* breakRock(level: Level, geometry: T.BufferGeometry): Generator<Skin, void, void> {
+  const t = level.terrain;
+  if (!BROKEN_ROCK_ON.on) return;
   for (const rock of BROKEN_ROCK.rocks) {
     const [hx, hz, hy, lx, lz, ly] = rock.sign, hf = new Heightfield(t);
     const inGrid = rock.cells.every((q) => q.x0 >= t.originX && q.z0 >= t.originZ && q.x1 <= hf.maxX && q.z1 <= hf.maxZ);
     if (!inGrid || t.cellSize !== 2 || hf.height(hx, hz) < hy || hf.height(lx, lz) > ly) continue;
-    skins.push(skin(level, rock, geometry));
+    yield skin(level, rock, geometry);
   }
-  return skins;
 }
-
 function skin(level: Level, rock: Rock, geometry: T.BufferGeometry): Skin {
   const t = level.terrain, cs = t.cellSize, C = t.cols, H = t.heights;
   const { hf, place } = survey(level, rock), limit = limits(level, rock), buriedAt = stones(level, hf), roots = level.decor.filter((d) => onCrag(d.pos.x, d.pos.z)).map((d) => d.pos);
