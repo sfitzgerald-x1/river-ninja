@@ -54,11 +54,11 @@ export const FAR_BANK = {
    *  containment line (at 2 m one trunk's slide-off top shed 4 of 24 dropped players over the south cliff) */
   tree: { space: 2.4, gap: 1.6, trail: 2.2, water: 1.6, slope: 45, rim: 3, maple: [1.25, 1.65] as XZ, pine: [1.1, 1.5] as XZ },
   /** tall scrub where a tree is refused: off the trail and the water (the river stays in sight), its size */
-  scrub: { trail: 5, water: 6, scale: [0.9, 1.3] as XZ },
+  scrub: { trail: 5, water: 6, scale: [0.9, 1.3] as XZ, /** the same on the hillside by the gates' road, where he walks through it: hip-high (gatesBrush.ts) */ hill: 0.4 },
   /** undergrowth: a piece per cell this wide (the hillside, seen from afar only, is thinner); within `low` m of
    *  the trail's line only ferns, so the way ahead reads, and the same round each `open` spot (x, z, m: where the user looked
    *  up the river; the camera stands 6.5 m behind him) */
-  under: { cell: 1.5, hillCell: 2.6, trail: 1.6, low: 4.6, open: [[70, 271, 6]] as [number, number, number][] },
+  under: { cell: 1.5, hillCell: 2.6, /** the hillside's low maples, this much smaller */ hill: 0.6, trail: 1.6, low: 4.6, open: [[70, 271, 6]] as [number, number, number][] },
   /** a dense box's top over the highest ground under it (the Mechanics Lead's rule: at least 8 m), and over any rock a player could
    *  jump from inside it (his feet reach 3.83 m) */
   top: { ground: 8, rock: 4.4 },
@@ -83,10 +83,10 @@ export const FAR_BANK_DENSE: readonly (readonly [number, number, number, number]
   [84, 316, 126, 325], [-44, 317, 4, 377], [66, 324, 81, 338], [65, 326, 82, 338], [75, 328, 83, 342], [75, 329, 84, 341], [45, 334, 84, 338], [-44, 339, 6, 389],
   [-44, 341, 8, 389], [-44, 343, 10, 389], [-44, 345, 13, 389], [120, 346, 126, 406], [75, 347, 84, 376], [-44, 348, 16, 389], [73, 348, 84, 357],
   [12, 351, 19, 396], [74, 351, 90, 361], [75, 351, 89, 376], [81, 351, 88, 379], [82, 351, 88, 395], [-40, 352, 20, 389], [8, 352, 20, 392], [11, 352, 20, 395],
-  [75, 353, 91, 372], [58, 354, 63, 365], [75, 354, 92, 371], [57, 356, 64, 365], [75, 357, 95, 370], [75, 358, 98, 369], [75, 359, 103, 369], [75, 361, 105, 368],
-  [62, 362, 104, 369], [62, 362, 92, 371], [62, 362, 106, 367], [63, 362, 67, 386], [68, 362, 89, 374], [69, 362, 89, 376],
-  [63, 372, 68, 386],
-  [63, 377, 70, 386], [82, 378, 89, 395], [64, 380, 71, 390], [73, 381, 90, 395], [84, 382, 91, 399],
+  [75, 353, 91, 372], [58, 354, 63, 364], [75, 354, 92, 371], [57, 356, 64.8, 364], [75, 357, 95, 370], [75, 358, 98, 369], [75, 359, 103, 369], [75, 361, 105, 368],
+  [64.8, 362, 104, 369], [62, 362, 92, 364], [64.8, 362, 106, 367], [64.8, 362, 67, 386], [68, 362, 89, 374], [69, 362, 89, 376],
+  [64.8, 372, 68, 386],
+  [64.8, 377, 70, 386], [82, 378, 89, 395], [64.8, 380, 71, 390], [73, 381, 90, 395], [84, 382, 91, 399],
   [85, 382, 91, 409], [65, 383, 72, 394], [66, 387, 91, 395], [66, 387, 74, 396],
   [109, 410, 126, 427],
   [108, 413, 126, 427], [106, 416, 126, 427], [103, 418, 126, 427], [88, 419, 92, 424], [99, 419, 126, 427], [89, 420, 126, 427],
@@ -94,9 +94,9 @@ export const FAR_BANK_DENSE: readonly (readonly [number, number, number, number]
   [82, 360, 92, 388], [68, 362, 94, 374], [108, 369, 114, 383], [101, 372, 116, 382], [98, 373, 116, 380],
   [109, 375, 126, 384], [112, 375, 126, 386], [115, 375, 126, 427], [100, 387, 107, 403], [96, 389, 109, 400], [95, 390, 106, 404], [95, 390, 110, 399], [93, 398, 104, 407],
   [93, 398, 102, 413], [93, 398, 101, 415], [112, 402, 126, 427], [110, 405, 126, 427], [106, 411, 126, 427],
-  // (behind the waystation: the last three run in under the houses, so the growth is whole at their back walls, and end inside them:
-  // none reaches a porch or a door)
-  [9, 348, 24.5, 394], [9, 358, 29.5, 395], [9, 362.5, 34, 376], [9, 372.5, 36.5, 384], [9, 375, 35, 391.5],
+  // (behind the waystation: up to the village's fence, x 23.5 and z 364, as on its east side, x 64.8: the ground inside was cleared for the
+  // village (waystationVillage.ts), and slow ground with nothing on it is a fault: the user, 28 December)
+  [9, 348, 23.5, 395], [9, 348, 24.5, 364], [9, 350, 25, 364], [9, 354, 27, 364], [9, 358, 29.5, 364],
 ];
 /** The same growth where the fork is switched off (`GATES_FORK_ON`): as it was before its two paths were cut into it */
 const FAR_BANK_DENSE_ALONE: typeof FAR_BANK_DENSE = [
@@ -111,11 +111,11 @@ const FAR_BANK_DENSE_ALONE: typeof FAR_BANK_DENSE = [
   [88, 313, 126, 330], [90, 313, 126, 333], [86, 314, 126, 328], [85, 315, 126, 327], [44, 316, 64, 336], [46, 316, 64, 340], [48, 316, 64, 343], [49, 316, 64, 345],
   [51, 316, 64, 347], [84, 316, 126, 325], [-44, 317, 4, 377], [76, 323, 81, 376], [66, 324, 81, 338], [65, 326, 82, 338], [75, 329, 84, 376], [45, 334, 84, 338],
   [-44, 339, 6, 389], [74, 339, 84, 361], [-44, 341, 8, 389], [-44, 343, 10, 389], [-44, 345, 13, 389], [73, 347, 84, 357], [-44, 348, 16, 389], [120, 348, 126, 408],
-  [12, 351, 19, 396], [75, 351, 90, 373], [81, 351, 88, 379], [82, 351, 88, 395], [-40, 352, 20, 389], [8, 352, 20, 392], [11, 352, 20, 395], [58, 354, 63, 365],
-  [75, 354, 92, 371], [57, 356, 64, 365], [75, 357, 95, 370], [75, 358, 98, 369], [75, 359, 103, 369], [56, 361, 65, 365], [75, 361, 105, 368], [62, 362, 104, 369],
-  [62, 362, 92, 371], [62, 362, 106, 367], [63, 362, 67, 386], [68, 362, 89, 374], [69, 362, 89, 376],
-  [63, 372, 68, 386], [63, 377, 70, 386],
-  [82, 378, 89, 395], [64, 380, 71, 390], [73, 381, 90, 395], [84, 382, 91, 399], [85, 382, 91, 409], [65, 383, 72, 394], [66, 387, 91, 395],
+  [12, 351, 19, 396], [75, 351, 90, 373], [81, 351, 88, 379], [82, 351, 88, 395], [-40, 352, 20, 389], [8, 352, 20, 392], [11, 352, 20, 395], [58, 354, 63, 364],
+  [75, 354, 92, 371], [57, 356, 64.8, 364], [75, 357, 95, 370], [75, 358, 98, 369], [75, 359, 103, 369], [56, 361, 65, 364], [75, 361, 105, 368], [64.8, 362, 104, 369],
+  [62, 362, 92, 364], [64.8, 362, 106, 367], [64.8, 362, 67, 386], [68, 362, 89, 374], [69, 362, 89, 376],
+  [64.8, 372, 68, 386], [64.8, 377, 70, 386],
+  [82, 378, 89, 395], [64.8, 380, 71, 390], [73, 381, 90, 395], [84, 382, 91, 399], [85, 382, 91, 409], [65, 383, 72, 394], [66, 387, 91, 395],
   [66, 387, 74, 396],
   [109, 410, 126, 427], [108, 413, 126, 427], [106, 416, 126, 427], [103, 418, 126, 427], [88, 419, 92, 424], [99, 419, 126, 427],
   [89, 420, 126, 427],
@@ -123,9 +123,9 @@ const FAR_BANK_DENSE_ALONE: typeof FAR_BANK_DENSE = [
   [82, 360, 92, 388], [68, 362, 94, 374], [108, 369, 114, 383], [106, 371, 115, 383], [101, 372, 116, 382], [98, 373, 116, 380],
   [109, 375, 126, 384], [112, 375, 126, 386], [115, 375, 126, 427], [100, 387, 107, 403], [96, 389, 109, 400], [95, 390, 106, 404], [95, 390, 110, 399], [93, 398, 104, 407],
   [93, 398, 102, 413], [93, 398, 101, 415], [112, 402, 126, 427], [110, 405, 126, 427], [106, 411, 126, 427],
-  // (behind the waystation: the last three run in under the houses, so the growth is whole at their back walls, and end inside them:
-  // none reaches a porch or a door)
-  [9, 348, 24.5, 394], [9, 358, 29.5, 395], [9, 362.5, 34, 376], [9, 372.5, 36.5, 384], [9, 375, 35, 391.5],
+  // (behind the waystation: up to the village's fence, x 23.5 and z 364, as on its east side, x 64.8: the ground inside was cleared for the
+  // village (waystationVillage.ts), and slow ground with nothing on it is a fault: the user, 28 December)
+  [9, 348, 23.5, 395], [9, 348, 24.5, 364], [9, 350, 25, 364], [9, 354, 27, 364], [9, 358, 29.5, 364],
 ];
 
 /** the trail's lines, smoothed: the main way, then its blind ends (each from the nearest point of the main way) */
@@ -228,7 +228,7 @@ export function journeyFarBank(ctx: JourneyCtx, others: readonly LegStructures[]
   // bank where no trunk may stand still reads as wood
   const no = (why: string, x: number, z: number, yaw: number, k: number) => {
     if (offTrail(x, z) > F.scrub.trail && !low(x, z) && slope(x, z) <= 45 && !wet(x, z, F.scrub.water)) {
-      P.decor('maple', x, z, { yaw, scale: r3(F.scrub.scale[0] + (F.scrub.scale[1] - F.scrub.scale[0]) * k), tag: 'shrub' });
+      P.decor('maple', x, z, { yaw, scale: r3((F.scrub.scale[0] + (F.scrub.scale[1] - F.scrub.scale[0]) * k) * (hill(x, z) ? F.scrub.hill : 1)), tag: 'shrub' });
       count.scrub++;
     }
     const key = `${far(x, z) ? 'far' : 'near'} ${why}`;
@@ -277,7 +277,7 @@ export function journeyFarBank(ctx: JourneyCtx, others: readonly LegStructures[]
         if (solids.some((s) => s.tag !== 'trunk' && x > s.box.min.x - 0.4 && x < s.box.max.x + 0.4 && z > s.box.min.z - 0.4 && z < s.box.max.z + 0.4)) continue;
         const k = low(x, z) ? 1 : q.next();
         const yaw = r3(q.range(0, Math.PI * 2));
-        if (k < 0.3) P.decor('maple', x, z, { yaw, scale: r3(q.range(0.5, 0.8)), tag: 'shrub' });
+        if (k < 0.3) P.decor('maple', x, z, { yaw, scale: r3(q.range(0.5, 0.8) * (pass === 2 ? F.under.hill : 1)), tag: 'shrub' });
         else if (k < 0.55) P.decor('grass', x, z, { yaw, scale: r3(q.range(0.8, 1.25)), tag: 'bush' });
         else P.decor('grass', x, z, { yaw, scale: r3(q.range(0.7, 1.1)), tag: 'fern' });
         count.under++;
