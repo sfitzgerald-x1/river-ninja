@@ -54,7 +54,6 @@ function treeInk(name:string,fade:FoliageFade,map:T.Texture) {
       `);
     };
   }
-  if(name==='far') ink.addEventListener('dispose',()=>map.dispose());
   return ink;
 }
 
@@ -82,7 +81,10 @@ function leafInk(t:BigTree,g:T.BufferGeometry) {
   return t.season==='spring'?'CherryBlossom_1':'Maple_1';
 }
 
-export function gardenWoods(level:Level,fade:FoliageFade,root:T.Object3D,kit?:GardenForest,cover?:BodyCover,shake?:GardenShake) {
+/** What follows him once the garden is planted. */
+export type GardenStep=(eye:T.Vector3)=>void;
+/** `yield` after each tree and each stand: it is planted behind the loading screen, which must go on answering. */
+export function* gardenWoods(level:Level,fade:FoliageFade,root:T.Object3D,kit?:GardenForest,cover?:BodyCover,shake?:GardenShake):Generator<void,GardenStep|undefined,void> {
   const crowns=new Map<T.BufferGeometry,{x:number;y:number;z:number}>();
   const columns=level.solids.filter(s=>s.tag?.startsWith('garden-tree-'));
   // Never exchange a tree for a differently painted fan within the court.
@@ -137,6 +139,7 @@ export function gardenWoods(level:Level,fade:FoliageFade,root:T.Object3D,kit?:Ga
       clearSkirt(tree,g);
       add(tier,g);
     }
+    yield;
   }
   // Only the spring gate's wood is special. Its blossoms share the stand,
   // material, lighting and player lens of the neighbouring cherries.
@@ -155,9 +158,13 @@ export function gardenWoods(level:Level,fade:FoliageFade,root:T.Object3D,kit?:Ga
   }
   if(!groups.size) return;
   const fan=fanBrush(true),stands:T.Mesh[]=[];
+  let owned=false;
   for(const [name,cells] of groups) {
     const leaf=kit?.variants.get(name)?.find(p=>p.material.alphaTest);
-    const ink=treeInk(name,fade,(leaf?.material as T.MeshLambertMaterial|undefined)?.map??fan);
+    const map=(leaf?.material as T.MeshLambertMaterial|undefined)?.map??fan;
+    const ink=treeInk(name,fade,map);
+    // The first to use the fan releases it: the planting may stop before the last does.
+    if(map===fan && !owned) { owned=true; ink.addEventListener('dispose',()=>fan.dispose()); }
     for(const parts of cells.values()) {
       const g=parts.length===1?parts[0]:mergeGeometries(parts)!;
       let start=0;
@@ -173,6 +180,7 @@ export function gardenWoods(level:Level,fade:FoliageFade,root:T.Object3D,kit?:Ga
       mesh.visible=mesh.castShadow=name!=='far';
       stands.push(mesh);
       root.add(mesh);
+      yield;
     }
   }
   // Only the distant valley uses the skyline batch. Measure from the

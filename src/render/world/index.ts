@@ -1089,7 +1089,18 @@ export class InkWorldRenderer implements WorldRenderer {
     const plant=(forest:Promise<Awaited<ReturnType<typeof readForest>>|undefined>)=>{
       if(gardenArt && garden && formMaterial) this.ready=Promise.all([this.ready,forest]).then(async ([,trees])=>{
         await breath(); // (the forest has just been put up in one go)
-        if(this.grove===grove) this.gardenTrees=gardenArt.plantCourt(level,terrain,formMaterial,this.sight,grove.fade,this.root,this.rubble,seasons,trees,grove.bodyCover,shake);
+        if(this.grove!==grove) return;
+        const steps=gardenArt.plantCourt(level,terrain,formMaterial,this.sight,grove.fade,this.root,this.rubble,seasons,trees,grove.bodyCover,shake);
+        let step=steps.next(), from=performance.now();
+        while(!step.done) {
+          if(performance.now()-from>=BUILD_SLICE) {
+            await breath();
+            if(this.grove!==grove) return; // (another level meanwhile)
+            from=performance.now();
+          }
+          step=steps.next();
+        }
+        this.gardenTrees=step.value;
       });
     };
     const sealed = this.sealed = new SealedRooms(level, this.gates);

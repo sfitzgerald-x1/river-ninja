@@ -16,16 +16,20 @@ import type { GardenForest } from './gardenCrowns';
 
 // Loaded only when the court stands. The columns are the source of truth
 // for both built and serialized levels; no decoration twins or new solids.
-export function plantCourt(level:Level,ground:Heightfield,ink:Material,sight:Sight,fade:FoliageFade,root:Object3D,
-                           rubble:Mesh[],field?:GardenSeasons,kit?:GardenForest,cover?:BodyCover,shake?:GardenShake) {
+export function* plantCourt(level:Level,ground:Heightfield,ink:Material,sight:Sight,fade:FoliageFade,root:Object3D,
+                           rubble:Mesh[],field?:GardenSeasons,kit?:GardenForest,cover?:BodyCover,shake?:GardenShake):Generator<void,((eye:Vector3,dt?:number,actors?:readonly CharacterView[])=>void)|undefined,void> {
   if(!courtStands(level)) return;
-  const update=gardenWoods(level,fade,root,kit,cover,shake);
+  const update=yield* gardenWoods(level,fade,root,kit,cover,shake);
   if(!update||!field) return update;
   const tall=new Forms(),low=new Forms();
   const sway=plantBeds(ground,tall,low,field,shake);
+  yield;
   plantBanks(level,ground,low,field);
+  yield;
   cherryMoss(level,ground,low);
+  yield;
   const screen=tall.mesh(ink),beds=low.mesh(ink);
+  yield;
   if(shake) { shake.cane=screen.geometry; shake.bush=beds.geometry; }
   screen.name='Seasonal wall screens';beds.name='Seasonal understory';
   screen.receiveShadow=screen.castShadow=beds.receiveShadow=true;
