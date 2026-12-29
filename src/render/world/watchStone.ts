@@ -3,6 +3,8 @@ import { Rng } from '../../core/math';
 import { type WatchBrush, type Point, edge, oak, sumi, turn } from './watchBrush';
 
 const ash=['#827e78','#807d76','#88847e','#787772','#8c8880','#828079','#7d7a75'];
+const granite=['#898780','#7d7a73','#938e85','#87837e','#827f78','#88847b','#86827b','#89877f'];
+const warm='#89837b';
 const ivy=['#982517','#b3310d','#b3290d','#df5514','#a21e0c','#782117','#e87719','#693917'];
 
 /** Draw the courses round the actual drums, keeping the shelf at each
@@ -27,39 +29,64 @@ export function watchStone(b:WatchBrush,x:number,z:number,drums:Solid[],stairs:S
   const rng=new Rng(6583),vine=new Rng(411),windows=new Rng(773);
   const foot=drums[0].box.min.y;
   const at=(a:number,y:number,r:number):Point=>[x+Math.sin(a)*r,y,z+Math.cos(a)*r];
-  // Twenty facets keep even the broadest distant drum within 12 cm.
+  const fine=b.near&&!globalThis.matchMedia?.('(pointer: coarse)').matches;
+  // Twenty facets keep even the broadest distant shelf within 12 cm.
   const count=b.near?48:20;
   for(const drum of drums) {
     const {min,max}=drum.box,r=(max.x-min.x)/2;
     // At a landing, reveal a distinct stone step (4 cm down, rather
     // than the motor's 2 cm) where the narrower shaft begins.
     const shelf=max.y-(drum===drums[drums.length-1]?0:.02),base=min.y-(min.y===foot?0:.02);
-    const n=Math.round((max.y-min.y)/(b.near?.655:1.45));
-    // Stagger the joints, but use the same vertices on both sides of a bed
-    // so the irregular blocks don't open slivers of daylight at grazing angles.
-    const angle=(i:number,j:number)=>{
-      const a=i*turn/count;
-      return !b.near||j===0||j===n?a:a+.017*Math.sin(8*a+.77*j)+.01*Math.cos(13*a+1.8*j);
-    };
-    const point=(i:number,j:number)=>{
-      const a=angle(i,j),y=base+j*(shelf-base)/n;
-      return at(a,y+(j===0||j===n?0:.079*Math.sin(9*a+7*j)+.053*Math.cos(5*a-3*j)),r);
-    };
-    for(let j=0;j<n;j++) {
-      const damp=Math.max(0,1-(point(0,j)[1]-foot)/3.9);
-      for(let i=0;i<count;i++) {
-        const p=point(i,j),q=point(i+1,j),s=point(i+1,j+1),t=point(i,j+1);
-        const wash=washAt(p,s);
-        const c=rng.pick(ash),light=rng.range(.87,1.04)*(1-.59*damp)*(1+1.85*wash);
-        if(!b.near) { b.face(c,light,p,q,s,t);continue; }
-        // A continuous dark bed and a chipped inset face instead of a box
-        // per stone. Only the wet seams grow moss.
-        const wet=damp>.1||rng.chance(.21),d=rng.range(.016,.052);
-        b.face(wet?'#454933':'#4d4840',.94-.3*damp+2*wash,p,q,s,t);
-        const cut=(k:number,l:number,corner:Point,dir:number,up:number)=>
-          at(angle(k,l)+dir*rng.range(.001,.004),corner[1]+up*rng.range(.009,wet?.053:.023),r+d);
-        b.face(c,light,cut(i,j,p,1,1),cut(i+1,j,q,-1,1),cut(i+1,j+1,s,-1,-1),cut(i,j+1,t,1,-1));
+    // Large foundation blocks, then progressively lighter courses. Reuse a
+    // single, irregular spacing around each drum. Shifting it by half a bond
+    // closes the stagger exactly, including at the seam behind the waterfall.
+    const tier=drums.indexOf(drum),stone=new Rng(9543+991*tier),nib=new Rng(566+tier);
+    const cols=Math.round(turn*r/Math.max(1.36,1.84-.2*tier));
+    const rows=Math.round((shelf-base)/Math.max(.56,.79-.095*tier)),height=(shelf-base)/rows;
+    const joints=Array.from({length:2*cols},(_,i)=>(i+stone.range(-.32,.32))*turn/(2*cols));
+    const seam=(i:number)=>joints[i%joints.length];
+    // One slightly warmer grey per fifteen stones. Leave its neighbours
+    // grey along the bed, across the seam and in both adjacent courses.
+    const accents=new Rng(78+tier),warmAt=new Set<number>();
+    for(let row=0;row<rows;row++) {
+      const start=accents.int(0,cols-1);
+      let left=Math.round(cols/15);
+      for(let n=0;n<cols&&left;n++) {
+        const i=(start+7*n)%cols,previous=i+(row%2?1:-1);
+        const has=(j:number,k:number)=>warmAt.has(j*cols+(k+cols)%cols);
+        if(has(row,i-1)||has(row,i+1)||has(row-1,i)||has(row-1,previous)) continue;
+        warmAt.add(row*cols+i);left--;
       }
+    }
+    for(let row=0;row<rows;row++) for(let i=0;i<cols;i++) {
+      const k=2*i+row%2,low=base+height*row,high=low+height;
+      const wash=washAt(at(seam(k+1),low,r),at(seam(k+1),high,r));
+      const damp=Math.max(0,1-(low-foot)/3.9),moss=stone.chance(.62*damp);
+      const grey=stone.pick(granite),tint=warmAt.has(row*cols+i)?warm:grey;
+      const light=(1-.52*damp)*(1+1.85*wash);
+      const depth=stone.range(.038,.056),chip=stone.chance(.23)?stone.pick([0,2,3,5]):-1;
+      b.block(tint,put=>{
+        // Recessed ink, a broken lip, then the slightly uneven face. The
+        // far wall keeps the same blocks and value without subpixel lines.
+        for(let ring=b.near?0:2;ring<=2;ring++) {
+          if(ring===1&&!fine) continue;
+          for(let j=0;j<6;j++) {
+            const top=j>=3,column=top?5-j:j,sign=top?-1:1;
+            const a=seam(k+column),y=top?high:low;
+            if(!b.near) {
+              put(at(a,y,r+.026),light*(top?1.1:.84));
+            } else if(ring===0) {
+              put(at(a,y,r+.013),light*(moss&&!top?.64:.14),moss&&!top?'#65713c':'#625d56');
+            } else {
+              const lip=ring===1,notch=j===chip?.075:0;
+              const inset=(lip?nib.range(.009,.037):nib.range(.046,.066))+notch;
+              const p=at(a+(1-column)*inset/r,y+sign*inset,r+depth-(lip?.018:nib.range(-.003,.003)));
+              const strength=lip?(top?1.62:.46):(top?1.09:.88);
+              put(p,light*strength*nib.range(.91,1.09));
+            }
+          }
+        }
+      });
     }
     for(let i=0;i<count;i++) {
       const a=turn*i/count,u=turn*(i+1)/count,y=shelf;

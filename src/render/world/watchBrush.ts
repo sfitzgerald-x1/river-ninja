@@ -68,6 +68,21 @@ export class WatchBrush {
     this.prism(c,ring(low),ring(high),1,caps);
   }
 
+  /** A cut block spans two half-blocks. Keep the midpoints of both beds:
+   * the staggered vertical joints in the adjacent courses end there. Each
+   * optional ring joins the previous six vertices without duplicating them. */
+  block(color:string,profile:(put:(p:Point,light:number,dye?:string)=>void)=>void) {
+    const start=this.xyz.length/3;
+    profile((p,light,dye=color)=>this.mark(p,dye,light));
+    const face=this.xyz.length/3-6;
+    for(let a=start;a<face;a+=6) for(let i=0;i<6;i++) {
+      const u=a+i,v=a+(i+1)%6;
+      this.faces.push(u,v,v+6,u,v+6,u+6);
+    }
+    this.faces.push(face,face+1,face+4,face,face+4,face+5,
+      face+1,face+2,face+3,face+1,face+3,face+4);
+  }
+
   get vertexCount() { return this.xyz.length/3; }
 
   geometry() {
