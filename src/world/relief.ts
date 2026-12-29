@@ -10914,7 +10914,9 @@ export const LEG_BUDGET = {
   // (leg 2: 1,600, was 1,300 — the captain, 2026-12-23, Performance agrees: the summer maze, the walled village and the wood inside it)
   // (leg 2: 1,900, was 1,600 — Captain & Performance, 2026-12-24: both cobbled pond arches + wooden bridges + summer maze/village hit ~1,804; spatially indexed, ≤ 4.98 M world tris)
   // (leg 3: 2,600, was 2,000 — Captain, 2026-12-24: Watch v2 (tower, wood, crags); Performance: standing solids cost no measurable time per step (24 Dec), the near density decides)
-  legs: { 2: { solids: 1900, zones: 320 }, 3: { solids: 2600 } } as Record<number, { solids?: number; zones?: number }>,
+  // (leg 3: 8,500 decor of its own, was every leg's 7,500 — the captain, 2026-12-28, for the brush by the thousand gates (journey/gatesBrush.ts), which
+  // brings it to 8,408. Performance timed it on 28 Dec: at most 0.1 ms a picture more, phone setting and Mac, at (-6, 312), (27, 318) and (16, 318))
+  legs: { 2: { solids: 1900, zones: 320 }, 3: { solids: 2600, decor: 8500 } } as Record<number, { solids?: number; zones?: number; decor?: number }>,
   // Zones: leg 2 raised from 160, the map from 600 (the captain, on the performance worker's measurement, 2026-12-23). The old limits bounded a lookup
   // that walked every dense zone of the map with each question: 0.8 µs with 160 zones, 2.4 to 3.1 µs with 481. Since the lookup by squares
   // (growth.ts) a question asks only the zones near him: 0.07 µs with 481, whatever stands elsewhere.
@@ -10940,7 +10942,9 @@ export const LEG_BUDGET = {
     { r: 60, decor: 7000 },
     // (12,000 within 140 m, was 10,250 — the captain on Performance's proposal, 2026-12-23. It replaces the 10,250 that was to go back to
     // 10,000 with leg 3's fork)
-    { r: 140, decor: 12000 },
+    // (12,200, was 12,000 — the captain, 2026-12-28, for the brush by the thousand gates: 12,176 at (44, 361) on the gates' fork, on the same timing.
+    // That spot itself was not timed standing still; the timed run along the gates' road passes it)
+    { r: 140, decor: 12200 },
   ],
 } as const;
 
@@ -11000,7 +11004,7 @@ export function legBudgetProblems(level: Level): string[] {
   for (const z of level.zones) { const e = g(z.leg); if (e) e.zones++; }
   for (const [leg, e] of [...per].sort((a, c) => a[0] - c[0]))
     for (const k of ['decor', 'canes', 'trees', 'solids', 'zones'] as const) {
-      const most = (k === 'solids' || k === 'zones' ? LEG_BUDGET.legs[leg]?.[k] : undefined) ?? LEG_BUDGET.leg[k];
+      const most = (k === 'solids' || k === 'zones' || k === 'decor' ? LEG_BUDGET.legs[leg]?.[k] : undefined) ?? LEG_BUDGET.leg[k];
       if (e[k] > most) out.push(`leg ${leg}: ${e[k]} ${k} (≤ ${most})`);
     }
   const mapN = { decor: level.decor.length, canes: level.decor.filter((d) => d.kind === 'bamboo').length, solids: level.solids.length, zones: level.zones.length };
