@@ -19,6 +19,14 @@ const SHAPES_OF: Partial<Record<NinjaClass, readonly AheadShape[]>> = {
   lieutenant: [AHEAD_SHAPES.lieutenantTwo],
 };
 
+/** …AND IN THE DRILL YARD, where they come by a route of their own (bandit.ts, chaseGoal; berserker.ts): in the dearest pictures of that fight half of a search went on looking at the
+ *  ground for the first time. Of its other classes nobody asked a planner there. */
+const YARD_SHAPES_OF: Partial<Record<NinjaClass, readonly AheadShape[]>> = {
+  bandit: [AHEAD_SHAPES.banditHome],
+  lieutenant: [AHEAD_SHAPES.lieutenantHome],
+  berserker: [AHEAD_SHAPES.berserkerRoute],
+};
+
 /** An act as this needs it (battle.ts, Garden.comesNext): its place in the list, its ground without the strip, and everybody of it. */
 export interface AheadAct {
   readonly act: number;
@@ -42,12 +50,20 @@ interface Job {
 
 export class AheadOfBattle {
   private readonly classes = new Map<number, NinjaClass>();
+  private readonly groups = new Map<number, number[]>();
   private readonly jobs = new Map<string, Job>();
   private readonly grounds = new Map<number, readonly Box3[]>();
   private world: PhysicsWorld | null = null;
   /** The level as loaded, like Battles itself: a save takes the dead out of it later. */
   constructor(level: Level) {
-    for (const e of level.spawns.enemies) if (e.kind === 'ninja' && !e.boss && e.class) this.classes.set(e.id, e.class);
+    for (const e of level.spawns.enemies) {
+      if (e.kind !== 'ninja' || e.boss || !e.class) continue;
+      this.classes.set(e.id, e.class);
+      if (e.groupId === undefined) continue;
+      const group = this.groups.get(e.groupId);
+      if (group) group.push(e.id);
+      else this.groups.set(e.groupId, [e.id]);
+    }
   }
   /** At most one call of `workAhead`; none at all while any battle is being fought. */
   step(ctx: SimContext, runs: readonly AheadRun[]): void {
@@ -68,7 +84,7 @@ export class AheadOfBattle {
     let job: Job | null = null;
     let near = Infinity;
     for (const run of runs) {
-      if (run.report.state !== 'waiting' || !run.garden) continue;
+      if (run.report.state !== 'waiting' || !(run.garden || run.spec.yard)) continue;
       const d = this.away(run.spec, he.pos);
       if (d > AHEAD.farM || d >= near) continue;
       const q = this.next(ctx.physics, run);
@@ -85,15 +101,17 @@ export class AheadOfBattle {
   }
   /** The first act from the one that comes on that is not done; null: all are, or nobody in them has a shape here. */
   private next(world: PhysicsWorld, { spec, garden }: AheadRun): Job | null {
-    if (!garden) return null;
+    const due = (job: Job) => (job.ground.shapes.length && (job.version !== world.dynamicVersion() || job.solids !== world.level.solids.length) ? job : null);
+    // (a yard's battle has no acts: all of it is one)
+    if (!garden) return spec.yard ? due(this.jobOf(spec, { act: 0, ground: spec.ground ?? [], ids: this.groups.get(spec.groupId) ?? [] }, YARD_SHAPES_OF)) : null;
     for (let after = 0; ; after++) {
       const act = garden.comesNext(after);
       if (!act) return null;
-      const job = this.jobOf(spec, act);
-      if (job.ground.shapes.length && (job.version !== world.dynamicVersion() || job.solids !== world.level.solids.length)) return job;
+      const job = due(this.jobOf(spec, act));
+      if (job) return job;
     }
   }
-  private jobOf(spec: Battle, { act, ground, ids }: AheadAct): Job {
+  private jobOf(spec: Battle, { act, ground, ids }: AheadAct, shapesOf = SHAPES_OF): Job {
     const name = `battle ${spec.groupId}, act ${act + 1}`;
     let job = this.jobs.get(name);
     if (!job) {
@@ -101,7 +119,7 @@ export class AheadOfBattle {
       // (whoever is called in only as his act opens is in no level's list: the battle says what he is)
       const called = (spec as { classes?: ReadonlyMap<number, NinjaClass> }).classes;
       const who = new Set(ids.map((id) => this.classes.get(id) ?? called?.get(id)));
-      const shapes = new Set((Object.keys(SHAPES_OF) as NinjaClass[]).flatMap((c) => (who.has(c) ? SHAPES_OF[c]! : [])));
+      const shapes = new Set((Object.keys(shapesOf) as NinjaClass[]).flatMap((c) => (who.has(c) ? shapesOf[c]! : [])));
       const boxes = ground.map(({ min, max }) => ({ x0: min.x - strip, z0: min.z - strip, x1: max.x + strip, z1: max.z + strip }));
       this.jobs.set(name, (job = { ground: { name, boxes, shapes: [...shapes] }, version: -1, solids: -1 }));
     }
