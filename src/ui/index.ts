@@ -17,7 +17,7 @@ import { entrance } from './entrance';
 import { flashDenied } from './touch';
 import { Danger } from './danger';
 import { ABILITY_ORDER, BOSS_ORDER } from '../core/contract';
-import { RunInk, results } from './run';
+import { readyFonts, RunInk, results } from './run';
 import { victoryActions } from './victoryActions';
 import { Rewards } from './rewards';
 import { Hearts, pipLayout } from './hearts';
@@ -319,7 +319,7 @@ export class InkHud implements Hud {
   /** A barred gate lifted: "The way is open" (live lifts only). */
   readonly gateCue = new GateCue();
   private cues: CueQueue;
-  constructor(storageKey?: string) { this.cues = new CueQueue(storageKey); }
+  constructor(storageKey?: string) { this.cues = new CueQueue(storageKey); readyFonts(); }
   private off: (() => void)[] = [];
 
   /** The HUD is going: unsubscribe and release the power card's portrait (and its WebGL context). */
