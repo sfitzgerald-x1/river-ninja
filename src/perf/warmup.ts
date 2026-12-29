@@ -102,7 +102,8 @@ export function exposeShadowVariants(roots: readonly THREE.Object3D[], shadowTyp
         if (!o.castShadow || !m || Array.isArray(m) || o.customDepthMaterial) return;
         const r = o as Renderable;
         if (!(r.isMesh || r.isPoints || r.isLine)) return;
-        const d = set.depthFor(m as DepthSource, shadowType);
+        // (without normals it is another program, and three does not pick anew for a material it has one for: the Water Guardian's shadow was built at his feet)
+        const d = set.depthFor(m as DepthSource, shadowType, !!(o as THREE.Mesh).geometry?.attributes?.normal);
         if (!d) {
           stats.skipped = (stats.skipped ?? 0) + 1;
           return;
@@ -140,11 +141,11 @@ export class ShadowWarmSet {
     return n;
   }
   /** The depth material three's shared one would be for `mm` (WebGLShadowMap.getDepthMaterial); null past `max`. */
-  depthFor(mm: DepthSource, shadowType: THREE.ShadowMapType): THREE.MeshDepthMaterial | null {
+  depthFor(mm: DepthSource, shadowType: THREE.ShadowMapType, normals = true): THREE.MeshDepthMaterial | null {
     const side = mm.shadowSide !== null ? mm.shadowSide : shadowType === THREE.VSMShadowMap ? mm.side : SHADOW_SIDE[mm.side];
     const alphaTest = mm.alphaToCoverage ? 0.5 : mm.alphaTest;
     const planes = mm.clippingPlanes && mm.clippingPlanes.length ? mm.clippingPlanes : null;
-    const key = [+mm.visible, +!!mm.wireframe, side, this.id(mm.alphaMap), alphaTest, this.id(mm.map), +mm.clipShadows, this.id(planes), +mm.clipIntersection, this.id(mm.displacementMap), mm.displacementScale ?? 1, mm.displacementBias ?? 0].join('|');
+    const key = [+normals, +mm.visible, +!!mm.wireframe, side, this.id(mm.alphaMap), alphaTest, this.id(mm.map), +mm.clipShadows, this.id(planes), +mm.clipIntersection, this.id(mm.displacementMap), mm.displacementScale ?? 1, mm.displacementBias ?? 0].join('|');
     let d = this.byKey.get(key);
     if (d) return d;
     if (this.byKey.size >= this.max) return null;
