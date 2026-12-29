@@ -189,10 +189,10 @@ export function summerCrowd(level: Level): SiegeCrowd | null {
 
 /** AUTUMN: HER WAVE, AND WHO COMES OUT FROM BEHIND IT (the user, 24 Dec: the Sorceress comes from behind the gate, rises and casts a wave of leaves, and her fighters "pour out from behind" it), IN FIVE TIDES (the user, 25 Dec: "for all of
  *  the seasons, there should be recurring tides of ninja enemies"; the rule and the table: the Mechanics Lead's garden-tides.md; seven at first, until he had played it: "the fodder enemies never stop on the autumn fight", the captain 1ff77a40; and then "add one last wave of enemies - I got that win on the first try", 41cd7a42). `reds`: 15 of them, three to a tide, in the tides' order; `whites` and `bows`: the fourths, in turn. SHE STANDS BY
- *  until `ladyAt` reds are down (the user's "the ninth"), and only then her three wisps rise. All but the pagoda's four archers are fodder; her wisps are the game's `GardenWisps` */
+ *  until `ladyAt` reds are down, and only then her three wisps rise. All but the pagoda's four archers are fodder; her wisps are the game's `GardenWisps` */
 export const AUTUMN_IDS = {
   reds: [3108, 3109, ...run(3256, 4), ...run(3260, 6), ...run(3359, 3)], whites: [3106, 3107, 3363], bows: run(3339, 2),
-  /** at so many fallen reds the Lady, who stands by until then, joins */
+  /** at so many fallen reds the Lady, who stands by until then, joins. Set on 25 Dec to make autumn harder (the test players had won twelve of twelve in 37 s); on 28 Dec the user played her new pace and kept the nine */
   ladyAt: 9,
   /** ... or as this tide comes out, whichever is first (the captain: she must not stand by for longer than 20 s; on the wider ground the ninth red fell at 21 to 22 s, the third tide came at about 11.5; with the break after each tide at 17 to 25) */
   ladyWith: 3,

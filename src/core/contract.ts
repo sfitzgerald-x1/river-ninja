@@ -447,7 +447,7 @@ export interface EnemySpawn {
    *  - waveEvery: s minimum from the start of one wave to the start of the next (default SORCERESS.wave.every = 12.0 s)
    *  - keepsToGround: when true and spawn.ground is set, she casts only at a player on her ground, dispels mid-air lights when he leaves it, and turns any blow/shot originating off it (with ward spark)
    *  - alarmsGroup: when true, on the step she first becomes alert she alerts every living non-standBy member of her battle group regardless of distance */
-  sorceressTune?: { first?: number; waveDamage?: number; stallClock?: boolean; rest?: number; waveEvery?: number; keepsToGround?: boolean; alarmsGroup?: boolean };
+  sorceressTune?: { first?: number; waveDamage?: number; stallClock?: boolean; rest?: number; waveEvery?: number; keepsToGround?: boolean; alarmsGroup?: boolean; restWhileMoving?: boolean; seekPagodaLower?: boolean; fastStall?: boolean; fastUp?: boolean };
   /** Optional half-HP gallery perch for a sorceress (maple hall): visible flight to `at`, fights on `box`, returns after 6 s out of reach (at most twice). Absent = today's behaviour. */
   sorceressGallery?: { at: Vec3; box: Box3; avoid?: Box3[] };
   /** Garden leader costume only: pink berserker, green heavy, or warm/cold white wanderer. Absent = ordinary colours. */
