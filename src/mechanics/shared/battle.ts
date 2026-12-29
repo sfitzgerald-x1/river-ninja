@@ -308,6 +308,26 @@ export function nearestInArena(world: PhysicsWorld, member: object, from: Vec3):
   }
   return best;
 }
+const OUTLINE = new WeakMap<Battle, { ground: Battle['ground']; starts: Box3 | undefined; x0: number; x1: number; z0: number; z1: number }>();
+/** The rectangle round every ground this battle can ever have, its strip and its mark: beyond it nobody is on its ground, whichever act or part is open.
+ *  Worked out once, and again when its `ground` or its mark is another object than it was (the garden's mark is replaced before its Sim is made). Boxes changed
+ *  in place it does not see, no more than EVER, MEMBERS and WHOLE do: after the first question a battle's boxes must not change, and setActiveActGround may
+ *  only be given boxes of that battle (the runner gives it Battle.ground and its acts' grounds). */
+function outlineOf(b: Battle) {
+  const { starts } = b as GardenBattleV2;
+  let o = OUTLINE.get(b);
+  if (!o || o.ground !== b.ground || o.starts !== starts) {
+    o = { ground: b.ground, starts, x0: Infinity, x1: -Infinity, z0: Infinity, z1: -Infinity };
+    for (const { min, max } of [...(possibleGround(b) ?? []), ...(allGround(b) ?? []), ...stripOf(b), ...(starts ? [starts] : [])]) {
+      o.x0 = Math.min(o.x0, min.x);
+      o.x1 = Math.max(o.x1, max.x);
+      o.z0 = Math.min(o.z0, min.z);
+      o.z1 = Math.max(o.z1, max.z);
+    }
+    OUTLINE.set(b, o);
+  }
+  return o;
+}
 /** Is x/z on the wrong side of an unwon battle's edge for this enemy: a member off his ground, anyone else on it? With companies a member's
  *  ground is his own company's alone, and a fallen company's is closed to nobody. (A wisp has no company: all their grounds are its own, to the end.)
  *  `his`: x/z is where the player stands or threw from, no place of the enemy's own; only then is a part whose `ids` are down (GroundWhileAlive) outside for a member. */
@@ -316,6 +336,11 @@ export function wrongSide(world: PhysicsWorld, enemy: object, x: number, z: numb
   if (!all) return false;
   const g = groupOf(enemy), won = WON.get(world), asleep = ASLEEP.get(world);
   for (const b of all) {
+    // (somebody else's battle, and nowhere near it: a route search asks this for thousands of places)
+    if (b.groupId !== g) {
+      const o = outlineOf(b);
+      if (x < o.x0 || x > o.x1 || z < o.z0 || z > o.z1) continue;
+    }
     if (won?.has(b.groupId) || asleep?.has(b.groupId)) continue;
     const cs = companiesOf(b);
     if (!cs) {
