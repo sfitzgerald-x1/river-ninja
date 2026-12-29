@@ -12,6 +12,7 @@ import { Stem } from './stems';
 import { nearCrown, clearSkirt, extraBole, gardenHeight, gardenYaw, type GardenForest } from './gardenCrowns';
 import { gardenTreeLod } from './gardenTreeLod';
 import { bindingSprays } from './cherryBinding';
+import { packed } from './packed';
 import { GARDEN_PLAN } from '../../world/journey/palace/gardenPlan';
 
 function treeInk(name:string,fade:FoliageFade,map:T.Texture) {
@@ -174,6 +175,11 @@ export function* gardenWoods(level:Level,fade:FoliageFade,root:T.Object3D,kit?:G
         start=end;
       }
       g.computeBoundingSphere();
+      // (a shaken crown moves by its positions alone: those stay floats)
+      const {normal,uv,color}=g.attributes;
+      g.setAttribute('normal',packed(normal.array,3,Int8Array));
+      if(!uv.normalized) g.setAttribute('uv',packed(uv.array,2,Uint16Array)); // (the winter pines' come small already)
+      g.setAttribute('color',packed(color.array,3,Uint16Array));
       const mesh=new T.Mesh(g,ink);
       mesh.name='Garden '+name;
       mesh.receiveShadow=true;
