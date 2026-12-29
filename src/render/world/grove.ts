@@ -202,8 +202,7 @@ class Stand {
       }
       mesh.boundingSphere = new T.Sphere();
       if(!geometry.boundingSphere) geometry.computeBoundingSphere();
-      // (the autumn grass stands in the shade of its wood: no shadow of its own)
-      mesh.castShadow = !this.plateau && !(this.kind==='cover' && this.variant===2) && (brush(this.kind) ? !near : near);
+      mesh.castShadow = !this.plateau && (brush(this.kind) ? !near : near);
       mesh.receiveShadow = true;
       mesh.instanceMatrix.setUsage(T.DynamicDrawUsage);
       mesh.count = 0;
@@ -417,7 +416,7 @@ export class Grove {
       // must survive the decorative path clearance, just like the rice.
       const bund=zone?.tag==='paddy';
       if (small(kind) && !bund) {
-        const radius = kind==='scrub' ? 2.7 : kind==='bush' ? 1.8 : kind==='fern' ? 1.03 : kind==='cover' ? (tag==='autumn' ? .96*1.6 : .96) : .75;
+        const radius = kind==='scrub' ? 2.7 : kind==='bush' ? 1.8 : kind==='fern' ? 1.03 : kind==='cover' ? .96 : .75;
         if (paths.overlaps(p.x, p.z, scale*radius)) return;
       }
       let rigid = (kind === 'pine' || kind === 'cedar' || maple(kind) || kind === 'blossom' || kind === 'bamboo') && trunks.get(treeKey(p.x, p.z));
@@ -448,9 +447,7 @@ export class Grove {
       }
       if (rigid) paired.set(kind, (paired.get(kind) ?? 0) + 1);
       const autumn=watch && kind==='scrub' && onAutumnBank(p);
-      // One stand for all the wild autumn grass: a draw each for near and far, not one per square.
-      const gold = tag==='autumn' && kind==='cover';
-      const variant = rigid ? 3 : bund ? 1 : gold ? 2 : kind === 'pine' ? Math.abs(seed) % 3 : 0;
+      const variant = rigid ? 3 : bund ? 1 : kind === 'pine' ? Math.abs(seed) % 3 : 0;
       const slope = zone && sloped(p, zone.box.min.y, terrain) ? zone : undefined;
       // Consolidate neighbouring stands of the same low brush. The GPU
       // still gets only the instances in range, not the entire 48 m tile.
@@ -458,7 +455,7 @@ export class Grove {
       const broad = kind==='bamboo' && morning() && inBower(p.x,p.z);
       const plateau = tag==='plateau-wood';
       const group = `${broad?'opening':autumn?'autumn':kind}-${variant}${plateau?'-plateau':''}`;
-      const key = (level.chunks?.length || gold) && !slope ? group :
+      const key = level.chunks?.length && !slope ? group :
         `${group}:${slope?.id}:${Math.floor(p.x / span)}:${Math.floor(p.z / span)}`;
       if (!this.stands.has(key)) {
         const sun=morning() && !small(kind) && kind!=='thicket' ? this.sun : undefined;
@@ -554,8 +551,6 @@ export class Grove {
         else if(kind==='grass') {
           if(d.tag==='bush'||d.tag==='shrub') plantKind='bush';
           else if(d.tag==='fern'||d.tag==='sasa') plantKind=d.tag;
-          // Tall grass gone rusty (the paddies' stroke, sprawling): its scale is its height in metres.
-          else if(d.tag==='autumn') plantKind='cover';
         }
         let root = pos;
         const slope = !!d.tag?.split(' ').includes('slope');

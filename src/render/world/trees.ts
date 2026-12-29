@@ -370,7 +370,7 @@ export function plantGeometry(kind: Plant, variant: number, near: boolean, snow 
       g.stem(foot, tip, .018, .009, '#544d39', 3);
       g.stem(tip, tip.clone().add(radial(a, .044, .23)), .04, .021, '#5e4938', 4);
     } else {
-      const tint=kind==='cover' && variant===1 ? ['#c9b254','#98aa58','#f4d679'] : kind==='cover' && variant===2 ? ['#c98a3a','#b0602a','#e0b45a','#8f5a30'] : ['#323638','#282a2f','#68645b'];
+      const tint=kind==='cover' && variant===1 ? ['#c9b254','#98aa58','#f4d679'] : ['#323638','#282a2f','#68645b'];
       g.blade(foot, tip, a, r.range(.016, .048), r.pick(tint));
     }
   }
@@ -378,9 +378,7 @@ export function plantGeometry(kind: Plant, variant: number, near: boolean, snow 
   if (kind === 'cover') {
     // Stealth-zone scale is the actual tip height in metres at either LOD.
     geometry.computeBoundingBox();
-    // A wild tuft of autumn grass sprawls: the same strokes over more ground than a stem of rice.
-    const width = variant === 2 ? 1.3 * 1.6 : 1.3;
-    geometry.scale(width, 1 / geometry.boundingBox!.max.y, width);
+    geometry.scale(1.3, 1 / geometry.boundingBox!.max.y, 1.3);
   }
   return geometry;
 }

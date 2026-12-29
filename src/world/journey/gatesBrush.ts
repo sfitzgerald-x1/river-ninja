@@ -1,7 +1,7 @@
 // THE BRUSH BY THE THOUSAND GATES (the user, 28 December, on the hillside west of the gates' road: "this whole region to the right of the
 // gates is clear but acts like theres heavy brush slowing you down. We can fill it in"). The far bank's slow ground (farBank.ts) also lies
 // over the gates' own wood, which was planted before it and thinly. Here every open spot of that slow ground gets low growth, hip-high at
-// most: ferns, tall grass, low maples and bushes, in irregular groups. Nothing outside the slow ground, so its edge is the edge of the brush.
+// most: small maples above all, ferns and a few bushes between them, in irregular groups. Nothing outside the slow ground, so its edge is the edge of the brush.
 //
 // ON THE FINISHED LEVEL, after everything that builds, plants or numbers: it sees every rock, trunk, house, path and post as they stand.
 // Decor only: no solid, no zone, no post; its numbers count down from `firstId`.
@@ -13,29 +13,28 @@ import { Heightfield } from '../../core/terrain';
 export const GATES_BRUSH_ON = { on: true };
 export const GATES_BRUSH = {
   firstId: -6000,
-  /** one try per cell (m); a second round, grass only, closes what the first left open */
+  /** one try per cell (m); a second round, maples and ferns, closes what the first left open */
   cell: 0.62,
-  /** the mix: each kind's share of the groups, its sizes (one of them, give or take 6 %). The low maple is drawn for .28 to .45
-   *  (render/world/trees.ts): larger, a single leaf is as large as his head. The grass is the paddies' stroke in rust and straw,
-   *  sprawling (grove.ts, tag `autumn`): its size is its height in metres. `overlap`: the share of their widths two neighbours may share */
+  /** the mix: each kind's share of the groups, its sizes (one of them, give or take 6 %), and the share of their widths two neighbours may
+   *  overlap. The low maple is drawn for .28 to .45 (render/world/trees.ts): much larger, a single leaf is as large as his head. (Tall grass was
+   *  tried, the paddies' stroke in autumn colours: its broad stiff blades looked like agaves) */
   mix: {
-    scrub: { share: 0.2, sizes: [0.3, 0.37, 0.45], overlap: 0.04 },
-    fern: { share: 0.14, sizes: [1.1, 1.3, 1.45], overlap: 0.1 },
-    grass: { share: 0.63, sizes: [0.6, 0.78, 0.9, 1], overlap: 0.32 },
-    bush: { share: 0.03, sizes: [0.5, 0.62, 0.75], overlap: 0.04 },
+    scrub: { share: 0.62, sizes: [0.36, 0.42, 0.48], overlap: 0.25 },
+    fern: { share: 0.3, sizes: [1.1, 1.3, 1.45], overlap: 0.3 },
+    bush: { share: 0.08, sizes: [0.5, 0.62, 0.75], overlap: 0.2 },
   },
   /** a group is about so wide (m), and so many of its plants are of its own kind */
-  group: { size: 3.6, own: 0.7 },
+  group: { size: 2.8, own: 0.45 },
   /** the gates' side of the river only: the far bank was planted thickly from the start */
   side: { x1: 64.8, z0: 286 },
-  /** up the hillside, seen from afar only: ferns and grass, a little apart */
+  /** up the hillside, seen from afar only: ferns, a little apart */
   shelf: { x: 0, y: 48 },
   /** how much ground a plant hides round its root, per unit of scale (m): as drawn, not as felt */
-  hides: { scrub: 1.7, bush: 1.2, fern: 0.6, grass: 0.95 },
+  hides: { scrub: 1.7, bush: 1.2, fern: 0.6, grass: 0.55 },
   /** m kept clear: inside the slow ground's edge, off a rock or wall, off a trunk's bark, off a post, off a lantern or a shrine */
   clear: { /** (from .. to, drawn for each plant: a ragged edge, not a mown one) */ edge: [0.25, 0.85] as const, solid: 0.35, trunk: 0.15, post: 3, lantern: 1.6 },
   /** the drawing drops a low plant that reaches a path (render/world/grove.ts): its reach per unit of scale */
-  drops: { scrub: 2.7, bush: 1.8, fern: 1.03, grass: 1.54 },
+  drops: { scrub: 2.7, bush: 1.8, fern: 1.03 },
   /** degrees: steeper ground is nowhere to stand, and stays bare */
   slope: 45,
 } as const;
@@ -116,15 +115,15 @@ export function plantGatesBrush(level: Level): void {
         const own = q.next(), other = q.next(), size = q.next(), vary = q.range(0.94, 1.06), yaw = r3(q.range(0, Math.PI * 2)), seed = q.int(1, 1 << 30), edge = q.range(...B.clear.edge);
         if (x > B.side.x1 || z < B.side.z0 || !inSlow(x, z, y)) continue;
         const shelf = x < B.shelf.x && y > B.shelf.y;
-        const from = shelf ? all.filter((k) => k === 'fern' || k === 'grass') : all;
+        const from = shelf ? all.filter((k) => k === 'fern') : all;
         const kind = pick(own < B.group.own ? groupKind(x, z) : other, from);
         const sizes = B.mix[kind].sizes, scale = r3(sizes[Math.floor(size * sizes.length)] * vary), r = B.hides[kind] * scale;
         if (crowded(x, z, r, shelf ? -0.15 : B.mix[kind].overlap) || toWay(x, z) < B.drops[kind] * scale + 0.1 || !free(x, z, y, edge)) continue;
         if (taken.has(id)) throw new Error(`the brush by the gates: decor id ${id} is taken`);
-        level.decor.push({ id: id--, leg: 3, kind: kind === 'scrub' ? 'maple' : 'grass', pos: { x, y, z }, yaw, scale, seed, tag: kind === 'scrub' ? 'shrub' : kind === 'grass' ? 'autumn' : kind });
+        level.decor.push({ id: id--, leg: 3, kind: kind === 'scrub' ? 'maple' : 'grass', pos: { x, y, z }, yaw, scale, seed, tag: kind === 'scrub' ? 'shrub' : kind });
         stand(x, z, r);
       }
   };
   sow(7919, kinds);
-  sow(15887, ['grass']);
+  sow(15887, ['scrub', 'fern']);
 }
