@@ -108,39 +108,63 @@
           var large = !upright && !limited && innerWidth >= 1000;
           var path = './loading/' + scene + (upright ? '-phone' : large ? '-hd' : '');
           still.fetchPriority = 'high';
-          // THE START MENU (the user, 28 Dec: the trailer's opening shot). A trial behind ?menu=1.
-          if (!offline && new URLSearchParams(location.search).get('menu') === '1') return startMenu();
-          /** The page loads behind the first picture of the shot. main.ts calls `ready` once its longest blocking step is over, so a click is answered at
-           *  once; it steps into play when `entered` settles: the shot has played, or could not. */
+          still.src = offline ? offline[scene] : path + '.webp';
+          // Start decoding in parallel. Waiting for image.onload lets the level build delay playback by seconds.
+          var calm = matchMedia('(prefers-reduced-motion: reduce)').matches, films = !offline && !limited && !calm, ask = new URLSearchParams(location.search);
+          // THE START MENU (the user, 28 Dec: the trailer's opening shot), a page before the season's loading screen. A trial behind ?menu=1.
+          if (!offline && ask.get('menu') === '1' && !ask.has('newrun')) startMenu();
+          else if (films) startFilm();
+          /** The game loads behind it. main.ts calls `ready` once its longest blocking step is over, so that a click is answered at once, and steps into play
+           *  when `entered` settles: the shot has played, and the loading screen has stood for a moment. */
           function startMenu() {
-            var veil = document.getElementById('boot-veil'), ui = veil.querySelector('.rn-boot-ui'), go = document.createElement('button');
-            var film = document.createElement('video'), enter, calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
-            veil.className = 'rn-menu';
-            still.src = './loading/menu.jpg';
+            var menu = document.createElement('div'), film = document.createElement('video'), enter, line = '', kept = false;
+            try {
+              var n = Math.floor(Number(ask.get('seed'))), run = JSON.parse(localStorage.getItem('river-ninja.run.journey.' + (Number.isFinite(n) && n > 0 ? n : 1)));
+              kept = !!run && run.v === 1 && run.level === 'journey' && Number.isFinite(run.time) && Number.isFinite(run.kills);
+              if (kept) {
+                var sec = Math.floor(run.time), mm = Math.floor(sec / 60) % 60, ss = ('0' + (sec % 60)).slice(-2), h = Math.floor(sec / 3600);
+                line = { spring: 'Spring', summer: 'Summer', autumn: 'Autumn', winter: 'Winter', palace: 'The Shogun\u2019s garden' }[bootSeason()] + ' \u00b7 ' + (h ? h + ':' + ('0' + mm).slice(-2) : mm) + ':' + ss + ' \u00b7 ' + run.kills + (run.kills === 1 ? ' kill' : ' kills');
+              }
+            } catch (_) { kept = false; }
+            menu.id = 'start-menu';
+            menu.innerHTML = '<img src="./loading/menu.jpg" alt="" /><h1>River Ninja</h1><div class="choices"><button type="button" class="go"></button><p class="run"></p><button type="button" class="again">Restart your journey</button></div>' +
+              '<div class="sure" hidden><p>Restart your journey?<br />Your saved run will be gone.</p><button type="button" class="back">Back</button><button type="button" class="yes">Restart</button></div>';
+            var get = function (c) { return menu.querySelector('.' + c); };
+            get('go').textContent = kept ? 'Continue your ascent' : 'Begin your ascent';
+            get('run').textContent = line;
+            if (!kept) { get('again').remove(); get('run').remove(); }
+            else {
+              get('again').onclick = function () { get('choices').hidden = true; get('sure').hidden = false; get('back').focus(); };
+              get('back').onclick = function () { get('sure').hidden = true; get('choices').hidden = false; get('go').focus(); };
+              get('yes').onclick = function () { ask.set('newrun', '1'); location.assign(location.pathname + '?' + ask + location.hash); };
+            }
             film.muted = film.playsInline = true;
             film.disablePictureInPicture = true;
             film.preload = 'auto';
             film.onplaying = function () { film.className = 'playing'; };
-            if (!calm) { film.src = './loading/menu-go.mp4'; still.parentNode.appendChild(film); }
-            go.type = 'button';
-            go.id = 'menu-go';
-            go.textContent = 'Begin your ascent';
-            go.onclick = function () {
-              go.disabled = true;
-              veil.className = 'rn-menu rn-menu-gone';
-              if (calm) return setTimeout(enter, 400);
-              film.onended = film.onerror = enter;
-              setTimeout(enter, 8000); // (a film that stalls never keeps him from the game)
-              film.play().catch(enter);
+            if (films) { film.src = './loading/menu-go.mp4'; menu.insertBefore(film, menu.querySelector('h1')); }
+            get('go').onclick = function () {
+              get('go').disabled = true;
+              menu.classList.add('gone');
+              var over = false, leave = function () {
+                if (over) return;
+                over = true;
+                menu.classList.add('left'); // the loading screen of his season, as ever
+                if (films) startFilm();
+                setTimeout(function () { film.removeAttribute('src'); film.load(); menu.remove(); }, 700);
+                setTimeout(enter, 2200); // (never only a flash of it)
+              };
+              if (!films) return setTimeout(leave, 400);
+              film.onended = film.onerror = leave;
+              setTimeout(leave, 8000); // (a film that stalls never keeps him from the game)
+              film.play().catch(leave);
             };
             window.__rnMenu = {
               entered: new Promise(function (done) { enter = function () { done(); }; }),
-              ready: function () { if (go.isConnected) return; veil.classList.add('rn-menu-ready'); ui.appendChild(go); go.focus({ preventScroll: true }); },
+              ready: function () { menu.classList.add('ready'); if (!get('choices').hidden) get('go').focus({ preventScroll: true }); },
             };
+            document.body.appendChild(menu);
           }
-          still.src = offline ? offline[scene] : path + '.webp';
-          // Start decoding in parallel. Waiting for image.onload lets the level build delay playback by seconds.
-          if (!offline && !limited && !matchMedia('(prefers-reduced-motion: reduce)').matches) startFilm();
           function startFilm() {
             var film = document.createElement('video');
             // MP4 only: 1440p encode is High@5.0; older decoders may support only Main@3.1; browsers without H.264 keep the still picture.
@@ -222,6 +246,8 @@
           var v = document.getElementById('boot-veil');
           if (!v || v.dataset.failed || v.style.opacity === '0') return;
           v.dataset.failed = '1';
+          var m = document.getElementById('start-menu');
+          if (m) m.remove();
           v.innerHTML = '<div style="text-align:center;max-width:32em;padding:0 1em">River Ninja could not start' +
             '<div id="boot-msg" style="font:400 15px Georgia,serif;opacity:.75;margin-top:12px;letter-spacing:0"></div>' +
             '<a href="" style="display:inline-block;margin-top:16px;font:600 16px Georgia,serif;color:#151515">Reload</a></div>';

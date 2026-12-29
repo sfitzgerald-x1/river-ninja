@@ -543,22 +543,20 @@ canvas#overlay {
 }
 #boot-veil.rn-boot-hold { opacity: 1 !important; }
 
-/* THE START MENU over the first picture of the opening shot: title and button on the right, clear of the ninja and the castle. */
-.rn-menu .rn-boot-ui { left: auto; right: 7%; bottom: 24%; transform: none; font-size: 44px; transition: opacity 0.4s ease; }
-.rn-menu.rn-menu-gone .rn-boot-ui { opacity: 0; pointer-events: none; }
-.rn-menu.rn-menu-ready #boot-bar, .rn-menu.rn-menu-ready #boot-stage { display: none; }
-#menu-go {
-  display: block;
-  margin: 22px auto 0;
-  padding: 14px 34px;
-  border: 0;
-  border-radius: 3px 14px 4px 12px;
-  background: #151515;
-  color: #efe9dc;
-  font: 600 22px 'Iowan Old Style', Georgia, serif;
-  letter-spacing: 0.05em;
-  cursor: pointer;
-}
-#menu-go:hover, #menu-go:focus-visible { background: #a81c17; outline: none; }
-@media (max-height: 460px) { .rn-menu .rn-boot-ui { bottom: 14%; font-size: 28px; } #menu-go { margin-top: 12px; padding: 12px 26px; font-size: 18px; } }
-@media (orientation: portrait) { .rn-menu .rn-boot-ui { right: 50%; bottom: 9%; transform: translateX(50%); font-size: 32px; } }
+/* THE START MENU, a page before the season's loading screen: the opening shot, the title in the sky, the choices beside the ninja. */
+#start-menu { position: fixed; inset: 0; z-index: 51; overflow: hidden; background: #6d6a45; color: #151515; font-family: 'Iowan Old Style', Georgia, serif; transition: opacity 0.6s ease; }
+#start-menu.left { opacity: 0; pointer-events: none; }
+#start-menu > img, #start-menu > video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+#start-menu > video { opacity: 0; }
+#start-menu > video.playing { opacity: 1; }
+#start-menu > h1 { position: absolute; left: max(4%, env(safe-area-inset-left, 0px)); top: 5%; margin: 0; font-size: clamp(34px, 5.4vw, 84px); font-weight: 600; letter-spacing: 0.06em; text-shadow: 0 1px 14px rgba(239, 233, 220, 0.85); transition: opacity 0.4s ease; }
+#start-menu > .choices, #start-menu > .sure { position: absolute; right: 7%; bottom: 20%; display: flex; flex-direction: column; align-items: center; gap: 10px; opacity: 0; pointer-events: none; text-align: center; transition: opacity 0.4s ease; }
+#start-menu > [hidden] { display: none; }
+#start-menu.ready > .choices, #start-menu.ready > .sure { opacity: 1; pointer-events: auto; }
+#start-menu.gone > h1, #start-menu.gone > .choices { opacity: 0; pointer-events: none; }
+#start-menu p { margin: 0; font-size: 17px; text-shadow: 0 1px 8px rgba(239, 233, 220, 0.95); }
+#start-menu button { min-height: 44px; padding: 8px 22px; border: 0; border-radius: 3px 14px 4px 12px; background: rgba(239, 233, 220, 0.82); color: #151515; font: 600 17px 'Iowan Old Style', Georgia, serif; letter-spacing: 0.04em; cursor: pointer; }
+#start-menu button.go { padding: 14px 34px; background: #151515; color: #efe9dc; font-size: 22px; }
+#start-menu button:hover, #start-menu button:focus-visible { background: #a81c17; color: #efe9dc; outline: none; }
+@media (max-height: 460px) { #start-menu > .choices, #start-menu > .sure { bottom: 8%; gap: 6px; } #start-menu button.go { padding: 10px 26px; font-size: 18px; } }
+@media (orientation: portrait) { #start-menu > .choices, #start-menu > .sure { right: 0; left: 0; bottom: max(7%, env(safe-area-inset-bottom, 0px)); } }
