@@ -83,6 +83,7 @@ import { sakuraWatch } from './sakuraWatch';
 import { bellMarker, FortRites } from './shrine';
 import { readForest } from './nature';
 import { terrainBlocks } from './tiles';
+import { packGround } from './packed';
 import { Village, runFaces, villageDecor, villageSolid } from './village';
 import { stablePieces, drawStables } from './stables';
 import { forgeFire } from './forge';
@@ -965,6 +966,8 @@ export class InkWorldRenderer implements WorldRenderer {
     this.valleys = new BehindHills(level.terrain, [], hills);
     for (const { mesh } of blocks) this.valleys.add(mesh);
     this.coarse = new CoarseGround(blocks.map(b => b.mesh));
+    // (after everybody who works on it, and after the coarse ground has its own copy)
+    packGround(blocks.flatMap(b => [b.mesh.geometry, ...b.tiles.map(t => t.geometry)]));
     const standing = this.standing = new BehindHills(level.terrain, [], hills);
     scene.userData.behindHill = standing.hides.bind(standing);
     // The two heaviest single pieces beside the building batches. The furrows' shape comes from a worker.
