@@ -184,6 +184,7 @@ export class SorceressActor implements EnemyActor, PressureArcher {
   private crampedFor = 0;
   /** no place in his picture for her: his lens is cramped, or her search came up empty often enough */
   private noPlace = false;
+  private lastIndoorsCastAt = -Infinity;
   /** consecutive failed warpOff attempts for non-season sorceresses (#2158, #2251) */
   private warpOffFails = 0;
   /** (stepForth) she has still to show herself: until she sets off, or casts where he sees her */
@@ -310,6 +311,7 @@ export class SorceressActor implements EnemyActor, PressureArcher {
     this.groupId = spawn.groupId;
     this.season = spawn.sorceressSeason;
     this.tune = spawn.sorceressTune;
+    if (this.tune?.fastStall) this.stallClock = new StallClock(1.5, 3.0);
     this.gallery = spawn.sorceressGallery ? { at: { ...spawn.sorceressGallery.at }, box: spawn.sorceressGallery.box, avoid: spawn.sorceressGallery.avoid } : null;
     this.fortId = spawn.fortId;
     this.pos = { ...spawn.pos };
@@ -535,7 +537,7 @@ export class SorceressActor implements EnemyActor, PressureArcher {
     this.way = null;
     this.yaw = this.wantYaw = this.postYaw;
     this.restLeft = this.restFrom = this.struckT = this.struckFor = this.offFor = this.leavesFor = 0;
-    this.quietUntil = this.slipAt = this.owedUntil = this.dartAt = -Infinity;
+    this.quietUntil = this.slipAt = this.owedUntil = this.dartAt = this.lastIndoorsCastAt = -Infinity;
     this.answers = [];
     this.entered = false;
     this.settleTurn(ctx);
@@ -1064,9 +1066,11 @@ export class SorceressActor implements EnemyActor, PressureArcher {
     }
     // The Lady can seek the balcony while it is in sight. No spell through the pagoda wall.
     const p = ctx.player;
-    const battle = this.season === 'autumn' && this.held && this.stage === 'ground' && this.upThere() ? battleOf(ctx.level, this.groupId) : null;
+    const batPeek = this.season === 'autumn' && this.stage === 'ground' && (this.upThere() || this.tune?.seekPagodaLower) ? battleOf(ctx.level, this.groupId) : null;
+    const inPagLower = !!(this.tune?.seekPagodaLower && p?.alive() && !this.upThere() && batPeek?.indoorRooms?.some((b) => boxContains(b, p.pos) && b.min.y < this.home.y + 1.5 && !this.gallery?.avoid?.some((a) => boxContains(a, p.pos))));
+    const battle = (this.held || inPagLower) && (this.upThere() || inPagLower) ? batPeek : null;
     const inRoom = !!(battle?.sorceressCastsUp && battle.indoorRooms?.length && p?.alive() && battle.indoorRooms.some(b => boxContains(b, p.pos)));
-    this.balcony = !!(battle?.sorceressCastsUp && battle.indoorRooms?.length && p?.alive() && !inRoom);
+    this.balcony = !!(this.upThere() && battle?.sorceressCastsUp && battle.indoorRooms?.length && p?.alive() && !inRoom);
     this.indoors = inRoom;
     const upNow = this.stage !== 'perch' && this.upThere();
     if (this.seasonBattle !== null && upNow && this.act === 'none' && this.waiting === 'his picture') {
@@ -1085,7 +1089,7 @@ export class SorceressActor implements EnemyActor, PressureArcher {
     if (this.stage !== 'ground' || upNow || this.aware !== 'alert' || wholeOnScreen(ctx, this.pos)) { this.crampedFor = 0; this.warpOffFails = 0; }
     else this.crampedFor += dt;
     this.noPlace = lens <= SORCERESS.cramped.lens || (!this.stallSearch && this.stallClock.attempt >= SORCERESS.cramped.tries) || this.warpOffFails >= SORCERESS.cramped.tries;
-    const seekBalc = this.balcony && (this.balconyLineLostFor >= 1.5 || this.upPicLostFor >= 3.0);
+    const seekBalc = this.balcony && (this.balconyLineLostFor >= (this.tune?.fastUp ? 0.8 : 1.5) || this.upPicLostFor >= (this.tune?.fastUp ? 1.5 : 3.0));
     if (!this.indoors && !seekBalc) {
       this.indoorSpots = [];
       this.indoorSpotIdx = 0;
@@ -1114,7 +1118,7 @@ export class SorceressActor implements EnemyActor, PressureArcher {
     this.flourish = Math.max(0, this.flourish - dt);
     this.stateT += dt;
     // (dashing, or flying to a better place, she does not gather: as his staff)
-    if (this.stillLeft > 0 || Math.hypot(this.vel.x, this.vel.z) <= CLOSE.give.speed + 0.1) this.restLeft = Math.max(0, this.restLeft - dt);
+    if (this.tune?.restWhileMoving || this.stillLeft > 0 || Math.hypot(this.vel.x, this.vel.z) <= CLOSE.give.speed + 0.1) this.restLeft = Math.max(0, this.restLeft - dt);
     this.stillLeft = Math.max(0, this.stillLeft - dt);
     this.ward.tick(dt);
     if (this.act === 'none' && this.slotLeft > 0 && (this.slotLeft -= dt) <= 0) this.slotTo = null;
@@ -1433,7 +1437,9 @@ export class SorceressActor implements EnemyActor, PressureArcher {
       return false;
     };
     if (this.tune?.keepsToGround && this.boxes && !onGround(this.boxes, P.x, P.z)) return no('off her ground');
-    if (!this.seen || edgeBetween(ctx, this, p)) return no('sight');
+    const gInd = Boolean(this.tune?.seekPagodaLower && this.indoors && !this.upThere());
+    if (gInd && ctx.time - this.lastIndoorsCastAt < 4.5 - 1e-6) return no('rest');
+    if ((!this.seen && !gInd) || edgeBetween(ctx, this, p)) return no('sight');
     if (this.stillLeft > 0) return no('her opening');
     if (this.respect.state() !== 'none' || ctx.time < this.calmFrom - 1e-9) return no('his Berserk');
     if (ctx.time < this.quietUntil) return no('just arrived');
@@ -1457,11 +1463,13 @@ export class SorceressActor implements EnemyActor, PressureArcher {
     if (sheltered && !this.answers.length) return no('shrine');
     if (!ctx.physics.lineOfSight(this.mirror(), chestOf(p)) || !ctx.physics.lineOfSight(chestOf(p), { x: this.pos.x, y: this.pos.y + SORCERESS.mirror.up, z: this.pos.z })) return no('line');
     const inPic = up && this.indoors ? inFrame(ctx.input, { ...this.pos, y: this.pos.y + 1.2 }) : wholeOnScreen(ctx, this.pos);
-    const blind = !up && !inPic && this.stage === 'ground' && this.noPlace && this.crampedFor >= SORCERESS.cramped.after - 1e-9;
-    if (!(up && (this.balcony || this.indoors) && ctx.time - this.outsideSince >= 3 - 1e-9) && !inPic && !blind) return no('his picture');
+    const crampedAfter = this.tune?.fastStall ? 4.5 : SORCERESS.cramped.after;
+    const upWait = this.tune?.fastUp ? 1.0 : 3.0;
+    const blind = !up && !inPic && this.stage === 'ground' && (this.noPlace || gInd) && this.crampedFor >= crampedAfter - 1e-9;
+    if (!(up && (this.balcony || this.indoors) && ctx.time - this.outsideSince >= upWait - 1e-9) && !inPic && !blind) return no('his picture');
     const W = SORCERESS.wave;
     const L = SORCERESS.lights;
-    const { spell, wave, six, warning, spread, lasts, longest } = this.planSpell(ctx, P, this.pos, up || blind); // (`blind`: her lights only, their sign hangs at her place)
+    const { spell, wave, six, warning, spread, lasts, longest } = this.planSpell(ctx, P, this.pos, up || blind || gInd); // (`blind`/`gInd`: her lights only, never a wave into a doorway)
     if (bookedSpell && spell !== bookedSpell) return no('spell changed');
     // from here on she could really cast: she is a waiter in the shared queue
     stampEligible(this.elig, ctx.time, ctx.dt, p.id);
@@ -1500,6 +1508,7 @@ export class SorceressActor implements EnemyActor, PressureArcher {
     this.act = spell === 'burst' ? 'draw' : spell === 'wave' ? 'wave' : 'charge';
     this.chargingUp = blind || (up && (this.balcony || this.indoors));
     this.crampedFor = 0;
+    if (gInd) this.lastIndoorsCastAt = ctx.time;
     if (this.gallery && this.galleryState === 'none' && this.galleryTrips === 1) this.galleryCastSinceBack = true;
     this.actT = this.sent = this.chargeWarps = 0;
     this.six = six;
@@ -1941,6 +1950,7 @@ export class SorceressActor implements EnemyActor, PressureArcher {
       this.forth = false;
       if (this.warpOff(ctx)) return;
     }
+    if (this.indoors && !this.upThere() && this.tune?.seekPagodaLower) { this.seekIndoorLine(ctx, P); if (this.indoorSpots.length > 0 || this.indoorWait !== null || this.indoorJob !== null) { this.wantYaw = yawToward(this.pos, P); return; } }
     if (this.upThere()) {
       if (this.seasonBattle !== null && this.upPicLostFor >= 6.0 && this.warpOff(ctx)) {
         this.upPicLostFor = 0;
@@ -2079,6 +2089,11 @@ export class SorceressActor implements EnemyActor, PressureArcher {
       if (vis) goal = vis;
     }
     if (!goal) return this.go(null, 0);
+    if (this.tune?.seekPagodaLower && this.indoors && !this.upThere() && distXZ(this.pos, { x: goal.x, y: 0, z: goal.z }) > 14 && !this.slip) {
+      const gy = this.floor(ctx, goal.x, goal.z) + SORCERER.height + this.indoorRaise(ctx, goal.x, goal.z, P.y);
+      this.beginSlip(ctx, { x: goal.x, y: gy, z: goal.z }, false);
+      return;
+    }
     if (distXZ(this.pos, { x: goal.x, y: 0, z: goal.z }) <= 0.35) {
       if (this.indoorArrivedGoal !== goal) { this.indoorArrivedGoal = goal; this.stats.indoorFlightArrivals++; }
       this.indoorStuckFlips = 0; this.indoorBestDist = Infinity;
