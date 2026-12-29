@@ -31,6 +31,18 @@ function heading(c: Ctx, text: string, x: number, y: number, color: string) {
   c.fillText(text, x, y); c.letterSpacing = '0px';
 }
 
+/** Writes every line of the signs once where nobody sees it: the first use of a font costs 7 to 20 ms, and it fell on the picture in which a boss engages. */
+export function readyFonts() {
+  const c = globalThis.document?.createElement?.('canvas').getContext('2d');
+  if (!c) return;
+  for (const name of Object.values(BOSS_NAMES)) { c.font = `italic bold 39px ${script}`; c.fillText(name, 0, 40, 294); }
+  for (const id of ABILITY_ORDER) { c.font = `italic bold 37px ${script}`; c.fillText(powers[id][1], 0, 40, 294); }
+  c.font = `bold 14px ${type}`; c.fillText('BOSS NEW ABILITY', 0, 40);
+  c.font = `bold 17px ${type}`;
+  for (const line of instructions) { c.strokeText(line, 0, 40); c.fillText(line, 0, 40); }
+  c.font = 'italic 52px Georgia, serif'; c.strokeText('Aa', 0, 40); c.fillText('Aa', 0, 40); // (the line under a name in the entrances)
+}
+
 /** Opening pull at the top of the view leaves enemy and ground tells unobstructed. */
 export function inscription(c: Ctx, w: number, h: number, age: number, index: number, bossName: string, key?: string) {
   const unlock = key !== undefined;

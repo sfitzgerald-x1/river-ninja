@@ -104,6 +104,8 @@ const EAST = Math.PI / 2, WEST = -Math.PI / 2, NORTH = 0;
 const DUEL: P2 = [(P.duel.x0 + P.duel.x1) / 2, (P.duel.z0 + P.duel.z1) / 2 - 2.5];
 /** the sorceress's post on the balcony, as built */
 const HER = COURT_POSTS.find((p) => p.id === 3084)!.at;
+/** Per-switch aggressive tune on #3084 alone (each off when omitted; Watch #2158 & Stables #2251 untouched). */
+export const LADY_AGGRESSIVE_TUNE = { rest: 1.5, restWhileMoving: true, seekPagodaLower: true, fastStall: true, fastUp: true };
 /** The pagoda's own, 1 m under its balcony's floor: no jump from the floor below brings his feet there, and whoever stands on the balcony is over it */
 const LINE = 71.5;
 /** half the pagoda's lower storey, main's, to its outer faces */
@@ -284,7 +286,7 @@ export function placeGardenGroups(level: Level): Battle {
   const keepers = GROUPS.map((g): EnemySpawn => {
     // (HEALTH, the user on 24 Dec: the Butcher twice a berserker's, the other three seasons' leaders one and a half times)
     const id = first[g - 1], own = E.find((e) => e.id === id), base = { ...(own ?? { ...like, id }), hpMul: g === 1 ? 2 : 1.5, ...(LEADER[g] ? { gardenLeader: LEADER[g] } : {}) }, d = stage.doors[g];
-    if (g === 3) return { ...base, groupId: GARDEN_GROUP, class: 'sorceress', sorceressSeason: 'autumn', fightAt: { x: DUEL[0], y: P.floor + up, z: DUEL[1] }, sorceressGallery: { at: { x: H.x1 + 0.55, y: P.floor + H.deck + up, z: H.lady[1] }, box: box3(H.x1 + 0.25, P.floor + H.deck + up - 0.2, H.rail.gap[0], H.x1 + 1.4, P.floor + H.deck + H.roof.under + up, H.rail.gap[1]), avoid: [box3(H.x0 - 0.4, P.floor + up - 1, H.z0 - 0.4, H.x1 + 0.05, P.floor + H.deck + H.roof.under + 4 + up, H.z1 + 0.4)] } };
+    if (g === 3) return { ...base, groupId: GARDEN_GROUP, class: 'sorceress', sorceressSeason: 'autumn', sorceressTune: LADY_AGGRESSIVE_TUNE, fightAt: { x: DUEL[0], y: P.floor + up, z: DUEL[1] }, sorceressGallery: { at: { x: H.x1 + 0.55, y: P.floor + H.deck + up, z: H.lady[1] }, box: box3(H.x1 + 0.25, P.floor + H.deck + up - 0.2, H.rail.gap[0], H.x1 + 1.4, P.floor + H.deck + H.roof.under + up, H.rail.gap[1]), avoid: [box3(H.x0 - 0.4, P.floor + up - 1, H.z0 - 0.4, H.x1 + 0.05, P.floor + H.deck + H.roof.under + 4 + up, H.z1 + 0.4)] } };
     return { ...base, groupId: GARDEN_GROUP, class: CLASS.get(id), ...(g === 1 ? {} : { pos: { ...d.inside }, yaw: d.yaw }) };
   });
   level.spawns.enemies = [...E.filter((e) => !posted.includes(e.id)), ...keepers];
