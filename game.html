@@ -51,6 +51,26 @@
         <div id="boot-stage" style="font-weight:400;font-size:15px;opacity:.78;letter-spacing:.04em">opening the scroll…</div>
       </div>
     </div>
+    <!-- The start menu (VFX & HUD): title and choices over the opening shot. startMenu() below wakes it. -->
+    <template id="start-menu-page">
+      <section id="rn-ascent" aria-labelledby="rn-name">
+        <h1 id="rn-name">River Ninja</h1>
+        <div class="rn-choice">
+          <div class="rn-normal">
+            <button id="menu-go" type="button"><span class="rn-begin">Begin your ascent</span><span class="rn-continue">Continue your ascent</span></button>
+            <div class="rn-under">
+              <div id="rn-place"></div>
+              <button id="rn-new" type="button">Restart your journey</button>
+            </div>
+          </div>
+          <div class="rn-confirm" role="group" aria-labelledby="rn-question">
+            <p id="rn-question">Restart your journey? <span>Your saved run will be gone.</span></p>
+            <button id="rn-restart" type="button">Restart</button>
+            <button id="rn-back" type="button">Back</button>
+          </div>
+        </div>
+      </section>
+    </template>
     <script id="boot-scene-script">
       (function () {
         try {
@@ -127,25 +147,18 @@
               }
             } catch (_) { kept = false; }
             menu.id = 'start-menu';
-            menu.innerHTML = '<img src="./loading/menu.jpg" alt="" /><h1>River Ninja</h1><div class="choices"><button type="button" class="go"></button><p class="run"></p><button type="button" class="again">Restart your journey</button></div>' +
-              '<div class="sure" hidden><p>Restart your journey?<br />Your saved run will be gone.</p><button type="button" class="back">Back</button><button type="button" class="yes">Restart</button></div>';
-            var get = function (c) { return menu.querySelector('.' + c); };
-            get('go').textContent = kept ? 'Continue your ascent' : 'Begin your ascent';
-            get('run').textContent = line;
-            if (!kept) { get('again').remove(); get('run').remove(); }
-            else {
-              get('again').onclick = function () { get('choices').hidden = true; get('sure').hidden = false; get('back').focus(); };
-              get('back').onclick = function () { get('sure').hidden = true; get('choices').hidden = false; get('go').focus(); };
-              get('yes').onclick = function () { ask.set('newrun', '1'); location.assign(location.pathname + '?' + ask + location.hash); };
-            }
+            menu.className = 'rn-menu';
+            menu.innerHTML = '<img class="rn-ascent-picture" src="./loading/menu.jpg" alt="" />';
+            film.className = 'rn-ascent-picture';
             film.muted = film.playsInline = true;
             film.disablePictureInPicture = true;
             film.preload = 'auto';
-            film.onplaying = function () { film.className = 'playing'; };
-            if (films) { film.src = './loading/menu-go.mp4'; menu.insertBefore(film, menu.querySelector('h1')); }
-            get('go').onclick = function () {
-              get('go').disabled = true;
-              menu.classList.add('gone');
+            film.onplaying = function () { film.classList.add('playing'); };
+            if (films) { film.src = './loading/menu-go.mp4'; menu.appendChild(film); }
+            menu.appendChild(document.getElementById('start-menu-page').content.cloneNode(true));
+            document.body.appendChild(menu);
+            var show = wireAscent(kept, line, function (intent) {
+              if (intent === 'restart') { ask.set('newrun', '1'); return location.assign(location.pathname + '?' + ask + location.hash); }
               var over = false, leave = function () {
                 if (over) return;
                 over = true;
@@ -158,12 +171,45 @@
               film.onended = film.onerror = leave;
               setTimeout(leave, 8000); // (a film that stalls never keeps him from the game)
               film.play().catch(leave);
-            };
+            });
             window.__rnMenu = {
               entered: new Promise(function (done) { enter = function () { done(); }; }),
-              ready: function () { menu.classList.add('ready'); if (!get('choices').hidden) get('go').focus({ preventScroll: true }); },
+              ready: show,
             };
-            document.body.appendChild(menu);
+          }
+          function wireAscent(saved, summary, enter) {
+            const veil = document.getElementById('rn-ascent').closest('.rn-menu');
+            const ui = document.getElementById('rn-ascent');
+            const go = document.getElementById('menu-go');
+            const ask = document.getElementById('rn-new');
+            const back = document.getElementById('rn-back');
+            const restart = document.getElementById('rn-restart');
+            ui.toggleAttribute('data-saved', !!saved);
+            document.getElementById('rn-place').textContent = summary || '';
+            function confirm(on) {
+              ui.toggleAttribute('data-confirm', on);
+              (on ? back : ask).focus({preventScroll:true});
+            }
+            function commit(intent) {
+              if (ui.inert || !veil.classList.contains('rn-menu-ready')) return;
+              ui.inert = true;
+              veil.classList.add('rn-menu-gone');
+              enter(intent);
+            }
+            go.onclick = () => commit(saved ? 'continue' : 'begin');
+            ask.onclick = () => confirm(true);
+            back.onclick = () => confirm(false);
+            restart.onclick = () => commit('restart');
+            ui.onkeydown = e => {
+              if (e.key === 'Escape' && ui.hasAttribute('data-confirm')) {
+                e.preventDefault(); e.stopPropagation(); confirm(false);
+              }
+            };
+            return function ready() {
+              if (veil.classList.contains('rn-menu-ready')) return;
+              veil.classList.add('rn-menu-ready');
+              go.focus({preventScroll:true, focusVisible:false});
+            };
           }
           function startFilm() {
             var film = document.createElement('video');

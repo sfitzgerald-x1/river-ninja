@@ -543,20 +543,98 @@ canvas#overlay {
 }
 #boot-veil.rn-boot-hold { opacity: 1 !important; }
 
-/* THE START MENU, a page before the season's loading screen: the opening shot, the title in the sky, the choices beside the ninja. */
-#start-menu { position: fixed; inset: 0; z-index: 51; overflow: hidden; background: #6d6a45; color: #151515; font-family: 'Iowan Old Style', Georgia, serif; transition: opacity 0.6s ease; }
+/* THE START MENU, a page before the season's loading screen (title and choices: VFX & HUD). */
+#start-menu { position: fixed; inset: 0; z-index: 51; overflow: hidden; background: #6d6a45; transition: opacity 0.6s ease; }
 #start-menu.left { opacity: 0; pointer-events: none; }
-#start-menu > img, #start-menu > video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
-#start-menu > video { opacity: 0; }
-#start-menu > video.playing { opacity: 1; }
-#start-menu > h1 { position: absolute; left: max(4%, env(safe-area-inset-left, 0px)); top: 5%; margin: 0; font-size: clamp(34px, 5.4vw, 84px); font-weight: 600; letter-spacing: 0.06em; text-shadow: 0 1px 14px rgba(239, 233, 220, 0.85); transition: opacity 0.4s ease; }
-#start-menu > .choices, #start-menu > .sure { position: absolute; right: 7%; bottom: 20%; display: flex; flex-direction: column; align-items: center; gap: 10px; opacity: 0; pointer-events: none; text-align: center; transition: opacity 0.4s ease; }
-#start-menu > [hidden] { display: none; }
-#start-menu.ready > .choices, #start-menu.ready > .sure { opacity: 1; pointer-events: auto; }
-#start-menu.gone > h1, #start-menu.gone > .choices { opacity: 0; pointer-events: none; }
-#start-menu p { margin: 0; font-size: 17px; text-shadow: 0 1px 8px rgba(239, 233, 220, 0.95); }
-#start-menu button { min-height: 44px; padding: 8px 22px; border: 0; border-radius: 3px 14px 4px 12px; background: rgba(239, 233, 220, 0.82); color: #151515; font: 600 17px 'Iowan Old Style', Georgia, serif; letter-spacing: 0.04em; cursor: pointer; }
-#start-menu button.go { padding: 14px 34px; background: #151515; color: #efe9dc; font-size: 22px; }
-#start-menu button:hover, #start-menu button:focus-visible { background: #a81c17; color: #efe9dc; outline: none; }
-@media (max-height: 460px) { #start-menu > .choices, #start-menu > .sure { bottom: 8%; gap: 6px; } #start-menu button.go { padding: 10px 26px; font-size: 18px; } }
-@media (orientation: portrait) { #start-menu > .choices, #start-menu > .sure { right: 0; left: 0; bottom: max(7%, env(safe-area-inset-bottom, 0px)); } }
+.rn-ascent-picture { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+video.rn-ascent-picture { opacity: 0; }
+video.rn-ascent-picture.playing { opacity: 1; }
+#rn-ascent {
+  --paper:#fff7df; --ink:#181511; --seal:#a42515;
+  --brush:polygon(1% 13%, 14% 9%, 5% 7%, 54% 3%, 83% 5%, 96% 3%, 94% 7%, 99% 9%, 98% 20%, 100% 16%, 98.5% 34%, 99% 68%, 98% 86%, 100% 88%, 86% 93%, 92% 95%, 43% 96%, 16% 94%, 3% 98%, 6% 94%, 0 91%, 2% 84%, 1% 51%, 2% 28%, 0 26%, 3% 21%);
+  position:absolute; inset:0; isolation:isolate; text-align:center; letter-spacing:normal;
+  color:var(--ink); font:700 1rem/1.12 'Iowan Old Style',Palatino,Georgia,serif;
+  transition:opacity .36s ease-out;
+}
+#rn-ascent h1, #rn-ascent .rn-choice {
+  position:absolute; left:79%; transform:translate(-50%,-50%); margin:0; white-space:nowrap;
+}
+#rn-ascent h1 {
+  left:max(6vw,calc(14px + env(safe-area-inset-left,0px))); top:15%; transform:translateY(-50%); font:italic 700 clamp(32px,min(8.3vw,13.6vh),158px)/1.1 'Iowan Old Style',Palatino,Georgia,serif;
+  letter-spacing:-.048em; text-shadow:0 .015em .03em #fff6ddad,0 0 .26em #fff7df;
+}
+#rn-ascent h1::before {
+  content:''; position:absolute; inset:-35% -20%; z-index:-2;
+  background:radial-gradient(ellipse,#fff6dcca 2%,#fff5db91 35%,transparent 70%);
+}
+/* Broken vermilion brush circle, like the pause heading. */
+#rn-ascent h1::after {
+  content:''; position:absolute; left:50%; top:49%; width:1.33em; height:1.32em; z-index:-1;
+  transform:translate(-50%,-50%) rotate(-24deg); border-radius:50%; opacity:.62;
+  border:solid var(--seal); border-width:.035em .12em .079em .016em; border-top-color:transparent;
+  box-shadow:inset -.02em -.022em #bc3928, .012em .018em #b32913;
+}
+#rn-ascent .rn-choice { top:63%; font-size:clamp(18px,min(2.02vw,4.9vh),44px); }
+#rn-ascent button {
+  display:block; margin:auto; position:relative; cursor:pointer; touch-action:manipulation; font:inherit;
+  letter-spacing:.012em; border:none; background:none; color:var(--paper); min-height:52px;
+  padding:.76em 1.65em; white-space:nowrap; transition:color .15s,opacity .32s,transform .24s;
+}
+#rn-ascent button::before {
+  content:''; position:absolute; inset:0; z-index:-1; background:var(--ink); clip-path:var(--brush); transition:background .16s;
+}
+#rn-ascent button { isolation:isolate; filter:drop-shadow(0 2px 2px #21150545); }
+#rn-ascent button:focus-visible { outline:3px solid #fff8e6; outline-offset:1px; box-shadow:0 0 0 6px var(--seal); }
+@media (hover:hover) { #rn-ascent button:hover::before { background:var(--seal); } }
+#rn-ascent button:active { transform:scale(.965); color:var(--ink); }
+#rn-ascent button:active::before { background:var(--paper); }
+#rn-ascent #rn-new { margin-top:.36em; min-height:44px; font-size:max(16px,.72em); padding:.45em 1.2em; color:var(--ink); }
+#rn-ascent #rn-new::before { background:#fff5dced; }
+#rn-ascent #rn-new:is(:hover,:active) { color:var(--seal); }
+#rn-ascent .rn-under { position:absolute; top:100%; left:50%; transform:translateX(-50%); }
+#rn-ascent:not([data-saved]) :is(.rn-continue,.rn-under), #rn-ascent[data-saved] .rn-begin,
+#rn-ascent:not([data-confirm]) .rn-confirm, #rn-ascent[data-confirm] .rn-normal { display:none; }
+#rn-ascent #rn-place { margin:.22em auto 0; padding:.24em .88em; width:max-content; max-width:31vw; white-space:normal;
+  background:radial-gradient(ellipse closest-side,#fff6e2 73%,transparent); font-size:max(15px,.7em); text-shadow:0 0 3px white,0 0 5px white; }
+#rn-ascent #rn-place:empty { display:none; }
+#rn-ascent .rn-confirm { position:relative; top:.65em; }
+#rn-ascent .rn-confirm::before { content:''; position:absolute; z-index:-1; inset:-25% -22%; background:radial-gradient(ellipse,#fff7e4 32%,#fff6e3aa 49%,transparent 72%); }
+#rn-ascent .rn-confirm p { text-shadow:0 0 4px var(--paper); margin:0 0 .7em; }
+#rn-ascent .rn-confirm span { display:block; margin-top:.2em; font-size:max(16px,.77em); }
+#rn-ascent .rn-confirm button { display:inline-block; font-size:max(17px,.8em); padding:.75em 1.14em; margin:0 .28em; min-height:48px; }
+#rn-ascent #rn-restart::before { background:var(--seal); }
+#rn-ascent #rn-restart:active::before { background:var(--paper); }
+@media(hover:hover){ #rn-ascent #rn-restart:hover:not(:active)::before { background:#701a0a; } }
+
+#rn-ascent .rn-normal { transition:opacity .32s; }
+.rn-menu:not(.rn-menu-ready,.rn-menu-gone) #rn-ascent .rn-normal { visibility:hidden; opacity:0; pointer-events:none; }
+.rn-menu-gone #rn-ascent { opacity:0; pointer-events:none; }
+@media (orientation:portrait) {
+  /* Preview framing for the landscape still only. Use the real portrait plate when available. */
+  .rn-menu .rn-ascent-picture { object-position:48% 50%; }
+  #rn-ascent h1, #rn-ascent .rn-choice { left:50%; transform:translate(-50%,-50%); }
+  #rn-ascent #rn-place { max-width:80vw; }
+  #rn-ascent .rn-under { position:relative; }
+  #rn-ascent .rn-confirm { top:0; }
+  #rn-ascent[data-saved] .rn-choice { bottom:max(4%,env(safe-area-inset-bottom,0px)); }
+  #rn-ascent h1 { top:13%; font-size:14.2vw; }
+  #rn-ascent .rn-choice { top:auto; bottom:max(7%,env(safe-area-inset-bottom,0px)); transform:translateX(-50%); font-size:clamp(17px,5.4vw,31px); }
+}
+@media (orientation:landscape) and (max-width:950px) {
+  #rn-ascent .rn-choice { left:min(79%,calc(100% - 6.6em - env(safe-area-inset-right,0px))); }
+  #rn-ascent button { padding-inline:1.1em; }
+  #rn-ascent .rn-confirm button { padding-inline:.9em; }
+  #rn-ascent .rn-confirm { top:1.48em; }
+  #rn-ascent .rn-confirm p { margin-bottom:.42em; }
+}
+@media (orientation:landscape) and (max-width:720px) {
+  #rn-ascent .rn-choice { font-size:16px; left:min(78%,calc(100% - 112px - env(safe-area-inset-right,0px))); }
+  #rn-ascent #rn-place { font-size:14px; max-width:195px; }
+  #rn-ascent .rn-confirm button { padding-inline:.74em; }
+  #rn-ascent #rn-new { margin-top:0; }
+
+}
+@media (prefers-reduced-motion:reduce) {
+  #rn-ascent button { transition:opacity .26s; }
+  #rn-ascent button:active { transform:none; }
+}
