@@ -137,7 +137,7 @@
           /** The game loads behind it. main.ts calls `ready` once its longest blocking step is over, so that a click is answered at once, and steps into play
            *  when `entered` settles: the shot has played, and the loading screen has stood for a moment. */
           function startMenu() {
-            var size = large && document.createElement('video').canPlayType('video/mp4; codecs="avc1.640032"') ? '-hd' : '';
+            var size = upright ? '-phone' : large && document.createElement('video').canPlayType('video/mp4; codecs="avc1.640032"') ? '-hd' : '';
             var menu = document.createElement('div'), calmFilm = clip('calm'), film = clip('phase'), paper = document.createElement('div'), enter, line = '', kept = false;
             try {
               var n = Math.floor(Number(ask.get('seed'))), run = JSON.parse(localStorage.getItem('river-ninja.run.journey.' + (Number.isFinite(n) && n > 0 ? n : 1)));
