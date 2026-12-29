@@ -539,8 +539,8 @@ stage.onResize((w, h, dpr) => post?.setSize(w, h, dpr));
 // PARALLEL SHADER COMPILE (perf, load time: the first frames behind the boot veil compiled every program synchronously,
 // ≈ 0.5 s of main-thread link waits in three's getUniforms). Start every program the scene has now (world, characters,
 // VFX) with compileAsync: it issues the compiles and, where the browser has KHR_parallel_shader_compile, lets the driver
-// link them on its own threads while the boot goes on; elsewhere it still resolves once they are done. Until it
-// resolves, and only while the veil is up (awaitingStart), the loop skips the scene draw (the sim, world.update and the
+// link them on its own threads while the boot goes on; elsewhere it still resolves once they are done. Until the
+// warm-up is through, and only while the veil is up (awaitingStart), the loop skips the scene draw (the sim, world.update and the
 // overlay still run), so no frame blocks on a half-linked program. Bounded: a compile that never resolves stops gating
 // after SCENE_COMPILE_CAP_MS, and any failure just falls back to drawing (today's behaviour).
 // Programs are compiled for the render target bound at the time, and the ink post draws the scene into an off-screen
@@ -557,6 +557,7 @@ function asPostTarget<R>(fn: () => R): R {
     stage.renderer.setRenderTarget(prev);
   }
 }
+/** Every program is ready: true once the warm-up below is through (the world and its people arrive long after the compile here; the first picture with them linked 80 programs in one go). */
 let sceneCompiled = false;
 let sceneCompileTimedOut = false; // the driver never settled the early compile: the warm-up's own compile is then not awaited
 /** `p`, or undefined after `ms` (whichever first): a compile that never settles must never hold the boot */
@@ -580,8 +581,7 @@ const sceneCompile: Promise<void> = (() => {
     return Promise.resolve();
   }
 })()
-  .catch((e) => console.warn('parallel shader compile failed:', e))
-  .finally(() => (sceneCompiled = true));
+  .catch((e) => console.warn('parallel shader compile failed:', e));
 
 let slowT = 0;
 let slowScale = 1;
@@ -1244,7 +1244,7 @@ const hooks: LoopHooks = {
     // a practice start (any ?at= / ?skip=) is not a real run: no share link
     links.frame({ runEnded, shareVisible: fullClear || endClock.shareVisible, shareUrl: PRACTICE ? undefined : hv.run.shareUrl });
 
-    // (behind the boot veil, no scene draw until the parallel compile above has finished: see SCENE_COMPILE_CAP_MS)
+    // (behind the boot veil, no scene draw until the warm-up has every program ready)
     if (sceneCompiled || !awaitingStart) {
       if (post) post.render(stage.renderer, stage.scene, stage.camera, worldT);
       else stage.renderer.render(stage.scene, stage.camera);
@@ -1359,11 +1359,15 @@ void Promise.all([bounded(charsReady), bounded(worldReady), sceneCompile])
           warmDraw,
           [...((world as { warmExtras?(): WarmExtra[] }).warmExtras?.() ?? []), ...((post as { warmExtras?(): WarmExtra[] } | null)?.warmExtras?.() ?? [])],
           [...((chars as { warmVariants?(): WarmVariant[] }).warmVariants?.() ?? []), ...((vfx as { warmVariants?(): WarmVariant[] } | null | undefined)?.warmVariants?.() ?? [])],
+          4, // (in four parts to the graphics chip: clicks are answered in between)
         ),
       ),
     ),
   )
-  .finally(() => compileTarget?.dispose()) // its last use was the warm-up's compile
+  .finally(() => {
+    compileTarget?.dispose(); // its last use was the warm-up's compile
+    sceneCompiled = true; // (also after a warm-up that failed)
+  })
   .catch((e) => console.warn('GPU warm-up skipped:', e))
   // the garden: the first figure of a kind costs 30 to 45 ms on a phone, so each kind is built once here, and those who open the next season are kept. (The leaders of whom one stands in the level as well: once he has fallen, his kind's programs are gone)
   .then(() => {

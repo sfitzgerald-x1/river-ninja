@@ -23,7 +23,14 @@ const LOOKS: Record<Source['name'], Look> = {
 };
 
 export interface Mouth { hill: T.Mesh; kit: T.BufferGeometry; film: T.Mesh; at: T.Vector3 }
-export const tunnelMouths = (level: Level, wash: T.ShaderMaterial, floor: T.BufferGeometry): Mouth[] => (level.solids.some(tunnelRoof) ? SOURCES.flatMap((S) => tunnelMouth(level, wash, floor, S) ?? []) : []);
+/** One mouth a step. */
+export function* tunnelMouths(level: Level, wash: T.ShaderMaterial, floor: T.BufferGeometry): Generator<Mouth, void, void> {
+  if (!level.solids.some(tunnelRoof)) return;
+  for (const S of SOURCES) {
+    const mouth = tunnelMouth(level, wash, floor, S);
+    if (mouth) yield mouth;
+  }
+}
 
 function tunnelMouth(map: Level, wash: T.ShaderMaterial, floor: T.BufferGeometry, R: Source): Mouth | null {
   // the map seen from this source: everything below reads and writes the summer mouth's coordinates
