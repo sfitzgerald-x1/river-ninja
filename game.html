@@ -51,6 +51,26 @@
         <div id="boot-stage" style="font-weight:400;font-size:15px;opacity:.78;letter-spacing:.04em">opening the scroll…</div>
       </div>
     </div>
+    <!-- The start menu (VFX & HUD): title and choices over the opening shot. startMenu() below wakes it. -->
+    <template id="start-menu-page">
+      <section id="rn-ascent" aria-labelledby="rn-name">
+        <h1 id="rn-name">River Ninja</h1>
+        <div class="rn-choice">
+          <div class="rn-normal">
+            <button id="menu-go" type="button"><span class="rn-begin">Begin your ascent</span><span class="rn-continue">Continue your ascent</span></button>
+            <div class="rn-under">
+              <div id="rn-place"></div>
+              <button id="rn-new" type="button">Restart your journey</button>
+            </div>
+          </div>
+          <div class="rn-confirm" role="group" aria-labelledby="rn-question">
+            <p id="rn-question">Restart your journey? <span>Your saved run will be gone.</span></p>
+            <button id="rn-restart" type="button">Restart</button>
+            <button id="rn-back" type="button">Back</button>
+          </div>
+        </div>
+      </section>
+    </template>
     <script id="boot-scene-script">
       (function () {
         try {
@@ -110,7 +130,116 @@
           still.fetchPriority = 'high';
           still.src = offline ? offline[scene] : path + '.webp';
           // Start decoding in parallel. Waiting for image.onload lets the level build delay playback by seconds.
-          if (!offline && !limited && !matchMedia('(prefers-reduced-motion: reduce)').matches) startFilm();
+          var calm = matchMedia('(prefers-reduced-motion: reduce)').matches, films = !offline && !limited && !calm, ask = new URLSearchParams(location.search);
+          // THE START MENU (the user, 28 Dec: the trailer's opening shot), a page before the season's loading screen: his yes the same day.
+          if (!offline && menuFirst(ask)) startMenu();
+          else if (films) startFilm();
+          /** Not for a link that starts somewhere, nor for a new run asked for in the game or here (newrun), nor for a measurement (?menu=0). */
+          function menuFirst(q) {
+            if (q.get('menu') === '0' || (q.has('level') && q.get('level') !== 'journey')) return false;
+            return !['newrun', 'at', 'yaw', 'skip', 'spring', 'summer', 'autumn', 'winter', 'opening', 'bosshp', 'kills', 'debug', 'test', 'powercard'].some(function (k) { return q.has(k); });
+          }
+          /** The game loads behind it. main.ts calls `ready` once its longest blocking step is over, so that a click is answered at once, and steps into play
+           *  when `entered` settles: the shot has played, and the loading screen has stood for a moment. */
+          function startMenu() {
+            var size = upright ? '-phone' : large && document.createElement('video').canPlayType('video/mp4; codecs="avc1.640032"') ? '-hd' : '';
+            var menu = document.createElement('div'), calmFilm = clip('calm'), film = clip('phase'), paper = document.createElement('div'), enter, line = '', kept = false;
+            try {
+              var n = Math.floor(Number(ask.get('seed'))), run = JSON.parse(localStorage.getItem('river-ninja.run.journey.' + (Number.isFinite(n) && n > 0 ? n : 1)));
+              kept = !!run && run.v === 1 && run.level === 'journey' && Number.isFinite(run.time) && Number.isFinite(run.kills);
+              if (kept) {
+                var sec = Math.floor(run.time), mm = Math.floor(sec / 60) % 60, ss = ('0' + (sec % 60)).slice(-2), h = Math.floor(sec / 3600);
+                line = { spring: 'Spring', summer: 'Summer', autumn: 'Autumn', winter: 'Winter', palace: 'The Shogun\u2019s garden' }[bootSeason()] + ' \u00b7 ' + (h ? h + ':' + ('0' + mm).slice(-2) : mm) + ':' + ss + ' \u00b7 ' + run.kills + (run.kills === 1 ? ' kill' : ' kills');
+              }
+            } catch (_) { kept = false; }
+            menu.id = 'start-menu';
+            menu.className = 'rn-menu';
+            menu.innerHTML = '<img class="rn-ascent-picture" src="./loading/menu-calm' + size + '.webp" alt="" />';
+            if (films) {
+              calmFilm.loop = true;
+              menu.appendChild(calmFilm);
+              menu.appendChild(film);
+              calmFilm.play().catch(function () { /* the still picture stays */ });
+            }
+            menu.appendChild(document.getElementById('start-menu-page').content.cloneNode(true));
+            document.body.appendChild(menu);
+            var show = wireAscent(kept, line, function (intent) {
+              if (intent === 'restart') { ask.set('newrun', '1'); return location.assign(location.pathname + '?' + ask + location.hash); }
+              // The shot, then warm paper for a moment (summer's loading screen shows the same rock), then the loading screen of his season, as ever.
+              var over = false, leave = function () {
+                if (over) return;
+                over = true;
+                paper.className = 'rn-paper';
+                menu.appendChild(paper);
+                void paper.offsetWidth; // (so that it fades in)
+                paper.style.opacity = '1';
+                if (films) startFilm();
+                setTimeout(function () { menu.classList.add('left'); }, 220);
+                setTimeout(function () { [calmFilm, film].forEach(function (v) { v.removeAttribute('src'); v.load(); }); menu.remove(); }, 650);
+                setTimeout(enter, 2200); // (never only a flash of it)
+              };
+              if (!films) return setTimeout(leave, 400);
+              film.onended = film.onerror = leave;
+              setTimeout(leave, 9000); // (a film that stalls never keeps him from the game)
+              setTimeout(function () { if (!film.currentTime) leave(); }, 3500); // (... nor one that has not come yet over a slow line)
+              // The shot joins the calm loop without a jump at every 40th picture of its 30 a second.
+              // (Where the loading held the timer up, it goes at once, under the short blend of `.rn-menu-gone`: nobody waits for more than one join.)
+              var beat = 4 / 3, tries = 0;
+              (function join() {
+                var past = calmFilm.currentTime % beat;
+                if (calmFilm.paused || past < 0.05 || past > beat - 0.02 || ++tries > 1) return void film.play().catch(leave);
+                setTimeout(join, (beat - past) * 1000);
+              })();
+            });
+            function clip(name) {
+              var v = document.createElement('video');
+              v.className = 'rn-ascent-picture';
+              v.muted = v.playsInline = true;
+              v.disablePictureInPicture = true;
+              v.preload = 'auto';
+              v.onplaying = function () { v.classList.add('playing'); };
+              if (films) v.src = './loading/menu-' + name + size + '.mp4';
+              return v;
+            }
+            window.__rnMenu = {
+              entered: new Promise(function (done) { enter = function () { done(); }; }),
+              ready: show,
+            };
+          }
+          function wireAscent(saved, summary, enter) {
+            const veil = document.getElementById('rn-ascent').closest('.rn-menu');
+            const ui = document.getElementById('rn-ascent');
+            const go = document.getElementById('menu-go');
+            const ask = document.getElementById('rn-new');
+            const back = document.getElementById('rn-back');
+            const restart = document.getElementById('rn-restart');
+            ui.toggleAttribute('data-saved', !!saved);
+            document.getElementById('rn-place').textContent = summary || '';
+            function confirm(on) {
+              ui.toggleAttribute('data-confirm', on);
+              (on ? back : ask).focus({preventScroll:true});
+            }
+            function commit(intent) {
+              if (ui.inert || !veil.classList.contains('rn-menu-ready')) return;
+              ui.inert = true;
+              veil.classList.add('rn-menu-gone');
+              enter(intent);
+            }
+            go.onclick = () => commit(saved ? 'continue' : 'begin');
+            ask.onclick = () => confirm(true);
+            back.onclick = () => confirm(false);
+            restart.onclick = () => commit('restart');
+            ui.onkeydown = e => {
+              if (e.key === 'Escape' && ui.hasAttribute('data-confirm')) {
+                e.preventDefault(); e.stopPropagation(); confirm(false);
+              }
+            };
+            return function ready() {
+              if (veil.classList.contains('rn-menu-ready')) return;
+              veil.classList.add('rn-menu-ready');
+              go.focus({preventScroll:true, focusVisible:false});
+            };
+          }
           function startFilm() {
             var film = document.createElement('video');
             // MP4 only: 1440p encode is High@5.0; older decoders may support only Main@3.1; browsers without H.264 keep the still picture.
@@ -192,6 +321,8 @@
           var v = document.getElementById('boot-veil');
           if (!v || v.dataset.failed || v.style.opacity === '0') return;
           v.dataset.failed = '1';
+          var m = document.getElementById('start-menu');
+          if (m) m.remove();
           v.innerHTML = '<div style="text-align:center;max-width:32em;padding:0 1em">River Ninja could not start' +
             '<div id="boot-msg" style="font:400 15px Georgia,serif;opacity:.75;margin-top:12px;letter-spacing:0"></div>' +
             '<a href="" style="display:inline-block;margin-top:16px;font:600 16px Georgia,serif;color:#151515">Reload</a></div>';

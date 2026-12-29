@@ -89,6 +89,7 @@ npm run check                 # tsc --noEmit && vitest run && vite build — mus
 npx vite --host 127.0.0.1 --port <your port> &     # your assigned port (never touch 5173: the user's live server)
 SHOT_BASE=http://127.0.0.1:<port>/ node scripts/shot.mjs pages/<name>.html shots/<name>.png --wait 2000 [--keys "KeyW:800,Space:150"]
 ```
+`game.html` opens on the start menu: add `?menu=0` to go straight to the loading screen (links with `at`, a season or `newrun` skip it anyway).
 Look at the screenshot (view_image) and confirm it shows what you claim. `shot.mjs` exits non-zero on page errors
 (headless Chromium renders WebGL with SwiftShader — slow but correct). Start the dev server and run shot.mjs in the
 SAME shell command (background processes die when a command ends). Ports: captain 5173, movement 5174, combat 5175,

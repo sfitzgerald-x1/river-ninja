@@ -48,10 +48,17 @@ function boot(opts: Options = {}) {
   let code = opts.offline ? script.replace('var offline = null;', 'var offline = {sakura:"data:image/webp;base64,test"};') : script;
   if (opts.gardenOn !== undefined) code = code.replace(/var gardenOn = (true|false);/, `var gardenOn = ${opts.gardenOn};`);
   new Function('innerWidth', 'document', 'location', 'localStorage', 'matchMedia', 'navigator', 'MutationObserver', code)(
-    opts.width ?? 960, doc, { search: opts.query ?? '' }, store, match, { connection: opts.net }, Observer,
+    opts.width ?? 960, doc, { search: `${opts.query ? `${opts.query}&` : '?'}menu=0` }, store, match, { connection: opts.net }, Observer,
   );
   return { still, film, reads };
 }
+
+it('the start menu comes first, except on a link that starts somewhere, for a new run, or with ?menu=0', () => {
+  const rule = /function menuFirst\(q\) \{[\s\S]*?\n          \}/.exec(html)![0];
+  const first = (query: string) => new Function('q', `${rule}; return menuFirst(q);`)(new URLSearchParams(query)) as boolean;
+  for (const q of ['', '?seed=3', '?level=journey&seed=1', '?utm_source=x', '?look=1']) expect(first(q), q).toBe(true);
+  for (const q of ['?newrun=1', '?at=1,2,3&yaw=90', '?autumn=1&skip=3', '?level=ascent', '?menu=0', '?test=1']) expect(first(q), q).toBe(false);
+});
 
 describe('the scene before the game module', () => {
   it('falls back to the campfire with no save, unavailable storage, malformed or obsolete data', () => {

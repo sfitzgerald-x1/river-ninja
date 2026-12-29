@@ -305,8 +305,10 @@ const worldSpawns: EnemySpawn[] = level.spawns.enemies.map((e) => ({ ...e, pos: 
 // what opens the shut gate before him: its keepers with their marks, a court to clear, or the boss whose seal it is
 const keepers = new GateKeepers(barred?.facts() ?? [], () => sim.actors, sim.physics, saved?.reached, sealsOf(level), sealSpeaks((fortId) => gates.isSealed(fortId), fights));
 // build the enemies' pursuit navigation graph now (≈ 250–350 ms) instead of inside the first chase (a visible hitch)
+const startMenu = (window as unknown as { __rnMenu?: { ready(): void; entered: Promise<void> } }).__rnMenu; // (game.html: the start menu, where there is one)
 await bootStage('planting the forest…', BOOT.scene);
 prepareNav(sim.physics);
+startMenu?.ready(); // (from here on nothing holds the page up for longer than about half a second, on a phone either: a click is answered at once)
 await yieldFrame();
 // and the ways on foot round every barred court (≈ 0.1 s each), instead of just after the first blow in it
 if (barred) for (const _ of barred.prepareWays()) await yieldFrame();
@@ -1380,6 +1382,7 @@ void Promise.all([bounded(charsReady), bounded(worldReady), sceneCompile])
   .catch((e) => console.warn("the garden's figures are not warmed up:", e))
   .then(() => frames(3)) // let the GPU drain the warm-up draw (everything unculled) before the run clock starts
   .then(() => answered) // the map-update card, when there is one
+  .then(() => startMenu?.entered)
   .then(installLookPreview)
   .then(() => playerSpawn('start'))
   .then(() => frames(2))

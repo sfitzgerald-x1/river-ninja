@@ -33,7 +33,7 @@ mkdirSync(out, { recursive: true });
 
 const url =
   pageKind === 'game'
-    ? `${base}game.html${[level === 'ascent' ? 'level=ascent' : '', extra].filter(Boolean).join('&').replace(/^./, (c) => `?${c}`)}`
+    ? `${base}game.html${['menu=0', level === 'ascent' ? 'level=ascent' : '', extra].filter(Boolean).join('&').replace(/^./, (c) => `?${c}`)}`
     : `${base}pages/perf.html?overlay=0${level === 'ascent' ? '&level=ascent' : ''}${extra ? `&${extra}` : ''}`;
 /** game.html, from the outside: boot-stage texts with their times, and the moment the veil starts fading. */
 const watchBoot = () => {
