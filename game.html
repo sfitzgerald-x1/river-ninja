@@ -176,8 +176,13 @@
               film.onended = film.onerror = leave;
               setTimeout(leave, 9000); // (a film that stalls never keeps him from the game)
               // The shot joins the calm loop without a jump at every 40th picture of its 30 a second.
-              var beat = 4 / 3, wait = calmFilm.paused ? 0 : beat - (calmFilm.currentTime % beat);
-              setTimeout(function () { film.play().catch(leave); }, wait * 1000);
+              // (Where the loading held the timer up, it waits for the next one; after three tries it goes at once, under the short blend of `.rn-menu-gone`.)
+              var beat = 4 / 3, tries = 0;
+              (function join() {
+                var past = calmFilm.currentTime % beat;
+                if (calmFilm.paused || past < 0.05 || past > beat - 0.02 || ++tries > 3) return void film.play().catch(leave);
+                setTimeout(join, (beat - past) * 1000);
+              })();
             });
             function clip(name) {
               var v = document.createElement('video');
