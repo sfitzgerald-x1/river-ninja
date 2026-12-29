@@ -306,9 +306,9 @@ const worldSpawns: EnemySpawn[] = level.spawns.enemies.map((e) => ({ ...e, pos: 
 const keepers = new GateKeepers(barred?.facts() ?? [], () => sim.actors, sim.physics, saved?.reached, sealsOf(level), sealSpeaks((fortId) => gates.isSealed(fortId), fights));
 // build the enemies' pursuit navigation graph now (≈ 250–350 ms) instead of inside the first chase (a visible hitch)
 const startMenu = (window as unknown as { __rnMenu?: { ready(): void; entered: Promise<void> } }).__rnMenu; // (game.html: the start menu, where there is one)
-startMenu?.ready(); // the level build, the longest step that blocks the page, is over
 await bootStage('planting the forest…', BOOT.scene);
 prepareNav(sim.physics);
+startMenu?.ready(); // (from here on nothing holds the page up for longer than about half a second, on a phone either: a click is answered at once)
 await yieldFrame();
 // and the ways on foot round every barred court (≈ 0.1 s each), instead of just after the first blow in it
 if (barred) for (const _ of barred.prepareWays()) await yieldFrame();
