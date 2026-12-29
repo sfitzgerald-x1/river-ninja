@@ -14,6 +14,7 @@ import { crownBank, gateWood, plantBanks, snowSeams, windowBank, type BankMesh }
 import { Rng } from '../../core/math';
 import type { Heightfield } from '../../core/terrain';
 import { createInkMaterial } from '../ink/material';
+import { packed } from './packed';
 
 // Read once on load. The meter can force desktop detail on touch with
 // ?woods=1; ?woods=0 still gives the unmodified hills on any device.
@@ -827,13 +828,21 @@ export function mountainside(level:Level,terrain:Heightfield,paths:WalkingPaths,
       }
     `);
   };
+  // (last of all: two shapes can only be joined while both are kept alike)
+  const pack=(g:T.BufferGeometry)=>{
+    const {normal,uv,color}=g.attributes;
+    g.setAttribute('normal',packed(normal.array,3,Int8Array));
+    g.setAttribute('uv',packed(uv.array,2,Uint16Array));g.setAttribute('color',packed(color.array,3,Uint16Array));
+  };
   const meshes=Array.from(stands.values(),s=>s.mesh(ink));
+  for(const m of meshes)pack(m.geometry);
   const groves=[...banks.values()];
   if(headland)groves.push(headland);
   for(const s of groves) {
     const bank=s.mesh(ink),across=s===headland;
     windowBank(bank,hillsideCull,across,light);meshes.push(bank);
     const sites=models.get(s);
+    if(!sites)pack(bank.geometry);
     if(sites)dressBanks.push(kit=>{
       // Still in the existing load barrier. Grow into the same submission
       // as the bank, with the same ink shader and distance window.
@@ -845,6 +854,7 @@ export function mountainside(level:Level,terrain:Heightfield,paths:WalkingPaths,
       bank.geometry=mergeGeometries([original,added]);
       bank.geometry.boundingBox=original.boundingBox;bank.geometry.computeBoundingBox();
       windowBank(bank,hillsideCull,across,light);
+      pack(bank.geometry);
       original.dispose();added.dispose();
     });
   }
