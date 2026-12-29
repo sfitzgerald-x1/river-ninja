@@ -131,9 +131,14 @@
           still.src = offline ? offline[scene] : path + '.webp';
           // Start decoding in parallel. Waiting for image.onload lets the level build delay playback by seconds.
           var calm = matchMedia('(prefers-reduced-motion: reduce)').matches, films = !offline && !limited && !calm, ask = new URLSearchParams(location.search);
-          // THE START MENU (the user, 28 Dec: the trailer's opening shot), a page before the season's loading screen. A trial behind ?menu=1.
-          if (!offline && ask.get('menu') === '1' && !ask.has('newrun')) startMenu();
+          // THE START MENU (the user, 28 Dec: the trailer's opening shot), a page before the season's loading screen: his yes the same day.
+          if (!offline && menuFirst(ask)) startMenu();
           else if (films) startFilm();
+          /** Not for a link that starts somewhere, nor for a new run asked for in the game or here (newrun), nor for a measurement (?menu=0). */
+          function menuFirst(q) {
+            if (q.get('menu') === '0' || (q.has('level') && q.get('level') !== 'journey')) return false;
+            return !['newrun', 'at', 'yaw', 'skip', 'spring', 'summer', 'autumn', 'winter', 'opening', 'bosshp', 'kills', 'debug', 'test', 'powercard'].some(function (k) { return q.has(k); });
+          }
           /** The game loads behind it. main.ts calls `ready` once its longest blocking step is over, so that a click is answered at once, and steps into play
            *  when `entered` settles: the shot has played, and the loading screen has stood for a moment. */
           function startMenu() {
