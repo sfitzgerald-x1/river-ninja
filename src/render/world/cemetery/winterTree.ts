@@ -15,6 +15,9 @@ export function winterTree(pos:Vec3,field:T.Texture,height=21,radius=1.32) {
   // letting the wood cross the measured cylinder at a fighter's shoulder.
   const stature=height/14, girth=radius/.9;
   const r=new Rng(785), points:number[]=[], colors:number[]=[], indices:number[]=[];
+  // Transport a transverse pair around each section (no wrap seam). Only
+  // the outer wood needs it, but keep one draw for snow and wood together.
+  const flute:number[]=[];
   const bark=new T.Color('#342e30'), tip=new T.Color('#484144'), shadow=new T.Color('#8998a7'), white=new T.Color('#f5f5f2');
   function point(p:T.Vector3,c:T.Color,k:number,wood=0){
     const sweep=T.MathUtils.smoothstep(p.y,2.4,5.7);
@@ -58,6 +61,7 @@ export function winterTree(pos:Vec3,field:T.Texture,height=21,radius=1.32) {
         const q=p.clone().addScaledVector(out,thickness*(1+.116*groove));
         if(icing) q.y+=Math.min(.17,radius*.7);
         if(n>16 && q.y>.2 && q.y<3.3){const s=Math.min(1,.9/Math.hypot(q.x,q.z));q.x*=s;q.z*=s;}
+        flute.push(Math.round(127*Math.cos(a)),Math.round(127*Math.sin(a)));
         point(q,icing?white:shade,icing?.91:.98+.48*groove,icing||n>16?0:thickness);
         const f=start+k,b=start+(k+1)%n;
         if(i) indices.push(f-n,b-n,b,f-n,b,f);
@@ -74,6 +78,7 @@ export function winterTree(pos:Vec3,field:T.Texture,height=21,radius=1.32) {
         q.addScaledVector(arm(angle+Math.PI*.5,1,0),.75*Math.sin(a)*size*w*k).add(tip);
         if(q.y>13.5) q.y=13.5+.55*Math.tanh((q.y-13.5)/.55);
         const j=points.length/3,b=i===n-1?j+1-n:j+1;
+        flute.push(0,0);
         point(q,y<-.05?shade:white,y<0?.84:1.09);
         if(j>=start+n) indices.push(j-n,j,b,b,b-n,j-n);
       }
@@ -124,6 +129,7 @@ export function winterTree(pos:Vec3,field:T.Texture,height=21,radius=1.32) {
   drift(trunk[8],2.37,0);
   const geometry=new T.BufferGeometry();geometry.setIndex(indices);
   geometry.setAttribute('position',new T.Float32BufferAttribute(points,3));
+  geometry.setAttribute('flute',new T.Int8BufferAttribute(flute,2,true));
   geometry.setAttribute('color',new T.Float32BufferAttribute(colors,3));geometry.computeVertexNormals();
   const material=new T.MeshLambertMaterial({vertexColors:true,side:T.DoubleSide});
   const targets=Array.from({length:7},()=>new V()), count={value:0}, player=new V();
@@ -134,9 +140,10 @@ export function winterTree(pos:Vec3,field:T.Texture,height=21,radius=1.32) {
     s.uniforms.groveFringe=fringe;
     s.uniforms.elderInkPass=ink;
     s.uniforms.chest={value:player};
+    s.uniforms.heartwood={value:pos};
     s.uniforms.paper={value:field}; s.uniforms.fighters={value:targets};s.uniforms.count=count;
-    s.vertexShader='varying vec3 at;\n'+s.vertexShader.replace('#include <project_vertex>','#include <project_vertex>\n at=(modelMatrix*vec4(transformed,1.)).xyz;');
-    s.fragmentShader=screenDoor+bodySight+'\nuniform vec3 chest;uniform float groveStrength,groveFringe;uniform bool elderInkPass;uniform sampler2D paper; varying vec3 at;uniform vec3 fighters[7];uniform int count;\n'+s.fragmentShader.replace('#include <color_fragment>',`#include <color_fragment>
+    s.vertexShader='attribute vec2 flute; varying vec2 bough; varying vec3 at;\n'+s.vertexShader.replace('#include <project_vertex>','#include <project_vertex>\n bough=flute; at=(modelMatrix*vec4(transformed,1.)).xyz;');
+    s.fragmentShader=screenDoor+bodySight+'\nvarying vec2 bough;uniform vec3 chest,heartwood;uniform float groveStrength,groveFringe;uniform bool elderInkPass;uniform sampler2D paper; varying vec3 at;uniform vec3 fighters[7];uniform int count;\n'+s.fragmentShader.replace('#include <color_fragment>',`#include <color_fragment>
       vec2 q=vec2(at.x+.49*at.z,at.z+at.y*.4);
       float wash=texture2D(paper,q*.52).r;float grain=texture2D(paper,q*.87+at.y*.25).g;
       float ice=smoothstep(.11,.6,diffuseColor.g+.09*grain);
@@ -151,7 +158,31 @@ export function winterTree(pos:Vec3,field:T.Texture,height=21,radius=1.32) {
         }
         cut*=groveStrength;
         if(cut>1.-groveThreshold()) discard;
-      }`).replace('#include <colorspace_fragment>',`if(elderInkPass) gl_FragColor.a*=1.-smoothstep(0.,.5/16.,cut);
+      }`).replace('#include <opaque_fragment>',`
+      // The trunk has 36 samples around it, the first boughs only 12. Their
+      // flutes restart at a different angle and their undersides face away
+      // from the sun. Carry one brush coordinate across that overlap instead.
+      float wood=1.-smoothstep(.05,.13,vColor.g), nib=1.;
+      if(wood>0.) {
+        vec3 p=at-heartwood;
+        float radius=length(p.xz);
+        float fork=smoothstep(3.,6.5,p.y)*(1.-smoothstep(1.65,4.6,radius));
+        // The outline pass otherwise traces a black cut across the crotch
+        // where the two interlocking surfaces cross at a shallow angle.
+        nib-=wood*.87*smoothstep(4.,5.85,p.y)*(1.-smoothstep(7.4,9.,p.y))*(1.-smoothstep(1.4,2.3,radius));
+        vec2 fibre=p.xz/(1.+.45*max(radius-1.,0.));
+        fibre+=.095*sin(p.y*vec2(1.2,.76)+fibre.yx*1.6);
+        float stroke=texture2D(paper,fibre*.55+.027*grain).g;
+        float ridge=sin(dot(fibre,vec2(17.,-12.))+stroke*3.4)+.48*cos(dot(fibre,vec2(24.,31.))+grain*3.);
+        // Off the join, a planar projection would cut ladders across a limb
+        // bending up towards the lens. Follow its transported section instead.
+        float bend=max(smoothstep(7.1,8.7,p.y),smoothstep(1.42,2.55,radius));
+        float vein=sin(12.*bough.x+2.*bough.y+stroke)+.52*cos(17.*bough.y+grain);
+        ridge=mix(ridge,vein*.81,bend);
+        vec3 pigment=vec3(.052,.039,.035)*max(.14,.37+.69*wash+.38*grain+.64*(stroke-.5)+.315*ridge);
+        outgoingLight=mix(outgoingLight,pigment,wood*(.42+.41*fork));
+      }
+      #include <opaque_fragment>`).replace('#include <colorspace_fragment>',`if(elderInkPass) gl_FragColor.a*=nib*(1.-smoothstep(0.,.5/16.,cut));
         $&`);
   };
   const mesh=new T.Mesh(geometry,material);mesh.name='Snow elder';mesh.position.copy(pos);mesh.castShadow=mesh.receiveShadow=true;

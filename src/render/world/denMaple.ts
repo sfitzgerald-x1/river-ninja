@@ -2,7 +2,7 @@ import * as T from 'three';
 import type { Heightfield } from '../../core/terrain';
 import type { Decor } from '../../core/contract';
 import { Rng } from '../../core/math';
-import { createInkMaterial } from '../ink/material';
+import { fibre, landmarkInk } from './landmarkBark';
 import type { Sapling } from './nature';
 import { barkWash } from './barkWash';
 
@@ -91,6 +91,7 @@ export function denMaple({stem,matrix}:Sapling, ground:Heightfield) {
   const {min,max}=stem.box, radius=Math.min(max.x-min.x,max.z-min.z)/2;
   const points:number[]=[], colors:number[]=[], indices:number[]=[];
   const bark=new T.Color('#684b39');
+  const relief:number[]=[],grain:number[]=[];
   function vertex(dx:number,h:number,dz:number,value:number) {
     points.push(x+dx,y+h,z+dz);
     colors.push(bark.r*value,bark.g*value,bark.b*value);
@@ -122,15 +123,14 @@ export function denMaple({stem,matrix}:Sapling, ground:Heightfield) {
           const k=Math.min(1,radius/Math.hypot(dx,dz)); dx*=k; dz*=k;
         }
         const light=.91+.28*dir.x-.19*dir.z;
-        if(bole) {
-          // Follow the transported fibre, not the changing compass bearing
-          // of the leaning trunk. Keep the lighter branch and root strokes.
-          points.push(x+dx,y+(h+dir.y*w),z+dz);
-          barkWash(colors,bark,2*Math.PI*j/n,h,light*(.9+.18*flute));
-        } else {
-          const grain=.78+.36*flute+.19*Math.sin(j*7.3+.4*h);
-          vertex(dx,h+dir.y*w,dz,grain*light);
-        }
+        // Carry the bole's flutes along each swept section. Narrow the
+        // buried end, then release the groove as the bough turns to twig.
+        points.push(x+dx,y+(h+dir.y*w),z+dz);
+        const angle=2*Math.PI*j/n;
+        barkWash(colors,bark,angle,h,light*(.9+.18*flute));
+        fibre(grain,angle,h,r,bole ? .23 : .49+.5*r);
+        const tuck=i===knots.length-1 ? -1 : !bole && i===0 ? -.54 : 0;
+        relief.push(tuck*dir.x*w,tuck*dir.y*w,tuck*dir.z*w);
       }
       if(i) join(n);
     });
@@ -170,7 +170,11 @@ export function denMaple({stem,matrix}:Sapling, ground:Heightfield) {
   g.setAttribute('position',new T.Float32BufferAttribute(points,3));
   g.setAttribute('color',new T.Float32BufferAttribute(colors,3));
   g.setIndex(indices).computeVertexNormals();
-  const tree=new T.Mesh(g,createInkMaterial({color:'#ffffff',vertexColors:true,nature:'bark',scale:.85}));
+  // Roots keep the original ground wash and terrain contact.
+  while(relief.length<points.length) {relief.push(0,0,0);grain.push(0,0,0,0);}
+  g.setAttribute('fibre',new T.Float32BufferAttribute(grain,4));
+  g.setAttribute('relief',new T.Float32BufferAttribute(relief,3));
+  const tree=new T.Mesh(g,landmarkInk());
   tree.name='Den maple';
   tree.castShadow=tree.receiveShadow=true;
   return tree;
