@@ -420,7 +420,8 @@ export class FoliageFade {
     if (brush) material.defines.INK_BRUSH_LOD = 1;
     // Only high leaves and twigs get the additional near-lens veil.
     const flags=material.defines;
-    const fork=flags.GARDEN_FORK;
+    const joined=flags.INK_FORK_WOOD;
+    const fork=flags.GARDEN_FORK || joined;
     const veil=flags.INK_TREE_DOOR && !flags.WELDED && !flags.INK_CANE_TIPS &&
       (fork || material.alphaTest>0 || flags.INK_CROWN_END);
     const inkPass=flags.INK_TREE_DOOR ? nibPass(material) : undefined;
@@ -499,9 +500,20 @@ export class FoliageFade {
           #endif`);
       }
       if(fork) {
-        shader.vertexShader='attribute float forkHeight; varying float vForkHeight;\n'+
-          shader.vertexShader.replace(shaderMain,'$&\n vForkHeight=forkHeight;');
+        // The shared rim belongs to the shaft. Bring the extra lens veil
+        // in over the first limb span, never down the length of the trunk.
+        const height=joined ? 'section.z<0. ? 1. : 0.' : 'forkHeight';
+        shader.vertexShader=(joined?'':'attribute float forkHeight; ')+'varying float vForkHeight;\n'+
+          shader.vertexShader.replace(shaderMain,`$&\n vForkHeight=${height};`);
         shader.fragmentShader='varying float vForkHeight;\n'+shader.fragmentShader;
+        if(joined) {
+          // Match the old world-space interpolation at Bayer thresholds,
+          // even far from the origin or almost on the runner's depth plane.
+          const point='varying vec3 vForkPoint;\n';
+          shader.vertexShader=point+shader.vertexShader.replace('#include <project_vertex>',
+            'vForkPoint=(modelMatrix*(instanceMatrix*vec4(transformed,1.))).xyz;\n$&');
+          shader.fragmentShader=point+shader.fragmentShader;
+        }
       }
       if(inkPass) {
         if(veil) shader.uniforms.groveLens2=this.lensRadius2;
@@ -519,9 +531,14 @@ export class FoliageFade {
           // p includes the spring bend. Never cut other welded props.
           #ifdef WELDED
             vec3 groveRay=p-cameraPosition;
+          #elif defined(INK_FORK_WOOD)
+            vec3 groveRay=vForkPoint-cameraPosition;
           #else
             vec3 groveRay=-vViewPosition*mat3(viewMatrix);
           #endif
+          ${joined ? `// The old bole was front-sided. Its far wall can sit beyond
+          // the runner or the lens cut and fill the opening back in.
+          if(!gl_FrontFacing && vForkHeight==0.) discard;` : ''}
           // Ease the trigger, not the radius.
           float openingStrength=groveStrength;
           ${veil ? `float lensD2=dot(groveRay,groveRay);
@@ -543,7 +560,7 @@ export class FoliageFade {
               if(groveChest.w>0. && vCaneCoverage<groveThreshold() && beforePlayer(groveRay,groveChest.xyz-cameraPosition)) discard;
               float canopyCoverage=groveChest.w>0. && openingStrength>0. ? caneDisk(groveRay) : 1.;
             #else
-              float canopyCoverage=groveChest.w>0. && openingStrength>0. ? treeCoverage(-vViewPosition*mat3(viewMatrix)) : 1.;
+              float canopyCoverage=groveChest.w>0. && openingStrength>0. ? treeCoverage(${joined?'groveRay':'-vViewPosition*mat3(viewMatrix)'}) : 1.;
             #endif
           #endif
           if (canopyCoverage<threshold) discard;

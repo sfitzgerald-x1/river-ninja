@@ -316,13 +316,14 @@ it('opens both great cherries from bole through every streamed branch and blosso
     camera.lookAt(x,y+1.5,player.pos.z);
     world.update(camera,1,1/60,[player]);
     const seen={bole:0,branch:0,blossom:0};
-    // Wide trunks can retain detailed bark even when their crowns are far.
-    // Count each placement once across both live LODs, not the whole near batch.
+    // Count every placement once. Its three or four branches now share
+    // vertices with the bole, but its sprays are still separate instances.
     const boles=new Set<typeof tree>(), matrix=new T.Matrix4();
     scene.traverseVisible(mesh=>{
       if(!(mesh instanceof T.InstancedMesh) || !mesh.count) return;
-      const bole=mesh.name==='bark-near' || mesh.name==='bark-far';
       const material=mesh.material as T.Material;
+      expect(['bark-near','bark-far']).not.toContain(mesh.name);
+      const bole=!!material.defines?.INK_GREAT_FORK;
       if(bole) {
         for(let i=0;i<mesh.count;i++) {
           mesh.getMatrixAt(i,matrix);
@@ -332,21 +333,32 @@ it('opens both great cherries from bole through every streamed branch and blosso
           expect(boles.has(owner!),`duplicate bark at ${m[12]}, ${m[14]}`).toBe(false);
           boles.add(owner!);
           if(owner===tree) {
-            expect(mesh.name).toBe('bark-near');
+            expect(mesh.name).toBe('Fork wood near');
             seen.bole++;
+            const {section}=mesh.geometry.attributes;
+            const first=new Set<number>();
+            const idx=mesh.geometry.index!;
+            for(let j=0;j<idx.count;j+=3) {
+              const tri=[idx.getX(j),idx.getX(j+1),idx.getX(j+2)];
+              if(tri.some(v=>section.getZ(v)===13)) for(const v of tri) {
+                if(section.getZ(v)<0 && mesh.geometry.attributes.position.getY(v)>0) first.add(v);
+              }
+            }
+            seen.branch=first.size/6;
           }
         }
-        if(mesh.name==='bark-far') return;
+        if(mesh.name==='Fork wood far') return;
       } else {
         if(!mesh.name.startsWith('CherryBlossom_') || !mesh.name.endsWith('-near')) return;
-        seen[material.alphaTest?'blossom':'branch']+=mesh.count;
+        expect(material.alphaTest).toBeGreaterThan(0);
+        seen.blossom+=mesh.count;
       }
       expect(material.defines?.INK_TREE_DOOR,mesh.name).toBe(1);
-      const source=bole ? material as T.ShaderMaterial : T.ShaderLib.lambert;
+      const source=T.ShaderLib.lambert;
       const shader={vertexShader:source.vertexShader,fragmentShader:source.fragmentShader,uniforms:{...source.uniforms}};
       material.onBeforeCompile(shader as T.WebGLProgramParametersWithUniforms,{} as T.WebGLRenderer);
       expect(shader.uniforms.groveChest.value).toEqual(new T.Vector4(player.pos.x,y+.6*player.height,player.pos.z,1));
-      expect(shader.fragmentShader).toContain(bole?'treeCoverage(p-cameraPosition)':'treeCoverage(-vViewPosition');
+      expect(shader.fragmentShader).toContain(bole?'treeCoverage(groveRay)':'treeCoverage(-vViewPosition');
     });
     const sprays=tree===camp.tree ? 4 : 3;
     expect(seen,`great cherry at ${x}, ${z}`).toEqual({bole:1,branch:sprays,blossom:sprays});
