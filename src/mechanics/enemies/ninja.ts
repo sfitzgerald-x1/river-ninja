@@ -12,13 +12,13 @@ import { bodyBox, type Body } from '../../core/physics';
 import { deliverHit, Health, launchOf, makeHit, NO_HIT, type HitResultEx } from '../shared/damage';
 import { bodyNearby } from '../shared/rest';
 import { hasCorpse, isEnemyActor, throwShuriken, type AlertReason, type CorpseActor, type EnemyActor, type EnemyDeps } from '../shared/enemy';
-import { deg, facingWedge, HitOnce, hostileTo, swipePlaneNormal, targetsInWedge, type Wedge } from '../shared/hitbox';
+import { clearPath, deg, facingWedge, HitOnce, hostileTo, swipePlaneNormal, targetsInWedge, type Wedge } from '../shared/hitbox';
 import { applyGravity, arriveOnCap, isUnstandableTop, offTrunkTop, placeOnGround, supportOnCap } from '../shared/kinematics';
 import { applySeparation, passesThroughBodies } from '../shared/separation';
 import { isPlayerActor } from '../shared/player';
 import { inPicture, assassinationOpening, investigatingAssassination, inRearArc, REAR_STARTLE, canHear, canSee, detectionRate, isPhased, isUnawareForAssassination, sensesWaiting, springsWaiting, stealthOf, walkerSpeed, type Sighting, type SpringCause } from '../shared/perception';
 import { denseDepth } from '../shared/growth';
-import { chestOf, yawToward } from '../shared/targeting';
+import { chestOf, isStairGuard, yawToward } from '../shared/targeting';
 import { clearStarGuard, makeStarGuard, starEvadeView, type StarEvasion, type StarThrow } from '../shared/starGuard';
 import { COMBAT, KNOCKDOWN, LAUNCH, MOVE, NINJA, REWARD, STAR, STEALTH } from '../shared/tuning';
 import { earsFor } from './ears';
@@ -3335,6 +3335,24 @@ export class NinjaActor implements EnemyActor {
         this.role = 'hold';
         return true;
       }
+    }
+    // Watch rail only, not a general shortcut: the player can occupy the walk link's end.
+    // Fight from this tread before finishing the approach. Keep the ordinary wall and turn tests.
+    const p = ctx.player;
+    if (!home && this.guardBox && this.route[0].kind === 'walk'
+        && this.seen && isPlayerActor(p) && aim === p.pos && p.motor.grounded
+        && distXZ(this.pos, aim) <= NINJA.meleeRange && Math.abs(this.pos.y - aim.y) <= NINJA_AI.meleeLevel
+        && distXZ(this.route[0].end, aim) < R + BODY_SIZE.player.radius
+        && phys.querySolids(bodyBox({ pos: this.pos, radius: NINJA.meleeRange, height: H })).some(isStairGuard)
+        && clearPath(ctx, chestOf(this), p.bounds())) {
+      squad.releaseClimb(this.id);
+      // During sword recovery don't turn away to seek a throwing position on the blocked step.
+      if (this.meleeRearm > 0) {
+        this.role = 'hold';
+        this.wantYaw = yawToward(this.pos, aim);
+        return true;
+      }
+      return false;
     }
     let link = this.route[0];
     if (this.link !== link) {
