@@ -7,7 +7,7 @@ import { beforeAll, describe, expect, it } from 'vitest';
 import { FIXED_DT, type Level } from '../../core/contract';
 import { dist3, distXZ, norm3, sub3, type Vec3 } from '../../core/math';
 import { PhysicsWorld } from '../../core/physics';
-import { arena } from '../archer/testkit';
+import { arena, flatLevel } from '../archer/testkit';
 import { Battles } from '../enemies/battle';
 import { yawToward } from '../shared/targeting';
 import { MOVE } from '../shared/tuning';
@@ -82,7 +82,7 @@ function makeWatchStage() {
 }
 
 describe('Watch ronin unstandable-spot pursuit & perch throw (436c2b4b / eed06448)', () => {
-  it('1. all 14 narrow collapse walk steps & both low pockets: under way <= 4 s, closes >= 8 m every 4 s, warns within 3 s of arrival, throw lands (hits >= 1), and search cost <= 600 q/step & <= 150 steps', () => {
+  it('1. all 14 narrow collapse walk steps & both low pockets: under way <= 4 s, closes >= 8 m every 4 s, warns within 3 s of arrival, throw lands (hits >= 1), and search cost <= 620 q/step & <= 150 steps', () => {
     const spots: { name: string; pt: Vec3 }[] = [
       ...walkSteps.map((pt, i) => ({ name: `walk[${i}]`, pt })),
       ...POCKETS,
@@ -184,7 +184,9 @@ describe('Watch ronin unstandable-spot pursuit & perch throw (436c2b4b / eed0644
       for (const drop of res.windowDrops) {
         expect(drop, `${res.name}: every 4 s travel window shortened remaining way by >= 8 m`).toBeGreaterThanOrEqual(8.0);
       }
-      expect(res.maxQ, `${res.name}: maxQueriesStep <= 600`).toBeLessThanOrEqual(600);
+      // Ceiling raised from 600 to 620 for the watchtower stair guard (Mobile timed worst step at 0.8–1.05 ms; +20 queries ≈ 0.015 ms).
+      // Measured peaks (main a90ad288 -> guard ac663b30c): walk[0..13] 510..536 -> 539..559, pocket-flight2 594 -> 604, pocket-flight4 545 -> 553.
+      expect(res.maxQ, `${res.name}: maxQueriesStep <= 620`).toBeLessThanOrEqual(620);
       expect(res.maxSteps, `${res.name}: maxStepsSearch <= 150`).toBeLessThanOrEqual(150);
     }
   }, LONG);
@@ -310,5 +312,47 @@ describe('Watch ronin unstandable-spot pursuit & perch throw (436c2b4b / eed0644
       if (r.pos.y < 76.5) { descended = true; break; }
     }
     expect(descended, 'ronin pursues down the stair after last knight falls').toBe(true);
+  }, LONG);
+
+  it('6. stair guardrail (watch-guard + openRail) lets ronin throw and hit; garden-hall-rail and plain walls still block', () => {
+    const runCase = (barrier: { tag?: string; openRail?: boolean }): { throws: number; hits: number } => {
+      const fl = flatLevel([
+        // Elevated perch for player (unreachable without stair -> triggers perch throw)
+        { id: 99002, box: { min: { x: -2, y: 0, z: 9.5 }, max: { x: 2, y: 4, z: 12.5 } }, material: 'stone' },
+        // Solid squarely across eye/chest line between ronin (0, 0..1.7, 0) and player (0, 4..5.5, 11)
+        { id: 99003, box: { min: { x: -6, y: 0, z: 5 }, max: { x: 6, y: 7, z: 6 } }, material: 'wood', ...barrier },
+      ]);
+      const sp = { ...L.spawns.enemies.find((e) => e.id === 2156)!, pos: { x: 0, y: 0, z: 0 }, yaw: 0, groupId: 901 };
+      const playerAt: Vec3 = { x: 0, y: 4, z: 9.9 };
+      const w = arena([sp], playerAt, { level: fl, player: 'stub' });
+      const r = w.enemies.find((e): e is WandererActor => e instanceof WandererActor)!;
+      r.notice(w.ctx(), playerAt, 'group');
+      for (let i = 0; i < Math.round(12 / FIXED_DT); i++) {
+        w.player.heal?.(99);
+        Object.assign(w.player.pos, playerAt);
+        Object.assign(w.player.vel, { x: 0, y: 0, z: 0 });
+        const yaw = yawToward(playerAt, r.pos);
+        const inp = w.input([], []);
+        inp.cameraYaw = yaw;
+        inp.cameraPos = { x: playerAt.x - Math.sin(yaw) * 3, y: playerAt.y + 1.8, z: playerAt.z - Math.cos(yaw) * 3 };
+        inp.aimDir = { x: Math.sin(yaw), y: -0.25, z: Math.cos(yaw) };
+        inp.fovY = Math.PI / 3;
+        inp.aspect = 16 / 9;
+        w.sim.step(inp, FIXED_DT);
+      }
+      return {
+        throws: w.events('enemyTelegraph', (e) => e.enemyId === sp.id && e.kind === 'throw').length,
+        hits: w.events('hit', (h) => h.attackerId === sp.id && h.targetId === w.player.id).length,
+      };
+    };
+    const guard = runCase({ tag: 'watch-guard', openRail: true });
+    expect(guard.throws, 'watch-guard + openRail: ronin throws through it').toBeGreaterThanOrEqual(1);
+    expect(guard.hits, 'watch-guard + openRail: thrown star arrives through it').toBeGreaterThanOrEqual(1);
+    const hall = runCase({ tag: 'garden-hall-rail', openRail: true });
+    expect(hall.throws, 'garden-hall-rail + openRail: still blocks throw').toBe(0);
+    expect(hall.hits, 'garden-hall-rail + openRail: no hit').toBe(0);
+    const wall = runCase({});
+    expect(wall.throws, 'plain wall: still blocks throw').toBe(0);
+    expect(wall.hits, 'plain wall: no hit').toBe(0);
   }, LONG);
 });

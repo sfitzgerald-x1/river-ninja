@@ -22,13 +22,15 @@ it('closes every staggered course on the same cylinder at both distances and on 
       vi.stubGlobal('matchMedia',()=>({matches:touch}));
       cuts.length=0;
       const {near,far}=watchTower(solids)!.mesh(material);
-      expect(near.geometry.index!.count/3).toBeLessThan(34357+(touch?16000:40000));
-      expect(far.geometry.index!.count/3).toBeLessThan(14000);
+      // Whole-tower budget: the courses, timber stair, lanterns and ivy.
+      expect(near.geometry.index!.count/3).toBeLessThan(touch?84500:156000);
+      expect(far.geometry.index!.count/3).toBeLessThan(19900);
       for(const mesh of [near,far]) {
         const {geometry:g}=mesh,positions=g.attributes.position,indices=g.index!;
         expect(mesh.material).toBe(material);
         expect(g.groups).toHaveLength(0);
-        expect(indices.array).toBeInstanceOf(Uint16Array);
+        expect(indices.array).toBeInstanceOf(mesh===near&&positions.count>65535?Uint32Array:Uint16Array);
+        expect(indices.array.every(i=>i<positions.count)).toBe(true);
         const runs=cuts.slice(mesh===near?0:cuts.length/2,mesh===near?cuts.length/2:cuts.length);
         const pattern:number[]=[],joints=new Map<string,number>();
         const wall=new Set<number>();
@@ -73,4 +75,30 @@ it('closes every staggered course on the same cylinder at both distances and on 
   } finally {
     spy.mockRestore();vi.unstubAllGlobals();material.dispose();
   }
+});
+
+it('caps both ends of independent guard runs without drawing the collision stakes',()=>{
+  const guard=(x:number,z:number)=>({
+    ...solids[0],tag:'watch-guard',box:{min:{x:x-.04,y:73,z:z-.04},max:{x:x+.04,y:75,z:z+.04}},
+  });
+  const guards=[502,505].flatMap(z=>[102,102.5,103,103.5,104].map(x=>guard(x,z)));
+  // The thinner collision core inside a lookout cover is not a rail.
+  const core=guard(103,503.5);
+  core.box.min.x=102;core.box.max.x=104;
+  core.box.max.z=core.box.min.z+.045;
+  const tower=watchTower([...solids.filter(s=>s.tag!=='watch-guard'),...guards,core])!;
+  expect(tower.handled.has(core)).toBe(true);
+  for(const s of guards)expect(tower.handled.has(s)).toBe(true);
+  const material=new MeshBasicMaterial();
+  const {near,far}=tower.mesh(material);
+  try {
+    const p=near.geometry.attributes.position;
+    for(const z of [502,503.5,505]) {
+      const caps=new Set<number>();
+      for(let i=0;i<p.count;i++) {
+        if(Math.abs(p.getY(i)-75.052)<.001&&Math.abs(p.getZ(i)-z)<.1)caps.add(Math.round(2*p.getX(i))/2);
+      }
+      expect(caps).toEqual(new Set(z===503.5?[]:[102,104]));
+    }
+  } finally {near.geometry.dispose();far.geometry.dispose();material.dispose();}
 });

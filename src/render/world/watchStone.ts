@@ -1,6 +1,6 @@
 import type { Solid } from '../../core/contract';
 import { Rng, smoothstep, wrapAngle } from '../../core/math';
-import { type WatchBrush, type Point, edge, oak, sumi, turn } from './watchBrush';
+import { type WatchBrush, type Point, sumi, turn } from './watchBrush';
 
 /** 1: quiet limestone and slate. 2: stronger values and mineral accents. */
 const STONE_VARIATION=2;
@@ -8,8 +8,6 @@ const ash=['#827e78','#807d76','#88847e','#787772','#8c8880','#828079','#7d7a75'
 const granite=['#898780','#7d7a73','#938e85','#87837e','#827f78','#88847b','#86827b','#89877f'];
 const warm='#89837b';
 const minerals=['#887d79','#77808a','#7c8177'];
-const ivy=['#982517','#b3310d','#b3290d','#df5514','#a21e0c','#782117','#e87719','#693917'];
-
 // A repair crosses two courses. Give the masons three to eight adjoining
 // blocks from one quarry, wrapping the pattern round the back of the drum.
 function repairs(cols:number,rows:number,tier:number) {
@@ -73,7 +71,7 @@ export function watchStone(b:WatchBrush,x:number,z:number,drums:Solid[],stairs:S
     }
     return wash;
   };
-  const rng=new Rng(6583),vine=new Rng(411),windows=new Rng(773);
+  const rng=new Rng(6583);
   const foot=drums[0].box.min.y;
   const at=(a:number,y:number,r:number):Point=>[x+Math.sin(a)*r,y,z+Math.cos(a)*r];
   const fine=b.near&&!globalThis.matchMedia?.('(pointer: coarse)').matches;
@@ -84,16 +82,7 @@ export function watchStone(b:WatchBrush,x:number,z:number,drums:Solid[],stairs:S
     // At a landing, reveal a distinct stone step (4 cm down, rather
     // than the motor's 2 cm) where the narrower shaft begins.
     const shelf=max.y-(drum===drums[drums.length-1]?0:.02),base=min.y-(min.y===foot?0:.02);
-    // Locate the real openings before painting: no drips from a sill that
-    // the stair has displaced. This is the original window stream.
-    const openings:{a:number;y:number}[]=[];
-    for(let row=0;row<Math.round((max.y-min.y)/4.5);row++) for(let i=0;i<10;i++) {
-      if(windows.chance(.41)) continue;
-      const a=turn*(i+.5)/10,y=min.y+2.38+row*4.5;
-      const [X,,Z]=at(a,y,r+1.24);
-      if(stairs.some(({box:{min:l,max:h}})=>l.y<y+.85&&h.y>y-.95&&X>l.x-.34&&X<h.x+.34&&Z>l.z-.34&&Z<h.z+.34)) continue;
-      openings.push({a,y});
-    }
+    const openings=windowPlan(x,z,stairs,backs,base,shelf,r,foot);
     // Large foundation blocks, then progressively lighter courses. Reuse a
     // single, irregular spacing around each drum. Shifting it by half a bond
     // closes the stagger exactly, including at the seam behind the waterfall.
@@ -117,6 +106,8 @@ export function watchStone(b:WatchBrush,x:number,z:number,drums:Solid[],stairs:S
     }
     const strong=STONE_VARIATION>1,patches=repairs(cols,rows,tier),paint=new Rng(826+tier);
     const wet=weather(joints,rows,base,shelf,r,tier===drums.length-1,openings,backs);
+    const shade=creeper(b,tier,base,r,openings,backs,at,fine,stairs,drums.at(-1)!.box.max.y);
+    const under=Array.from({length:rows+1},(_,j)=>joints.map(a=>shade(a,base+height*j)));
     for(let row=0;row<rows;row++) for(let i=0;i<cols;i++) {
       const k=2*i+row%2,low=base+height*row,high=low+height;
       const wash=washAt(at(seam(k+1),low,r),at(seam(k+1),high,r));
@@ -151,7 +142,8 @@ export function watchStone(b:WatchBrush,x:number,z:number,drums:Solid[],stairs:S
             const top=j>=3,column=top?5-j:j,sign=top?-1:1;
             const a=seam(k+column),y=top?high:low;
             const water=wet(top?row+1:row,k+column);
-            const tone=faceLight*(1-exposed*water*(strong?.69:.42));
+            const shadow=under[top?row+1:row][(k+column)%joints.length];
+            const tone=faceLight*(1-exposed*water*(strong?.69:.42))*(1-exposed*shadow);
             if(!b.near) {
               put(at(a,y,r+.026),tone*(top?1.1:.84));
             } else if(ring===0) {
@@ -175,61 +167,210 @@ export function watchStone(b:WatchBrush,x:number,z:number,drums:Solid[],stairs:S
       b.face('#514636',1+8*washAt(left,right),left,at(u,y-.13,r+.064),right,at(a,y,r+.064));
       b.face('#94897c',1,at(a,y,r+.064),at(u,y,r+.064),at(u,y,r),at(a,y,r));
     }
-    // Paper recesses. Omit any whose sill would be buried by a landing or
-    // flight. Their borders live within the same 15 cm as the masonry.
-    for(const {a,y} of openings) {
-      const rect=(l:number,d:number,w:number,h:number,f:number,c:string)=>{
-        const p=(u:number,v:number)=>at(a+u/r,y+v,r+f+.02);
-        b.face(c,1,p(l,d),p(l+w,d),p(l+w,d+h),p(l,d+h));
-      };
-      if(!b.near) {
-        rect(-.56,-.89,1.12,1.78,.064,sumi);
-        rect(-.43,-.75,.86,1.48,.079,'#ffd671');
-        continue;
-      }
-      // Return the dark case into the wall so a climber looking along the
-      // tangent never sees daylight behind the illuminated paper.
-      const frame=(d:number)=>[at(a-.56/r,y-.89,r+d),at(a+.56/r,y-.89,r+d),
-        at(a+.56/r,y+.89,r+d),at(a-.56/r,y+.89,r+d)];
-      b.prism(sumi,frame(-.056),frame(.084),1,'top');
-      rect(-.43,-.75,.86,1.48,.078,'#ffae42');
-      rect(-.39,-.62,.78,1.14,.084,'#ffea89');
-      for(const u of [-.18,.14]) rect(u,-.78,.043,1.53,.094,oak);
-      for(const d of [-.35,.3]) rect(-.46,d,.92,.046,.098,oak);
-      for(const d of [-.91,.78]) rect(-.63,d,1.26,.12,.126,edge);
+    for(const light of openings)lanternWindow(b,light,r,at);
+
+  }
+}
+
+// Bearings in degrees, from the foot upwards. The mason set the openings
+// between landings; the stair changes the available arc on each course.
+type Opening=[bearing:number,rise:number,style?:'narrow'|'dark'];
+const openingsByRow:Opening[][]=[
+  [[356,0],[40,.12,'narrow'],[86,-.09],[127,.05],[181,-.14],[218,.1]],
+  [[24,-.09],[67,.05,'dark'],[105,-.14],[146,.1,'narrow']],
+  [[52,-.14],[234,.1],[270,0,'narrow']],
+  [[121,0],[169,.12,'narrow'],[210,-.09],[252,.05,'dark']],
+  [[35,-.09],[78,.05],[140,.1],[186,0],[230,.12,'narrow'],[277,-.09]],
+  [[59,.1],[96,0],[130,.12],[176,-.09],[222,.05]],
+];
+type Light={a:number;y:number;narrow:boolean;unlit:boolean};
+function windowPlan(x:number,z:number,stairs:Solid[],backs:{a:number;y:number}[],base:number,top:number,r:number,foot:number) {
+  const lights:Light[]=[];
+  openingsByRow.forEach((row,index)=>row.forEach(([bearing,rise,style])=>{
+    const a=turn*bearing/360,h=.96;
+    const y=foot+2.82+4.46*index+rise;
+    if(y+h>top-.18||y-h<base+.15)return;
+    // Keep the quiet limewash and the broken flight's exposed holds.
+    if(backs.some(q=>Math.abs(wrapAngle(q.a-a))*r<3.68&&Math.abs(q.y-y)<3.48))return;
+    const nw=wrapAngle(a);
+    if(nw> -1.39&&nw<.19&&y>foot+6.7&&y<foot+25.75)return;
+    if(stairs.some(({box:{min:l,max:m}})=>{
+      const u=(l.x+m.x)/2-x,v=(l.z+m.z)/2-z;
+      return Math.abs(wrapAngle(Math.atan2(u,v)-a))*r<2.18 && Math.hypot(u,v)<r+3.2&&y-h< m.y+.58&&y+h>l.y-.96;
+    }))return;
+    lights.push({a,y,narrow:style==='narrow',unlit:style==='dark'});
+  }));
+  return lights;
+}
+function lanternWindow(b:WatchBrush,{a,y,narrow,unlit}:Light,r:number,at:(a:number,y:number,r:number)=>Point) {
+  const w=narrow?.48:.59,h=.91;
+  const p=(u:number,v:number,d:number)=>at(a+u/r,y+v,r+d);
+  const plane=(c:string,l:number,t:number,dx:number,dy:number,d:number)=>b.face(c,1,p(l,t,d),p(l+dx,t,d),p(l+dx,t+dy,d),p(l,t+dy,d));
+  const rim=(u:number,v:number,d:number)=>[p(-u,-v,d),p(u,-v,d),p(u,v,d),p(-u,v,d)];
+  const outer=rim(w,h,.132),inset=rim(w-.105,h-.126,.132);
+  if(b.near)b.prism('#4c4946',rim(w,h,-.05),outer,1,'none');
+  for(let i=0;i<4;i++) {const j=(i+1)%4;b.face(i===0?'#a89b88':'#726b68',1,outer[i],outer[j],inset[j],inset[i]);}
+  if(b.near){
+    const inner=rim(w-.17,h-.19,.09);
+    for(let i=0;i<4;i++){
+      const j=(i+1)%4;
+      b.face(i===0?'#aaa092':i===2?'#423737':'#625044',1,inset[i],inset[j],inner[j],inner[i]);
     }
-    // Between the lit windows, overlapping fans of different lengths hang
-    // from a common root. Keep the same roots in the far silhouette.
-    for(let i=0;i<10;i++) {
-      if(vine.chance(.46)) continue;
-      const root=turn*(i+vine.range(-.055,.055))/10;
-      const span=(max.y-min.y-.16)*vine.range(.57,1),breadth=vine.range(1.1,1.74);
-      for(const side of [-1,0,1]) {
-        const drop=side?span*vine.range(.24,.95):span;
-        const drift=vine.range(-.32,.32),width=breadth*vine.range(.27,.47);
-        const steps=Math.ceil(drop/(b.near?.53:1.94));
-        const leaf=(t:number,u:number,h:number)=>{
-          const l=side*breadth*.55+drift*t+.085*Math.sin(13*t+side);
-          return at(root+(l+u)/r,max.y-.135-t*drop,r+h);
-        };
-        const extent=(t:number)=>width*Math.pow(1-t,.56)*(.87+.14*Math.cos(23*t+i))+.025;
-        for(let j=0;j<steps;j++) {
-          const t=j/steps,v=(j+1)/steps,h=.076+.009*side;
-          b.face(ivy[(i+j+side+1)%ivy.length],.6,leaf(v,-extent(v),h),leaf(v,extent(v),h),leaf(t,extent(t),h),leaf(t,-extent(t),h));
-          if(!b.near) continue;
-          // Two soft fans per cluster cost the same eight triangles as
-          // the old spikes. Cup each leaf and turn its stem toward the vine.
-          for(const sign of [-1,1]) {
-            const m=t+b.random.next()/steps,u=sign*extent(m)*b.random.range(.28,1.08);
-            const s=b.random.range(.118,.236),d=b.random.range(.112,.145);
-            const tip=(x:number,y:number,bend=0)=>leaf(Math.max(0,Math.min(1,m+y*s/drop)),u+x*s+sign*y*s*.36,d-bend);
-            const c=b.random.pick(ivy),light=b.random.range(.87,1.3);
-            const left=tip(-1,-.11,.015),right=tip(.95,-.18,.015);
-            b.face(c,light,left,right,tip(.61,-.88,.024),tip(-.53,-.94,.019));
-            b.face(c,light*.86,tip(-.65,.89,.011),tip(.24,1.31,.021),right,left);
-          }
-        }
+  }
+  if(b.near)plane(sumi,-w+.086,-h+.094,2*w-.172,2*h-.188,.085);
+  if(unlit)plane('#554b45',-w+.16,-h+.17,2*w-.32,2*h-.34,.09);
+  else b.pane(p(.04,-.38*h,.09),rim(w-.16,h-.17,.09));
+  const wood='#392f2c';
+  for(const u of narrow||!b.near?[0]:[-.146,.146])plane(wood,u-.025,-h+.132,.05,h*2-.264,.099);
+  for(const t of !b.near?[.09]:[-.29,.32])plane(wood,-w+.112,t-.023,2*w-.224,.046,.101);
+  plane('#afa492',-w-.074,-h-.04,2*w+.148,.137,.146);
+  plane('#403838',-w-.06,-h-.1,2*w+.12,.06,.143);
+  if(!b.near)return;
+  plane('#aaa08f',-w-.03,h-.04,2*w+.06,.065,.146);
+  plane('#42372d',-w-.024,h-.128,2*w+.048,.07,.099);
+  for(const u of [-1,1])plane('#a18d71',u*(w-.07)-.02,-h+.1,.04,h*2-.21,.144);
+}
+
+// Stem coordinates in the unrolled wall. The shoulders of the tower are
+// natural root beds. Turn the vine in broad sweeps, not a curtain on every ledge.
+type Shoot=[number,number,number,number,number,number];
+const gardens:Shoot[][]=[
+  [[2.55,0,2.35,5,-.6,1.1],[2.52,.42,2.96,4.1,.65,.78],[3.96,.04,3.81,5,.41,.67]],
+  [[3.81,0,4.01,8.96,-.58,1.28],[3.89,4.8,3.58,8.89,-.32,.67],[2.36,0,2.62,6.6,-.6,.78],[2.41,.12,2.07,3,.36,.54]],
+  [[4.01,0,3.46,8.98,-1.27,1.55],[3.78,1.77,4.12,5.9,.48,.98],[3.53,4.4,3.34,7.68,.29,.81],[2.5,0,2.92,8.95,.68,1.01],[2.77,3.4,2.55,6.64,-.34,.58]],
+  [[3.47,0,3.97,4.13,.47,1.08],[2.19,4.12,2.33,.83,.39,.66],[2.31,4.11,2.38,2.14,.21,.54],[3.7,4.13,3.54,1.22,-.31,.61],[2.92,0,2.73,4.12,-.48,.86]],
+];
+const colours=['#62233a','#912d3a','#b1332d','#822336','#b74b2c','#e8883d','#8a793b','#49573b'];
+function creeper(b:WatchBrush,tier:number,base:number,r:number,lights:Light[],backs:{a:number;y:number}[],at:(a:number,y:number,r:number)=>Point,fine:boolean,stairs:Solid[],ceiling:number){
+  const open=(a:number,y:number,pad:number)=>!lights.some(q=>Math.abs(wrapAngle(a-q.a))*r<(q.narrow?.58:.69)+pad&&Math.abs(y-q.y)<1.04+pad)
+    &&!backs.some(q=>Math.abs(wrapAngle(a-q.a))*r<3.21+pad&&Math.abs(y-q.y)<2.65+pad);
+  // Turn the highest tips under the gallery soffit, including the
+  // last leaf's whole outline, not just the centre of its cluster.
+  const pt=(u:number,v:number,d:number)=>{
+    const y=base+v,headroom=ceiling-y;
+    return at(u/r,headroom<.38?ceiling-.1-.28*Math.exp((headroom-.38)/.28):y,r+d);
+  };
+  const shade:{a:number;y:number}[]=[];
+  b.finish=29;
+  // The wall steps in by half a metre; the old vine lies across the
+  // exposed ledge, then curls back up the next drum.
+  if(tier) for(const a of tier===1?[3.81,2.35]:tier===2?[4.01,2.5]:[3.46,2.92]) {
+    const joint=pt(a*r,0,.64);
+    b.beam('#38232c',pt(a*r,-.32,.63),joint,.15);
+    b.beam('#462c27',joint,pt(a*r,.096,.11),.146);
+  }
+  for(const [j,[start,lo,end,hi,sweep,width]] of gardens[tier].entries()){
+    const seed=tier*971+j*71+3189,twig=new Rng(seed),buds=new Rng(seed+72);
+    const steps=Math.ceil(Math.hypot((end-start)*r,hi-lo)/.54);
+    const trace=(t:number)=>start*r+(end-start)*r*t+(sweep+.16*Math.sin(15*t+j))*Math.sin(t*Math.PI);
+    let px=start*r,py=lo;
+    for(let i=0;i<=steps;i++) {
+      const t=i/steps,v=lo+(hi-lo)*t;
+      let u=trace(t);
+      for(const q of lights) {
+        const dx=wrapAngle(u/r-q.a)*r,dy=Math.abs(base+v-q.y);
+        if(Math.abs(dx)<.98&&dy<1.64)u+=(trace(Math.max(0,Math.min(1,(q.y-base-lo)/(hi-lo))))<q.a*r?-.99:.99)*(1-smoothstep(1.15,1.64,dy))-dx*(1-smoothstep(1.15,1.64,dy));
       }
+      const weight=width*(1-.55*t),p=pt(u,v,.142);
+      if(i&&open(u/r,v+base,-.04)&&open(px/r,py+base,-.04)) {
+        const a=pt(px,py,.142),h=.103*weight;
+        if(b.near)b.beam('#402626',a,p,h*1.9,.103*weight);
+        else b.face('#4b362f',1,pt(px-h,py,.078),pt(px+h,py,.078),pt(u+h,v,.078),pt(u-h,v,.078));
+      }
+      px=u;py=v;
+      const side=i%2?1:-1,span=weight*twig.range(.4,1.58)*side,hang=twig.range(-.28,.67);
+      const tint=twig.pick([0,1,1,2,2,3,4,4,6,7]);
+      if(b.near&&open((u+span)/r,base+v+hang,.07)&&open(u/r,base+v,.01))b.beam('#55362d',p,pt(u+span,v+hang,.18),.058,.049);
+      const size=.22+.17*weight;
+      for(let k=0;k<4;k++) {
+        const a=.18+.29*k,xx=u+span*a+buds.range(-.15,.15),yy=v+hang*a+buds.range(-.21,.21),rad=size*buds.range(.76,1.22)*(1-.36*a);
+        const value=buds.range(.74,1.22),phase=buds.range(-1,1);
+        const c=k===3||k===1?colours[tint]:colours[buds.int(0,4)];
+        if(!open(xx/r,base+yy,1.36*rad+.14)||(!k&&weight<.5&&i%3!==1))continue;
+        shade.push({a:xx/r,y:base+yy-.16});
+        const seedling=6413*i+3*k+seed;
+        const [x,y,z]=pt(xx,yy,.18);
+        if(b.near&&stairs.some(({box:{min,max}})=>{
+          const dx=x-(min.x+max.x)/2,dz=z-(min.z+max.z)/2,dy=y-max.y-1;
+          return dx*dx+dy*dy+dz*dz<9;
+        }))sprig(b,fine,pt,xx,yy,rad,phase,c,value,seedling);
+        else cluster(b,fine,pt,xx,yy,rad,phase,c,value,seedling);
+      }
+    }
+  }
+  b.finish=21;
+  return (a:number,y:number)=>{
+    let ink=0;
+    for(const q of shade) {
+      if(Math.abs(y-q.y)>1.03)continue;
+      const dx=wrapAngle(a-q.a)*r,dy=y-q.y;
+      ink=Math.max(ink,.7*(1-dx*dx-dy*dy));
+    }
+    return ink;
+  };
+}
+
+// Close to a tread, let the leaves hang in pairs along a thin stalk.
+function sprig(b:WatchBrush,fine:boolean,pt:(x:number,y:number,d:number)=>Point,
+  x:number,y:number,r:number,phase:number,c:string,value:number,seed:number) {
+  const rng=new Rng(seed),count=fine?7:4;
+  const stem=(t:number)=>pt(x+.4*r*phase*t,y+r*t,.142);
+  b.face('#522d29',1,stem(-.76),pt(x-.3*r*phase+.022,y-r*.76,.15),
+    pt(x+.4*r*phase+.025,y+r,.15),stem(1));
+  for(let i=0;i<count;i++) {
+    const t=.91-1.41*i/count,side=i%2?1:-1;
+    const s=r*rng.range(.32,.59),lean=side*rng.range(.27,.94);
+    const u=x+r*(.4*phase*t+side*rng.range(.06,.23)),v=y+t*r;
+    const d=.154+.03*(i%3);
+    const leaf=(j:number,k:number,h=0)=>pt(u+s*(j+lean*k),v+s*(lean*j-k),d+h);
+    const root=leaf(0,0);
+    b.face('#582b29',1,stem(t),stem(t-.08),root);
+    b.blade(i%3?c:colours[rng.int(0,4)],value*rng.range(.89,1.2),leaf(0,.65,.054),
+      [root,leaf(-.46,-.06),leaf(-.78,.29),leaf(-.79,.68),leaf(-.43,.84,.018),
+        leaf(-.25,1.22),leaf(.07,1.64,.022),leaf(.41,.92),leaf(.79,.64),leaf(.68,.11),leaf(.34,-.09)]);
+  }
+}
+
+// Same rosettes at every distance. Thin out the shaded interior first,
+// keeping the spread of the outer tips within a few centimetres.
+function cluster(b:WatchBrush,fine:boolean,pt:(x:number,y:number,d:number)=>Point,
+  x:number,y:number,r:number,phase:number,c:string,value:number,seed:number) {
+  const rng=new Rng(seed),count=fine?10:b.near?5:3;
+  for(let f=0;f<count;f++) {
+    const angle=phase*2+turn*f/count;
+    const size=Math.min(fine?.19:.213,r*rng.range(.46,.69)*(fine?1:b.near?1.30:1.44));
+    const u=Math.sin(angle)*size,v=Math.cos(angle)*size;
+    const spread=r*rng.range(.99,1.37)/size-(fine?1.19:b.near?1.04:.96);
+    const depth=.121+.043*(f%3)+phase*.016;
+    const pick=(j:number,k:number,d=0)=>pt(x+u*(spread+k)+v*j,y+v*(spread+k)-u*j,depth+d);
+    const tone=f%3===1?colours[rng.int(0,4)]:f===9&&v>0?colours[5]:c;
+    const heel=pick(0,-.98,-.024),tip=pick(0,1.36,.028);
+    const right=pick(fine?1.02:1.11,.36),left=pick(fine?-.92:-1.04,.47);
+    if(!b.near){
+      b.face(tone,value*.78,heel,right,pick(.43,.18),tip);
+      b.face(tone,value*1.21,heel,tip,left);
+      continue;
+    }
+    const rim=fine?[heel,pick(.78,-.51),right,pick(.42,.24,.017),tip,pick(-.39,.23,.021),left,pick(-.72,-.57)]
+      :[heel,right,pick(.43,.21,.017),tip,pick(-.4,.22,.021),left];
+    b.blade(tone,value*(.83+.14*(f%3)),pick(0,-.14,.055),rim);
+  }
+}
+
+/** Short pendant shoots root in the gallery fascia, outside the stair. */
+export function hangingIvy(b:WatchBrush,gallery:Solid) {
+  const {min,max}=gallery.box,x=(min.x+max.x)/2,z=(min.z+max.z)/2,r=max.x-x;
+  const fine=b.near&&!globalThis.matchMedia?.('(pointer: coarse)').matches;
+  const pt=(u:number,y:number,d:number):Point=>[x+(r+d)*Math.sin(u/r),max.y+y,z+(r+d)*Math.cos(u/r)];
+  const rng=new Rng(3157);
+  for(const [a,n] of [[2.66,6],[2.71,11],[2.74,8],[2.81,4],[1.97,7],[2.01,4]]) {
+    let p=pt(a*r,-.12,-.08);
+    for(let i=0;i<n;i++) {
+      const t=i/n,u=a*r+.12*Math.sin(6*t+a*11),y=-.56-.268*i;
+      const q=pt(u,y,.12);
+      if(b.near)b.beam('#482730',p,q,.065-.035*t);
+      cluster(b,fine,pt,u+(i%2?.13:-.13),y,.32-.19*t,rng.range(-1,1),colours[rng.int(0,4)],1.12,i+n*208);
+      p=q;
     }
   }
 }

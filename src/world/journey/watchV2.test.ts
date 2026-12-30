@@ -36,7 +36,8 @@ const north = (u: number, v: number): XZ => ({ x: W.x - v, z: W.z + u });
 const HOLDS_BEFORE = 67;
 /** what no hold may have over it, however high */
 const OVERHEAD = new Set<string>([T.stair, T.landing, T.bay, T.bayRoof, T.bracket]);
-const inRange = (s: Solid) => s.id <= W.firstId && s.id >= W.lastId;
+const isGuard = (s: Solid) => s.id <= W.guardFirstId && s.id >= W.guardLastId;
+const inRange = (s: Solid) => (s.id <= W.firstId && s.id >= W.lastId) || isGuard(s);
 /** the woods' (-4500 to -4899) and the fight's (-4900 to -4999), which the same switch builds: their own tests answer for them */
 const neighbours = ({ id }: { id: number }) => [WATCH_V2_WOODS, WATCH_V2_FIGHT].some((q) => id <= q.firstId && id >= q.lastId);
 const name = (s: Solid) => `${s.tag ?? s.material} #${s.id}`;
@@ -63,12 +64,13 @@ describe('the watch, second version (seed 1)', () => {
     expect(off.solids.filter((s) => inRange(s) || s.group === W.group || tags.has(s.tag ?? '')).map(name)).toEqual([]);
   });
 
-  it('neither its bare stone nor its roofs, rails and waterworks are climbed; every piece has an id of its own from -4000 to -4499, and only the rock behind the fall sheds him', () => {
+  it("neither its bare stone nor its roofs, rails and waterworks are climbed; every piece has an id of its own from -4000 to -4499 (the guard's from -5300), and only the rock behind the fall, the guard and the gallery’s parapet away from the cornice shed him", () => {
     console.log(`THE WATCH: ${mine.length} solids, ids ${W.firstId} to ${Math.min(...mine.map((s) => s.id))}: ${Object.values(T).map((t) => `${t} ${tagged(t).length}`).join(', ')}`);
     expect(mine.length).toBeGreaterThan(0);
     expect(mine.length).toBe(on.solids.filter((s) => s.group === W.group).length);
-    expect(mine.map((s) => s.id).sort((a, b) => b - a)).toEqual(mine.map((_, i) => W.firstId - i));
-    expect(mine.filter((s) => !!s.slideTop !== (s.tag === T.cliff)).map(name)).toEqual([]);
+    for (const [first, part] of [[W.firstId, mine.filter((s) => !isGuard(s))], [W.guardFirstId, mine.filter(isGuard)]] as const) expect(part.map((s) => s.id).sort((a, b) => b - a)).toEqual(part.map((_, i) => first - i));
+    expect(mine.filter((s) => isGuard(s) !== (s.tag === T.guard)).map(name)).toEqual([]);
+    expect(mine.filter((s) => !!s.slideTop !== (s.tag === T.cliff || s.tag === T.guard || (s.tag === T.parapet && !(s.box.min.z > W.z && Math.abs((s.box.min.x + s.box.max.x) / 2 - W.x) <= W.parapetHold)))).map(name)).toEqual([]);
     // #816 rule: no plain face is climbable — only ladders, vines, ropes and nets; every hold is caught by its edge alone
     expect(mine.filter((s) => s.climbable).map(name)).toEqual([]);
   });
@@ -257,7 +259,7 @@ describe('the watch, second version (seed 1)', () => {
     for (const s of rail) {
       const x = (s.box.min.x + s.box.max.x) / 2, z = (s.box.min.z + s.box.max.z) / 2, top = s.box.max.y - W.rail.height;
       const p = steps.filter((q) => Math.abs(q.y - top) < 2e-3).sort((a, b) => Math.hypot(a.x - x, a.z - z) - Math.hypot(b.x - x, b.z - z))[0];
-      expect(p && Math.hypot(p.x - x, p.z - z), `${name(s)}: on its step's edge`).toBeCloseTo(W.rail.at, 2);
+      expect(p && Math.hypot(p.x - x, p.z - z), `${name(s)}: on its step's edge`).toBeCloseTo(p.y < W.rail.low ? W.rail.lowAt : W.rail.at, 2);
       expect(Math.hypot(x - W.x, z - W.z), `${name(s)}: the outer one`).toBeGreaterThan(Math.hypot(p.x - W.x, p.z - W.z) + 1.4);
     }
     const inWay = new Set<string>();
@@ -354,6 +356,28 @@ describe('the watch, second version (seed 1)', () => {
     const ofMine = (l: string[]) => l.filter((p) => p.startsWith(`solid ${cliff[0].id} `));
     expect(ofMine(slideTopProblems(on))).toEqual([]);
     expect(ofMine(capExitProblems({ ...on, solids: [...on.solids.filter((s) => !s.slideTop), ...cliff] }, ph))).toEqual([]);
+  });
+
+  it('has a guard along the outer edge of its five standing flights: arrows and sight pass it, no gap is half as wide as a body, and the stair is no narrower', () => {
+    const guard = tagged(T.guard).filter((s) => Math.min(s.box.max.x - s.box.min.x, s.box.max.z - s.box.min.z) > 0.05), mid = ({ box: { min, max } }: Solid): XZ => ({ x: (min.x + max.x) / 2, z: (min.z + max.z) / 2 });
+    expect(tagged(T.guard).filter((s) => !s.openRail).map(name)).toEqual([]);
+    watchV2Flights().forEach(({ steps }, k) => {
+      const bare: string[] = [];
+      steps.slice(1).forEach((p, i) => {
+        const a = steps[i], b = steps[Math.min(steps.length - 1, i + 2)], d = Math.hypot(b.x - a.x, b.z - a.z), s0 = Math.sign((b.z - a.z) * (p.x - W.x) - (b.x - a.x) * (p.z - W.z));
+        for (const side of [1, -1]) {
+          const e = { x: p.x + (side * s0 * (b.z - a.z) * W.guard.at) / d, z: p.z - (side * s0 * (b.x - a.x) * W.guard.at) / d };
+          // (a body is 0.7 m wide: a stake within half of that to either side of every step's edge, up to waist height over it)
+          const held = guard.some((s) => Math.hypot(mid(s).x - e.x, mid(s).z - e.z) < 0.35 && s.box.max.y > p.y + 0.9 && s.box.min.y < p.y + 0.3);
+          // outward every standing flight but the low steps over the meadow; inward only the last, the others' treads touch the shaft
+          const wants = k !== FALLEN && (side > 0 ? p.y >= W.ground + W.guard.low + 0.2 : k === W.landings.length - 1 && p.y <= W.guard.innerTo);
+          if (held !== wants && !(side > 0 && !k && p.y < W.ground + W.guard.low + 0.6) && !(side < 0 && Math.abs(p.y - W.guard.innerTo) < 0.3)) bare.push(`flight ${k + 1}, step ${i + 1}, ${side > 0 ? 'outside' : 'inside'}: ${held ? 'held' : 'bare'}`);
+        }
+      });
+      expect(bare).toEqual([]);
+    });
+    // (no nearer to his way than the posts)
+    for (const s of guard) expect(Math.min(...watchV2Flights().flatMap((f) => f.steps).filter((p) => Math.abs(p.y + 0.9 - s.box.max.y) < 0.6).map((p) => Math.hypot(p.x - mid(s).x, p.z - mid(s).z))), name(s)).toBeGreaterThan(1.25);
   });
 
   describe('the real player', () => {
@@ -537,6 +561,50 @@ describe('the watch, second version (seed 1)', () => {
       expect(p.pos.y, where(p)).toBeLessThan(W.landings[0].y);
       expect([p.hp(), p.unstuckReturns, p.hazardReturns]).toEqual([hp, 0, 0]);
     }, LONG);
+
+    it('does not fall off the standing flights: running and dodging outward and inward; with a jump he still gets over the guard', () => {
+      const bad: string[] = [];
+      let over = 0;
+      watchV2Flights().forEach(({ line }, k) => {
+        if (k === FALLEN) return;
+        for (const i of k ? [2, 6, 10] : [6, 8, 10]) for (const how of ['run', 'dodge', 'jump'] as const) for (const side of how === 'jump' || k < W.landings.length - 1 ? [1] : [1, -1]) {
+          const q = line[i], r = Math.hypot(q.x - W.x, q.z - W.z), to = { x: q.x + ((q.x - W.x) * 9 * side) / r, z: q.z + ((q.z - W.z) * 9 * side) / r };
+          const { sim, p } = start(q, 0, ground(q, q.y + 0.7) + 0.5); // (over the next step's edge, down on to his own)
+          for (let n = 0; n < 40; n++) step(sim, p, to, 0);
+          const y = p.pos.y;
+          for (let n = 0; n < 90; n++) step(sim, p, to, n < 45 ? 1 : 0, how === 'jump' ? { down: n < 12, press: n === 0 } : { dash: how === 'dodge' && n === 0 });
+          if (how === 'jump') over += Number(Math.hypot(p.pos.x - W.x, p.pos.z - W.z) > r + 1.6);
+          else if (p.pos.y < y - 1.1) bad.push(`flight ${k + 1}, ${how} ${side > 0 ? 'outward' : 'inward'} from step ${i}: ${where(p)}`);
+        }
+      });
+      expect(bad).toEqual([]);
+      expect(over, 'of 15 jumps outward').toBeGreaterThan(10);
+    });
+
+    it('stops at the gallery’s parapet when he runs into it, and jumps over it', () => {
+      const over = { run: 0, jump: 0 };
+      for (const a of [0, 1, 2, 3, 4, 5, 6, 7]) for (const how of ['run', 'jump'] as const) {
+        const t = (a * Math.PI) / 4 + 0.35, at = (r: number): XZ => ({ x: W.x + Math.sin(t) * r, z: W.z + Math.cos(t) * r }), { sim, p } = start(at(8.8), t, W.gallery.y);
+        for (let n = 0; n < 60; n++) step(sim, p, at(16), 1, how === 'jump' ? { down: n < 12, press: n === 0 } : {});
+        for (let n = 0; n < 60; n++) step(sim, p, at(16), 0);
+        over[how] += Number(p.pos.y < W.gallery.y - 1);
+      }
+      expect(over.run).toBe(0);
+      expect(over.jump).toBeGreaterThan(4);
+    });
+
+    it('stops at a lookout’s cover when he runs or dodges into it, and jumps over it', () => {
+      const over: Record<string, number> = { run: 0, dodge: 0, jump: 0 };
+      W.landings.forEach(({ y, r1 }, i) => {
+        for (const how of ['run', 'dodge', 'jump']) for (const d of [-0.8, 0.8]) {
+          const from = out(i + 1, r1 + 0.4), away = out(i + 1, r1 + 9), { sim, p } = start(from, 0, y), to = { x: away.x + d, z: away.z + d };
+          for (let n = 0; n < 60; n++) step(sim, p, to, 1, how === 'jump' ? { down: n < 12, press: n === 0 } : { dash: how === 'dodge' && n === 0 });
+          for (let n = 0; n < 60; n++) step(sim, p, to, 0);
+          over[how] += Number(p.pos.y < y - 1);
+        }
+      });
+      expect(over).toEqual({ run: 0, dodge: 0, jump: 12 });
+    });
 
     it("does not climb the shaft's bare face", () => {
       // (between the east and the north, where no flight passes under 67 m and there is no hold)

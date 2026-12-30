@@ -1895,3 +1895,38 @@ describe('aggressive Lady v2 switches (`sorceressTune`, Lead 33a7f907)', () => {
   }, 60_000);
 
 });
+
+
+describe('watch-guard open rail (Lead 82991f91)', () => {
+  it('casts and hits through a watch-guard openRail solid, while a garden-hall-rail openRail solid stays opaque as on main', () => {
+    const run = (tag: string) => {
+      // Elevated player at y=3.5 behind a 0.95 m rail on the stair edge so her mirror->chest ray crosses the rail!
+      const lv = flat({
+        solids: [
+          { id: 970, box: box3(-2, 0, -18, 2, 3.5, 18), tag: 'watch-stair', material: 'stone' },
+          { id: 971, box: box3(1.9, 3.5, -18, 2.2, 5.5, 18), tag, material: 'wood', openRail: true },
+        ],
+      });
+      const d = duel(at(0, 3.5, 0), at(10, 0, 0), { level: lv, hearts: 5000, extra: { ground: [box3(3, -5, -18, 25, 20, 18)] } });
+      d.she.notice(d.w.ctx(), at(0, 3.5, 0), 'hit');
+      let warns = 0, hits = 0;
+      d.w.sim.events.on('enemyTelegraph', (e) => { if (e.enemyId === d.she.id) warns++; });
+      d.w.sim.events.on('hit', (e) => { if (e.targetId === d.w.player.id) hits++; });
+      for (let k = 0; k < Math.round(12 / FIXED_DT); k++) {
+        const yaw = yawOf({ x: d.she.pos.x - d.w.player.pos.x, y: 0, z: d.she.pos.z - d.w.player.pos.z });
+        const inp = scriptedInput([], [], [], yaw);
+        inp.cameraPos = { x: d.w.player.pos.x - Math.sin(yaw) * 6.5, y: d.w.player.pos.y + 2.5, z: d.w.player.pos.z - Math.cos(yaw) * 6.5 };
+        inp.fovY = Math.PI / 3; inp.aspect = 16 / 9;
+        d.w.step(inp);
+      }
+      return { warns, hits };
+    };
+    const guard = run('watch-guard');
+    const hall = run('garden-hall-rail');
+    console.log(`[stairGuard] watch-guard=${JSON.stringify(guard)}, garden-hall-rail=${JSON.stringify(hall)}`);
+    expect(guard.warns, 'warns through watch-guard openRail').toBeGreaterThanOrEqual(1);
+    expect(guard.hits, 'light reaches player through watch-guard openRail').toBeGreaterThanOrEqual(1);
+    expect(hall.warns, 'garden-hall-rail stays opaque as on main').toBe(0);
+    expect(hall.hits, 'garden-hall-rail blocks light as on main').toBe(0);
+  });
+});

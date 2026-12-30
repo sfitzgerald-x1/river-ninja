@@ -47,7 +47,7 @@ import { bodyNearby, memberAtRest } from '../shared/rest';
 import { applySeparation } from '../shared/separation';
 import { inShrineQuiet } from '../shared/shrineQuiet';
 import { BERSERK_RESPECT, BerserkRespect, inBerserk } from '../shared/berserkRespect';
-import { chestOf, leadPoint, yawToward } from '../shared/targeting';
+import { chestOf, isStairGuard, leadPoint, yawToward } from '../shared/targeting';
 import { TURN } from '../shared/turn';
 import { ARCHER, COMBAT, KNOCKDOWN, MOVE, NINJA, REWARD } from '../shared/tuning';
 import { LastLook } from '../shared/lastLook';
@@ -655,7 +655,7 @@ export class WandererActor implements EnemyActor {
       upDeg: stirred ? AI.alertUpDeg : AI.visionUpDeg,
       downDeg: NINJA.visionDownDeg,
       eyeHeight: AI.eyeHeight,
-    });
+    }, isStairGuard);
     const noise = stealthOf(p).noiseRadius * W.hearingMul;
     this.heard = noise > 0 && dist3(p.pos, this.pos) <= noise && !edgeBetween(ctx, this, p);
     const yard = drillOrder(this);
@@ -1880,7 +1880,7 @@ export class WandererActor implements EnemyActor {
   /** Below a perch: back to where he can see its top (under the wall he would lose the player), guard up, facing him. */
   private standOff(ctx: SimContext, at: Vec3, d: number): void {
     const S = AI.standOff;
-    const clear = !!ctx.player && ctx.physics.lineOfSight(chestOf(this), chestOf(ctx.player));
+    const clear = !!ctx.player && ctx.physics.lineOfSight(chestOf(this), chestOf(ctx.player), isStairGuard);
     if ((d < S.near || !this.seen || !clear) && d < S.far) {
       const out = d > 1e-3 ? { x: (this.pos.x - at.x) / d, z: (this.pos.z - at.z) / d } : forwardFromYaw(this.yaw + Math.PI);
       const goal = { x: at.x + out.x * S.far, y: this.pos.y, z: at.z + out.z * S.far };
@@ -2045,7 +2045,7 @@ export class WandererActor implements EnemyActor {
     // (his real screen, a phone held upright included; never wider than 16:9, so a very wide window moves nothing)
     const tanX = tanY * Math.min(c.aspect, 16 / 9);
     const v = c.see(q);
-    return v.depth >= 0.2 && v.side <= v.depth * tanX && v.up <= v.depth * tanY && ctx.physics.lineOfSight(c.eye, q);
+    return v.depth >= 0.2 && v.side <= v.depth * tanX && v.up <= v.depth * tanY && ctx.physics.lineOfSight(c.eye, q, isStairGuard);
   }
   /** CAN HIS WARNING BE READ on this step of a tell? The crown of his hat and his chest are in the picture, and nothing covers them or any point of
    *  his sword (view.pose: where they are as he crouches for it, not where they are as he stands). A rail across his hip hides the scabbard's
@@ -2087,7 +2087,7 @@ export class WandererActor implements EnemyActor {
     if (this.wholeInView(ctx) || (this.offPicture(ctx) && this.markSure(ctx))) return true;
     if (this.leaper?.holdingUnstandable()) {
       const c = this.lens(ctx);
-      if (c && !this.offPicture(ctx) && ctx.physics.lineOfSight(c.eye, chestOf(this))) return true;
+      if (c && !this.offPicture(ctx) && ctx.physics.lineOfSight(c.eye, chestOf(this), isStairGuard)) return true;
     }
     return false;
   }
@@ -2700,7 +2700,7 @@ export class WandererActor implements EnemyActor {
       }
       if ((a as { awareness?: () => Awareness }).awareness?.() === 'alert') return false; // he is fighting someone else
     }
-    if (!ctx.physics.lineOfSight(chestOf(this), chestOf(p)) || !this.warned(ctx)) return false;
+    if (!ctx.physics.lineOfSight(chestOf(this), chestOf(p), isStairGuard) || !this.warned(ctx)) return false;
     // the archers' limits, read only: never on top of two turns in use, nor within an arrow's spacing
     if (turnsInUse(ctx.physics, ctx.actors, p.id).length >= PRESSURE.k) return false;
     const land = ctx.time + F.tell + dist3(this.pos, at) / F.speedOf;
@@ -2712,7 +2712,7 @@ export class WandererActor implements EnemyActor {
    *  warning of it any more. */
   private throwHolds(ctx: SimContext): boolean {
     const p = ctx.player;
-    if (!p || !p.alive() || !this.seen || this.sheltered(ctx, p.pos) || !ctx.physics.lineOfSight(chestOf(this), chestOf(p)) || !this.warned(ctx)) return false;
+    if (!p || !p.alive() || !this.seen || this.sheltered(ctx, p.pos) || !ctx.physics.lineOfSight(chestOf(this), chestOf(p), isStairGuard) || !this.warned(ctx)) return false;
     if (this.throwAtPerch) return !!this.perch && dist3(this.perch, p.pos) <= AI.perchMove * 2;
     return !this.facesMe(p) && this.awaySpeed(p, distXZ(this.pos, p.pos)) > 0;
   }

@@ -1,17 +1,17 @@
 import * as T from 'three';
 import type { Solid } from '../../core/contract';
 import { WatchBrush, type Point, edge, gold, lacquer, oak, sumi, turn } from './watchBrush';
-import { watchStone } from './watchStone';
+import { hangingIvy, watchStone } from './watchStone';
 import { boost, brokenRail, joist, rubble, wallWalk } from './watchBreak';
 
 const cx=({box:{min,max}}:Solid)=>(max.x+min.x)/2;
 const cz=({box:{min,max}}:Solid)=>(max.z+min.z)/2;
 const radius=(s:Solid)=>s.box.max.x-cx(s);
 const bottomFirst=(a:Solid,b:Solid)=>a.box.min.y-b.box.min.y;
-const tags=new Set(['watch-shaft','watch-stair','watch-landing','watch-bay','watch-bay-cover','watch-bracket',
+const tags=new Set(['watch-shaft','watch-rail','watch-guard','watch-bay-roof','watch-stair','watch-landing','watch-bay','watch-bay-cover','watch-bracket',
   'watch-beam','watch-gallery','watch-parapet','watch-post','watch-roof','watch-footing','watch-cliff','watch-band','watch-ledge',
   'watch-axle','watch-wheel-frame','watch-broken','watch-break-walk','watch-break-rail','watch-break-rubble','watch-break-sill']);
-const boards=['#ad7444','#996038','#915331','#a7693b','#925b39'];
+const boards=['#866d58','#957d6c','#745f51','#887460','#766456'];
 const slate=['#414951','#4b5663','#3e444d','#49515b'];
 
 /** The fall's back wall is part of the snowy ridge, not tower masonry. Use
@@ -64,7 +64,13 @@ export function watchTower(walls:readonly Solid[]) {
     const walk=parts('watch-break-walk');
     watchStone(b,x,z,drums,stairs,parts('watch-bay'));
     wallWalk(b,walk,x,z);
-    flights(b,stairs,parts('watch-landing'));
+    b.finish=29;
+    // The thin collision cores sit inside existing lookout covers and
+    // parapets. Consume those tags too, but only trace the 8 cm stair
+    // stakes and landing ends, in the builder's order along each run.
+    const guards=all.filter(({tag,box:{min,max}})=>tag==='watch-guard'&&Math.min(max.x-min.x,max.z-min.z)>.06);
+    flights(b,stairs,parts('watch-landing'),parts('watch-rail'),x,z,guards.length===0);
+    if(guards.length)guardRails(b,guards,parts('watch-rail'));
     const debris=parts('watch-break-rubble');
     if(debris.length) rubble(b,debris);
     for(const s of all) switch(s.tag) {
@@ -87,14 +93,19 @@ export function watchTower(walls:readonly Solid[]) {
       }
       case 'watch-beam': case 'watch-bracket': timber(b,s);break;
       case 'watch-bay-cover': bayRail(b,s);break;
+      case 'watch-bay-roof': canopy(b,s);break;
       case 'watch-post': pillar(b,s);break;
       case 'watch-axle': case 'watch-wheel-frame': trestle(b,s);break;
     }
-    if(gallery) crown(b,gallery,parapet);
+    if(gallery) {
+      crown(b,gallery,parapet);
+      hangingIvy(b,gallery);
+    }
     tiles.forEach((tile,i)=>roof(b,tile,tiles[i+1],i===0));
     return b.geometry();
   }
   return {handled:new Set(all),cliffs:parts('watch-cliff'),mesh(material:T.Material) {
+    if(material instanceof T.ShaderMaterial)material.defines.WATCH_DYE=1;
     const near=new T.Mesh(draw(true),material),far=new T.Mesh(draw(false),material);
     near.name='Watch · stair';far.name='Watch · across the river';
     near.castShadow=near.receiveShadow=true;far.visible=false;
@@ -104,64 +115,233 @@ export function watchTower(walls:readonly Solid[]) {
   }};
 }
 
-// A continuous timber soffit below the actual treads. Follow the changing
-// centreline out to the last bay, restarting at every break for a landing.
-function flights(b:WatchBrush,stairs:Solid[],landings:Solid[]) {
-  let previous:Point[]|undefined;
-  for(let i=0;i<stairs.length;i++) {
-    const s=stairs[i],next=stairs[i+1];
-    const a=previous?stairs[i-1]:s;
-    const d=next&&Math.hypot(cx(s)-cx(next),cz(s)-cz(next))<radius(s)+radius(next)?next:s;
-    const landing=!previous?landings.find(q=>Math.abs(q.box.max.y-s.box.max.y)<.001):undefined;
-    if(b.near) tread(b,s,d,landing);
-    if(!previous||d===s) {
-      // Stop the rounded end at the plane of the stringer. Its top
-      // belongs to the tread up close and the ramp in the distance.
-      const other=previous?a:d,angle=Math.atan2(cx(s)-cx(other),cz(s)-cz(other));
-      const sides=b.near?6:4;
-      const cap=Array.from({length:sides+1},(_,i):Point=>{
-        const t=angle+Math.PI*(i/sides-.5);
-        return [cx(s)+radius(s)*Math.sin(t),s.box.max.y-(b.near?.121:0),cz(s)+radius(s)*Math.cos(t)];
-      });
-      const rim=cutLanding(cap,s,landing);
-      b.prism(oak,rim.map(([x,,z])=>[x,s.box.min.y,z]),rim,1,b.near?'base':'both');
-    }
-    if(a===d) continue;
-    const dx=cx(d)-cx(a),dz=cz(d)-cz(a),k=radius(s)/Math.hypot(dx,dz);
-    const p=(sign:number,y:number):Point=>[cx(s)+sign*k*dz,y,cz(s)-sign*k*dx];
-    const {min,max}=s.box,high=max.y-(b.near?.121:0),low=min.y-(b.near?.075:0);
-    const rim=[p(-1,low),p(1,low),p(1,high),p(-1,high)];
-    if(previous) {
-      b.prism(max.y-min.y>1?'#716c63':oak,previous,rim,1,'none');
-      if(b.near && max.y-min.y<1) {
-        // Deep skirt and a thin catching edge read as a stringer, not a
-        // line of overlapping round stair blocks viewed from underneath.
-        const lip=(section:Point[],side:number,h:number):Point=>{
-          const q=section[side],opposite=section[1-side];
-          return [q[0]+.01*(q[0]-opposite[0]),q[1]+h,q[2]+.01*(q[2]-opposite[2])];
-        };
-        b.face(edge,1,lip(previous,0,.065),lip(rim,0,.065),lip(rim,0,.137),lip(previous,0,.137));
-        b.face(edge,1,lip(rim,1,.065),lip(previous,1,.065),lip(previous,1,.137),lip(rim,1,.137));
+// The step centres are the spine of the winding timber. Keep each run
+// separate: a landing spans the interval to the next one, never the gap.
+const cedar='#584a42',heart='#382f2f',rub='#af9572',cord='#947f63';
+function flights(b:WatchBrush,stairs:Solid[],landings:Solid[],posts:Solid[],x:number,z:number,legacy:boolean) {
+  const run:Solid[][]=[];
+  for(const s of stairs) {
+    const last=run.at(-1)?.at(-1);
+    if(!last||Math.hypot(cx(s)-cx(last),cz(s)-cz(last))>radius(s)+radius(last))run.push([]);
+    run.at(-1)!.push(s);
+  }
+  const fine=b.near&&!globalThis.matchMedia?.('(pointer: coarse)').matches;
+  for(const flight of run) {
+    const end=flight.length-1;
+    const edgeAt=(i:number,d:number,h:number,advance=0):Point=>{
+      const s=flight[i],dx=cx(s)-x,dz=cz(s)-z,m=Math.hypot(dx,dz);
+      return [cx(s)+(d*dx-advance*dz)/m,s.box.max.y+h,cz(s)+(d*dz+advance*dx)/m];
+    };
+    // The outer cheek and soffit meet the same arrises at every turn.
+    const section=(i:number):Point[]=>{
+      const s=flight[i],low=s.box.min.y-s.box.max.y-.09,w=radius(s);
+      return [edgeAt(i,-w,low),edgeAt(i,w,low),edgeAt(i,w,-.135),edgeAt(i,-w,-.135)];
+    };
+    const landing=(y:number)=>landings.find(q=>Math.abs(q.box.max.y-y)<.02);
+    const foot=landing(flight[0].box.max.y),head=landing(flight[end].box.max.y+.25);
+    for(let i=0;i<=end;i++) {
+      const s=flight[i],next=flight[i+1]??s,w=radius(s),base=s.box.min.y-s.box.max.y;
+      const tone=boards[(i*3+Math.floor(i/3))%boards.length];
+      if(b.near)tread(b,s,next,tone,fine,i===0?foot:undefined);
+      if(!i||i===end) {
+        const cap=Array.from({length:7},(_,k)=>edgeAt(i,w*Math.cos(k*Math.PI/6),-.135,(i?1:-1)*w*Math.sin(k*Math.PI/6)));
+        if(i)cap.reverse();
+        const rim=cutLanding(cap,s,i===0?foot:undefined);
+        b.prism(foot?cedar:'#403d43',rim.map(([u,,v])=>[u,s.box.min.y,v]),rim,1,'base');
+        if(!foot&&b.near)for(let y=s.box.min.y;y<s.box.max.y-.49;y+=.53) {
+          const high=Math.min(y+.502,s.box.max.y-.48);
+          const p=(k:number,h:number):Point=>[cx(s)+1.009*(rim[k][0]-cx(s)),h,cz(s)+1.009*(rim[k][2]-cz(s))];
+          for(let k=0;k+1<rim.length;k++)b.face(k%3?'#827c70':'#747472',.84,p(k,y),p(k+1,y),p(k+1,high),p(k,high));
+        }
+      }
+      if(!i)continue;
+      b.prism(!foot?'#555258':heart,section(i-1),section(i),.84,'none');
+      if(!foot&&b.near) {
+        const far=w+.014;
+        for(let y=s.box.min.y;y<s.box.max.y-.49;y+=.54) {
+          const hi=Math.min(y+.513,s.box.max.y-.48),lo=y+.018;
+          const point=(k:number,h:number)=>edgeAt(k,far,h-flight[k].box.max.y);
+          b.face(i%3?'#797571':'#6f7278',.98,point(i,lo),point(i-1,lo),point(i-1,hi),point(i,hi));
+        }
+        if(i%4===2)b.beam(cedar,edgeAt(i,far,base),edgeAt(i,far,-.26),.164);
+      } else if(foot&&b.near) {
+        const soffit=(k:number,d:number)=>edgeAt(k,d,-.552);
+        b.face(boards[(i+2)%5],.54,soffit(i-1,-w),soffit(i-1,w),soffit(i,w),soffit(i,-w));
+        if(fine)for(const d of [-1.04,1.04])b.beam(cedar,edgeAt(i-1,d,-.612),edgeAt(i,d,-.612),.154,.139);
+      }
+      if(b.near) {
+        const outer=(u:number,y:number)=>edgeAt(u,w+.024,y);
+        b.face(heart,1,outer(i,-.49),outer(i-1,-.49),outer(i-1,-.19),outer(i,-.19));
+        b.face(rub,.83,outer(i,-.19),outer(i-1,-.19),outer(i-1,-.145),outer(i,-.145));
+      } else {
+        const rise=s.box.max.y-flight[i-1].box.max.y;
+        const p=(d:number,y:number)=>edgeAt(i,d,y),q=(d:number,y:number)=>edgeAt(i-1,d,y);
+        b.face(tone,1,q(-w,0),p(-w,-rise),p(w,-rise),q(w,0));
+        b.face(rub,.8,p(w,-rise),p(-w,-rise),p(-w,0),p(w,0));
+        b.face(tone,1.23,p(w,-rise-.18),q(w,-.18),q(w,0),p(w,-rise));
+      }
+      if(base>-.8&&i%5===3){
+        b.beam(cedar,edgeAt(i,-1.64,-.66),edgeAt(i,1.62,-.66),.25,.25);
+        b.beam(cedar,edgeAt(i,-1.58,-1.94),edgeAt(i,1.03,-.74),.21,.24);
+        if(b.near)b.beam(rub,edgeAt(i,1.47,-.66),edgeAt(i,1.61,-.66),.28,.28);
+      }
+      if(fine&&i%3===0) {
+        for(let j=0;j<4;j++){
+          const l=1.22-j*.102,u=.06*(j%2);
+          b.face(j===2?'#ad5830':'#913e29',1,edgeAt(i,l,-.241,-.17+u),edgeAt(i,l+.09,-.229,-.24+u),edgeAt(i,l+.2,-.235,-.16+u),edgeAt(i,l+.07,-.242,-.1+u));
+        }
       }
     }
-    previous=d===s?undefined:rim;
+    if(!legacy)continue;
+    // Older levels have only the visible posts. Follow the outer edge of
+    // their treads, and return across the exposed end of the landing.
+    const crest=flight.map((_,i)=>edgeAt(i,1.42,.973+Math.min(.39,(end-i+1)*.15)));
+    handrail(b,crest,posts);
+    for(const [i,deck] of [[0,foot],[end,head]] as const) {
+      if(!deck)continue;
+      const {min,max}=deck.box,[u,,v]=crest[i];
+      const corner:Point=[u>cx(deck)?max.x:min.x,max.y+.973,v>cz(deck)?max.z:min.z];
+      handrail(b,[crest[i],corner],posts,true);
+    }
   }
 }
 
-// Clip the hidden half of each disc at its chord with the next one.
-// Past the chord the entire top lies under the next tread, and a round
-// riser there would poke through the sloping underside of the stringer.
-function tread(b:WatchBrush,s:Solid,next:Solid,landing?:Solid) {
+// Guard boxes sample a continuous rail. No box is a visible baluster.
+// Keep each contiguous line independent, including inner returns, and
+// treat transverse landing strips as short rails in their own right.
+function guardRails(b:WatchBrush,guards:Solid[],posts:Solid[]) {
+  let run:Point[]=[];
+  const flush=()=>{
+    if(!run.length)return;
+    // Smooth the quarter-metre rise without cutting across the turns.
+    const line=run.map(([x,y,z],i):Point=>[x,((run[i-1]?.[1]??y)+2*y+(run[i+1]?.[1]??y))/4,z]);
+    handrail(b,line,posts);
+    run=[];
+  };
+  for(const s of guards) {
+    const {min,max}=s.box,x=cx(s),y=max.y,z=cz(s);
+    const last=run.at(-1);
+    if(last&&Math.hypot(x-last[0],y-last[1],z-last[2])>.82)flush();
+    if(Math.max(max.x-min.x,max.z-min.z)>.12) {
+      flush();
+      const strip:Point[]=max.x-min.x>max.z-min.z?[[min.x,y,z],[max.x,y,z]]:[[x,y,min.z],[x,y,max.z]];
+      handrail(b,strip,posts);
+    } else run.push([x,y,z]);
+  }
+  flush();
+}
+
+function handrail(b:WatchBrush,line:Point[],posts:Solid[],join=false) {
+  const end=line.length-1;
+  const at=(i:number,h:number):Point=>[line[i][0],line[i][1]+h,line[i][2]];
+  const supports=new Set([0,end]);
+  for(const post of posts) {
+    let best=-1,dist=.67;
+    for(const [i,[x,y,z]] of line.entries()) {
+      if(Math.abs(post.box.max.y-y)>.94)continue;
+      const d=Math.hypot(cx(post)-x,cz(post)-z);
+      if(d<dist){best=i;dist=d;}
+    }
+    if(best>1&&best<end-1)supports.add(best);
+  }
+  // Where no old posts exist (an inner run), space new ones along it.
+  let prev=0;
+  for(let i=0;i<=end;i++) {
+    // Don't double up with a fixed post a step or two ahead.
+    if(!supports.has(i)&&(i-prev<6||supports.has(i+1)||supports.has(i+2)))continue;
+    if(!join||i) {
+      const terminal=!i||i===end;
+      b.beam(heart,at(i,join?-1:-1.64),at(i,terminal?.012:-.07),terminal?.154:.135);
+      if(b.near) {
+        b.beam(rub,at(i,-.17),at(i,-.114),.167);
+        if(terminal)b.beam(cedar,at(i,.01),at(i,.052),.182);
+      }
+    }
+    if(i) {
+      const mid=Math.floor((i+prev)/2);
+      if(b.near&&mid>prev) {
+        b.beam(cord,at(prev,-.47),at(mid,-.53),.047);
+        b.beam(cord,at(mid,-.53),at(i,-.47),.047);
+      } else b.face(cord,1,at(prev,-.52),at(i,-.52),at(i,-.47),at(prev,-.47));
+    }
+    prev=i;
+  }
+  if(!end)return;
+  const fine=b.near&&!globalThis.matchMedia?.('(pointer: coarse)').matches;
+  // Mitred shoulders share the same cross-section either side of a turn.
+  const profile=(i:number)=>{
+    const [x,y,z]=line[i],a=line[Math.max(0,i-1)],d=line[Math.min(end,i+1)];
+    const u=d[2]-a[2],v=a[0]-d[0],r=Math.hypot(u,v)||1;
+    const q=(w:number,h:number):Point=>[x+w*u/r,y+h,z+w*v/r];
+    return [q(-.066,-.123),q(.066,-.123),q(.066,-.03),q(.041,0),q(-.041,0),q(-.066,-.03)];
+  };
+  let left=profile(0);
+  for(let i=0;i<end;) {
+    i=Math.min(end,i+(fine?1:2));
+    const right=profile(i);
+    const face=(f:number,n:number,c:string)=>b.face(c,1,left[f],left[n],right[n],right[f]);
+    if(fine)for(let f=0;f<6;f++)face(f,(f+1)%6,f===3?rub:f===2||f===4?cord:cedar);
+    else {
+      face(1,3,cedar);face(3,4,rub);face(4,0,cedar);
+      if(b.near)face(0,1,heart);
+    }
+    left=right;
+  }
+}
+
+// A stair disc is hidden beyond its chord with the next one. Keep the
+// exposed round lip exactly at the runner's catch, then brush fibres
+// along the exposed arc. Colour the narrow end grain separately.
+function tread(b:WatchBrush,s:Solid,next:Solid,color:string,fine:boolean,landing?:Solid) {
   const {max}=s.box,r=radius(s),x=cx(s),z=cz(s);
-  const color=b.random.pick(['#a4927e','#a79883','#958a7c','#8c8276']);
   const dx=cx(next)-x,dz=cz(next)-z,run=Math.hypot(dx,dz);
-  if(run===0) return b.disc(x,z,r,max.y-.265,max.y,color,10,'top');
+  if(run===0)return b.disc(x,z,r,max.y-.265,max.y,color,12,'top');
   const half=Math.acos(-Math.min(1,run/(2*r))),back=Math.atan2(-dx,-dz);
-  const ring=(y:number):Point[]=>Array.from({length:8},(_,i)=>{
-    const t=back+half*(2*i/7-1);
-    return [x+r*Math.sin(t),y,z+r*Math.cos(t)];
-  });
-  b.prism(color,cutLanding(ring(max.y-.265),s,landing),cutLanding(ring(max.y),s,landing),1,'top');
+  const point=(t:number,y:number,offset=0):Point=>[x+(r-offset)*Math.sin(t),max.y+y,z+(r-offset)*Math.cos(t)];
+  const n=fine?10:7;
+  const ring=(y:number,u=0)=>Array.from({length:n+1},(_,i)=>point(back+half*(2*i/n-1),y,u));
+  if(landing)return b.prism(color,cutLanding(ring(-.26),s,landing),cutLanding(ring(0),s,landing),1,'top');
+  // Each annular plank ends on the next one's edge. Thin recessed
+  // seams, an ink undercut and a worn lip keep the catch unmistakable.
+  const strips:[string,number,number][]=[
+    [cedar,-.271,.009],[heart,-.084,.009],[sumi,-.057,0],[rub,-.042,0],
+    [rub,0,.016],[color,0,.045],[color,0,.212],[sumi,-.006,.221],
+    [cord,0,.237],[cord,0,.419],[heart,-.006,.433],[color,0,.446],
+  ];
+  if(!fine){strips.splice(9,3);strips.splice(1,1);}
+  b.bands(strips.map(([c,y,u])=>[c,ring(y,u)]));
+  const rng=b.random;
+  for(let j=0;j<(fine?14:4);j++) {
+    const a=back+rng.range(-.99,.64),u=rng.range(.068,.18)+(j%2)*.205,length=rng.range(.058,.36);
+    const h=.003+j*.0002;
+    b.face(j%3?heart:rub,1,point(a,h,u),point(a+length*.55,h,u-.01),point(a+length,h,u),point(a+length*.48,h,u+.008));
+  }
+  if(fine)for(const sign of [-1,1]) {
+    const a=back+sign*.69;
+    b.face(sumi,1,point(a-.019,.006,.11),point(a,.006,.082),point(a+.019,.006,.11),point(a,.006,.139));
+    b.face(heart,1,point(a-.04,.006,.017),point(a-.024,.006,.017),point(a+.02,.006,.14));
+  }
+}
+
+// The little canopies share the gallery's dark tile, red pin stripe and
+// fanned-out rafter ends. Keep the roof plane on the climbable box.
+function canopy(b:WatchBrush,s:Solid) {
+  const {p,board,length,depth,low,high}=strip(b,s),end=length/2,j=depth/2;
+  board(heart,low+.061,.122,depth);
+  board('#434049',high-.062,.124,depth+.09,0,length+.072);
+  board('#935337',low+.098,.038,depth+.107,0,length+.09);
+  for(const side of [-1,1]) {
+    const u=side*(end-.26);
+    b.beam(cedar,p(u,low-.115,-j-.1),p(u,low-.115,j+.1),.198,.23);
+    for(const sign of [-1,1]) {
+      if(b.near)b.beam('#ac7744',p(u,low-.122,sign*(j-.036)),p(u,low-.122,sign*(j+.115)),.218,.17);
+      if(b.near)b.beam(heart,p(u,low-.125,sign*(j+.116)),p(u,low-.125,sign*(j+.13)),.114,.089);
+    }
+  }
+  if(b.near)for(let i=-6;i<=6;i++) {
+    const u=i*.277;
+    b.beam(i%2?'#636574':'#575968',p(u,high+.005,-j-.05),p(u,high+.005,j+.05),.108,.054);
+  }
 }
 
 // Step zero is level with the previous landing. Physics overlaps its
@@ -232,7 +412,7 @@ function timber(b:WatchBrush,s:Solid) {
 }
 function planking(b:WatchBrush,s:Solid,outward=0) {
   const {p,high,low,depth,length}=strip(b,s);
-  const stone=s.material==='stone',base=stone?'#69605a':oak;
+  const stone=s.material==='stone',base=stone?'#665e56':heart;
   const u=length/2,v=depth/2;
   const corners=(y:number)=>{
     const {min:a,max:d}=s.box;
@@ -240,7 +420,16 @@ function planking(b:WatchBrush,s:Solid,outward=0) {
   };
   // Open box: the planks, narrow joints and inlaid sill tile its top
   // exactly once. No underlying slab or raised veneer, even at distance.
-  b.prism(base,corners(low),corners(high),1,'base');
+  b.prism(base,corners(low),corners(high),.8,'base');
+  if(b.near) {
+    const n=Math.ceil(depth/.37),y=low-.009;
+    for(let i=0;i<n;i++) {
+      const a=-v+i*depth/n,d=a+depth/n-.024;
+      b.face(boards[i%boards.length],.52,p(-u,y,a),p(u,y,a),p(u,y,d),p(-u,y,d));
+    }
+    for(const i of [-1,0,1])b.beam(cedar,p(i*u*.87,y-.064,-v),p(i*u*.87,y-.064,v),.146,.13);
+    for(const sign of [-1,1])b.beam(cedar,p(-u,high-.103,sign*v),p(u,high-.103,sign*v),.071,.15);
+  }
   const stripTop=(c:string,start:number,end:number)=>{
     const a=p(-u,high,start),d=p(-u,high,end),e=p(u,high,end),f=p(u,high,start);
     const alongX=a[0]!==f[0];
@@ -288,23 +477,21 @@ function bayRail(b:WatchBrush,s:Solid) {
   // daylight beneath it even in the distant mesh, seen from the trail.
   if(length>3) {
     const rest=high-.24, end=length/2-depth/2;
-    board(oak,low+.065,.13,depth);
+    board(cedar,low+.065,.13,depth);
     board(lacquer,rest-.045,.09,.14,0,2*end);
     for(const sign of [-1,1]) {
       const u=sign*end, [x,,z]=p(u,0);
       b.beam(sumi,p(u,low+.13),p(u,high),.2);
       b.beam(sumi,p(u/2,low+.13),p(u/2,rest-.09),.08);
-      lamp(b,x,z,high-.42,depth*.47);
+      lamp(b,x,z,high+1.97,.216);
+      b.beam(cedar,p(u,high+2.22),p(u,high+2.58),.064);
     }
     return;
   }
-  if(!b.near) {
-    board(oak,(low+high)/2,high-low,depth);
-    return;
-  }
+
   board(lacquer,high-.063,.126,depth);
   board(oak,low+.12,.24,depth);
-  board(edge,high-.145,.044,depth-.05);
+  if(b.near) board(edge,high-.145,.044,depth-.05);
   board(oak,low+.44,.075,.128);
   const n=Math.ceil(length/.65);
   for(let i=0;i<=n;i++) {
@@ -313,7 +500,9 @@ function bayRail(b:WatchBrush,s:Solid) {
   }
 }
 function lamp(b:WatchBrush,x:number,z:number,y:number,r:number) {
+  b.finish=21;
   b.disc(x,z,r,y-1.25*r,y+1.25*r,'#ffca53',b.near?8:4,'none');
+  b.finish=29;
   if(!b.near) return;
   for(const sign of [-1,1]) {
     const h=y+sign*1.22*r;
@@ -342,7 +531,13 @@ function crown(b:WatchBrush,s:Solid,rail:Solid[]) {
   // The fascia and the board ends use the very same rim. Neither
   // cylinder has a lid beneath the planking.
   const rows=b.near?56:16,n=rows*2;
-  b.disc(x,z,r,min.y,h-.086,oak,n,'base');
+  b.disc(x,z,r,min.y,h-.086,'#382822',n,'base');
+  if(b.near)for(let i=0;i<n;i+=4){
+    const post=(j:number,d:number,y:number):Point=>[x+d*Math.sin(turn*j/n),y,z+d*Math.cos(turn*j/n)];
+    const y=min.y-.025;
+    b.face(i%8?'#553827':'#432d26',.87,post(i,r-.03,y),post(i,7.46,y),post(i+4,7.46,y),post(i+4,r-.03,y));
+    if(i%8)b.beam('#825435',post(i,7.46,y-.049),post(i,r-.05,y-.049),.147,.127);
+  }
   b.disc(x,z,r,h-.086,h,lacquer,n,'none');
   const joint=(i:number)=>-r*Math.cos(Math.PI*i/rows);
   for(let i=0;i<rows;i++) {
@@ -398,7 +593,7 @@ function roof(b:WatchBrush,s:Solid,next:Solid|undefined,eaves:boolean) {
     const j=i+1,c=slate[i%4],y=min.y;
     // The eaves carry the rafters and red fascia, upper courses a slate lip.
     b.face(eaves?oak:'#30313b',1,point(i,r,y),point(j,r,y),point(j,r,h),point(i,r,h));
-    if(eaves) b.face(sumi,1,[x,y,z],point(j,r,y),point(i,r,y));
+    if(eaves) b.face(i%4<2?'#503326':'#3e2822',.75,[x,y,z],point(j,r,y),point(i,r,y));
     if(!k) b.face(c,1,point(i,r,h),point(j,r,h),[x,h,z]);
     else if(!b.near) b.face(c,1,point(i,r,h),point(j,r,h),point(j,k,h),point(i,k,h));
     else {
@@ -414,6 +609,6 @@ function roof(b:WatchBrush,s:Solid,next:Solid|undefined,eaves:boolean) {
       return base;
     };
     b.face(i%(n/8)===0?gold:lacquer,1,stripe(i,.18),stripe(j,.18),stripe(j,.63),stripe(i,.63));
-    if(b.near&&i%2===0) b.beam(edge,point(i,1,y-.038),point(i,r+.045,y-.038),.128,.14);
+    if(i%2===0) b.beam('#885934',point(i,1,y-.038),point(i,r+.045,y-.038),.128,.14);
   }
 }

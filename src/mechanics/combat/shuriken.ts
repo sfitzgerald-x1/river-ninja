@@ -18,6 +18,7 @@
 import type { Actor, ProjectileLike, ProjectileView, SimContext } from '../../core/contract';
 import type { Vec3 } from '../../core/math';
 import { isOpenRail } from '../../core/physics';
+import { isStairGuard } from '../shared/targeting';
 import { boxCenter, closestPointOnBox, segmentBoxT } from '../../core/math';
 import { deliverHit, makeHit } from '../shared/damage';
 import type { ShurikenFactory, ShurikenSpec } from '../shared/enemy';
@@ -151,7 +152,7 @@ export class Shuriken implements Cuttable {
   }
 
   /** Player shurikens and archer arrows pass open rails both ways (Rule A); enemy stars left for follow-up. */
-  private railSkip() { return this.kind === 'arrow' || this.spec.faction === 'player' ? isOpenRail : undefined; }
+  private railSkip() { return this.kind === 'arrow' || this.spec.faction === 'player' ? isOpenRail : isStairGuard; }
 
   alive(): boolean {
     return this.live;

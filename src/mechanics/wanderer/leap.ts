@@ -39,6 +39,8 @@ export const WANDERER_LEAP = {
   endTol: 1.2, // m Y match of a take-off mark to the ronin's current floor
   startWithin: 0.85, // m horizontal dist to take-off mark to begin crouch
   stuck: 2.5, // s without headway toward take-off before skipping mark
+  jamClose: 3.0, // s without >= 0.35 m body progress while walking before closing the jammed cell
+  jamTtl: 30.0, // s a jammed walk cell stays closed before reopening
   skipFor: 4.0, // s a failed mark is deprioritised
   arrive: 0.65, // m waypoint arrival radius on multi-floor stairs
   reaskMove: 3.0, // m target move before replanning 3D stair path
@@ -46,7 +48,7 @@ export const WANDERER_LEAP = {
   cell: 0.75, // m horizontal grid spacing for 3D layered A*
   maxStepUp: 0.65, // m max riser up per 0.75 m step (handles 0.25–0.35 m spiral treads)
   maxStepDown: 0.9, // m max step down per 0.75 m step (stairs & low curbs; never sheer drops)
-  expansionsPerStep: 40, // bounded A* expansions per sim step (keeps peak physics queries <= 600/step and <= 150 steps/search)
+  expansionsPerStep: 40, // bounded A* expansions per sim step (keeps peak physics queries <= 620/step and <= 150 steps/search)
   maxExpansions: 6000, // cap per search so unreachable targets fail cleanly
   nearGoalMax: 6.5, // m max distance from an unreachable goal to accept nearest standable node without LOS
   nearLosMax: W.flee.maxRange - 0.5, // m max distance for nearest standable node with direct chest-to-chest LOS
@@ -148,6 +150,10 @@ export class WandererLeaper {
   private noPlanAt = -Infinity;
   private noPlanFor: Vec3 | null = null;
   private stats: LeapSearchStats = { maxQueriesStep: 0, maxStepsSearch: 0, searches: 0, totalExpansions: 0 };
+  /** Walk-cells temporarily closed after making no body progress for jamClose s (zero cost when empty). */
+  private closedCells = new Map<string, number>();
+  private progressPos: Vec3 | null = null;
+  private progressT = 0;
 
   inMotion(): boolean {
     return this.leap !== null;
@@ -204,7 +210,10 @@ export class WandererLeaper {
     this.goalLeap = null;
     this.askAt = -Infinity;
     this.stuckT = 0;
+    this.progressPos = null;
+    this.progressT = 0;
     this.skip.clear();
+    this.closedCells.clear();
     this.unstandable = null;
     this.clearPlan();
   }
@@ -355,6 +364,9 @@ export class WandererLeaper {
         this.unstandable.at = { ...at };
       }
       this.clearPlan();
+      if (this.closedCells.size > 0) this.closedCells.clear();
+      this.progressPos = null;
+      this.progressT = 0;
       return false;
     }
 
@@ -364,6 +376,21 @@ export class WandererLeaper {
       const stair = Math.abs(cur.pt.y - prev.y) > MOVE.stepHeight * 0.5 || Math.abs(cur.pt.y - host.pos.y) > MOVE.stepHeight * 0.5;
       const rad = this.planPartial && this.planIdx === this.plan.length - 1 ? 0.25 : WANDERER_LEAP.arrive;
       const r = host.walkTo(ctx, cur.pt, W.chaseSpeed, rad, stair);
+      if (!this.progressPos || dist3(host.pos, this.progressPos) >= 0.35) {
+        this.progressPos = { ...host.pos };
+        this.progressT = 0;
+      } else {
+        this.progressT += ctx.dt;
+      }
+      if (this.progressT >= WANDERER_LEAP.jamClose) {
+        // cur.pt is the next unreached waypoint (arrived cells were already advanced above), i.e. the cell he cannot enter
+        this.closedCells.set(nodeKey(cur.pt), ctx.time + WANDERER_LEAP.jamTtl);
+        this.stuckT = 0;
+        this.progressT = 0;
+        this.progressPos = null;
+        this.clearPlan();
+        return true;
+      }
       this.stuckT = r !== 'moving' || Math.hypot(host.vel.x, host.vel.z) < 0.25 ? this.stuckT + ctx.dt : 0;
       if (this.stuckT > WANDERER_LEAP.stuck) {
         this.stuckT = 0;
@@ -371,6 +398,8 @@ export class WandererLeaper {
       }
       return true;
     }
+    this.progressPos = null;
+    this.progressT = 0;
 
     // cur.kind === 'leap': walk to take-off `cur.from`, then crouch & leap to `cur.to`
     const g: LeapStep = { mark: cur.mark, from: cur.from, to: cur.to };
@@ -501,6 +530,7 @@ export class WandererLeaper {
         const np = { x: nx, y: ny, z: nz };
         const nk = nodeKey(np);
         if (s.closed.has(nk)) continue;
+        if (this.closedCells.size > 0 && (this.closedCells.get(nk) ?? -Infinity) > ctx.time) continue;
         const ng = cur.g + len * cell + Math.abs(dy) * 0.5;
         if (ng >= (s.bestG.get(nk) ?? Infinity)) continue;
         queries++;
@@ -535,6 +565,7 @@ export class WandererLeaper {
     const earlyNear = s.bestLos !== null && s.bestLosDist <= 5.0 && s.expanded - s.bestLosAt >= WANDERER_LEAP.nearStaleExpansions;
     if (!s.open.length || s.expanded >= WANDERER_LEAP.maxExpansions || earlyNear) {
       // Prefer a standable node within throw range that has direct chest-to-chest LOS; fall back to closest node within 6.5 m.
+      // If closedCells leaves no way at all, holding bestLos/bestClosed or setting noPlanFor hands to combat()/standOff (throws, never walks in place).
       const pick = s.bestLos ?? (s.bestClosed && s.bestClosedDist <= WANDERER_LEAP.nearGoalMax ? s.bestClosed : null);
       if (pick) {
         const since = this.unstandable?.since ?? ctx.time;

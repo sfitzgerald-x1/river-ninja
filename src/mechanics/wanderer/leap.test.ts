@@ -345,7 +345,9 @@ describe('Battle.wandererLeaps (Watch ronin multi-floor stair chase & marked lea
       run(step, r, w);
       const st = (r as unknown as { leaper: WandererLeaper }).leaper.searchStats();
       console.log(`[watch-cost] ${label}:`, st);
-      expect(st.maxQueriesStep, `${label} maxQueriesStep <= 600`).toBeLessThanOrEqual(600);
+      // Ceiling raised from 600 to 620 alongside watchPerch.test.ts for the watchtower stair guard (same tower search).
+      // Measured peaks (main a90ad288 -> guard ac663b30c): gal->bay5 527 -> 537, gal->bay1->gal 526 -> 529, player-walks-whole-stair 565 -> 565.
+      expect(st.maxQueriesStep, `${label} maxQueriesStep <= 620`).toBeLessThanOrEqual(620);
       expect(st.maxStepsSearch, `${label} maxStepsSearch <= 150`).toBeLessThanOrEqual(150);
       return st;
     };
@@ -385,5 +387,106 @@ describe('Battle.wandererLeaps (Watch ronin multi-floor stair chase & marked lea
       }
       expect(r.pos.y, 'ronin followed player down the tower').toBeLessThan(65);
     });
+  }, 120_000);
+
+  it('8. jam-close cure: Garrison 8 move-on cases (20 s flight 3/4 -> 37 s bay 5/4/1/gallery) + stake-jam + dead-end reopen', () => {
+    const L = buildJourney(1);
+    const sp = L.spawns.enemies.find((e) => e.id === 2156)!;
+    const gBox = watchV2GalleryBox();
+    const galAt: Vec3 = { x: (gBox.min.x + gBox.max.x) * 0.5, y: gBox.min.y, z: gBox.max.z - 2.0 };
+    const flights = watchV2Flights();
+    const posts = watchV2BayPosts();
+    const f3Mid = flights[2].steps[Math.floor(flights[2].steps.length / 2)];
+    const f4Mid = flights[3].steps[Math.floor(flights[3].steps.length / 2)];
+    const dests: readonly [string, Vec3][] = [
+      ['bay5', posts[4].red],
+      ['bay4', posts[3].red],
+      ['bay1', posts[0].red],
+      ['gallery', galAt],
+    ];
+    let worstReaskQ = 0;
+    for (const [fName, holdAt] of [['f3-mid', f3Mid], ['f4-mid', f4Mid]] as const) {
+      for (const [dName, nextAt] of dests) {
+        const w = arena([sp], holdAt, { level: L, player: 'stub' });
+        const r = w.enemies.find((e): e is WandererActor => e instanceof WandererActor)!;
+        const b = new Battles(L);
+        const step = (pAt: Vec3) => {
+          w.player.heal?.(99);
+          Object.assign(w.player.pos, pAt);
+          Object.assign(w.player.vel, { x: 0, y: 0, z: 0 });
+          (w.player as unknown as { grounded: boolean }).grounded = true;
+          const yaw = yawToward(w.player.pos, r.pos);
+          const inp = w.input([], []);
+          inp.cameraYaw = yaw;
+          const eye = { x: pAt.x, y: pAt.y + 1.5, z: pAt.z };
+          const wantCam = { x: pAt.x - Math.sin(yaw) * 4, y: pAt.y + 2.4, z: pAt.z - Math.cos(yaw) * 4 };
+          const hit = w.sim.physics.raycast(eye, wantCam);
+          const t = hit ? Math.max(0.15, hit.t - 0.1) : 1;
+          inp.cameraPos = { x: eye.x + (wantCam.x - eye.x) * t, y: eye.y + (wantCam.y - eye.y) * t, z: eye.z + (wantCam.z - eye.z) * t };
+          const dx = r.pos.x - inp.cameraPos.x, dy = (r.pos.y + 1.0) - inp.cameraPos.y, dz = r.pos.z - inp.cameraPos.z;
+          const len = Math.hypot(dx, dy, dz) || 1;
+          inp.aimDir = { x: dx / len, y: dy / len, z: dz / len };
+          inp.fovY = Math.PI / 3;
+          inp.aspect = 16 / 9;
+          w.sim.step(inp, FIXED_DT);
+          b.step(w.ctx());
+        };
+        step(holdAt);
+        r.notice(w.ctx(), { ...holdAt }, 'group');
+        let closedAt = -1;
+        let closedKey = '';
+        let prevClosed = 0;
+        const track = () => {
+          const lp = (r as unknown as { leaper: WandererLeaper | null }).leaper as unknown as { closedCells: Map<string, number> } | null;
+          if (lp) {
+            if (lp.closedCells.size > prevClosed && closedAt < 0) {
+              closedAt = w.sim.time;
+              closedKey = [...lp.closedCells.keys()][0] ?? '';
+            }
+            prevClosed = lp.closedCells.size;
+          }
+        };
+        // 20 s at flight 3 / 4 middle
+        for (let i = 0; i < Math.round(20 / FIXED_DT); i++) { step(holdAt); track(); }
+        const warnsBefore = w.events('enemyTelegraph', (e) => e.enemyId === sp.id).length;
+        const hitsBefore = w.events('hit', (h) => h.attackerId === sp.id && h.targetId === w.player.id).length;
+        // 37 s at new destination (bay 5 / 4 / 1 / gallery)
+        for (let i = 0; i < Math.round(37 / FIXED_DT); i++) { step(nextAt); track(); }
+        const warnsAfter = w.events('enemyTelegraph', (e) => e.enemyId === sp.id).length - warnsBefore;
+        const hitsAfter = w.events('hit', (h) => h.attackerId === sp.id && h.targetId === w.player.id).length - hitsBefore;
+        const st = (r as unknown as { leaper: WandererLeaper }).leaper.searchStats();
+        if (st.maxQueriesStep > worstReaskQ) worstReaskQ = st.maxQueriesStep;
+        console.log(`[GARRISON-8] ${fName}->${dName}: closedAt=${closedAt>=0?closedAt.toFixed(2)+'s':'none'} key=${closedKey||'-'} endPos=(${r.pos.x.toFixed(1)},${r.pos.y.toFixed(1)},${r.pos.z.toFixed(1)}) warns=${warnsAfter} hits=${hitsAfter} maxQ=${st.maxQueriesStep}`);
+        expect(warnsAfter, `${fName}->${dName}: warns at new place`).toBeGreaterThanOrEqual(1);
+        expect(hitsAfter, `${fName}->${dName}: hits at new place`).toBeGreaterThanOrEqual(1);
+        expect(st.maxQueriesStep, `${fName}->${dName}: maxQueriesStep <= 620`).toBeLessThanOrEqual(620);
+      }
+    }
+    console.log(`[GARRISON-8-WORST] maxQueriesStep=${worstReaskQ}`);
+
+    // Dead-end case (Captain rule 4): closing every adjacent cell around start leaves no way -> holds his post (holdingUnstandable, plan=null)
+    // and hands straight to combat()/throw instead of walking in place.
+    const w2 = arena([sp], galAt, { level: L, player: 'stub' });
+    const r2 = w2.enemies.find((e): e is WandererActor => e instanceof WandererActor)!;
+    const lp2 = new WandererLeaper();
+    const lp2Priv = lp2 as unknown as {
+      closedCells: Map<string, number>;
+      stepSearch: (ctx: ReturnType<typeof w2.ctx>, host: WandererActor, marks: readonly unknown[], at: Vec3) => void;
+      plan: unknown[] | null;
+    };
+    const c = WANDERER_LEAP.cell;
+    for (let dx = -1; dx <= 1; dx++) {
+      for (let dz = -1; dz <= 1; dz++) {
+        if (dx === 0 && dz === 0) continue;
+        const kx = Math.round((r2.pos.x + dx * c) / c);
+        const kz = Math.round((r2.pos.z + dz * c) / c);
+        const ky = Math.round(r2.pos.y / 1.2);
+        lp2Priv.closedCells.set(`${kx},${kz},${ky}`, 999);
+      }
+    }
+    expect(lp2Priv.closedCells.size, 'all 8 neighbours pre-closed').toBe(8);
+    lp2Priv.stepSearch(w2.ctx(), r2, [], { x: galAt.x, y: galAt.y, z: galAt.z - 2 });
+    expect(lp2Priv.plan, 'no walk plan created when trapped (no walking in place)').toBeNull();
+    expect(lp2.holdingUnstandable(), 'holds post/perch so combat() throws instead of walking in place').not.toBeNull();
   }, 120_000);
 });

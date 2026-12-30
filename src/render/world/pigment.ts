@@ -563,6 +563,11 @@ export function washMaterial(field: T.Texture, b: Backdrop, terrain = false, spi
           float mineralSlope=slope*max(surfaceMix.b,cliff);
         #else
           float cliff=1.-step(.5,abs(finish-13.));
+          #if defined(WATCH_DYE) && defined(WELDED) && defined(FROST)
+            // 29 = 13 + rim: sheltered timber and ivy, never amber paper.
+            bool watchDye=cliff>.5 && rimHeight>.5;
+            if(watchDye) cliff=0.;
+          #endif
           float mineralSlope=max(slope,cliff);
         #endif
         if(slope>0.) {
@@ -1038,6 +1043,9 @@ ${garden.stone}
           } else if(finish>12.5) {
             // The projecting rock and the face share the same ink below.
             paperInk=tint*(.41+.72*level+.41*grain);
+            #if defined(WATCH_DYE) && defined(WELDED) && defined(FROST)
+              if(watchDye) paperInk=tint*(.96+grain);
+            #endif
           } else if(finish>11.5) {
             // Fracture a boulder across the grain, not in concentric rings.
             // Two oblique cuts give each plate a lit cheek and an ink seam.
@@ -1354,6 +1362,9 @@ ${garden.stone}
             // Below the falls the meadow meets the snow along the river,
             // not at a constant elevation. Keep the normal powder shading.
             snow=mix(snow,firstSnow,bankWatch);
+          #endif
+          #if defined(WATCH_DYE) && defined(WELDED)
+            if(watchDye) snow=0.;
           #endif
           #ifdef SHOGUN_HALL
             if (!drifted && sheltered(p)) snow=0.;

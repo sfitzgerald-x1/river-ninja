@@ -24,7 +24,7 @@ import { throwShuriken, type EnemyActor, type ShurikenFactory } from '../shared/
 import { boxInWedge, clearPath, deg, facingWedge, HitOnce, hostileTo, swipePlaneNormal, targetsInSphere, targetsInWedge, type Wedge } from '../shared/hitbox';
 import { APPROACH_RANGE, assassinationSnap, findApproachTarget, findAssassinationTarget, findBackstabTarget, inFrame, isMajorEnemy, isUnawareForAssassination, type AssassinationTarget } from '../shared/perception';
 import { canAttackIn, canSlideAttack, canSprintAttack, canStartAttack, canThrowIn, FREE, isPlayerActor, ROOTED, type AnimOverride, type CombatHud, type InterruptReason, type MotorDirective, type MotorMode, type MotorView, type PlayerActor, type PlayerCombatModule } from '../shared/player';
-import { angleTo, chestOf, isThrowEligible, leadPoint, THROW_SCREEN_NDC, pickLockTarget, pickSoftTarget, stepTowardTarget, throwAim, throwDirection, yawToward } from '../shared/targeting';
+import { angleTo, chestOf, isStairGuard, isThrowEligible, leadPoint, THROW_SCREEN_NDC, pickLockTarget, pickSoftTarget, stepTowardTarget, throwAim, throwDirection, yawToward } from '../shared/targeting';
 import { ABILITY, ARCHER, COMBAT, DROP, LAUNCH, MOVE, NINJA, PHANTOM, REWARD, STEALTH, STROKES } from '../shared/tuning';
 import { finishable, FODDER_KILL_SHARE, inkSpill, isFodderKill, StreakState, type KillHow } from './reward';
 import { AbilityState } from './abilities';
@@ -1198,7 +1198,7 @@ export class PlayerCombat implements PlayerCombatModule {
     this.drive = this.swipeDrive(ctx, self, motor); // after the strike: contact brakes the lunge on the same tick
     // C4: while a throw is possible keep the auto-target pick fresh (sticky); otherwise it waits
     const ltl = this.lockLive(ctx);
-    if (!this.lockUnseen) this.lockOccludedT = ltl && !ctx.physics.lineOfSight(motor.center(), chestOf(ltl)) ? this.lockOccludedT + dt : 0;
+    if (!this.lockUnseen) this.lockOccludedT = ltl && !ctx.physics.lineOfSight(motor.center(), chestOf(ltl), isStairGuard) ? this.lockOccludedT + dt : 0;
     const busy = this.action?.kind === 'assassinate' || this.action?.kind === 'plunge';
     this.throwPossible = this.ammo > 0 && this.throwCd <= EPS && canThrowIn(motor.mode) && (!this.throwing || this.throwing.released) && !busy;
     // (A6: a target without a body — a Ronin's evade, a phantom mid-teleport — is never ranked: it cannot shadow a
@@ -1295,10 +1295,12 @@ export class PlayerCombat implements PlayerCombatModule {
       let tel = near ? undefined : o.view().telegraph;
       if (!near && d3 > (tel ? TELEGRAPH_REACH[tel] : 0)) continue;
       const seen = this.inSight(ctx, me, o, c);
-      if (!seen) continue;
+      // Aim cues (lock-on, throw, incoming ranged tell) look through watch-guard; melee cues (charge) never do.
+      const aimSeen = seen || ctx.physics.lineOfSight(me, c, isStairGuard);
+      if (!aimSeen) continue;
       if (near && !telegraph) tel = o.view().telegraph;
-      // charge: an ALERT hostile close, in sight and at the player's level (one a spin could actually meet)
-      if (h <= 6 && Math.abs(c.y - me.y) <= COMBAT.spin.halfHeight + 0.9 && o.awareness() === 'alert') fight = true;
+      // charge: an ALERT hostile close, in direct melee sight and at the player's level (one a spin could actually meet)
+      if (seen && h <= 6 && Math.abs(c.y - me.y) <= COMBAT.spin.halfHeight + 0.9 && o.awareness() === 'alert') fight = true;
       // dodge: a wind-up in sight whose attack can reach the player from where it stands
       if (tel && d3 <= TELEGRAPH_REACH[tel]) telegraph = true;
       if (d3 <= COMBAT.lockRange) lockable++;
@@ -1327,7 +1329,7 @@ export class PlayerCombat implements PlayerCombatModule {
     // throw: the same gates as the action (ammo, mode, cooldown, no throw pending, not mid-assassination)
     const busy = a?.kind === 'assassinate' || a?.kind === 'plunge';
     const throwReady = this.ammo > 0 && canThrowIn(motor.mode) && this.throwCd <= EPS && (!this.throwing || this.throwing.released) && !busy;
-    const lockThrow = !!this.lock.target && this.lock.target.alive() && !this.lockUnseen && ctx.physics.lineOfSight(me, chestOf(this.lock.target));
+    const lockThrow = !!this.lock.target && this.lock.target.alive() && !this.lockUnseen && ctx.physics.lineOfSight(me, chestOf(this.lock.target), isStairGuard);
     // the throw cue: a throw is possible and it would go somewhere (the lock, the auto pick, or — auto off — the cone)
     // (re-judged after this step's throw: a throw just pressed or cooling down shows no mark)
     // who the throw would REALLY hit: the throw lock (in sight — occluded, it would hit the cover: nobody), else the auto
@@ -1336,7 +1338,7 @@ export class PlayerCombat implements PlayerCombatModule {
     const tl0 = throwReady && this.throwPossible ? this.throwLock(ctx) : null;
     if (tl0) {
       // a live LOCK owns the aim: the mark is the first body the throw at it would contact (S1)
-      intended = ctx.physics.lineOfSight(motor.center(), chestOf(tl0)) ? tl0 : null;
+      intended = ctx.physics.lineOfSight(motor.center(), chestOf(tl0), isStairGuard) ? tl0 : null;
       if (intended && DEPTH.throwAuto) intended = this.firstBodyOnThrow(ctx, self, motor, intended);
       if (intended && (hitCrossesEdge(ctx, intended, self.id) || hiddenPhantom(intended))) intended = null;
     } else if (throwReady && this.throwPossible && DEPTH.throwAuto) {
@@ -1352,7 +1354,7 @@ export class PlayerCombat implements PlayerCombatModule {
     const fireHeld = !!this.casting?.holding;
     if (DEPTH.throwAuto && (fireHeld || (!(throwReady && this.throwPossible) && fireNow))) {
       const lt = this.lockLive(ctx);
-      if (lt && !bodyless(lt) && ctx.physics.lineOfSight(motor.center(), chestOf(lt))) {
+      if (lt && !bodyless(lt) && ctx.physics.lineOfSight(motor.center(), chestOf(lt), isStairGuard)) {
         intended = this.firstBodyOnThrow(ctx, self, motor, lt, true);
         if (intended && (hitCrossesEdge(ctx, intended, self.id) || hiddenPhantom(intended))) intended = null;
       } else {
@@ -1370,7 +1372,7 @@ export class PlayerCombat implements PlayerCombatModule {
       const lt = this.lockLive(ctx);
       let mR: Actor | null;
       if (lt) {
-        mR = !bodyless(lt) && ctx.physics.lineOfSight(motor.center(), chestOf(lt)) ? this.firstBodyOnThrow(ctx, self, motor, lt, true) : null;
+        mR = !bodyless(lt) && ctx.physics.lineOfSight(motor.center(), chestOf(lt), isStairGuard) ? this.firstBodyOnThrow(ctx, self, motor, lt, true) : null;
         if (mR && (hitCrossesEdge(ctx, mR, self.id) || hiddenPhantom(mR))) mR = null;
       } else {
         this.resolveAim(ctx, self, motor, 'fire');
@@ -2261,7 +2263,7 @@ export class PlayerCombat implements PlayerCombatModule {
       d.y = q.y - p.y;
       d.z = q.z - p.z;
       const travelled = t * sp;
-      const wall = ctx.physics.raycast(p, q);
+      const wall = ctx.physics.raycast(p, q, isStairGuard);
       let best: Actor | null = null;
       let bestT = wall?.t ?? Infinity;
       for (let i = 0; i < PREVIEW_N; i++) {
@@ -2300,7 +2302,7 @@ export class PlayerCombat implements PlayerCombatModule {
           cp.x = Math.min(Math.max(entry.x, real.min.x), real.max.x);
           cp.y = Math.min(Math.max(entry.y, real.min.y), real.max.y);
           cp.z = Math.min(Math.max(entry.z, real.min.z), real.max.z);
-          if (!ctx.physics.lineOfSight(entry, cp)) ht = segT(p, d, real);
+          if (!ctx.physics.lineOfSight(entry, cp, isStairGuard)) ht = segT(p, d, real);
         }
         if (ht >= 0 && ht < bestT) {
           bestT = ht;
@@ -3735,7 +3737,7 @@ export class PlayerCombat implements PlayerCombatModule {
    */
   private fireTargetAt(ctx: SimContext, self: PlayerActor, origin: Vec3, view: SimContext['input']): Actor | null {
     const lt = this.lockLive(ctx);
-    if (lt && !bodyless(lt) && ctx.physics.lineOfSight(origin, chestOf(lt))) return lt;
+    if (lt && !bodyless(lt) && ctx.physics.lineOfSight(origin, chestOf(lt), isStairGuard)) return lt;
     void origin;
     void view;
     return DEPTH.throwAuto ? this.resolveAim(ctx, self, this.motorNow!, 'fire', true) : null; // (T1.5: Fire's OWN resolved target)
@@ -3777,7 +3779,7 @@ export class PlayerCombat implements PlayerCombatModule {
       this.deny(ctx, 'fire', 'state');
       return;
     }
-    const lockInSight = !!lt && !bodyless(lt) && ctx.physics.lineOfSight(motor.center(), chestOf(lt));
+    const lockInSight = !!lt && !bodyless(lt) && ctx.physics.lineOfSight(motor.center(), chestOf(lt), isStairGuard);
     if (this.ab.stillLeft > 0) {
       this.ab.endStill();
       c.shadow = true;
@@ -3797,7 +3799,7 @@ export class PlayerCombat implements PlayerCombatModule {
     const chest = motor.center();
     const t0 = c.target;
     const edgeBlocked = !!t0 && hitCrossesEdge(ctx, t0, self.id);
-    const seen = !edgeBlocked && !!t0 && t0.alive() && ctx.actors.includes(t0) && !bodyless(t0) && ctx.physics.lineOfSight(chest, chestOf(t0));
+    const seen = !edgeBlocked && !!t0 && t0.alive() && ctx.actors.includes(t0) && !bodyless(t0) && ctx.physics.lineOfSight(chest, chestOf(t0), isStairGuard);
     let dir = seen ? this.boltDir(ctx, chest, ctx.input, t0) : edgeBlocked ? this.boltDir(ctx, chest, ctx.input, null) : c.dir;
     // T1.5 rule 3: the pressed target is met by the re-led vector or the committed one, else counted (never the lock's)
     // (T1.5.1: a pressed target lost at the release — vanished, dead, or out of sight — keeps the press's line, counted)
