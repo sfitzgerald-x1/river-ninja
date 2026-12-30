@@ -345,7 +345,9 @@ describe('Battle.wandererLeaps (Watch ronin multi-floor stair chase & marked lea
       run(step, r, w);
       const st = (r as unknown as { leaper: WandererLeaper }).leaper.searchStats();
       console.log(`[watch-cost] ${label}:`, st);
-      expect(st.maxQueriesStep, `${label} maxQueriesStep <= 600`).toBeLessThanOrEqual(600);
+      // Ceiling raised from 600 to 620 alongside watchPerch.test.ts for the watchtower stair guard (same tower search).
+      // Measured peaks (main a90ad288 -> guard ac663b30c): gal->bay5 527 -> 537, gal->bay1->gal 526 -> 529, player-walks-whole-stair 565 -> 565.
+      expect(st.maxQueriesStep, `${label} maxQueriesStep <= 620`).toBeLessThanOrEqual(620);
       expect(st.maxStepsSearch, `${label} maxStepsSearch <= 150`).toBeLessThanOrEqual(150);
       return st;
     };

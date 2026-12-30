@@ -1,3 +1,4 @@
+import { AutoAim } from './autoAim';
 import { AUTO } from './autoTarget';
 import { afterEach, describe, expect, it, onTestFinished } from 'vitest';
 import type { Action } from '../../core/contract';
@@ -493,6 +494,66 @@ describe('lock-on', () => {
     expect(w.kit.combat.lock.target).toBeNull();
     expect(w.kit.combat.hud().throwTarget).toBeNull();
     expect(w.kit.combat.hud().affordances).not.toContain('lockOn');
+  });
+
+  it('watch-guard openRail: lock-on, AutoAim.intended(), and throw/Fire reticles look through it; maple-hall rail and plain walls still block', () => {
+    const run = (tag: string, openRail?: true) => {
+      const w = arena(AT(-20, 0), 0, [dummy(50, AT(-20, 8), { awareness: 'alert', yaw: Math.PI, hp: 50 })]);
+      w.kit.combat.grantAbility('fire');
+      const rail = wall(9100, -24, 0, 3.9, -16, 3.0, 4.1);
+      rail.tag = tag;
+      if (openRail) rail.openRail = true;
+      w.sim.physics.setDynamicSolids([rail]);
+      w.settle();
+      const inp = w.input([]);
+      inp.aimDir = { x: 0, y: 0, z: 1 };
+      inp.cameraPos = { x: -20, y: 1.5, z: -3 };
+      w.step(inp, 3);
+      const lockCue = w.kit.combat.hud().affordances.includes('lockOn');
+      const lockPress = w.input([], ['lock']);
+      lockPress.aimDir = { x: 0, y: 0, z: 1 };
+      lockPress.cameraPos = { x: -20, y: 1.5, z: -3 };
+      w.step(lockPress);
+      w.step(inp, 2);
+      const locked = w.kit.combat.lock.target?.id ?? null;
+      const ctx = w.sim.context(inp, FIXED_DT);
+      // Fresh AutoAim (target === null) so intended() is tested strictly on its own lock sight line
+      const intended = new AutoAim().intended(ctx, w.p.motor.center(), w.ds[0])?.id ?? null;
+      const reticle = w.kit.combat.hud().throwTarget !== null;
+      return { lockCue, locked, intended, reticle };
+    };
+
+    expect(run('watch-guard', true), 'watch-guard openRail').toEqual({ lockCue: true, locked: 50, intended: 50, reticle: true });
+    expect(run('garden-hall-rail', true), 'maple-hall openRail stays blocked').toEqual({ lockCue: false, locked: null, intended: null, reticle: false });
+    expect(run('yard-wall'), 'plain wall stays blocked').toEqual({ lockCue: false, locked: null, intended: null, reticle: false });
+  });
+
+  it('watch-guard openRail: an enemy star flies through watch-guard and hits, but still stops on garden-hall-rail and plain walls', () => {
+    const throwsHit = (tag: string, openRail?: true) => {
+      const w = arena(AT(-20, 0), 0, []);
+      const rail = wall(9101, -24, 0, 3.9, -16, 3.0, 4.1);
+      rail.tag = tag;
+      if (openRail) rail.openRail = true;
+      w.sim.physics.setDynamicSolids([rail]);
+      w.settle();
+      const hp0 = w.p.hp();
+      const ctx = w.sim.context(emptyInput(), FIXED_DT);
+      const star = w.kit.shuriken(ctx, {
+        ownerId: 99,
+        faction: 'enemy',
+        pos: { x: -20, y: 1.1, z: 8 },
+        vel: { x: 0, y: 0, z: -28 },
+        damage: 1,
+        hitKind: 'enemyShuriken',
+      });
+      ctx.spawnProjectile(star);
+      w.step(emptyInput(), 35);
+      return w.p.hp() < hp0;
+    };
+
+    expect(throwsHit('watch-guard', true), 'enemy star passes watch-guard openRail').toBe(true);
+    expect(throwsHit('garden-hall-rail', true), 'enemy star stops on maple-hall openRail').toBe(false);
+    expect(throwsHit('yard-wall'), 'enemy star stops on plain wall').toBe(false);
   });
 
   it('drops after lockLoseSight without line of sight; Q toggles off; survives hurt, drops on death', () => {

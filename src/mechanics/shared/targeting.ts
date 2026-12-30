@@ -2,10 +2,17 @@
 // Owned by the mechanics lead. Pure functions — player combat owns the lock STATE (which target, timers), emits the
 // `lockOn` event when it changes, reports CombatHud.lockOn / MotorDirective.targetId, and sends MotorDirective.faceYaw
 // so the motor strafes around the target.
-import type { Actor, InputState, SimContext } from '../../core/contract';
+import type { Actor, InputState, SimContext, Solid } from '../../core/contract';
 import type { Vec3 } from '../../core/math';
 import { boxCenter, dot3, len3, norm3, sub3, yawOf } from '../../core/math';
 import { COMBAT } from './tuning';
+
+/** THE WATCHTOWER's STAIR GUARD (tag `watch-guard`, an open rail along the outer edge of the standing flights; the user, 30 Dec: "do it in a way that
+ *  doesnt impede archer line of sight"). Whoever AIMS by a sight line looks through it: his lock-on and the aim of his throw (here), combat's
+ *  auto-aim, the meadow's sorceress and her lights. Archers, arrows and his shurikens pass every open rail already (core/physics.ts, isOpenRail),
+ *  so without this the lock lost enemies his throw could still hit. NOT every open rail: the maple hall's gallery rail stays a wall to these,
+ *  for the user approved that fight as it is. Nobody who WALKS asks this: a guard keeps him on the stair. */
+export const isStairGuard = (s: Solid): boolean => s.tag === 'watch-guard' && !!s.openRail;
 
 /** Chest point of an actor: where reticles, shurikens and sight lines aim (60 % of the body height). */
 export function chestOf(a: Actor): Vec3 {
@@ -41,7 +48,7 @@ export function pickLockTarget(ctx: SimContext, player: Actor, view: View, exclu
     if (dist > COMBAT.lockRange) continue;
     const ang = angleTo(view.cameraPos, view.aimDir, chest);
     if (ang > COMBAT.lockMaxAngle) continue;
-    if (!ctx.physics.lineOfSight(origin, chest)) continue;
+    if (!ctx.physics.lineOfSight(origin, chest, isStairGuard)) continue;
     // strictly by angle; distance only separates genuinely equal angles (never trades angle for nearness)
     if (ang < bestAngle - 1e-9 || (Math.abs(ang - bestAngle) <= 1e-9 && dist < bestDist)) {
       bestAngle = ang;
@@ -59,7 +66,7 @@ export function pickLockTarget(ctx: SimContext, player: Actor, view: View, exclu
 export function lockStillValid(player: Actor, target: Actor): boolean {
   return target.alive() && len3(sub3(chestOf(target), chestOf(player))) <= COMBAT.lockBreakRange;
 }
-export const lockVisible = (ctx: SimContext, player: Actor, target: Actor): boolean => ctx.physics.lineOfSight(chestOf(player), chestOf(target));
+export const lockVisible = (ctx: SimContext, player: Actor, target: Actor): boolean => ctx.physics.lineOfSight(chestOf(player), chestOf(target), isStairGuard);
 
 /**
  * SOFT TARGET for a melee attack when nothing is locked: the living hostile within `range` (chest to chest) and
@@ -112,7 +119,7 @@ export function aimPoint(ctx: SimContext, view: View, playerChest: Vec3): Vec3 {
   const along = Math.max(0, dot3(sub3(playerChest, view.cameraPos), view.aimDir));
   const start = { x: view.cameraPos.x + view.aimDir.x * along, y: view.cameraPos.y + view.aimDir.y * along, z: view.cameraPos.z + view.aimDir.z * along };
   const end = { x: view.cameraPos.x + view.aimDir.x * COMBAT.aimRange, y: view.cameraPos.y + view.aimDir.y * COMBAT.aimRange, z: view.cameraPos.z + view.aimDir.z * COMBAT.aimRange };
-  const hit = ctx.physics.raycast(start, end);
+  const hit = ctx.physics.raycast(start, end, isStairGuard); // (his throw flies through the guard: so does the aim)
   return hit ? hit.point : end;
 }
 
@@ -131,7 +138,7 @@ export function throwDirection(ctx: SimContext, player: Actor, origin: Vec3, vie
       const chest = chestOf(a);
       if (len3(sub3(chest, origin)) > COMBAT.aimRange) continue;
       const ang = angleTo(view.cameraPos, view.aimDir, chest);
-      if (ang <= bestAng && ctx.physics.lineOfSight(origin, chest)) {
+      if (ang <= bestAng && ctx.physics.lineOfSight(origin, chest, isStairGuard)) {
         bestAng = ang;
         goal = chest;
       }
@@ -236,7 +243,7 @@ function throwScore(ctx: SimContext, player: Actor, origin: Vec3, view: View, ra
   _chest.x = cx;
   _chest.y = cy;
   _chest.z = cz;
-  if (_needSight && !ctx.physics.lineOfSight(origin, _chest)) return Infinity;
+  if (_needSight && !ctx.physics.lineOfSight(origin, _chest, isStairGuard)) return Infinity;
   _tier = tier;
   _dist = dist;
   return score;

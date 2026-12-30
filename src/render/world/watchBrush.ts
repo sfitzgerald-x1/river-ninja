@@ -14,6 +14,8 @@ export class WatchBrush {
   private readonly rgb:number[]=[];
   private readonly faces:number[]=[];
   private readonly colors=new Map<string,T.Color>();
+  // Dry dye (29) doesn't acquire the amber emission of red paper (21).
+  finish:21|29=21;
 
   private mark([x,y,z]:Point,color:string,light:number) {
     let tint=this.colors.get(color);
@@ -22,7 +24,7 @@ export class WatchBrush {
     // Finish 5 + rim bit: the wash's existing dry tint. Keep the autumn
     // colours and paper lamps even above the cliff's snow line.
     const k=255*light;
-    this.rgb.push(Math.min(255,Math.round(tint.r*k)),Math.min(255,Math.round(tint.g*k)),Math.min(255,Math.round(tint.b*k)),21);
+    this.rgb.push(Math.min(255,Math.round(tint.r*k)),Math.min(255,Math.round(tint.g*k)),Math.min(255,Math.round(tint.b*k)),this.finish);
     return this.xyz.length/3-1;
   }
 
@@ -31,6 +33,36 @@ export class WatchBrush {
     this.mark(b,color,light);this.mark(c,color,light);
     this.faces.push(i,i+1,i+2);
     if(d) this.faces.push(i,i+2,this.mark(d,color,light));
+  }
+
+  /** The vein is shared by the two sides of a folded ivy blade. */
+  blade(c:string,value:number,vein:Point,rim:Point[]) {
+    const i=this.mark(vein,c,value*1.43);
+    for(const [k,p] of rim.entries()) {
+      this.mark(p,c,value*(k===0?.38:k<5?1.14:.58));
+      this.faces.push(i,i+k+1,i+(k+1)%rim.length+1);
+    }
+  }
+
+  /** One low point of light behind a pane of rice paper. */
+  pane(center:Point,rim:Point[]) {
+    const i=this.mark(center,'#ffda83',1.13);
+    for(const [j,p] of rim.entries()) {
+      this.mark(p,j<2?'#b96c38':'#7b3924',1);
+      this.faces.push(i,i+j+1,i+(j+1)%rim.length+1);
+    }
+  }
+
+  /** Consecutive arcs share a bed. Cap the innermost one once. */
+  bands(rows:[string,Point[]][]) {
+    const n=rows[0][1].length;
+    for(const [j,[c,arc]] of rows.entries()) {
+      for(let i=0;i<n;i++) {
+        const k=this.mark(arc[i],c,i%2?.87:1.09);
+        if(i&&j)this.faces.push(k-n-1,k-n,k,k-n-1,k,k-1);
+        if(i>1&&j===rows.length-1)this.faces.push(k-i,k-1,k);
+      }
+    }
   }
 
   /** Closed prism. Both profiles wind counterclockwise looking at the end
@@ -60,7 +92,7 @@ export class WatchBrush {
       const r=width/2,h=height/2;
       return [corner(-r,-h),corner(r,-h),corner(r,h),corner(-r,h)];
     };
-    this.prism(color,end(a),end(b));
+    this.prism(color,end(a),end(b),1,this.near||this.finish!==29?'both':'none');
   }
 
   disc(x:number,z:number,r:number,low:number,high:number,c:string,n:number,caps:'both'|'top'|'base'|'none'='both') {

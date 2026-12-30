@@ -6,7 +6,7 @@
 // reused context object.
 import type { Actor, InputState, SimContext } from '../../core/contract';
 import type { Vec3 } from '../../core/math';
-import { chestOf, pickThrowTarget, throwAim } from '../shared/targeting';
+import { chestOf, isStairGuard, pickThrowTarget, throwAim } from '../shared/targeting';
 import { COMBAT, PHANTOM } from '../shared/tuning';
 import { beyond } from './lockOn';
 
@@ -51,7 +51,7 @@ export class AutoAim {
    * null (straight along the aim).
    */
   intended(ctx: SimContext, origin: Vec3, lock: Actor | null): Actor | null {
-    if (lock && lock.alive() && ctx.physics.lineOfSight(origin, chestOf(lock))) return lock;
+    if (lock && lock.alive() && ctx.physics.lineOfSight(origin, chestOf(lock), isStairGuard)) return lock;
     return this.target && this.target.alive() ? this.target : null;
   }
 

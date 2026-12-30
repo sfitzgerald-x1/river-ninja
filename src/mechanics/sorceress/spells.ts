@@ -5,7 +5,7 @@ import type { Vec3 } from '../../core/math';
 import { boxCenter, closestPointOnBox, dist3, forwardFromYaw, norm3, rightFromYaw, segmentBoxT } from '../../core/math';
 import { deliverHit, isThrownHit, makeHit, type HitResultEx, type MechanicsHitInfo } from '../shared/damage';
 import { hostileTo } from '../shared/hitbox';
-import { chestOf } from '../shared/targeting';
+import { chestOf, isStairGuard } from '../shared/targeting';
 import { SORCERER } from '../sorcerer/spells';
 
 /** Her numbers. (* = a first guess; a count decides) */
@@ -208,7 +208,7 @@ export class Light implements ProjectileLike {
     const u = this.dir();
     const d = { x: u.x * step, y: u.y * step, z: u.z * step };
     const next = { x: this.pos.x + d.x, y: this.pos.y + d.y, z: this.pos.z + d.z };
-    const wall = step > 0 ? ctx.physics.raycast(this.pos, next) : null;
+    const wall = step > 0 ? ctx.physics.raycast(this.pos, next, isStairGuard) : null;
     if (this.touch(ctx, d, wall ? wall.t : 1)) return;
     if (wall) {
       // (a solid stops it for good, both ways)
@@ -240,7 +240,7 @@ export class Light implements ProjectileLike {
         const ht = segmentBoxT(this.pos, d, body, L.radius);
         if (ht < 0 || ht > t || (first && ht === t)) continue;
         const at = { x: this.pos.x + d.x * ht, y: this.pos.y + d.y * ht, z: this.pos.z + d.z * ht };
-        if (!ctx.physics.lineOfSight(at, closestPointOnBox(body, at)) && !ctx.physics.lineOfSight(at, boxCenter(body))) continue;
+        if (!ctx.physics.lineOfSight(at, closestPointOnBox(body, at), isStairGuard) && !ctx.physics.lineOfSight(at, boxCenter(body), isStairGuard)) continue;
         first = a;
         t = ht;
       }
@@ -297,7 +297,7 @@ export function burst(ctx: SimContext, ownerId: number, centre: Vec3): number {
     const body = a.bounds();
     const near = closestPointOnBox(body, centre);
     if (dist3(near, centre) > B.radius) continue;
-    if (!ctx.physics.lineOfSight(centre, chestOf(a)) && !ctx.physics.lineOfSight(centre, { x: a.pos.x, y: body.max.y - 0.1, z: a.pos.z })) continue;
+    if (!ctx.physics.lineOfSight(centre, chestOf(a), isStairGuard) && !ctx.physics.lineOfSight(centre, { x: a.pos.x, y: body.max.y - 0.1, z: a.pos.z }, isStairGuard)) continue;
     if (deliverHit(ctx, a, makeHit({ id: ownerId, pos: centre }, a, { kind: 'enemyFire', damage: B.damage, knockback: B.knockback, from: centre })).applied) n++;
   }
   return n;

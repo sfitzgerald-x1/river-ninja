@@ -38,7 +38,7 @@ import { bossHoldsAlliesAt, classVariance, isEnemyActor, type AlertReason, type 
 import { applyGravity, isUnstandableTop, offTrunkTop } from '../shared/kinematics';
 import { inFrame, canHear, canSee, detectionRate, isPhased, isStealthAttempt } from '../shared/perception';
 import { bodyNearby } from '../shared/rest';
-import { chestOf, yawToward } from '../shared/targeting';
+import { chestOf, isStairGuard, yawToward } from '../shared/targeting';
 import { AMBUSH, DROP, NINJA, STEALTH } from '../shared/tuning';
 import { CLOSE, FLIGHT, Ground, isSorcerer, SORCERER, SORCERER_AI } from '../sorcerer';
 import { Crossing } from '../sorcerer/flight';
@@ -675,7 +675,7 @@ export class SorceressActor implements EnemyActor, PressureArcher {
     const awake = this.aware === 'alert' || this.aware === 'searching';
     // (from her balcony she looks out over the whole court; down on the ground she is a red ninja's eyes until she is roused)
     const range = awake ? SORCERESS.sight : this.stage === 'perch' ? SORCERESS.perch.range : NINJA.visionRange;
-    const s = canSee(ctx, this, p, { range, halfAngleDeg: NINJA.visionHalfAngleDeg, upDeg: awake ? 90 : NINJA.visionUpDeg, downDeg: awake ? 90 : NINJA.visionDownDeg, eyeHeight: NINJA.eyeHeight });
+    const s = canSee(ctx, this, p, { range, halfAngleDeg: NINJA.visionHalfAngleDeg, upDeg: awake ? 90 : NINJA.visionUpDeg, downDeg: awake ? 90 : NINJA.visionDownDeg, eyeHeight: NINJA.eyeHeight }, isStairGuard);
     this.heard = canHear(this.pos, p) && !edgeBetween(ctx, this, p);
     if (s.seen) {
       this.seen = true;
@@ -1101,7 +1101,7 @@ export class SorceressActor implements EnemyActor, PressureArcher {
     }
     const seeksUp = this.balcony || this.indoors;
     // OffscreenTells projects the source 1.2 m above her feet. No early cast behind a wall or in a clipped frame.
-    if (!seeksUp || !p || !this.seen || !ctx.input.fovY || !ctx.input.aspect || !ctx.physics.lineOfSight(this.mirror(), chestOf(p))
+    if (!seeksUp || !p || !this.seen || !ctx.input.fovY || !ctx.input.aspect || !ctx.physics.lineOfSight(this.mirror(), chestOf(p), isStairGuard)
         || inFrame(ctx.input, { ...this.pos, y: this.pos.y + 1.2 })) this.outsideSince = Infinity;
     else if (this.outsideSince === Infinity) this.outsideSince = ctx.time;
     if (this.dead) {
@@ -1168,7 +1168,7 @@ export class SorceressActor implements EnemyActor, PressureArcher {
         if (inHall && !this.galleryPlayerInHall) this.galleryOutFor = 0;
         this.galleryPlayerInHall = inHall;
         const farOrBelow = !inHall || p!.pos.y < this.gallery.at.y - 1.5;
-        const out = farOrBelow && (!p?.alive() || distXZ(this.pos, p.pos) > SORCERESS.sight || !ctx.physics.lineOfSight(this.mirror(), chestOf(p)));
+        const out = farOrBelow && (!p?.alive() || distXZ(this.pos, p.pos) > SORCERESS.sight || !ctx.physics.lineOfSight(this.mirror(), chestOf(p), isStairGuard));
         this.galleryOutFor = out ? this.galleryOutFor + dt : 0;
         if (this.galleryOutFor >= 6.0 - 1e-6) {
           this.beginGalleryFlight(ctx, 'back');
@@ -1461,7 +1461,7 @@ export class SorceressActor implements EnemyActor, PressureArcher {
     this.answers = this.answers.filter((t) => ctx.time - t <= SORCERER_AI.answerFor);
     const sheltered = nearShrine(ctx.level, P, ARCHER_AI.noDraw.shrineR, ARCHER_AI.noDraw.shrineDy);
     if (sheltered && !this.answers.length) return no('shrine');
-    if (!ctx.physics.lineOfSight(this.mirror(), chestOf(p)) || !ctx.physics.lineOfSight(chestOf(p), { x: this.pos.x, y: this.pos.y + SORCERESS.mirror.up, z: this.pos.z })) return no('line');
+    if (!ctx.physics.lineOfSight(this.mirror(), chestOf(p), isStairGuard) || !ctx.physics.lineOfSight(chestOf(p), { x: this.pos.x, y: this.pos.y + SORCERESS.mirror.up, z: this.pos.z }, isStairGuard)) return no('line');
     const inPic = up && this.indoors ? inFrame(ctx.input, { ...this.pos, y: this.pos.y + 1.2 }) : wholeOnScreen(ctx, this.pos);
     const crampedAfter = this.tune?.fastStall ? 4.5 : SORCERESS.cramped.after;
     const upWait = this.tune?.fastUp ? 1.0 : 3.0;
@@ -1633,7 +1633,7 @@ export class SorceressActor implements EnemyActor, PressureArcher {
       for (const y of yTop > fy + 1.2 ? [yTop, fy + 1.0] : [yTop]) {
         const c = { x, y, z };
         if (ctx.physics.querySolids(bodyBox({ pos: c, radius: R, height: H })).length > 0) continue;
-        if (!ctx.physics.lineOfSight({ x, y: y + SORCERESS.mirror.up, z }, chestP)) continue;
+        if (!ctx.physics.lineOfSight({ x, y: y + SORCERESS.mirror.up, z }, chestP, isStairGuard)) continue;
         if (!c2) c2 = c;
         if (wholeOnScreen(ctx, c)) { c1 = c; break; }
         const cam = ctx.input.cameraPos;
@@ -1745,7 +1745,7 @@ export class SorceressActor implements EnemyActor, PressureArcher {
         // (floor under the whole of her, not only under her middle)
         if ([[R, 0], [-R, 0], [0, R], [0, -R]].some(([a, b]) => Math.abs(under(x + a, z + b) - y) > 0.3)) continue;
         if ((ctx.physics.waterAt(x, z)?.depth ?? 0) > 0.05 || !this.fits(ctx, to)) continue;
-        if (!ctx.physics.lineOfSight({ x, y: to.y + SORCERESS.mirror.up, z }, { x: P.x, y: P.y + 1, z: P.z }) || !wholeOnScreen(ctx, to)) continue;
+        if (!ctx.physics.lineOfSight({ x, y: to.y + SORCERESS.mirror.up, z }, { x: P.x, y: P.y + 1, z: P.z }, isStairGuard) || !wholeOnScreen(ctx, to)) continue;
         const c = Math.abs(f.x * u.x + f.z * u.z) * 3 + Math.abs(r - S.about) * 0.5 + this.rng.next() * 0.5;
         if (c >= least) continue;
         least = c;
@@ -1977,7 +1977,7 @@ export class SorceressActor implements EnemyActor, PressureArcher {
     return clamp(py + 0.3 - (this.floor(ctx, x, z) + SORCERER.height), 0, 4.5);
   }
   private sees(ctx: SimContext, x: number, z: number, P: Vec3): boolean {
-    return ctx.physics.lineOfSight({ x, y: this.floor(ctx, x, z) + SORCERER.height + this.indoorRaise(ctx, x, z, P.y) + SORCERESS.mirror.up, z }, { x: P.x, y: P.y + 1, z: P.z });
+    return ctx.physics.lineOfSight({ x, y: this.floor(ctx, x, z) + SORCERER.height + this.indoorRaise(ctx, x, z, P.y) + SORCERESS.mirror.up, z }, { x: P.x, y: P.y + 1, z: P.z }, isStairGuard);
   }
   /** Clear spell flight from hovering at (x, z) to P's chest (center + ±0.35 m jamb clearance); returns rays cast (<= 4). */
   private clearFlight(ctx: SimContext, x: number, z: number, P: Vec3): { ok: boolean; rays: number } {
