@@ -17,7 +17,7 @@ import { FoliageFade, TREE_NEAR } from './foliageFade';
 import { crownCut, crownEnd, crownShadow, crownWidth, reduceCrown, summerCards, thinMaple } from './crown';
 import type { Heightfield } from '../../core/terrain';
 import { tuckPine } from './treeLeader';
-import { ForkStand, type Fork } from './forkWood';
+import { ForkStand, fanUnit, type Fork } from './forkWood';
 
 export interface Sapling {
   kind: 'pine' | 'blossom' | 'maple' | 'summer';
@@ -83,7 +83,7 @@ class Tier {
   private remaining=0;
   constructor(readonly meshes:T.InstancedMesh[], capacity:number,private readonly keep?:Set<T.Matrix4>) {
     this.slots=new Array(capacity);
-    // Keep the original wood for reflections, shadows, the great cherries
+    // Keep the original wood for reflections, shadows, the campfire cherry
     // and the den, but don't draw it on top of the joined colour surface.
     if(keep) {
       this.original=meshes.find(m=>!(m.material as T.Material).alphaTest);
@@ -330,6 +330,13 @@ export class Forest {
         m.elements[4]=stem.elbow.x*.35/sakuraFork; m.elements[6]=stem.elbow.z*.35/sakuraFork;
         m.elements[12]+=.65*stem.elbow.x; m.elements[14]+=.65*stem.elbow.z;
         fade?.cherries.plant(stem,m,kit.variants.get(key)?.[0]?.tufts);
+        if(fade && kit.variants.get(key)?.some(p=>!p.material.alphaTest && p.geometry.hasAttribute('crownTarget'))) {
+          // Keep the exact translation CherryScreens compares with openCherry.
+          const pose=matrix.clone().scale(new T.Vector3().setScalar(10*fanUnit)).copyPosition(m);
+          stem.joined=true;
+          if(!forks.has(key))forks.set(key,[]);
+          forks.get(key)!.push({stem,pose,anchor:matrix,low:false});
+        }
         groups.get(key)!.push({matrix:m,anchor:matrix,stem,kind});
         continue;
       }
@@ -416,12 +423,21 @@ export class Forest {
           [1.93,9.2,5.8,8.4,4.18,0],
           [-1.93,9.2,6.5,8.4,-4.68,0],
         ];
+        const wood=parts.find(p=>!p.material.alphaTest && p.geometry.hasAttribute('crownTarget'));
+        const pose=new T.Matrix4().makeScale(3.3,3.3,3.3).setPosition(x,stem.top-.39,z);
+        const grafts:T.Matrix4[]=[];
         for(const [turn,width,rise,depth,dx,dz] of limbs) {
           const m=matrix.clone().multiply(new T.Matrix4().makeRotationY(turn));
           m.scale(new T.Vector3(width,rise,depth));
           m.elements[4]=dx*scale; m.elements[6]=dz*scale;
           m.setPosition(x-cut*dx*scale,stem.top-.39-cut*rise*scale,z-cut*dz*scale);
           groups.get(key)!.push({matrix:m,anchor:matrix,stem,kind});
+          grafts.push(pose.clone().invert().multiply(m));
+        }
+        if(tag==='great-tree' && fade && wood) {
+          stem.joined=true;
+          const stand=new ForkStand([{stem,anchor:matrix,pose,low:false}],grafts,wood.geometry,fade,'great');
+          this.forks.push(stand);this.meshes.push(...stand.meshes);
         }
         continue;
       }
@@ -461,11 +477,12 @@ export class Forest {
       const stems=forks.get(key);
       if(stems) {
         const wood=parts.find(p=>!p.material.alphaTest)!;
-        const limbs=profiles.get(key.replace(/^Summer_/, 'Maple_'))!.limbs;
-        const joined=new ForkStand(stems,limbs,wood.geometry,fade!);
+        const fan=key.startsWith('sakura-')?(key.startsWith('sakura-wall')?'wall':'trail'):undefined;
+        const limbs=fan?[]:profiles.get(key.replace(/^Summer_/, 'Maple_'))!.limbs;
+        const joined=new ForkStand(stems,limbs,wood.geometry,fade!,fan);
         this.forks.push(joined);this.meshes.push(...joined.meshes);
       }
-      const keep=stems?new Set(rows.filter(r=>!r.stem.joined).map(r=>r.matrix)):undefined;
+      const keep=rows.some(r=>r.stem.joined)?new Set(rows.filter(r=>!r.stem.joined).map(r=>r.matrix)):undefined;
       const batch = (tier:'near'|'mid'|'far'|'shadow') => new Tier(parts.map(({ geometry, material, reduced, shadow }) => {
         const shape=tier==='shadow' ? shadow ?? geometry : tier==='far' ? reduced! : geometry;
         const mesh = new T.InstancedMesh(shape, material, rows.length);

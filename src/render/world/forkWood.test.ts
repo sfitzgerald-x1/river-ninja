@@ -1,6 +1,33 @@
 import {it, expect} from 'vitest';
 import * as T from 'three';
-import { forkWood } from './forkWood';
+import { forkWood, cherryWood } from './forkWood';
+import { sakura } from './sakura';
+
+it('welds every spoke of all six cherry fans while retaining the original tips and reduced handoff',()=>{
+  for(const wall of [false,true]) for(let i=1;i<=3;i++) {
+    const {branch}=sakura(791+i,wall);
+    reduceCrown(branch,false,{fullCherry:true});
+    const {geometry,far}=cherryWood(branch,[],wall);
+    const {section,position,crownTarget}=geometry.attributes;
+    const arms=wall?10:8;
+    for(const idx of [geometry.index!.array,far]) {
+      const edges=new Map<number,number>(), n=section.count;
+      for(let j=0;j<idx.length;j+=3) for(let k=0;k<3;k++) {
+        const a=idx[j+k],b=idx[j+(k+1)%3];
+        if(section.getZ(a)!==13 || section.getZ(b)!==13) continue;
+        const key=a*n+b;
+        edges.set(key,(edges.get(key)??0)+1);
+      }
+      expect(edges.size).toBe((14+2*(arms-1))*2);
+      for(const [key,v] of edges) {
+        expect(v).toBe(1);
+        expect(edges.get(key%n*n+Math.floor(key/n))).toBe(1);
+      }
+    }
+    expect(far.length).toBeLessThan(geometry.index!.count/3);
+    for(const a of [position,crownTarget,geometry.attributes.normal]) expect([...a.array].every(Number.isFinite)).toBe(true);
+  }
+});
 import { sprig } from './sprig';
 import { hardwood } from './treeFit';
 import { reduceCrown, thinMaple } from './crown';
