@@ -280,6 +280,17 @@ const bark=`
     wet=vec3(1.12,.76,.65)*umber*(.83+.31*split+.13*veins);
   }
   outgoingLight=wet*(.28+.79*smoothstep(.05,.82,rim))*(.8+.29*min(1.,outgoingLight.g));
+  #if !defined(INK_SAKURA) && !defined(INK_GREAT_FORK)
+    // The crown shades the limbs of ordinary three-spray hardwoods. The shared rim is y=0
+    // in this space on both tiers. Keep the wash still when the camera moves.
+    vec3 crown=inkPos*17.;
+    vec2 w=crown.xz+vec2(.34,-.23)*crown.y;
+    float pool=sin(w.x*1.64+.71*w.y+phase)+.81*cos(2.13*w.y-.53*w.x);
+    float openSky=smoothstep(.14,1.55,pool);
+    float cover=smoothstep(-.54,1.36,crown.y+.19*pool);
+    float underside=smoothstep(-.71,.63,-grainNormal.y);
+    outgoingLight*=1.-cover*(.455+.33*underside-.36*openSky)*vec3(.97,1.,.93);
+  #endif
 `;
 
 export interface Fork {
