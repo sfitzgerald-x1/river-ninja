@@ -19,7 +19,7 @@
 // lookout 5 and the sixth flight. Nothing bars the gap: a sprinting double jump may well carry somebody over it.
 //
 // EACH LOOKOUT HAS A ROOF on two slim posts, 3.5 m over its floor: open to shoot from between the cover and the roof. The stair has posts along its
-// outer edge and corbels under it, and between the posts A GUARD (the user, 29 Dec: "its really easy to fall off going up the stairs, which isnt necessary"):
+// outer edge and corbels under it, and along that edge A GUARD (the user, 29 Dec: "its really easy to fall off going up the stairs, which isnt necessary"):
 // thin stakes, one every half metre (one long upright box along a curve would stand in the stair). It holds a body and lets sight and arrows through; whoever
 // wants to go over it jumps. The walk round the break has none, nor have the two ways up the outside.
 //
@@ -78,9 +78,9 @@ export const WATCH_V2 = {
   /** its ids: from the first down to the last */
   firstId: -4000,
   lastId: -4499,
-  /** the guard's own (the tower's first five hundred were not enough) */
+  /** the guard's and the strips' (the tower's first five hundred were not enough) */
   guardFirstId: -5300,
-  guardLastId: -5449,
+  guardLastId: -5599,
   ground: 50.6,
   /** the feet of the shaft and of the closed first flight: under the lowest ground there */
   foot: 49.9,
@@ -108,14 +108,21 @@ export const WATCH_V2 = {
   landing: { half: 2, thick: 0.35, lastIn: 10.3, lastMid: 12.7 },
   /** a lookout: `deep` m out from its landing, low cover on its three open sides */
   bay: { deep: 2.2, cover: 0.9, wall: 0.3 },
+  /** a strip buried in a lookout's cover, from its inner face to `in1` m behind it and `under` its top (up to the very top it would shed whoever stands on the cover). The player's motor looks 5 cm ahead for what he is about to vault and leaves it
+   *  if anything there forbids it: nobody swings himself over the cover by running against it, and a jump still goes over. Nobody touches the strip, sees it or loses room to it; the
+   *  cover itself stays one to stand on and to hold on to, from outside too */
+  core: { in0: 0, in1: 0.045, under: 0.005 },
   /** a lookout's roof: its underside `head` m over the floor, `over` m out past the lip and the sides; its posts, `post` square, stand on the cover.
    *  `strut`: the block under each bracket, `inset` m in from the landing's edge */
   bayRoof: { head: 3.5, thick: 0.25, over: 0.15, post: 0.2, strut: { inset: 0.6, long: 0.6, deep: 0.5 } },
   /** the stair's outer posts (`n` a flight, their middles `at` m out from the steps' middles) and the corbels under it (`n` a flight) */
-  rail: { n: 5, at: 1.42, side: 0.16, height: 0.95, under: 0.3 },
-  /** the guard between the posts, on their line: `thick` across it, `height` over the tread he stands on there, `under` that tread; one every `pace` m at most: a body is 0.7 wide.
-   *  `beside`: how far inside the posts' line the middle of a body is that leans on it */
-  guard: { thick: 0.08, height: 0.95, under: 0.6, pace: 0.5, beside: 0.42 },
+  /** `at`: just behind the guard's stakes, which can't be vaulted, or whoever runs at a post swings himself over both; `lowAt` for the treads under `low`, where there's hardly a drop and the
+   *  ronin steps off to the side */
+  rail: { n: 5, at: 1.58, lowAt: 1.42, low: 53, side: 0.16, height: 0.95, under: 0.3 },
+  /** the guard: stakes `thick` square, their middles `at` m from the steps' middles (at the treads' very edge: no rim is left outside for his feet, and whoever comes down on their
+   *  tops slides inward), one every `pace` m at most (a body is 0.7 wide), `height` over the tread he stands on there, `under` that tread; `beside`: how far inside them the middle of a
+   *  body is that leans on them. `low`: none where the stair is less than this over the meadow; `clear`: none on the inner side where the gap to the shaft is narrower; `innerTo`: nor over this tread */
+  guard: { at: 1.52, thick: 0.08, height: 0.95, under: 0.6, pace: 0.5, beside: 0.42, low: 1.2, clear: 0.4, innerTo: 76.5 },
   corbel: { n: 3, at: 0.3, side: 0.7, deep: 0.4 },
   /** the fallen flight (`flight`: its number from 0). `u` out from the axis and `v` along the stair's way are lookout 4's (north and west).
    *  `stub`: how far the two broken treads stand out from the landings' ends.
@@ -161,6 +168,7 @@ export const WATCH_V2 = {
   /** posts of the rim, `side` square, their middles on `r`; none within `gap` m of the middle of the way in from the stair.
    *  `flat`: up to here from a side's middle the rim is as good as straight, one long piece */
   parapet: { r: 10.4, side: 0.4, height: 0.55, gap: 1.9, flat: 1.39 },
+  parapetHold: 2.9,
   well: { r: 1.5, height: 0.8 },
   /** the roof's round posts: at most 0.4 m thick (the Lead), so that they hide little of the fight between them */
   posts: { n: 8, at: 6.5, r: 0.2 },
@@ -375,7 +383,9 @@ export function watchV2Pieces(): WatchPiece[] {
   for (const { holds } of watchV2Routes()) for (const h of holds) out.push(...h.pieces);
   out.push(...brokenFlight(), ...lookoutRoofs(), ...stairRail(), ...waterworks());
   // (last, so that every older piece keeps its id)
-  out.push(...stairGuard());
+  out.push(...stairGuard(), ...coverCores());
+  for (const p of out) if (p.tag === T.parapet && !byCornice(p.box)) p.slideTop = true;
+  out.push(...parapetCores(out));
   return out;
 }
 
@@ -426,45 +436,80 @@ function stairRail(): WatchPiece[] {
   return watchV2Flights().flatMap(({ steps }, k) => {
     if (k === W.broken.flight) return [];
     const some = (n: number): Vec3[] => Array.from({ length: n }, (_, j) => steps[Math.floor(((j + 0.5) * steps.length) / n)]);
-    const posts = some(Q.n).map((p) => block(p, Math.hypot(p.x - W.x, p.z - W.z) + Q.at, Q.side, k ? p.y - S.thick - Q.under : W.foot, p.y + Q.height, T.rail));
+    const posts = some(Q.n).map((p) => block(p, Math.hypot(p.x - W.x, p.z - W.z) + (p.y < Q.low ? Q.lowAt : Q.at), Q.side, k ? p.y - S.thick - Q.under : W.foot, p.y + Q.height, T.rail));
     const corbels = k ? some(C.n).map((p) => block(p, drumAt(p.y - S.thick - C.deep) + C.at, C.side, p.y - S.thick - C.deep, p.y - S.thick, T.bracket)) : [];
     return [...posts, ...corbels];
   });
 }
 
-/** THE GUARD along the outer edge of the standing flights, and across the strip of a landing's end that the flight above it leaves open (it winds round a
- *  thinner drum, so it is narrower outside). `openRail`: sight, arrows and his shurikens pass; `slideTop`: no hold and no vault, or he would swing himself over it by running against it. */
+/** THE GUARD along the edges of the standing flights he can step off: the outer one, and the last flight's inner one, which swings clear of the shaft; and across the strip of a landing's
+ *  end that the flight above it leaves open (it winds round a thinner drum, so it is narrower outside), and the last landing's far end. `openRail`: sight, arrows and his shurikens pass; `slideTop`: no hold and no vault,
+ *  or he would swing himself over it by running against it. */
 function stairGuard(): WatchPiece[] {
-  const { guard: Q, rail: P, stair: S, landing: L } = W;
+  const { guard: Q, stair: S, landing: L } = W;
   const piece = (box: Box3): WatchPiece => ({ box, material: 'wood', tag: T.guard, climbable: false, openRail: true, slideTop: true });
-  return watchV2Flights().flatMap(({ steps, line: middle }, k) => {
-    if (k === W.broken.flight) return [];
-    const out = (p: Vec3, by: number): XZ => { const d = Math.hypot(p.x - W.x, p.z - W.z); return { x: p.x + ((p.x - W.x) * by) / d, z: p.z + ((p.z - W.z) * by) / d }; };
-    // the edge from the landing behind it (the first flight's from its first step) to the last step, and the pieces' middles evenly along it
-    // (square to the stair, not straight out from the axis: the last flight swings out from under the gallery)
-    const way = [...(k ? [middle[0]] : []), ...steps.slice(k ? 0 : 1)];
-    const line = way.map((p, i): XZ => {
-      const a = way[Math.max(0, i - 1)], b = way[Math.min(way.length - 1, i + 1)], d = Math.hypot(b.x - a.x, b.z - a.z), n = { x: (b.z - a.z) / d, z: (a.x - b.x) / d };
-      const by = n.x * (p.x - W.x) + n.z * (p.z - W.z) < 0 ? -P.at : P.at;
-      return { x: p.x + n.x * by, z: p.z + n.z * by };
+  /** stakes along one edge of the treads `way`, square to the stair, `side` 1 outward, -1 inward; as high as the highest of `steps` a body leaning on them stands on */
+  const row = (way: readonly Vec3[], steps: readonly Vec3[], side: 1 | -1): WatchPiece[] => {
+    const line = way.map((p, i): XZ & { n: XZ } => {
+      const a = way[Math.max(0, i - 1)], b = way[Math.min(way.length - 1, i + 1)], d = Math.hypot(b.x - a.x, b.z - a.z), q = { x: (b.z - a.z) / d, z: (a.x - b.x) / d };
+      const by = (q.x * (p.x - W.x) + q.z * (p.z - W.z) < 0 ? -1 : 1) * side, n = { x: q.x * by, z: q.z * by };
+      return { x: p.x + n.x * Q.at, z: p.z + n.z * Q.at, n };
     });
     const arc = [0];
     for (let i = 1; i < line.length; i++) arc.push(arc[i - 1] + Math.hypot(line[i].x - line[i - 1].x, line[i].z - line[i - 1].z));
-    const length = arc[arc.length - 1], n = Math.ceil(length / Q.pace), pace = length / n;
-    const along = (s: number): XZ => {
-      const i = Math.min(line.length - 1, Math.max(1, arc.findIndex((q) => q >= s - 1e-9))), f = (s - arc[i - 1]) / (arc[i] - arc[i - 1]);
-      return { x: line[i - 1].x + (line[i].x - line[i - 1].x) * f, z: line[i - 1].z + (line[i].z - line[i - 1].z) * f };
-    };
-    const row = Array.from({ length: n }, (_, i): WatchPiece => {
-      const q = along((i + 0.5) * pace);
-      const h = Q.thick / 2;
-      const he = out({ ...q, y: 0 }, -Q.beside), floor = Math.max(...steps.filter((s) => Math.hypot(s.x - he.x, s.z - he.z) <= S.disc).map((s) => s.y));
-      // (the first flight's from the ground up, like its posts: no gap under them)
-      return piece(box3(r3(q.x - h), r3(k ? floor - Q.under : W.foot), r3(q.z - h), r3(q.x + h), r3(floor + Q.height), r3(q.z + h)));
+    const length = arc[arc.length - 1], count = Math.ceil(length / Q.pace), h = Q.thick / 2;
+    return Array.from({ length: count }, (_, k): WatchPiece => {
+      const s = ((k + 0.5) * length) / count, i = Math.max(1, arc.findIndex((q) => q >= s)), f = (s - arc[i - 1]) / (arc[i] - arc[i - 1]), a = line[i - 1], b = line[i];
+      const x = a.x + (b.x - a.x) * f, z = a.z + (b.z - a.z) * f, he = { x: x - (a.n.x + (b.n.x - a.n.x) * f) * Q.beside, z: z - (a.n.z + (b.n.z - a.n.z) * f) * Q.beside };
+      const floor = Math.max(...steps.filter((q) => Math.hypot(q.x - he.x, q.z - he.z) <= S.disc).map((q) => q.y));
+      return piece(box3(r3(x - h), r3(floor < W.landings[0].y ? W.foot : floor - Q.under), r3(z - h), r3(x + h), r3(floor + Q.height), r3(z + h)));
     });
-    if (!k) return row;
+  };
+  return watchV2Flights().flatMap(({ steps, line }, k) => {
+    if (k === W.broken.flight) return [];
+    // (the first flight's from where it is `low` over the meadow: below that a step to the side is a way down, for the ronin as well)
+    const end = line[line.length - 1], out = row([...(k ? [line[0], ...steps] : steps.filter((p) => p.y >= W.ground + Q.low)), end], steps, 1);
+    // the inner side from where a body fits between the treads and the shaft, up to the tread at `innerTo` (stakes beyond it shut the gallery's own people in up there); from the step before it:
+    // along the shaft's ledge he would come in behind the first stake
+    const open = steps.findIndex((p) => Math.hypot(p.x - W.x, p.z - W.z) - S.disc - drumAt(p.y) > Q.clear), inner = open < 0 ? [] : row(steps.slice(Math.max(0, open - 1)).filter((p) => p.y <= Q.innerTo), steps, -1);
+    if (!k) return out;
     const { y, r1 } = W.landings[k - 1], edge = Math.hypot(steps[0].x - W.x, steps[0].z - W.z) + S.disc;
-    return r1 - edge > 0.1 ? [piece(sideBox(k, edge - 0.05, r1, L.half - Q.thick, L.half, y, y + Q.height)), ...row] : row;
+    // (the last landing's far end, where no flight goes on: he would run straight over it)
+    const last = W.landings.length, top = W.landings[last - 1], n = Math.ceil((top.r1 - L.lastIn) / Q.pace);
+    const far = k + 1 < last ? [] : Array.from({ length: n }, (_, i): WatchPiece => {
+      const u = L.lastIn + ((i + 0.5) * (top.r1 - L.lastIn)) / n;
+      return piece(sideBox(last, u - Q.thick / 2, u + Q.thick / 2, L.half - Q.thick, L.half, top.y, top.y + Q.height));
+    });
+    return [...(r1 - edge > 0.1 ? [piece(sideBox(k, edge - 0.05, r1, L.half - Q.thick, L.half, y, y + Q.height))] : []), ...out, ...inner, ...far];
+  });
+}
+
+/** The strips in the lookouts' covers, and in the two ends toward the landing (the captain, 30 Dec: whoever ran out on to a lookout went over its cover and 15 m down, without a jump) */
+function coverCores(): WatchPiece[] {
+  const { bay: B, core: C, landing: L } = W;
+  return W.landings.flatMap(({ y, r1 }, i): WatchPiece[] => {
+    const k = i + 1, lip = r1 + B.deep - B.wall, v = L.half - B.wall;
+    const strip = (u0: number, u1: number, v0: number, v1: number): WatchPiece => core(sideBox(k, u0, u1, v0, v1, y, y + B.cover - C.under));
+    return [strip(lip + C.in0, lip + C.in1, -v, v), ...[-1, 1].flatMap((s) => [
+      strip(r1 + C.in0, lip, s > 0 ? v + C.in0 : -v - C.in1, s > 0 ? v + C.in1 : -v - C.in0),
+      strip(r1 + C.in0, r1 + C.in1, s > 0 ? v + C.in1 : -L.half + C.in0, s > 0 ? L.half - C.in0 : -v - C.in1),
+    ])];
+  });
+}
+/** (`openRail` like the guard, whose tag it carries: whoever aims through that looks through this as well) */
+const core = (box: Box3): WatchPiece => ({ box, material: 'wood', tag: T.guard, climbable: false, openRail: true, slideTop: true });
+
+/** Where the cornice comes in over the gallery's parapet, `parapetHold` m to either side of the north: there it is held on to and stood on */
+const byCornice = ({ min, max }: Box3): boolean => min.z > W.z && Math.abs((min.x + max.x) / 2 - W.x) <= W.parapetHold;
+
+/** THE GALLERY's PARAPET is not vaulted either (116 of 126 who ran against it went 25 m down). Its blocks shed whoever comes down on them (`slideTop`, mostly inward); where the cornice comes
+ *  in they stay as they were, with a strip in their inner face or corner. */
+function parapetCores(all: readonly WatchPiece[]): WatchPiece[] {
+  const { core: C, parapet: Q, gallery: G } = W;
+  return all.filter((p) => p.tag === T.parapet && byCornice(p.box)).map(({ box: { min, max } }): WatchPiece => {
+    const long = max.x - min.x > Q.side + 0.1, west = (min.x + max.x) / 2 < W.x;
+    const [x0, x1] = long ? [min.x, max.x] : west ? [max.x - C.in1, max.x - C.in0] : [min.x + C.in0, min.x + C.in1];
+    return core(box3(r3(x0), G.y, r3(min.z + C.in0), r3(x1), r3(max.y - C.under), r3(min.z + C.in1)));
   });
 }
 

@@ -219,7 +219,7 @@ describe('the fight for the watch (seed 1)', () => {
     const { r, y, standing, least, rim, clear } = gallery();
     expect([r, y]).toEqual([expect.closeTo(10.7, 3), DECK]);
     console.log(`THE GALLERY: floor ${r.toFixed(2)} m in radius at y ${DECK}; m from its middle to what stands on it: ${[...least].map(([tag, m]) => `${tag} ${m.toFixed(2)}`).join(', ')}`);
-    expect(rim.map(([tag]) => tag).sort()).toEqual([T.band, T.parapet].sort());
+    expect(rim.map(([tag]) => tag).sort()).toEqual([T.band, T.guard, T.parapet].sort());
     expect(clear).toBeGreaterThanOrEqual(9.25);
     expect(standing.filter((s) => toSolid(s, spawn(RONIN).pos) < BODY_SIZE.ninja.radius).map(name), `${RONIN}`).toEqual([]);
   });
