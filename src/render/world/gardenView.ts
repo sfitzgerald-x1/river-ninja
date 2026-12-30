@@ -78,6 +78,11 @@ function plantings({grove,stems,village}:Planted) {
       for(const mesh of [stand['near'],stand['far']]) for(const m of stand['transforms']) add(mesh,ball.copy(mesh.geometry.boundingSphere!).applyMatrix4(m));
     for(const {rows,near:full,mid,far} of grove['forest']?.['batches']??[]) for(const tier of [full,mid,far])
       tier?.meshes.forEach((mesh,i)=>{ for(const {matrix} of rows) add(mesh,ball.copy(full.meshes[i].geometry.boundingSphere!).applyMatrix4(matrix)); });
+    // Joined wood refills independently of the petal batches. Test both
+    // tiers against the entire planting, not just the last camera's slots.
+    // Stem.bounds encloses the root, the elbow and every attached spray.
+    for(const stand of grove['forest']?.['forks']??[]) for(const {tree} of stand['data'])
+      for(const mesh of stand.meshes) add(mesh,tree.stem.bounds);
     for(const mesh of [...grove['horizonMeshes'],...stems?.meshes??[]]) for(const stem of grove.stems) add(mesh,stem.bounds);
   }
   if(village) for(const column of village['range']['columns'].values()) for(const cell of column.values()) for(const {key,bound} of cell) {
