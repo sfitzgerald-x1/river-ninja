@@ -54,6 +54,43 @@ it('keeps rooted, individually shaded cherry trees in one light draw per bank',(
   }
 });
 
+it.each([false,true])('shares the three collar edges with the Watch forks, including both overhangs (light %s)',light=>{
+  const terrain=new Heightfield(terrainFromFn(120,490,1,26,40,x=>63+2*(x-130)));
+  const level={paths:[{id:'sakura-maze'}],spawns:{enemies:[]},solids:[],zones:[],forts:[],decor:[]} as unknown as Level;
+  const slopes=mountainside(level,terrain,new WalkingPaths(),light);
+  let forks=0,hanging=0;
+  for(const {geometry:g} of slopes) {
+    const {position:p,fanWash}=g.attributes,index=g.index!;
+    // A trunk and its sprig leader now form one indexed strip of nine
+    // triangular rings. Draw windows may reorder the faces, not the vertices.
+    const edges=new Set<number>();
+    for(let i=0;i<index.count;i+=3)for(let j=0;j<3;j++) {
+      const a=index.getX(i+j),b=index.getX(i+(j+1)%3);
+      if(fanWash.getX(a)===1)edges.add(a*p.count+b);
+    }
+    const segment=(i:number)=>edges.has(i*p.count+i+3);
+    for(let i=0;i+26<p.count;i++) {
+      if(!segment(i)||segment(i-3))continue;
+      let end=i;
+      while(segment(end))end+=3;
+      if(end-i!==24)continue;
+      for(let j=0;j<3;j++) {
+        const a=i+6+j,b=i+6+(j+1)%3;
+        expect(edges.has(a*p.count+b)&&edges.has(b*p.count+a)).toBe(true);
+      }
+      forks++;
+      // The overhanging leaders grow west instead of up. Follow the
+      // full leader, not the first segment which can lean either way.
+      if(p.getX(i+6)-p.getX(end)>Math.abs(p.getY(end)-p.getY(i+6)))hanging++;
+      i+=26;
+    }
+    g.dispose();
+  }
+  slopes[0].material.dispose();
+  expect(forks).toBeGreaterThan(2);
+  expect(hanging).toBe(2);
+});
+
 it('scatters snow trees among maples over 30 m at the pass',()=>{
   const maple=canopy(500,0),snow=canopy(560,1);
   expect(snow).not.toEqual(maple);

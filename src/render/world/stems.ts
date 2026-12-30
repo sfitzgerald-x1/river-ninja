@@ -46,6 +46,8 @@ export class Stem {
     const {min,max}=this.box;
     this.seed=seed;
     this.plateau=tag==='plateau-wood';
+    // The two tall gate columns don't grow, but need their real snow line.
+    if(tag==='forecourt-tree') this.soil=(ground-min.y)/(max.y-min.y);
     // Only the maze raises a short post to 2.2 m to screen a sightline.
     // Legacy valley cherries can have the same height at the crown base.
     if(this.climbable) return;
@@ -130,6 +132,22 @@ function section(shape:number,h:number,a:number,pine:boolean) {
   const bent=shape===2, old=shape===3, t=Math.max(0,-h);
   const flute=Math.sin(5*a+3*t)*.6+Math.sin(8*a-6*t)*.4;
   const rib=Math.max(0,Math.cos(5*a+1.5*t))**4;
+  if(pine && h>=0) {
+    // Four flutes run down from the knee into long, unequal toes. Their
+    // crests land on spokes retained by the eight-sided distant mesh.
+    const crest=(angle:number,power:number)=>Math.max(0,Math.cos(a-angle))**power;
+    const toe=crest(.04,18)+.63*crest(1.55,10)+.91*crest(3.99,24)+.49*crest(5.48,30);
+    const knee=1-T.MathUtils.smoothstep(h,.025,.64);
+    const spread=.13*knee+.50*(1-T.MathUtils.smoothstep(h,0,.243));
+    // The small raised knot swells one flank only. Bow the axis back
+    // through the oval on the other side before meeting the upright.
+    const knot=crest(shape===1?3.08:shape===2?.43:4.69,29)*Math.max(0,1-Math.abs(h-1.17)/.15);
+    const r=.483+.036*Math.cos(2*a+.85*h+shape)+.017*flute+spread*toe+.22*knot;
+    const x=r*Math.cos(a)+.094*Math.sin(3.48*h)*Math.sin(shape*2);
+    const z=r*Math.sin(a)+.078*Math.sin(3.84*h)*Math.cos(shape*2);
+    const k=Math.min(1,(h<.243?1.11:.646)/Math.hypot(x,z));
+    return [k*x,k*z];
+  }
   if(h>=0) {
     const flare=1-T.MathUtils.smoothstep(h,0,.45);
     const shoulder=T.MathUtils.smoothstep(h,1.5,TRUNK_COLUMN_HEIGHT);
@@ -155,7 +173,8 @@ export function bole(forked=false) {
   const n = boleSides;
   const straight:number[]=[], forks:number[]=[];
   const rings = [0,.085,.14,.2,.27,.35,.46,.57,.68,.79,.88,.95,1];
-  const heights=[0,0,.19,.48,.94,1.5,TRUNK_COLUMN_HEIGHT,-.16,-.34,-.52,-.72,-.88,-1];
+  const heights=forked ? [0,0,.19,.48,.94,1.5,TRUNK_COLUMN_HEIGHT,-.16,-.34,-.52,-.72,-.88,-1] :
+    [0,0,.103,.243,.56,.98,1.17,1.29,1.5,TRUNK_COLUMN_HEIGHT,-.27,-.68,-1];
   if (!forked) rings.push(1.035,1.065,1.1,1.14);
   for (const [j,y] of rings.entries()) {
     const t = Math.min(1,y), tip = (y-t)/.14;
@@ -203,12 +222,12 @@ export function bole(forked=false) {
   return geometry.setIndex(indices);
 }
 
-// Conifers. Retain the root flare, full-width ring at 1.5 m and shoulder at
-// 1.8 m, then follow the bends above. Reuse the near attributes and cap centres.
+// Conifers. Keep all four toes, shoulder, knot and the start of the taper.
+// Reuse the near attributes and cap centres.
 function distantBole(near: T.BufferGeometry) {
   const g = new T.BufferGeometry(), indices: number[] = [];
   for (const name in near.attributes) g.setAttribute(name, near.attributes[name]);
-  const rings = [0,1,3,5,6,7,8,9,10,11,12,16];
+  const rings = [0,1,3,4,5,6,8,9,10,11,12,16];
   const bottom = near.attributes.position.count - 2, top = bottom + 1, rim = bottom - boleSides;
   const step = boleSides / 8;
   for (let i = 0; i < boleSides; i += step) {

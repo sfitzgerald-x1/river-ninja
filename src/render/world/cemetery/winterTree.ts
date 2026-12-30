@@ -16,7 +16,7 @@ export function winterTree(pos:Vec3,field:T.Texture,height=21,radius=1.32) {
   const stature=height/14, girth=radius/.9;
   const r=new Rng(785), points:number[]=[], colors:number[]=[], indices:number[]=[];
   const bark=new T.Color('#342e30'), tip=new T.Color('#484144'), shadow=new T.Color('#8998a7'), white=new T.Color('#f5f5f2');
-  function point(p:T.Vector3,c:T.Color,k:number){
+  function point(p:T.Vector3,c:T.Color,k:number,wood=0){
     const sweep=T.MathUtils.smoothstep(p.y,2.4,5.7);
     let scale=T.MathUtils.lerp(girth,stature*.95,sweep);
     const reach=Math.hypot(p.x,p.z);
@@ -28,7 +28,17 @@ export function winterTree(pos:Vec3,field:T.Texture,height=21,radius=1.32) {
     // ankle-high; the first forks only escape the solid above the casters.
     if(y>.4 && y<8)scale=Math.min(scale,radius/reach);
     if(reach*scale>12)scale=(12+3.56*Math.tanh((reach*scale-12)/3.56))/reach;
-    points.push(p.x*scale,y,p.z*scale);colors.push(c.r*k,c.g*k,c.b*k);
+    // The old height stop flattened whole rings into the same horizontal
+    // plane. Ease bark towards the clearance height instead, preserving
+    // the relief across each section. Icing and pillows stay on their
+    // exact points; icing shares edges with the bough it rests on.
+    let lift=0;
+    if(wood && y>=8 && low<8.75) {
+      const d=low-8.02, softness=Math.min(.65,wood*1.6+.1);
+      lift=.5*(Math.sqrt(d*d+softness*softness)-Math.abs(d))
+        *(1-T.MathUtils.smoothstep(low,8.02,8.75))*T.MathUtils.smoothstep(y,8,8.02);
+    }
+    points.push(p.x*scale,y+lift,p.z*scale);colors.push(c.r*k,c.g*k,c.b*k);
   }
   function limb(path:T.Vector3[],widths:number[],n:number,snow=false){
     const curve=new T.CatmullRomCurve3(path), steps=(path.length-1)*(n>6?4:2);
@@ -42,10 +52,13 @@ export function winterTree(pos:Vec3,field:T.Texture,height=21,radius=1.32) {
         const a=tau*k/n+.4*t,groove=.65*Math.sin(6*a+4*t)+.35*Math.sin(13*a-6*t);
         const out=frames.normals[i].clone().multiplyScalar(Math.cos(a)).addScaledVector(frames.binormals[i],Math.sin(a));
         const icing=snow && out.y>.48 && radius>.055 && i>1;
-        const q=p.clone().addScaledVector(out,radius*(1+.116*groove));
+        // Seat both snow-loaded side forks on the formerly needle-thin
+        // bare tip; don't change the snow on the preceding rims.
+        const thickness=n===12 && i===steps ? .09 : radius;
+        const q=p.clone().addScaledVector(out,thickness*(1+.116*groove));
         if(icing) q.y+=Math.min(.17,radius*.7);
         if(n>16 && q.y>.2 && q.y<3.3){const s=Math.min(1,.9/Math.hypot(q.x,q.z));q.x*=s;q.z*=s;}
-        point(q,icing?white:shade,icing?.91:.98+.48*groove);
+        point(q,icing?white:shade,icing?.91:.98+.48*groove,icing||n>16?0:thickness);
         const f=start+k,b=start+(k+1)%n;
         if(i) indices.push(f-n,b-n,b,f-n,b,f);
       }

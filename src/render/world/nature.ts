@@ -16,7 +16,7 @@ import { forestReach, surveyView } from './range';
 import { FoliageFade, TREE_NEAR } from './foliageFade';
 import { crownCut, crownEnd, crownShadow, crownWidth, reduceCrown, summerCards, thinMaple } from './crown';
 import type { Heightfield } from '../../core/terrain';
-import { tuckPine } from './treeLeader';
+import { coatBranches, tuckPine } from './treeLeader';
 import { ForkStand, fanUnit, type Fork } from './forkWood';
 
 export interface Sapling {
@@ -249,7 +249,10 @@ export async function readForest(signal?: AbortSignal, backdrop?: Backdrop, wint
   variants.set('Leader',[{geometry:leader,material:leaderInk}]);
   // The unmodified kit (including CommonTree/TwistedTree) is used by pine
   // placements. Only the grafted seasons and their leaders outlive that LOD.
-  for (const material of surfaces.values()) fade.bindTree(material, material.defines?.INK_CROWN_END ? forestReach : fade.horizon);
+  for (const material of surfaces.values()) {
+    if(!material.alphaTest) coatBranches(material,false);
+    fade.bindTree(material, material.defines?.INK_CROWN_END ? forestReach : fade.horizon);
+  }
   for (const material of seasonal) fade.bindTree(material);
   for (const m of surfaces.keys()) m.dispose();
   // Only a planted tree requests a maze shape. The two light greens share

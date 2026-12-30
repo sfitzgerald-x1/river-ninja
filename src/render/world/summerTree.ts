@@ -22,7 +22,9 @@ function limb(b:WatchBrush,origin:Point,path:Knot[],sides=8) {
     const tilt=Math.atan2((q[0]-p[0])*u+(q[2]-p[2])*v,q[1]-p[1]);
     const ring:Point[]=Array.from({length:sides},(_,j)=>{
       const t=turn*(j+(j%3===1?-.38:0))/sides+angle+.11*i+.072*Math.sin(j*3+i);
-      const w=r*(1+.055*Math.sin(8*j+.3*i)+.026*Math.cos(3*j-i));
+      const toe=sides===18 && i===0 && j%4===0 ? .058 : 0;
+      const w=Math.min(r*(1+.055*Math.sin(8*j+.3*i)+.026*Math.cos(3*j-i))+toe,
+        sides===18 && i===0 ? r/1.05+.14 : Infinity);
       const along=w*Math.cos(t)*Math.cos(tilt),across=w*Math.sin(t);
       return [origin[0]+x+along*u-across*v,origin[1]+y-w*Math.cos(t)*Math.sin(tilt),origin[2]+z+along*v+across*u];
     });
@@ -52,7 +54,7 @@ export function summerTree(b:WatchBrush,s:Solid) {
   const o:Point=[min.x+r,max.y,min.z+r];
   // Match the column all the way up the climb. Above the battlement
   // the same ridges turn into a twisting leader, with no cut end at y=0.
-  limb(b,o,[[0,min.y-max.y-.05,0,r*1.05],[.015,-7.9,0,r],[0,-6.2,.036,r*.99],[-.04,-4.3,.01,r],
+  limb(b,o,[[0,min.y-max.y-.05,0,r*1.05],[.015,-7.9,0,r],[0,-6.2,.036,r*.98],[-.04,-4.3,.01,r*.97],
     [0,-2.4,-.04,r*.97],[.04,-1.3,.015,r*.95],[.04,-.5,.06,r*.9],[.08,.26,.08,r*.84],
     [.36,1.1,.17,.62],[.68,1.89,.08,.49],[.73,2.6,-.22,.42],[.5,3.53,-.54,.33],
     [-.05,4.12,-.38,.26],[-.23,5.04,-.26,.18],[.32,5.91,-.41,.08]],18);

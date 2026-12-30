@@ -105,7 +105,7 @@ export function* gardenWoods(level:Level,fade:FoliageFade,root:T.Object3D,kit?:G
       if(!groups.has(name)) groups.set(name,new Map());
       const stands=groups.get(name)!,key=name==='far'||!kit?'all':cell;
       if(!stands.has(key)) stands.set(key,[]);
-      if(shake && name!=='wood' && name!=='far') crowns.set(g,{x,y,z});
+      if(shake && name!=='far') crowns.set(g,{x,y,z});
       stands.get(key)!.push(g.translate(x,y,z));
     };
   };
@@ -171,7 +171,7 @@ export function* gardenWoods(level:Level,fade:FoliageFade,root:T.Object3D,kit?:G
       let start=0;
       if(shake) for(const part of parts) {
         const base=crowns.get(part),end=start+part.attributes.position.count;
-        if(base) shake.add(base,start,end,g);
+        if(base) shake.add(base,start,end,g,1,name==='wood');
         start=end;
       }
       g.computeBoundingSphere();
