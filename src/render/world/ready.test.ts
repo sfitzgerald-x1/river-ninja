@@ -398,6 +398,21 @@ it('grafts the campfire cherry to one camera-aware trunk, with only low roots ou
     if(h>6 && r>3) fork++;
   }
   expect(overhang).toBeLessThan(.0001);
+  // The caster remains the old tight fit. Check the colour surface too:
+  // the ankle and shoulder swell, the climbing waist does not.
+  const relief=tree.geometry.attributes.relief;
+  let ankle=0,shoulder=0,waist=0;
+  for(let i=0;i<p.count;i++) {
+    const h=p.getY(i)+relief.getY(i)-6;
+    if(h<=.5 || h>6) continue;
+    const excess=Math.hypot(p.getX(i)+relief.getX(i),p.getZ(i)+relief.getZ(i))-radius;
+    if(h<2) ankle=Math.max(ankle,excess);
+    else if(h>3.5) shoulder=Math.max(shoulder,excess);
+    else waist=Math.max(waist,excess);
+  }
+  expect(Math.min(ankle,shoulder)).toBeGreaterThan(.08);
+  expect(waist).toBeLessThan(.001);
+  expect(Math.max(ankle,shoulder)).toBeLessThan(.15);
   expect(roots).toBeGreaterThan(30);
   expect(fork).toBeGreaterThan(30);
   const ray=new T.Raycaster(), dir=new T.Vector3();

@@ -17,6 +17,7 @@ import { FoliageFade, TREE_NEAR } from './foliageFade';
 import { crownCut, crownEnd, crownShadow, crownWidth, reduceCrown, summerCards, thinMaple } from './crown';
 import type { Heightfield } from '../../core/terrain';
 import { coatBranches, tuckPine } from './treeLeader';
+import { landmarkSprig } from './landmarkBark';
 import { ForkStand, fanUnit, type Fork } from './forkWood';
 
 export interface Sapling {
@@ -314,6 +315,7 @@ export class Forest {
     // Summer and autumn share the same geometry, not just the same size.
     const profiles=new Map<string,ReturnType<typeof hardwood>>();
     const leaders:Row[]=[];
+    const landmarks=new Set<Stem>();
     const forks=new Map<string,Fork[]>();
     for (const tree of trees) {
       const { kind, matrix, seed, stem, glade, tag }=tree;
@@ -357,6 +359,7 @@ export class Forest {
         // Fan the den's lower tiers farther than the leader. Scale about
         // the fitted socket, never the bole, Y axis or shared cultivar.
         const den=tag==='den-maple' && kind==='maple';
+        if(den) landmarks.add(stem);
         const joined=!!fade && !den && kit.variants.get(key)!.some(p=>!p.material.alphaTest && p.geometry.hasAttribute('crownTarget'));
         if(joined) {
           stem.joined=true;
@@ -437,6 +440,7 @@ export class Forest {
           groups.get(key)!.push({matrix:m,anchor:matrix,stem,kind});
           grafts.push(pose.clone().invert().multiply(m));
         }
+        if(tag==='campfire-cherry') landmarks.add(stem);
         if(tag==='great-tree' && fade && wood) {
           stem.joined=true;
           const stand=new ForkStand([{stem,anchor:matrix,pose,low:false}],grafts,wood.geometry,fade,'great');
@@ -486,8 +490,19 @@ export class Forest {
         this.forks.push(joined);this.meshes.push(...joined.meshes);
       }
       const keep=rows.some(r=>r.stem.joined)?new Set(rows.filter(r=>!r.stem.joined).map(r=>r.matrix)):undefined;
+      // Only the two hand-grown trees retain the original colour sprig.
+      // Never recolour a shared kit, a shadow or an ordinary joined tree.
+      const oldWood=separate && fade && key!=='Leader' && rows.some(r=>landmarks.has(r.stem)) &&
+        rows.every(r=>r.stem.joined || landmarks.has(r.stem)) ? parts.find(p=>!p.material.alphaTest) : undefined;
+      const cherry=oldWood && rows.find(row=>row.kind==='blossom' && landmarks.has(row.stem));
+      const collar=cherry ? new T.Vector3().setFromMatrixPosition(cherry.anchor).setY(cherry.stem.top) : undefined;
+      const painted=oldWood ? landmarkSprig(oldWood.geometry,!!cherry,fade!,collar) : undefined;
       const batch = (tier:'near'|'mid'|'far'|'shadow') => new Tier(parts.map(({ geometry, material, reduced, shadow }) => {
-        const shape=tier==='shadow' ? shadow ?? geometry : tier==='far' ? reduced! : geometry;
+        let shape=tier==='shadow' ? shadow ?? geometry : tier==='far' ? reduced! : geometry;
+        if(painted && !material.alphaTest && tier!=='shadow') {
+          material=painted.ink;
+          shape=tier==='far' ? painted.far.setIndex(reduced!.index) : painted.geometry;
+        }
         const mesh = new T.InstancedMesh(shape, material, rows.length);
         mesh.instanceMatrix.setUsage(T.DynamicDrawUsage);
         mesh.name = `${key}-${tier}`;
