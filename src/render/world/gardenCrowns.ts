@@ -12,6 +12,7 @@ import { lowSpray } from './gardenTreeLod';
 import { boughBrush, hangingCherry } from './cherryBoughs';
 import { cherryTrunk } from './cherryTrunk';
 import { tuckPine } from './treeLeader';
+import { gardenFork, crownGrain } from './gardenFork';
 
 export type GardenForest=Awaited<ReturnType<typeof readForest>>;
 const heights:Record<GardenKind,number>={summerWood:10.7,summer:9,cedar:12.1,red:10,gold:10,den:10,ginkgo:11.15,
@@ -217,6 +218,9 @@ export function nearCrown(t:BigTree,kit:GardenForest,variant:number) {
     p.set(w*(x*cos+z*sin),fork+h*y-lift,w*(z*cos-x*sin),r);
     if(lift>0) sprays.push(new T.Vector4(p.x,p.y+2*lift,p.z,r));
   }
+  // Record the original three graft boundaries before the high-walk
+  // leaders are appended. Each low fan stroke has seven rings of six.
+  const third=branch.attributes.position.count/3;
   for(const high of [highBoughs(t,sprays),hangingCherry(t,fork,sprays)]) if(high&&leaf) {
     branch=mergeGeometries([branch,high.branch])!;
     leaf=mergeGeometries([leaf,high.leaf])!;
@@ -233,5 +237,17 @@ export function nearCrown(t:BigTree,kit:GardenForest,variant:number) {
     const uv=new Float32Array(g.attributes.position.count*2).fill(.04);
     g.setAttribute('uv',new T.BufferAttribute(uv,2));
   }
-  return {wood:mergeGeometries([bole,branch])!,leaf,sprays};
+  const wood=mergeGeometries([bole,branch])!;
+  if(!evergreen && !bare) {
+    const start=bole.attributes.position.count;
+    crownGrain(wood,start);
+    // The walk cherry already carries one spiral leader past the deck.
+    if(t.kind!=='great') {
+      const arms=t.kind==='ginkgo'||t.kind==='weeping' ? [0] :
+        t.kind==='wall'||t.kind==='trail' ? Array.from({length:t.kind==='wall'?10:8},(_,i)=>42*i) :
+        [0,third,third*2];
+      gardenFork(wood,start,arms,t.kind==='ginkgo');
+    }
+  }
+  return {wood,leaf,sprays};
 }

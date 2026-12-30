@@ -110,10 +110,11 @@ class Stand {
   }
   // A tapered sweep through the elbow of a limb. The first ring lives
   // inside the leader and the last is buried in its own crown.
-  private sweep(start:T.Vector3,elbow:T.Vector3,end:T.Vector3,radius:number,collar=.17) {
+  private sweep(start:T.Vector3,elbow:T.Vector3,end:T.Vector3,radius:number,collar=.17,seam?:T.Vector3) {
     const up=new T.Vector3(0,1,0),axis=end.clone().sub(start).normalize();
-    const u=axis.clone().cross(Math.abs(axis.y)>.95?new T.Vector3(1,0,0):up).normalize();
-    const v=u.clone().cross(axis),p=new T.Vector3();
+    const u=seam??axis.clone().cross(Math.abs(axis.y)>.95?new T.Vector3(1,0,0):up).normalize();
+    // Carry the scion's first radial and winding down the entire bole.
+    const v=seam?axis.clone().cross(u):u.clone().cross(axis),p=new T.Vector3();
     this.tint.setHex(0x382321);this.sunlight=1;
     for(const [j,knot] of [start,elbow,end].entries()) {
       const base=this.xyz.length/3,w=radius*[1,.76,collar][j];
@@ -160,14 +161,23 @@ class Stand {
   // Graft the valley's own fork and leaf clusters onto the slope bole.
   // Bake both into the bank in tree space so there's no new draw or LOD.
   private forks?:ReturnType<typeof sprig>[];
-  private graft(r:Rng,bend:T.Vector3,h:number,w:number,ink:number,hanging:boolean) {
+  private graft(r:Rng,root:T.Vector3,elbow:T.Vector3,bend:T.Vector3,h:number,w:number,ink:number,hanging:boolean) {
     const forks=this.forks??=Array.from({length:6},(_,i)=>sprig(268+i,false,true));
     const {leaf,branch}=r.pick(forks),a=r.next()*tau;
     const c=w*Math.cos(a)*(hanging?4.85:6.05),s=w*Math.sin(a)*(hanging?4.85:6.05);
+    // The lower end of a sprig is horizontal in its own frame. Turn
+    // the first spoke with the hanging pair, then onto the trunk axis.
+    const base=branch.attributes.position,x=base.getX(0),z=base.getZ(0),dx=x*c-z*s;
+    const up=hanging?new T.Vector3(-.93,.22,0).normalize():new T.Vector3(0,1,0);
+    const seam=new T.Vector3(hanging?.22*dx:dx,hanging?.93*dx:0,z*c+x*s).normalize();
+    seam.applyQuaternion(new T.Quaternion().setFromUnitVectors(up,bend.clone().sub(root).normalize()));
+    this.sweep(root,elbow,bend,h*(hanging?.061:.037),.76,seam);
     for(const g of [branch,leaf]) {
       const {position:p,uv,sprayLight}=g.attributes;
       this.tint.setHex(g===leaf?ink:0x382321);
-      for(let j=0;j<p.count;j+=g===leaf?1:2) {
+      // Skip the duplicate six-sided root. The first three-sided span
+      // now indexes the sweep's final ring (b-3), sharing normals too.
+      for(let j=g===leaf?0:6;j<p.count;j+=g===leaf?1:2) {
         // Preserve every fork. On touch keep two sprays per four instead
         // of three except at the pair overhanging the Watch gallery.
         if(g===leaf&&j%16>=(this.light&&!hanging?8:12))continue;
@@ -189,7 +199,6 @@ class Stand {
           g===leaf?.16+.84*uv.getX(j):.04,g===leaf?uv.getY(j):.04);
       }
     }
-    this.sunlight=0;
   }
   tree(r:Rng,x:number,y:number,z:number,h:number,w:number,ink:number,cedar:boolean,hanging=false,sapling=false) {
     const down=this.terrain.normal(x,z),spin=tau*r.next();
@@ -219,7 +228,7 @@ class Stand {
       // the dark wedge below them reads as a pad at phone resolution.
       if(!this.light&&z>500&&z<530&&x>126&&y<80)this.ledge(x,y,z,down.x,down.z,w*.41);
       const elbow=root.clone().lerp(bend,.5).add(new T.Vector3(.25,0,.29*Math.cos(spin)));
-      this.sweep(root,elbow,bend,h*(hanging?.061:.037),.76);
+      this.graft(r,root,elbow,bend,h,w,ink,hanging);
       // Splayed roots grip the near rock either side of the bole. Carry
       // the taper through the face, even across a crease in the wall.
       if(z>470&&x>110)for(const sign of [-1,1]) {
@@ -228,7 +237,7 @@ class Stand {
         const start=elbow.clone().lerp(bend,.36);
         this.sweep(start,start.clone().lerp(end,.54).addScaledVector(new T.Vector3(down.x,0,down.z),.48),end,.023*h);
       }
-      this.graft(r,bend,h,w,ink,hanging);
+      this.sunlight=0;
       return;
     }
     const top=new T.Vector3(x+down.x*lean+.26*w*Math.cos(spin),y+h*.9,z+down.z*lean+.26*w*Math.sin(spin));

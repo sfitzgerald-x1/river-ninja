@@ -26,7 +26,7 @@ class Brush {
     for(let j=2;j<points.length;j++) this.indices.push(start,start+j-1,start+j);
   }
   /** A fluted, tapering stem. The sections turn with the centreline. */
-  limb(knots:Knot[],depth:number,n=6) {
+  limb(knots:Knot[],depth:number,n=6,leader?:number) {
     const curve=new T.CatmullRomCurve3(knots.map(([x,y,z])=>new T.Vector3(x,y,z)));
     const path=curve.getPoints((knots.length-1)*3).map(({x,y,z},i):Knot=>{
       const j=Math.floor(i/3),r=knots[j][3];
@@ -45,6 +45,43 @@ class Brush {
         this.face(i%6===1?'#744736':i%3?'#221a23':auburn,[before[i],before[k],ring[k],ring[i]],this.rng.range(.82,1.09));
       }
       before=ring;
+    }
+    if(leader) {
+      // Continue the last flutes into the upper, inward blossom spray.
+      // Leave the binding roots and every subsequent brush seed alone.
+      for(const [x,y,z,r] of [[.04,4.65,.11,.49],[.14,4.83,.27,.31],[.19,5,.43,.177]]) {
+        const ring=before.map((_,i):Point=>{
+          const t=i*turn/n+(path.length-1)*.077+.16*(y-4.5),w=r*(1+.044*Math.cos(i*2.6));
+          return [x*leader-w*Math.cos(t),y,z+w*Math.sin(t)];
+        });
+        for(let i=0;i<n;i++) {
+          const k=(i+1)%n;
+          this.face(i%6===1?'#744736':i%3?'#221a23':auburn,[before[i],before[k],ring[k],ring[i]],.94+.1*Math.sin(i+y));
+        }
+        before=ring;
+      }
+      // Split the last 17 flutes along a chord between 0 and 9. Two
+      // slender shoots turn apart under the petals, even from the wall.
+      const shoot=(start:number,count:number,knots:Knot[])=>{
+        let base=Array.from({length:count},(_,i)=>before[(start+i)%n]);
+        for(const [x,y,z,r] of knots) {
+          const rim=base.map((_,i):Point=>{
+            const t=(start===0 ? -.5 : .5)*Math.PI+turn*(i+.5)/count;
+            return [leader*x+r*Math.sin(t),y,z+r*Math.cos(t)];
+          });
+          for(let i=0;i<count;i++) {
+            const k=(i+1)%count;
+            this.face(i%3?'#221a23':auburn,[base[i],base[k],rim[k],rim[i]]);
+          }
+          base=rim;
+        }
+        this.face(bark,base);
+      };
+      const outer:Knot[]=[[.36,5.13,.54,.085],[.58,5.22,.69,.051],[.81,5.43,.73,.012]];
+      const inner:Knot[]=[[.02,5.13,.49,.077],[-.19,5.38,.56,.04],[-.49,5.49,.65,.008]];
+      shoot(0,10,leader>0?outer:inner);
+      shoot(9,9,leader>0?inner:outer);
+      return;
     }
     this.face(bark,before);
   }
@@ -146,8 +183,8 @@ export function cherryBinding(side:number) {
  * hinges; the canopy grows forward, never over the berserker's landing. */
 export function springCherry(side:number) {
   const b=new Brush(side+328);
-  const limb=(v:Knot[],n=7)=>b.limb(v.map(([x,y,z,r])=>[side*x,y,z,r]),1,n);
-  limb([[0,-.05,0,.8],[.04,.58,0,.71],[-.13,1.42,.04,.62],[.14,2.3,.05,.64],[-.09,3.1,0,.59],[0,3.8,-.09,.67],[0,4.5,0,.64]],17);
+  const limb=(v:Knot[],n=7,leader?:number)=>b.limb(v.map(([x,y,z,r])=>[side*x,y,z,r]),1,n,leader);
+  limb([[0,-.05,0,.8],[.04,.58,0,.71],[-.13,1.42,.04,.62],[.14,2.3,.05,.64],[-.09,3.1,0,.59],[0,3.8,-.09,.67],[0,4.5,0,.605]],17,side);
   // Twisted ridges run off the foot into the earth; narrow shoots braid
   // around the bole. Ground toes flatten before they leave the trunk.
   for(let i=0;i<13;i++) {

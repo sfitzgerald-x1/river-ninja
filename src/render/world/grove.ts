@@ -15,6 +15,7 @@ import { CaneField, type CaneSpring, leanCane } from './bamboo';
 import { WalkingPaths } from './paths';
 import { Forest, type Sapling, type readForest } from './nature';
 import { groundLimit } from './treeFit';
+import { coatBranches } from './treeLeader';
 import { Rng, type Vec3 } from '../../core/math';
 import { Heightfield } from '../../core/terrain';
 import { createInkMaterial } from '../ink/material';
@@ -185,6 +186,12 @@ class Stand {
         // share the material; the UV gutter still selects the bark brush.
         const wash=this.kind==='blossom'?1:this.kind==='maple'?2:0;
         g.setAttribute('fanWash',new T.BufferAttribute(new Uint8Array(g.attributes.position.count).fill(wash),1));
+        if(this.kind==='cedar') {
+          // Pendant green needles also use the blank gutter. Only the
+          // warm wood carries the bole's brush up into the crown.
+          const {color,fanWash}=g.attributes;
+          for(let i=0;i<color.count;i++) if(color.getX(i)>color.getY(i)) fanWash.setX(i,3);
+        }
         if(brush(this.kind)) brushCentres(g,near,this.kind==='fern');
         if(small(this.kind)) {
           const p=g.attributes.position, height=new Float32Array(p.count);
@@ -622,6 +629,7 @@ export class Grove {
           }
           this.cover.bind(material);
         }
+        if(key==='green'||key==='needles') coatBranches(material,true);
         if(key==='bamboo'||key==='needles'||key==='frostedCover') frost(material,level.backdrop);
         // One texture per stamp, whatever the draw distance.
         const dab=autumn ? 'autumn' : key==='blossom' ? key : 'green', printed=stamps.get(dab);

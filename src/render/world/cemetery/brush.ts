@@ -98,6 +98,46 @@ export class Brush {
       this.quad(i,next,next+1,i+1);
     }
   }
+  /** One bark skin through the bends. Transport a radial axis from rim
+   * to rim so an elbow never starts on a new facet or a different wash. */
+  bough(path:T.Vector3[],widths:number[],c:string,n:number,upright=0,flute?:(rim:number,angle:number)=>number) {
+    const axis=new V(),u=new V(0,0,1),v=new V(),q=new V();
+    for(let i=0;i<path.length;i++) {
+      if(i<upright) axis.set(0,1,0);
+      else axis.subVectors(path[Math.min(i+1,path.length-1)],path[Math.max(i-1,0)]).normalize();
+      if(Math.abs(u.dot(axis))>.99) {
+        if(Math.abs(axis.x)<.9) u.set(1,0,0); else u.set(0,1,0);
+      }
+      v.crossVectors(axis,u).normalize();u.crossVectors(v,axis);
+      const start=this.xyz.length/3;
+      for(let j=0;j<n;j++) {
+        const a=tau*j/n,r=widths[i]+(flute?.(i,a)??0);
+        q.copy(path[i]).addScaledVector(u,r*Math.cos(a)).addScaledVector(v,r*Math.sin(a));
+        const k=this.point(q.x,q.y,q.z,c,.96+.12*Math.sin(3*a+.27*i));
+        const next=start+(j+1)%n;
+        if(i) this.quad(k-n,next-n,next,k);
+      }
+    }
+    const tip=this.xyz.length/3-n;
+    for(let j=1;j<n-1;j++) this.indices.push(tip,tip+j,tip+j+1);
+  }
+  /** Rounded buttress. Each section goes from buried edge to buried edge;
+   * on the upright part the same arch turns into the trunk instead. */
+  root(x:number,z:number,rows:[angle:number,reach:number,height:number,width:number,inset:number,depth:number][],ink:string,frost:boolean) {
+    const sides=8;
+    for(let i=0;i<rows.length;i++) {
+      const [angle,reach,height,width,inset,depth]=rows[i];
+      for(let j=0;j<=sides;j++) {
+        const a=(j/sides-.5)*3.6,drop=1-Math.cos(a);
+        const bearing=angle+Math.sin(a)*width/reach,d=reach-inset*drop;
+        const X=x+d*Math.sin(bearing),Z=z+d*Math.cos(bearing);
+        const Y=this.field.height(X,Z)+height-depth*drop;
+        const ice=frost && ((i===4 && j===4) || (i===5 && (j===3||j===4)) || (i===6 && j===3));
+        const k=this.point(X,Y,Z,ice?'#a9bdcc':ink,.98-.43*drop+.16*Math.sin(2*a+i));
+        if(i && j) this.quad(k-sides-2,k-1,k,k-sides-1);
+      }
+    }
+  }
   /** Low, irregular cushion. The outside ring is buried so it cannot
    * hover on either side of a triangulated grade. */
   tuft(x:number,z:number,size:number,c:string,h=.09) {

@@ -130,10 +130,23 @@ function pine(b:WatchBrush,t:Shelf,size:number,side:number) {
   const root=t.part.id==='N2c'?-.34:.33;
   const path=(x:number,y:number,z=0)=>point(side*x*size,top+y*size,depth*root+z*size);
   const stem=[path(0,-.075),path(.36,.44,.09),path(-.02,.88,.05),path(.55,1.3),path(.43,1.64,-.07)];
-  for(let i=1;i<stem.length;i++) b.beam(i%2?'#493528':'#392918',stem[i-1],stem[i],size*(.19-i*.028));
+  // One six-flute stroke through all four knees, no separate beam ends.
+  // Use the same knots as the pad stems, with roots on the masonry side.
+  const taper=(points:Point[],radii:number[])=>b.block('#493528',put=>{
+    points.forEach(([x,y,z],j)=>{
+      const a=points[Math.max(0,j-1)],c=points[Math.min(j+1,points.length-1)];
+      const dx=c[0]-a[0],dz=c[2]-a[2],rise=Math.max(c[1]-a[1],1.5*Math.hypot(dx,dz));
+      for(let i=0;i<6;i++) {
+        const t=i*turn/6+.11*j,w=size*radii[j]*(1+.075*Math.cos(3*t));
+        const u=w*Math.sin(t),v=w*Math.cos(t);
+        put([x+u,y-(u*dx+v*dz)/rise,z+v],i%2?.78:1.17);
+      }
+    });
+  });
+  taper(stem,[.125,.079,.067,.052,.019]);
   for(const [k,x,y,z,w] of [[1,1.03,.86,.03,.72],[2,-.26,1.11,.08,.63],[3,.86,1.46,-.18,.53],[3,.26,1.81,0,.59]]) {
     const o=path(x,y,z);
-    b.beam('#493729',stem[k],o,.081*size);
+    taper([stem[k],o],[.043,.015]);
     cloud(b,o,[0,0,0,w*size],8);
     for(const dx of [-1,1]) {
       cloud(b,path(x+dx*w*.62,y+.06,z+.13),[0,0,0,w*size*.68],6);

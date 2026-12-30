@@ -10,6 +10,7 @@ import type { Crossing } from './toll';
 import { capContact, crestWash, feeds, receives } from './falls';
 import {season,lightUniforms,morning} from './dawn';
 import { caneCurve } from './bamboo';
+import { coniferInk } from './treeLeader';
 import { TRUNK_COLUMN_HEIGHT } from '../../world/trunks';
 import { snowBand, snowGLSL } from './snow';
 import type { gardenPigment } from './gardenPigment';
@@ -220,7 +221,7 @@ export function washMaterial(field: T.Texture, b: Backdrop, terrain = false, spi
             if (color.a*255.>6.5 && color.a*255.<7.5) local.xyz = caneCurve();
             if (color.a*255.>5.5 && color.a*255.<7.5) tint.b=fract(tint.b+dot(instanceMatrix[3].xz,vec2(.212,.351)));
             #ifdef USE_INSTANCING_COLOR
-              if(color.a*255.>5.5 && color.a*255.<6.5 && instanceColor.g<0.) {
+              if(color.a*255.>5.5 && color.a*255.<6.5 && (instanceColor.g<0. || instanceColor.r<0.)) {
                 float shape=-instanceColor.g; // positive green is reserved for Sight
                 vec2 stroke=shape<1.5 ? straight.xy : shape<2.5 ? forks.xy : forks.zw;
                 local.xz=stroke;
@@ -244,13 +245,22 @@ export function washMaterial(field: T.Texture, b: Backdrop, terrain = false, spi
                 float h=instanceMatrix[1].y;
                 float y=min(local.y,1.)*h+t*extra;
                 float soil=instanceColor.b*h;
-                float base=instanceColor.g<0. ? soil+1.5 : h;
+                float base=soil+1.5;
+                // Retain the same contact limit on oversized cultivars. A full
+                // shoulder ring at 24.3 cm contains every edge above the toes.
+                if(y<soil+.243) {
+                  float limit=.5+.445/length(instanceMatrix[0].xz);
+                  local.xz*=min(1.,limit/max(.01,length(local.xz)));
+                }
                 if(y>base) {
                   float u=clamp((y-base)/(h+extra-base),0.,1.);
                   local.y=y/h;
                   local.xz=(color.rg-.5)*mix(.99,.028,u);
                 }
-                if(cedar) tint.b+=3.;
+                // Interpolate a dusting across the root ridges. A face-normal
+                // cutoff here would paint bright, triangular chips of snow.
+                float toe=smoothstep(.565,.94,length(local.xz));
+                tint.b=(cedar ? 4.01 : -.99)+.97*toe*(1.-smoothstep(.09,.34,y-soil));
               } else tint.b+=instanceColor.r;
               // Blue on marked run faces is the banner's height above the
               // base in metres. The chalk keeps its size even on 20m cliffs.
@@ -329,6 +339,7 @@ export function washMaterial(field: T.Texture, b: Backdrop, terrain = false, spi
       #endif
       ${shadowFragment}
       ${inkWash}
+      ${coniferInk}
       ${hallWash}${garden ? `
       #ifdef GARDEN_SEASONS
         ${garden.seasons}
@@ -1158,6 +1169,8 @@ ${garden.stone}
                   paperInk=mix(paperInk,vec3(.66,.78,.87),snowAt(p.y)*min(.86,rime));
                 }
               #endif
+            } else if(tint.b<1. || tint.b>=3.) {
+              paperInk=coniferInk(p,tint.b>=3.);
             } else {
               float split=dot(radial.xz,vec2(.61,.79))+.09*sin(p.y*1.5+phase+.45*scar.r);
               vec4 hair=texture2D(inkMap,vec2(p.y*.169+phase,split*.42+phase+.05*streak));
@@ -1165,21 +1178,14 @@ ${garden.stone}
               paperInk=vec3(.032,.027,.025)*(.26+1.42*smoothstep(.36,.68,hair.g)+.36*streak);
               paperInk*=.5+.77*smoothstep(.35,.64,scar.g);
               paperInk+=vec3(.12,.105,.09)*veins;
-              if(tint.b>=3.) {
-                // Long reddish sugi fibres peppered with blue-green moss.
-                float fluting=texture2D(inkMap,vec2(.038*p.y,split*2.3)).g;
-                paperInk+=vec3(.14,.057,.023)*fluting*fluting;
-                paperInk=mix(paperInk,vec3(.09,.146,.052)*fluting,smoothstep(.53,.82,scar.g+.21*grain));
-              } else if(tint.b>=1.) {
-                // Follow the twist of the hardwood with long, split strokes.
-                float flute=split+.095*sin(2.13*p.y+.28*phase)+.092*scar.g;
-                vec2 fibre=texture2D(inkMap,vec2(.092*p.y,flute*1.79)).rg;
-                vec3 bark=tint.b>=2. ? vec3(.135,.071,.057) : vec3(.114,.078,.042);
-                paperInk=mix(paperInk,bark,.44)*(.24+1.25*smoothstep(.31,.7,fibre.g));
-                paperInk+=vec3(.16,.124,.098)*smoothstep(.65,.84,fibre.g+.13*scar.r);
-                paperInk*=.43+.57*smoothstep(.11,.42,abs(flute+.19));
-                paperInk*=1.-.7*smoothstep(.66,.99,fract(tint.b));
-              }
+              // Follow the twist of the hardwood with long, split strokes.
+              float flute=split+.095*sin(2.13*p.y+.28*phase)+.092*scar.g;
+              vec2 fibre=texture2D(inkMap,vec2(.092*p.y,flute*1.79)).rg;
+              vec3 bark=tint.b>=2. ? vec3(.135,.071,.057) : vec3(.114,.078,.042);
+              paperInk=mix(paperInk,bark,.44)*(.24+1.25*smoothstep(.31,.7,fibre.g));
+              paperInk+=vec3(.16,.124,.098)*smoothstep(.65,.84,fibre.g+.13*scar.r);
+              paperInk*=.43+.57*smoothstep(.11,.42,abs(flute+.19));
+              paperInk*=1.-.7*smoothstep(.66,.99,fract(tint.b));
             }
             paperInk*=(.34+wrap*1.16)*(.31+.87*rim);
           } else if(finish>4.5) paperInk=tint*(.93+grain);
@@ -1383,6 +1389,9 @@ ${garden.stone}
             depth=max(depth,.97*snow*lip*step(0.,N.y));
             if(finish>8.5) depth*=.78+.16*drift;
             depth*=1.-.46*plank; // foot-worn planks
+            // Only the conifer sleeves encode toe height in blue.
+            if(abs(finish-6.)<.5 && (tint.b<0. || tint.b>4.))
+              depth=snow*.78*smoothstep(.19,.84,fract(tint.b)+.29*fleck);
             if(inkPass) nib*=1.-.82*fineEdge;
             // Hot brazier grates and exposed fractures in the basalt deck.
             if(rimHeight>.5 && (abs(finish-5.)<.5 || abs(finish-12.)<.5)) depth=0.;

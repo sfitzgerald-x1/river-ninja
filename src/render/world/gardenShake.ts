@@ -7,7 +7,7 @@ type Gathering = { sign:Sign; start:number; end:number; strength:number };
 type Plant = {
   root:Vec3; start:number; end:number;
   // A crown's geometry is already merged. The two beds aren't welded until all plants are in.
-  batch:BufferGeometry|'cane'|'bush'; height:number;
+  batch:BufferGeometry|'cane'|'bush'; height:number; wood:boolean;
 };
 const tail=.44, radius2=3.6**2, turn=2*Math.PI;
 const unit=(n:number)=>Math.min(1,Math.max(0,n));
@@ -30,8 +30,8 @@ export class GardenShake {
   cane?:BufferGeometry;
   bush?:BufferGeometry;
 
-  add(root:Vec3,start:number,end:number,batch:Plant['batch'],height=1) {
-    this.plants.push({root,start,end,batch,height});
+  add(root:Vec3,start:number,end:number,batch:Plant['batch'],height=1,wood=false) {
+    this.plants.push({root,start,end,batch,height,wood});
     this.changed=true;
   }
 
@@ -113,14 +113,19 @@ export class GardenShake {
       if(!x&&!z) continue;
       const {pos,rest}=layer;
       layer.applied=true;
-      const atlas=typeof batch!=='string' && batch.attributes.forkHeight ? batch.attributes.uv : undefined;
+      const fork=typeof batch==='string' ? undefined : batch.attributes.forkHeight;
+      const atlas=fork && !plant.wood && typeof batch!=='string' ? batch.attributes.uv : undefined;
       rest.set(pos.array.subarray(3*start,3*end));
       for(let i=start,j=0;i<end;i++,j+=3) {
         const rise=Math.max(0,rest[j+1]-root.y);
-        // Rigid pivot from the foot, not the bowed profile for body contact.
-        // The offline stand shares one atlas with wood: only move its fans.
+        // Match the same-height leaf vertex at the spray. Flex only
+        // above the fork, leaving the collision and climb column still.
+        // Low pond twigs trail back down to the water well away from
+        // the column. Keep them moving with the blossoms at their tips.
+        const flex=atlas ? (atlas.getX(i)<=.15?0:1) : fork ? unit(Math.max(fork.getX(i),
+          Math.abs(rest[j]-root.x)-.9,Math.abs(rest[j+2]-root.z)-.9)/1.35) : 1;
         const weight=batch==='cane'?rise*Math.min(.19,1.18/height):batch==='bush'?Math.min(.48,.63*rise):
-          atlas && atlas.getX(i)<=.15?0:.34+.47*unit(rise/9);
+          (.34+.47*unit(rise/9))*flex;
         pos.setX(i,rest[j]+x*weight);pos.setZ(i,rest[j+2]+z*weight);
       }
       dirty(pos,3*start,rest.length);
