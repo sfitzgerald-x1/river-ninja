@@ -174,7 +174,7 @@ export function denMaple({stem,matrix}:Sapling, ground:Heightfield) {
   while(relief.length<points.length) {relief.push(0,0,0);grain.push(0,0,0,0);}
   g.setAttribute('fibre',new T.Float32BufferAttribute(grain,4));
   g.setAttribute('relief',new T.Float32BufferAttribute(relief,3));
-  const tree=new T.Mesh(g,landmarkInk());
+  const tree=new T.Mesh(g,landmarkInk(false,new T.Vector3(x,y,z),false));
   tree.name='Den maple';
   tree.castShadow=tree.receiveShadow=true;
   return tree;

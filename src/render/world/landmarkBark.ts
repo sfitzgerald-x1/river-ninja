@@ -1,4 +1,5 @@
 import * as T from 'three';
+import { boughShade } from './boughShade';
 import { createInkMaterial } from '../ink';
 import { crownEnd, crownWidth, reduceCrown, thinMaple } from './crown';
 import type { FoliageFade } from './foliageFade';
@@ -12,16 +13,16 @@ export function fibre(out:number[],angle:number,length:number,radius:number,pres
 
 /** Same paper space and longitudinal dry strokes on hand wood and sprigs.
  * Keep the planted positions for depth passes; only move the colour skin. */
-export function landmarkInk(graft=false, collar?:T.Vector3) {
+export function landmarkInk(graft:boolean, collar:T.Vector3, cherry=true) {
   const ink=createInkMaterial({color:'#ffffff',vertexColors:true,nature:'bark',scale:.85,
     side:graft?T.DoubleSide:T.FrontSide});
   ink.defines={...ink.defines,INK_LANDMARK:1};
   if(graft) Object.assign(ink.defines,{INK_CROWN_END:crownEnd,INK_CROWN_WIDTH:crownWidth});
-  if(collar) ink.defines.INK_CHERRY_COLLAR=1;
+  if(cherry) ink.defines.INK_CHERRY_COLLAR=1;
   const old=ink.onBeforeCompile;
   ink.onBeforeCompile=(shader,renderer)=>{
     old.call(ink,shader,renderer);
-    if(collar) shader.uniforms.collar={value:collar};
+    shader.uniforms.collar={value:collar};
     shader.vertexShader=`attribute vec4 fibre;
       varying vec4 vFibre;
       #ifndef USE_INSTANCING
@@ -38,7 +39,7 @@ export function landmarkInk(graft=false, collar?:T.Vector3) {
       #include <project_vertex>`);
     // The kit adds a golden glint to ordinary twig cutouts. These two
     // grafts are broad enough to carry the same dry ink as the parents.
-    shader.fragmentShader='varying vec4 vFibre; uniform vec3 collar;\n'+shader.fragmentShader
+    shader.fragmentShader=boughShade+'varying vec4 vFibre; uniform vec3 collar;\n'+shader.fragmentShader
       .replace('outgoingLight+=vec3(.036,.018,.009)*bristle;', '')
       .replace('#include <opaque_fragment>',`
       float flow=vFibre.z*.14;
@@ -74,10 +75,20 @@ export function landmarkInk(graft=false, collar?:T.Vector3) {
         outgoingLight=mix(outgoingLight,umber,.54*smoothstep(.45,1.75,q.y));
         outgoingLight=mix(outgoingLight,sharedWash,pressure);
       #endif
+      vec3 canopy=inkPos-collar;
+      #ifdef INK_CHERRY_COLLAR
+        const float dense=1.;
+      #else
+        const float dense=0.;
+        // The den's first fork starts 4 m above the soil, well under
+        // the higher three grafts. Its canopy spans twice the distance.
+        canopy=(canopy-vec3(0.,4.,0.))*vec3(.69,.48,.69);
+      #endif
+      outgoingLight*=underCrown(canopy,(normal*mat3(viewMatrix)).y,dense);
       #include <opaque_fragment>`);
     // Keep the silhouette but don't trace the inside of the crotch as a
     // second outline. The scene's depth coverage and Bayer cut are untouched.
-    if(collar) shader.fragmentShader=shader.fragmentShader.replace('#include <colorspace_fragment>',`
+    if(cherry) shader.fragmentShader=shader.fragmentShader.replace('#include <colorspace_fragment>',`
       #ifdef INK_TREE_DOOR
         if(groveInkPass) gl_FragColor.a*=1.-.7*pressure;
       #endif
@@ -88,8 +99,8 @@ export function landmarkInk(graft=false, collar?:T.Vector3) {
 
 /** These two crowns already have a separate colour draw from joined
  * hardwoods. Keep its indices, placement, fade and original shadow proxy. */
-export function landmarkSprig(source:T.BufferGeometry,cherry:boolean,fade:FoliageFade,collar?:T.Vector3) {
-  const ink=landmarkInk(true,collar);
+export function landmarkSprig(source:T.BufferGeometry,cherry:boolean,fade:FoliageFade,collar=new T.Vector3()) {
+  const ink=landmarkInk(true,collar,cherry);
   fade.bindTree(ink);
   const bark=new T.Color(cherry?'#573d39':'#684b39');
   const geometry=source.clone(),{position,uv}=geometry.attributes;
