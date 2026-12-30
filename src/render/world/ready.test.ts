@@ -358,7 +358,7 @@ it('opens both great cherries from bole through every streamed branch and blosso
       const shader={vertexShader:source.vertexShader,fragmentShader:source.fragmentShader,uniforms:{...source.uniforms}};
       material.onBeforeCompile(shader as T.WebGLProgramParametersWithUniforms,{} as T.WebGLRenderer);
       expect(shader.uniforms.groveChest.value).toEqual(new T.Vector4(player.pos.x,y+.6*player.height,player.pos.z,1));
-      expect(shader.fragmentShader).toContain('treeCoverage(-vViewPosition');
+      expect(shader.fragmentShader).toContain(bole?'treeCoverage(groveRay)':'treeCoverage(-vViewPosition');
     });
     const sprays=tree===camp.tree ? 4 : 3;
     expect(seen,`great cherry at ${x}, ${z}`).toEqual({bole:1,branch:sprays,blossom:sprays});

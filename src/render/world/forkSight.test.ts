@@ -13,6 +13,7 @@ it('keeps the shaft front-sided and reserves the additional lens veil for the sp
     expect(shader.vertexShader.includes('vForkHeight=section.z<0. ? 1. : 0.')).toBe(joined);
     expect(shader.fragmentShader.includes('!gl_FrontFacing && vForkHeight==0.')).toBe(joined);
     expect(shader.fragmentShader.includes('lensCut*=smoothstep(0.,.12,vForkHeight)')).toBe(joined);
+    expect(shader.fragmentShader).toContain(joined?'treeCoverage(groveRay)':'treeCoverage(-vViewPosition');
     expect(shader.fragmentShader).toContain('if (canopyCoverage<threshold) discard');
   }
 });

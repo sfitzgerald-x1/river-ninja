@@ -560,7 +560,7 @@ export class FoliageFade {
               if(groveChest.w>0. && vCaneCoverage<groveThreshold() && beforePlayer(groveRay,groveChest.xyz-cameraPosition)) discard;
               float canopyCoverage=groveChest.w>0. && openingStrength>0. ? caneDisk(groveRay) : 1.;
             #else
-              float canopyCoverage=groveChest.w>0. && openingStrength>0. ? treeCoverage(groveRay) : 1.;
+              float canopyCoverage=groveChest.w>0. && openingStrength>0. ? treeCoverage(${joined?'groveRay':'-vViewPosition*mat3(viewMatrix)'}) : 1.;
             #endif
           #endif
           if (canopyCoverage<threshold) discard;
