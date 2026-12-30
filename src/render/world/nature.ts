@@ -494,9 +494,10 @@ export class Forest {
       // Never recolour a shared kit, a shadow or an ordinary joined tree.
       const oldWood=separate && fade && key!=='Leader' && rows.some(r=>landmarks.has(r.stem)) &&
         rows.every(r=>r.stem.joined || landmarks.has(r.stem)) ? parts.find(p=>!p.material.alphaTest) : undefined;
-      const cherry=oldWood && rows.find(row=>row.kind==='blossom' && landmarks.has(row.stem));
-      const collar=cherry ? new T.Vector3().setFromMatrixPosition(cherry.anchor).setY(cherry.stem.top) : undefined;
-      const painted=oldWood ? landmarkSprig(oldWood.geometry,!!cherry,fade!,collar) : undefined;
+      const graft=oldWood && rows.find(row=>landmarks.has(row.stem));
+      const collar=graft && new T.Vector3().setFromMatrixPosition(graft.anchor);
+      if(collar && graft.kind==='blossom') collar.y=graft.stem.top;
+      const painted=oldWood && graft ? landmarkSprig(oldWood.geometry,graft.kind==='blossom',fade!,collar) : undefined;
       const batch = (tier:'near'|'mid'|'far'|'shadow') => new Tier(parts.map(({ geometry, material, reduced, shadow }) => {
         let shape=tier==='shadow' ? shadow ?? geometry : tier==='far' ? reduced! : geometry;
         if(painted && !material.alphaTest && tier!=='shadow') {

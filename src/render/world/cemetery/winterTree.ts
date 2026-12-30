@@ -1,4 +1,5 @@
 import * as T from 'three';
+import { boughShade } from '../boughShade';
 import { bodySight, screenDoor } from '../../ink/sight';
 import { nibPass } from '../../ink/nib';
 import { playerView } from '../looseCover';
@@ -143,7 +144,7 @@ export function winterTree(pos:Vec3,field:T.Texture,height=21,radius=1.32) {
     s.uniforms.heartwood={value:pos};
     s.uniforms.paper={value:field}; s.uniforms.fighters={value:targets};s.uniforms.count=count;
     s.vertexShader='attribute vec2 flute; varying vec2 bough; varying vec3 at;\n'+s.vertexShader.replace('#include <project_vertex>','#include <project_vertex>\n bough=flute; at=(modelMatrix*vec4(transformed,1.)).xyz;');
-    s.fragmentShader=screenDoor+bodySight+'\nvarying vec2 bough;uniform vec3 chest,heartwood;uniform float groveStrength,groveFringe;uniform bool elderInkPass;uniform sampler2D paper; varying vec3 at;uniform vec3 fighters[7];uniform int count;\n'+s.fragmentShader.replace('#include <color_fragment>',`#include <color_fragment>
+    s.fragmentShader=boughShade+screenDoor+bodySight+'\nvarying vec2 bough;uniform vec3 chest,heartwood;uniform float groveStrength,groveFringe;uniform bool elderInkPass;uniform sampler2D paper; varying vec3 at;uniform vec3 fighters[7];uniform int count;\n'+s.fragmentShader.replace('#include <color_fragment>',`#include <color_fragment>
       vec2 q=vec2(at.x+.49*at.z,at.z+at.y*.4);
       float wash=texture2D(paper,q*.52).r;float grain=texture2D(paper,q*.87+at.y*.25).g;
       float ice=smoothstep(.11,.6,diffuseColor.g+.09*grain);
@@ -181,6 +182,9 @@ export function winterTree(pos:Vec3,field:T.Texture,height=21,radius=1.32) {
         ridge=mix(ridge,vein*.81,bend);
         vec3 pigment=vec3(.052,.039,.035)*max(.14,.37+.69*wash+.38*grain+.64*(stroke-.5)+.315*ridge);
         outgoingLight=mix(outgoingLight,pigment,wood*(.42+.41*fork));
+        // Attenuate only the timber, never the cap of snow or its blue edge.
+        vec3 canopy=(p-vec3(0.,5.25,0.))*vec3(.62,.69,.62);
+        outgoingLight*=mix(vec3(1.),underCrown(canopy,(normal*mat3(viewMatrix)).y,1.),wood*(1.-ice));
       }
       #include <opaque_fragment>`).replace('#include <colorspace_fragment>',`if(elderInkPass) gl_FragColor.a*=nib*(1.-smoothstep(0.,.5/16.,cut));
         $&`);
