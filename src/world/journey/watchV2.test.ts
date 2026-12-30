@@ -36,7 +36,8 @@ const north = (u: number, v: number): XZ => ({ x: W.x - v, z: W.z + u });
 const HOLDS_BEFORE = 67;
 /** what no hold may have over it, however high */
 const OVERHEAD = new Set<string>([T.stair, T.landing, T.bay, T.bayRoof, T.bracket]);
-const inRange = (s: Solid) => s.id <= W.firstId && s.id >= W.lastId;
+const isGuard = (s: Solid) => s.id <= W.guardFirstId && s.id >= W.guardLastId;
+const inRange = (s: Solid) => (s.id <= W.firstId && s.id >= W.lastId) || isGuard(s);
 /** the woods' (-4500 to -4899) and the fight's (-4900 to -4999), which the same switch builds: their own tests answer for them */
 const neighbours = ({ id }: { id: number }) => [WATCH_V2_WOODS, WATCH_V2_FIGHT].some((q) => id <= q.firstId && id >= q.lastId);
 const name = (s: Solid) => `${s.tag ?? s.material} #${s.id}`;
@@ -63,12 +64,13 @@ describe('the watch, second version (seed 1)', () => {
     expect(off.solids.filter((s) => inRange(s) || s.group === W.group || tags.has(s.tag ?? '')).map(name)).toEqual([]);
   });
 
-  it('neither its bare stone nor its roofs, rails and waterworks are climbed; every piece has an id of its own from -4000 to -4499, and only the rock behind the fall sheds him', () => {
+  it("neither its bare stone nor its roofs, rails and waterworks are climbed; every piece has an id of its own from -4000 to -4499 (the guard's from -5300), and only the rock behind the fall and the guard shed him", () => {
     console.log(`THE WATCH: ${mine.length} solids, ids ${W.firstId} to ${Math.min(...mine.map((s) => s.id))}: ${Object.values(T).map((t) => `${t} ${tagged(t).length}`).join(', ')}`);
     expect(mine.length).toBeGreaterThan(0);
     expect(mine.length).toBe(on.solids.filter((s) => s.group === W.group).length);
-    expect(mine.map((s) => s.id).sort((a, b) => b - a)).toEqual(mine.map((_, i) => W.firstId - i));
-    expect(mine.filter((s) => !!s.slideTop !== (s.tag === T.cliff)).map(name)).toEqual([]);
+    for (const [first, part] of [[W.firstId, mine.filter((s) => !isGuard(s))], [W.guardFirstId, mine.filter(isGuard)]] as const) expect(part.map((s) => s.id).sort((a, b) => b - a)).toEqual(part.map((_, i) => first - i));
+    expect(mine.filter((s) => isGuard(s) !== (s.tag === T.guard)).map(name)).toEqual([]);
+    expect(mine.filter((s) => !!s.slideTop !== (s.tag === T.cliff || s.tag === T.guard)).map(name)).toEqual([]);
     // #816 rule: no plain face is climbable — only ladders, vines, ropes and nets; every hold is caught by its edge alone
     expect(mine.filter((s) => s.climbable).map(name)).toEqual([]);
   });
@@ -356,6 +358,24 @@ describe('the watch, second version (seed 1)', () => {
     expect(ofMine(capExitProblems({ ...on, solids: [...on.solids.filter((s) => !s.slideTop), ...cliff] }, ph))).toEqual([]);
   });
 
+  it('has a guard along the outer edge of its five standing flights: arrows and sight pass it, no gap is half as wide as a body, and the stair is no narrower', () => {
+    const guard = tagged(T.guard), mid = ({ box: { min, max } }: Solid): XZ => ({ x: (min.x + max.x) / 2, z: (min.z + max.z) / 2 });
+    expect(guard.filter((s) => !s.openRail).map(name)).toEqual([]);
+    watchV2Flights().forEach(({ steps }, k) => {
+      const bare: string[] = [];
+      steps.slice(1).forEach((p, i) => {
+        const a = steps[i], b = steps[Math.min(steps.length - 1, i + 2)], d = Math.hypot(b.x - a.x, b.z - a.z), s0 = Math.sign((b.z - a.z) * (p.x - W.x) - (b.x - a.x) * (p.z - W.z));
+        const e = { x: p.x + (s0 * (b.z - a.z) * W.rail.at) / d, z: p.z - (s0 * (b.x - a.x) * W.rail.at) / d };
+        // (a body is 0.7 m wide: a stake within half of that to either side of every step's edge, up to waist height over it)
+        const held = guard.some((s) => Math.hypot(mid(s).x - e.x, mid(s).z - e.z) < 0.35 && s.box.max.y > p.y + 0.9 && s.box.min.y < p.y + 0.3);
+        if (held === (k === FALLEN)) bare.push(`flight ${k + 1}, step ${i + 1}`);
+      });
+      expect(bare, k === FALLEN ? 'the fallen flight has none' : 'held along its whole edge').toEqual([]);
+    });
+    // (no nearer to his way than the posts)
+    for (const s of guard) expect(Math.min(...watchV2Flights().flatMap((f) => f.steps).filter((p) => Math.abs(p.y + 0.9 - s.box.max.y) < 0.6).map((p) => Math.hypot(p.x - mid(s).x, p.z - mid(s).z))), name(s)).toBeGreaterThan(1.25);
+  });
+
   describe('the real player', () => {
     const start = (from: XZ, yaw: number, y?: number): { sim: Sim; p: Player } => {
       const sim = new Sim({ ...on, spawns: { ...on.spawns, enemies: [] } });
@@ -537,6 +557,22 @@ describe('the watch, second version (seed 1)', () => {
       expect(p.pos.y, where(p)).toBeLessThan(W.landings[0].y);
       expect([p.hp(), p.unstuckReturns, p.hazardReturns]).toEqual([hp, 0, 0]);
     }, LONG);
+
+    it('does not fall off the standing flights: running with the stick outward, dodging outward; with a jump he still gets over the guard', () => {
+      const bad: string[] = [];
+      watchV2Flights().forEach(({ line }, k) => {
+        if (k === FALLEN) return;
+        for (const i of [3, 6, 9]) for (const how of ['run', 'dodge', 'jump'] as const) {
+          const q = line[i], r = Math.hypot(q.x - W.x, q.z - W.z), away = { x: q.x + ((q.x - W.x) * 9) / r, z: q.z + ((q.z - W.z) * 9) / r };
+          const { sim, p } = start(q, 0, ground(q, q.y + 0.7) + 0.5); // (over the next step's edge, down on to his own)
+          for (let n = 0; n < 40; n++) step(sim, p, away, 0);
+          for (let n = 0; n < 90; n++) step(sim, p, away, n < 45 ? 1 : 0, how === 'jump' ? { down: n < 12, press: n === 0 } : { dash: how === 'dodge' && n === 0 });
+          if (Math.hypot(p.pos.x - W.x, p.pos.z - W.z) > r + 1.6 !== (how === 'jump')) // (outside the guard)
+            bad.push(`flight ${k + 1}, ${how} from step ${i}: ${where(p)}`);
+        }
+      });
+      expect(bad).toEqual([]);
+    });
 
     it("does not climb the shaft's bare face", () => {
       // (between the east and the north, where no flight passes under 67 m and there is no hold)

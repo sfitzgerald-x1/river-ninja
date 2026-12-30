@@ -19,14 +19,16 @@
 // lookout 5 and the sixth flight. Nothing bars the gap: a sprinting double jump may well carry somebody over it.
 //
 // EACH LOOKOUT HAS A ROOF on two slim posts, 3.5 m over its floor: open to shoot from between the cover and the roof. The stair has posts along its
-// outer edge and corbels under it. (No handrail between the posts: an upright box along a curve would stand in the stair, and the ids are short.)
+// outer edge and corbels under it, and between the posts A GUARD (the user, 29 Dec: "its really easy to fall off going up the stairs, which isnt necessary"):
+// thin stakes, one every half metre (one long upright box along a curve would stand in the stair). It holds a body and lets sight and arrows through; whoever
+// wants to go over it jumps. The walk round the break has none, nor have the two ways up the outside.
 //
 // THE WATER falls free: nothing of the Watch stands before the fall. The wheel (`WATCH_V2_WHEEL`, which the renderer turns: only its axle and its
 // frame are solid) is undershot, driven by the river under it. BEHIND the fall a sheer wet rock face (`cliff`) closes the way over the lip into
 // leg 4. The curtain hangs from the lip's row, z 538, down to z 536 (`Level.falls`), so the face stands just north of that row: any further
 // south it would stand before the water and hide it.
 //
-// Built last of all, on the finished level, with ids of its own from -4000 down: no other solid gets another number or box. What grew on its
+// Built last of all, on the finished level, with ids of its own from -4000 down (the guard's from -5300): no other solid gets another number or box. What grew on its
 // ground goes; those ids stay unused.
 import type { Level, Solid } from '../../core/contract';
 import { box3, type Box3, type Vec3 } from '../../core/math';
@@ -53,6 +55,7 @@ export const WATCH_V2_TAGS = {
   ledge: 'watch-ledge',
   bayRoof: 'watch-bay-roof',
   rail: 'watch-rail',
+  guard: 'watch-guard',
   axle: 'watch-axle',
   frame: 'watch-wheel-frame',
   cliff: 'watch-cliff',
@@ -75,6 +78,9 @@ export const WATCH_V2 = {
   /** its ids: from the first down to the last */
   firstId: -4000,
   lastId: -4499,
+  /** the guard's own (the tower's first five hundred were not enough) */
+  guardFirstId: -5300,
+  guardLastId: -5449,
   ground: 50.6,
   /** the feet of the shaft and of the closed first flight: under the lowest ground there */
   foot: 49.9,
@@ -107,6 +113,9 @@ export const WATCH_V2 = {
   bayRoof: { head: 3.5, thick: 0.25, over: 0.15, post: 0.2, strut: { inset: 0.6, long: 0.6, deep: 0.5 } },
   /** the stair's outer posts (`n` a flight, their middles `at` m out from the steps' middles) and the corbels under it (`n` a flight) */
   rail: { n: 5, at: 1.42, side: 0.16, height: 0.95, under: 0.3 },
+  /** the guard between the posts, on their line: `thick` across it, `height` over the tread he stands on there, `under` that tread; one every `pace` m at most: a body is 0.7 wide.
+   *  `beside`: how far inside the posts' line the middle of a body is that leans on it */
+  guard: { thick: 0.08, height: 0.95, under: 0.6, pace: 0.5, beside: 0.42 },
   corbel: { n: 3, at: 0.3, side: 0.7, deep: 0.4 },
   /** the fallen flight (`flight`: its number from 0). `u` out from the axis and `v` along the stair's way are lookout 4's (north and west).
    *  `stub`: how far the two broken treads stand out from the landings' ends.
@@ -168,7 +177,7 @@ export const WATCH_V2 = {
   cliff: { x0: 68, x1: 98, z0: 538.3, z1: 539.8, foot: 47, top: 95.5 },
 } as const;
 
-export interface WatchPiece { box: Box3; material: Solid['material']; tag: string; climbable: boolean; shape?: 'cylinder'; slideTop?: true }
+export interface WatchPiece { box: Box3; material: Solid['material']; tag: string; climbable: boolean; shape?: 'cylinder'; slideTop?: true; openRail?: true }
 type XZ = { x: number; z: number };
 /** One hold of a climb: its `top`, `from` where he goes for it and `on` where he then stands. `walk`: no jump, he walks there.
  *  `pieces`: what is built for it (none: a parapet, a floor or an eave that is there anyway) */
@@ -365,6 +374,8 @@ export function watchV2Pieces(): WatchPiece[] {
   });
   for (const { holds } of watchV2Routes()) for (const h of holds) out.push(...h.pieces);
   out.push(...brokenFlight(), ...lookoutRoofs(), ...stairRail(), ...waterworks());
+  // (last, so that every older piece keeps its id)
+  out.push(...stairGuard());
   return out;
 }
 
@@ -421,6 +432,42 @@ function stairRail(): WatchPiece[] {
   });
 }
 
+/** THE GUARD along the outer edge of the standing flights, and across the strip of a landing's end that the flight above it leaves open (it winds round a
+ *  thinner drum, so it is narrower outside). `openRail`: sight, arrows and his shurikens pass; `slideTop`: no hold and no vault, or he would swing himself over it by running against it. */
+function stairGuard(): WatchPiece[] {
+  const { guard: Q, rail: P, stair: S, landing: L } = W;
+  const piece = (box: Box3): WatchPiece => ({ box, material: 'wood', tag: T.guard, climbable: false, openRail: true, slideTop: true });
+  return watchV2Flights().flatMap(({ steps, line: middle }, k) => {
+    if (k === W.broken.flight) return [];
+    const out = (p: Vec3, by: number): XZ => { const d = Math.hypot(p.x - W.x, p.z - W.z); return { x: p.x + ((p.x - W.x) * by) / d, z: p.z + ((p.z - W.z) * by) / d }; };
+    // the edge from the landing behind it (the first flight's from its first step) to the last step, and the pieces' middles evenly along it
+    // (square to the stair, not straight out from the axis: the last flight swings out from under the gallery)
+    const way = [...(k ? [middle[0]] : []), ...steps.slice(k ? 0 : 1)];
+    const line = way.map((p, i): XZ => {
+      const a = way[Math.max(0, i - 1)], b = way[Math.min(way.length - 1, i + 1)], d = Math.hypot(b.x - a.x, b.z - a.z), n = { x: (b.z - a.z) / d, z: (a.x - b.x) / d };
+      const by = n.x * (p.x - W.x) + n.z * (p.z - W.z) < 0 ? -P.at : P.at;
+      return { x: p.x + n.x * by, z: p.z + n.z * by };
+    });
+    const arc = [0];
+    for (let i = 1; i < line.length; i++) arc.push(arc[i - 1] + Math.hypot(line[i].x - line[i - 1].x, line[i].z - line[i - 1].z));
+    const length = arc[arc.length - 1], n = Math.ceil(length / Q.pace), pace = length / n;
+    const along = (s: number): XZ => {
+      const i = Math.min(line.length - 1, Math.max(1, arc.findIndex((q) => q >= s - 1e-9))), f = (s - arc[i - 1]) / (arc[i] - arc[i - 1]);
+      return { x: line[i - 1].x + (line[i].x - line[i - 1].x) * f, z: line[i - 1].z + (line[i].z - line[i - 1].z) * f };
+    };
+    const row = Array.from({ length: n }, (_, i): WatchPiece => {
+      const q = along((i + 0.5) * pace);
+      const h = Q.thick / 2;
+      const he = out({ ...q, y: 0 }, -Q.beside), floor = Math.max(...steps.filter((s) => Math.hypot(s.x - he.x, s.z - he.z) <= S.disc).map((s) => s.y));
+      // (the first flight's from the ground up, like its posts: no gap under them)
+      return piece(box3(r3(q.x - h), r3(k ? floor - Q.under : W.foot), r3(q.z - h), r3(q.x + h), r3(floor + Q.height), r3(q.z + h)));
+    });
+    if (!k) return row;
+    const { y, r1 } = W.landings[k - 1], edge = Math.hypot(steps[0].x - W.x, steps[0].z - W.z) + S.disc;
+    return r1 - edge > 0.1 ? [piece(sideBox(k, edge - 0.05, r1, L.half - Q.thick, L.half, y, y + Q.height)), ...row] : row;
+  });
+}
+
 /** The wheel's axle and frame, and the rock face behind the fall */
 function waterworks(): WatchPiece[] {
   const { wheel: A, cliff: C } = W, { center: c } = WATCH_V2_WHEEL;
@@ -459,8 +506,9 @@ export const watchV2AfterStretch: PostStretchJob = (level, _parts, stretch) => {
 
   const taken = new Set(level.solids.map((s) => s.id));
   if (level.solids.some((s) => s.group === W.group)) throw new Error(`the watch: solid group ${W.group} is taken`);
-  const solids = watchV2Pieces().map((p, i): Solid => ({ id: W.firstId - i, leg: W.leg, group: W.group, ...p }));
-  for (const s of solids) if (s.id < W.lastId || taken.has(s.id)) throw new Error(`the watch: solid id ${s.id} is taken or past its last`);
+  const all = watchV2Pieces(), guard = all.filter((p) => p.tag === T.guard), rest = all.filter((p) => p.tag !== T.guard);
+  const solids = [...rest.map((p, i): Solid => ({ id: W.firstId - i, leg: W.leg, group: W.group, ...p })), ...guard.map((p, i): Solid => ({ id: W.guardFirstId - i, leg: W.leg, group: W.group, ...p }))];
+  for (const s of solids) if (s.id < (s.tag === T.guard ? W.guardLastId : W.lastId) || taken.has(s.id)) throw new Error(`the watch: solid id ${s.id} is taken or past its last`);
   // (before the level's last solid, which stays the last)
   level.solids.splice(Math.max(0, level.solids.length - 1), 0, ...solids);
   replaced.push(...solids.map((s) => ({ kind: 'solid' as const, id: s.id, by: BY, added: true })));
