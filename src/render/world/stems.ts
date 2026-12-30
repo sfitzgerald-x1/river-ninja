@@ -19,6 +19,7 @@ export class Stem {
   readonly legacyBox: boolean;
   visible = true;
   active = true;
+  joined = false; // the fork now owns the entire colour stroke, not the shadow
   plateau = false; // Backdrop above the switchbacks: keep the low sun on the waystation.
   bark = 0; // pine, maple, cherry, cedar; one instanced wash for all four
   leader=0; // extra painted height above the original camera/cover cylinder
@@ -394,7 +395,7 @@ export class StemBatches {
       if((survey || flat+run.radius<forestReach) && d>run.shadow && d>run.detail) {
         for(let i=run.start;i<run.end;i++) {
           const stem=stems[i];
-          if(!stem.active || !stem.visible) continue;
+          if(!stem.active || !stem.visible || stem.joined) continue;
           stem.detailed=false;
           this.append(stem,false);
         }
@@ -407,7 +408,7 @@ export class StemBatches {
         const m=stem.transform.elements;
         if(!survey && (m[12]-ex)**2+(m[14]-ez)**2>forestReach**2) continue;
         const slot = stem.batch;
-        if (stem.visible) {
+        if (stem.visible && !stem.joined) {
           // Squared distance to the box, not its centre. Stay scalar here:
           // Three's shared vector call sites box numbers in the full game.
           const min = stem.box.min, max = stem.box.max;

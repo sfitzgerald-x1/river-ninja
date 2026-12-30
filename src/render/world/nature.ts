@@ -17,6 +17,7 @@ import { FoliageFade, TREE_NEAR } from './foliageFade';
 import { crownCut, crownEnd, crownShadow, crownWidth, reduceCrown, summerCards, thinMaple } from './crown';
 import type { Heightfield } from '../../core/terrain';
 import { tuckPine } from './treeLeader';
+import { ForkStand, type Fork } from './forkWood';
 
 export interface Sapling {
   kind: 'pine' | 'blossom' | 'maple' | 'summer';
@@ -70,20 +71,30 @@ function cherryInk(source:T.MeshLambertMaterial,fade:FoliageFade) {
 type Row = { matrix: T.Matrix4; anchor: T.Matrix4; stem: Stem; kind:Sapling['kind'] };
 type Batch = { rows: Row[]; near: Tier; mid: Tier; far?: Tier; shadow?: Tier };
 
-// Each graft's world matrix is baked once at planting. Wood and leaves
-// always occupy identical slots; share one buffer and remember its order.
+// Each graft's world matrix is baked once at planting. Where wood and
+// leaves occupy identical slots, share one buffer and remember its order.
 class Tier {
   private readonly slots:T.Matrix4[];
   private readonly range={start:0,count:0};
   private count=0;
   private dirty=false;
   private valid=0;
-  constructor(readonly meshes:T.InstancedMesh[], capacity:number) {
+  private readonly original?:T.InstancedMesh;
+  private remaining=0;
+  constructor(readonly meshes:T.InstancedMesh[], capacity:number,private readonly keep?:Set<T.Matrix4>) {
     this.slots=new Array(capacity);
-    for(const mesh of meshes) mesh.instanceMatrix=meshes[0].instanceMatrix;
+    // Keep the original wood for reflections, shadows, the great cherries
+    // and the den, but don't draw it on top of the joined colour surface.
+    if(keep) {
+      this.original=meshes.find(m=>!(m.material as T.Material).alphaTest);
+      meshes.sort((a,b)=>Number(a===this.original)-Number(b===this.original));
+      if(!keep.size)this.keep=undefined;
+    }
+    for(const mesh of meshes) if(mesh!==this.original) mesh.instanceMatrix=meshes[0].instanceMatrix;
   }
   append(matrix:T.Matrix4) {
     const i=this.count++;
+    if(this.keep?.has(matrix))this.original!.setMatrixAt(this.remaining++,matrix);
     if(this.slots[i]===matrix) return;
     this.slots[i]=matrix;
     this.dirty=true;
@@ -102,6 +113,12 @@ class Tier {
     for(let k=0;k<this.meshes.length;k++) {
       this.meshes[k].visible=n>0;
       this.meshes[k].count=n;
+    }
+    if(this.original) {
+      this.original.count=this.remaining;
+      this.original.visible=this.remaining>0;
+      if(this.remaining)this.original.instanceMatrix.needsUpdate=true;
+      this.remaining=0;
     }
     // A queued upload may not have run yet (e.g. disabled shadows).
     // Never rely on stale slots beyond the most recent dirty prefix.
@@ -277,6 +294,7 @@ export async function readForest(signal?: AbortSignal, backdrop?: Backdrop, wint
 export class Forest {
   readonly meshes: T.InstancedMesh[] = [];
   private batches: Batch[] = [];
+  private forks:ForkStand[]=[];
   private tiers:Tier[]=[];
   private entries=new Stretches<{row:Row;batch:Batch}>(e=>e.row.anchor,(run,{row})=>{
     run.include(row.stem);
@@ -293,9 +311,11 @@ export class Forest {
     // Summer and autumn share the same geometry, not just the same size.
     const profiles=new Map<string,ReturnType<typeof hardwood>>();
     const leaders:Row[]=[];
+    const forks=new Map<string,Fork[]>();
     for (const tree of trees) {
       const { kind, matrix, seed, stem, glade, tag }=tree;
       stem.active=true;
+      stem.joined=false;
       const height = 8.6 * matrix.getMaxScaleOnAxis();
       const key = cultivar(kind, seed, height, tag);
       if (!groups.has(key)) {
@@ -327,6 +347,12 @@ export class Forest {
         // Fan the den's lower tiers farther than the leader. Scale about
         // the fitted socket, never the bole, Y axis or shared cultivar.
         const den=tag==='den-maple' && kind==='maple';
+        const joined=!!fade && !den && kit.variants.get(key)!.some(p=>!p.material.alphaTest && p.geometry.hasAttribute('crownTarget'));
+        if(joined) {
+          stem.joined=true;
+          if(!forks.has(key)) forks.set(key,[]);
+          forks.get(key)!.push({stem,anchor:matrix,pose,low:profile.lowFork});
+        }
         for(const limb of profile.limbs) {
           const graft=pose.clone();
           if(den) {
@@ -349,7 +375,7 @@ export class Forest {
           }
           stem.bounds.expandByPoint(new T.Vector3(x,top,z));
         }
-        if(pivot>top && kit.variants.has('Leader')) {
+        if(!joined && pivot>top && kit.variants.has('Leader')) {
           const diameter=Math.min(stem.box.max.x-stem.box.min.x,stem.box.max.z-stem.box.min.z);
           const leader=new T.Matrix4().makeScale(diameter,pivot-top+.09,diameter).setPosition(x,top-.05,z);
           if(!tree.scenery) {
@@ -432,6 +458,14 @@ export class Forest {
       // Pine kits (including their twig and leader meshes) have no reduced
       // proxy. Give the light its own list but keep the two paint tiers.
       const lightOnly=separate || (morning() && !!this.sun);
+      const stems=forks.get(key);
+      if(stems) {
+        const wood=parts.find(p=>!p.material.alphaTest)!;
+        const limbs=profiles.get(key.replace(/^Summer_/, 'Maple_'))!.limbs;
+        const joined=new ForkStand(stems,limbs,wood.geometry,fade!);
+        this.forks.push(joined);this.meshes.push(...joined.meshes);
+      }
+      const keep=stems?new Set(rows.filter(r=>!r.stem.joined).map(r=>r.matrix)):undefined;
       const batch = (tier:'near'|'mid'|'far'|'shadow') => new Tier(parts.map(({ geometry, material, reduced, shadow }) => {
         const shape=tier==='shadow' ? shadow ?? geometry : tier==='far' ? reduced! : geometry;
         const mesh = new T.InstancedMesh(shape, material, rows.length);
@@ -458,7 +492,7 @@ export class Forest {
         mesh.frustumCulled = false;
         this.meshes.push(mesh);
         return mesh;
-      }),rows.length);
+      }),rows.length,tier==='shadow'?undefined:keep);
       const near=batch('near');
       const group={rows,near,mid:separate?near:batch('mid'),far:parts.every(p=>p.reduced)?batch('far'):undefined,
         shadow:lightOnly?batch('shadow'):undefined};
@@ -525,5 +559,6 @@ export class Forest {
       }
     }
     for(let i=0;i<this.tiers.length;i++) this.tiers[i].finish();
+    for(const stand of this.forks)stand.update(eye,survey);
   }
 }

@@ -643,7 +643,8 @@ export function mountainside(level:Level,terrain:Heightfield,paths:WalkingPaths,
     if(!s)banks.set(east,s=new Stand(terrain,light));
     const r=new Rng(Math.round(x*773+z*34917));
     if(crownBank(x,z)) {
-      s.tree(r,x,y,z,height,w,ink,pine,hanging,sapling);
+      // A jittered copse can cross z=532 with breadth but no stem height.
+      s.tree(r,x,y,z,height || w*2.1,w,ink,pine,hanging,sapling);
       if(light&&watchFace&&sapling&&y<94)s.brushwood(r,x,y,z,w*.79,ink);
       return;
     }
