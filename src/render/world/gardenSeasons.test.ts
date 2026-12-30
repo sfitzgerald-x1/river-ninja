@@ -1,10 +1,11 @@
-import { Box3, Vector3 } from 'three';
+import { Box3, Camera, Group, InstancedMesh, Sphere, Vector3 } from 'three';
+import type { Grove } from './grove';
 import { expect, it } from 'vitest';
 import { buildJourney } from '../../world/ascent/journey';
 import { AUTUMN_WIDER as court } from '../../world/journey/palace/autumnWider';
 import { GARDEN_PLAN as plan } from '../../world/journey/palace/gardenPlan';
 import { gardenSeasons, gardenWeight, insideGarden } from './gardenSeasons';
-import { hides, wallTops } from './gardenView';
+import { GardenView, hides, wallTops } from './gardenView';
 
 const level=buildJourney(1);
 
@@ -39,4 +40,25 @@ it('occludes the yard behind each wall plane, never the new court or a view abov
   expect(hides(walls,{x:48,y:y-10,z:841},box(48,805))).toBe(true);
   expect(hides(walls,{x:-42,y:y-10,z:842},box(-42,826))).toBe(false);
   expect(hides(walls,{x:-42,y:y+12,z:830},box(-42,805))).toBe(false);
+});
+
+it('hides both fork tiers only when the wall covers the entire planting',()=>{
+  const y=level.solids.find(s=>s.tag==='court-wall' && s.box.max.z===court.z0)!.box.max.y;
+  const root=new Group(), camera=new Camera(), view=new GardenView(level);
+  const stand=(...zs:number[])=>{
+    const meshes=[new InstancedMesh(undefined,undefined,1),new InstancedMesh(undefined,undefined,1)];
+    for(const m of meshes) { m.frustumCulled=false; m.count=0; root.add(m); }
+    const data=zs.map(z=>({tree:{stem:{bounds:new Sphere(new Vector3(-42,y-12,z),1)}}}));
+    return {meshes,data};
+  };
+  const hidden=stand(805), mixed=stand(805,827), range={groups:[]};
+  const grove={forest:{forks:[hidden,mixed]},bambooStands:range,undergrowth:range,
+    activeStands:range,horizonMeshes:[],stems:[]} as unknown as Grove;
+  view.list(root,{grove});
+  camera.position.set(-42,y-10,830);view.update(camera);
+  for(const m of hidden.meshes) expect(m.layers.isEnabled(0)).toBe(false);
+  for(const m of mixed.meshes) expect(m.layers.isEnabled(0)).toBe(true);
+  camera.position.y=y+12;view.update(camera);
+  for(const m of hidden.meshes) expect(m.layers.isEnabled(0)).toBe(true);
+  view.dispose();
 });
