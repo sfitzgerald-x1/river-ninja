@@ -2,7 +2,7 @@ import * as T from 'three';
 import { lightWash } from '../look/wash';
 import { sightAlpha, sightFragment, sightSelect, sightVertex } from './sight';
 import { Rng, clamp } from '../../core/math';
-import {season,lightUniforms,morning} from '../world/dawn';
+import {greenCanes,season,lightUniforms,morning} from '../world/dawn';
 import { pigment } from './brush';
 
 /** R = wet pools, G = combed hairs, B = pressure ramp across a frayed brush,
@@ -101,7 +101,8 @@ export function createInkMaterial({ color, shadowColor, bands = 3, strength = 1,
     });
     const spray=nature==='bloom'||nature==='summer'||nature==='maple' ? 'varying float vSpray;' : '';
     const fan=foliage?'varying float vFanWash;':'';
-    if(morning()) Object.assign(shader.uniforms,lightUniforms());
+    const canes=morning() || (!!material.defines?.INK_CANE_TIPS && greenCanes());
+    if(canes) Object.assign(shader.uniforms,lightUniforms());
     shader.vertexShader = `${morning()?season:''}${spray}
       ${spray?'attribute float sprayLight;':''}
       ${fan}
@@ -148,7 +149,7 @@ export function createInkMaterial({ color, shadowColor, bands = 3, strength = 1,
       uniform vec3 inkShade;
       uniform float inkScale;
       uniform bool inkCustom;
-      ${morning()?season:''}${shader.fragmentShader}`.replace('#include <opaque_fragment>', `
+      ${canes?season:''}${shader.fragmentShader}`.replace('#include <opaque_fragment>', `
       float facing = abs(dot(normalize(vViewPosition),normal));
       vec3 key = outgoingLight/max(diffuseColor.rgb,vec3(.003));
       float intensity = dot(key,vec3(.29,.59,.12));
@@ -201,13 +202,13 @@ export function createInkMaterial({ color, shadowColor, bands = 3, strength = 1,
         #ifdef INK_CANE_TIPS
           // A dilute, distant stroke rather than a solid fringe over the ridge.
           float haze=smoothstep(12.,76.,length(vViewPosition));
-          ${morning()?`            vec3 frond=cameraPosition-vViewPosition*mat3(viewMatrix);
+          ${canes?`            vec3 frond=cameraPosition-vViewPosition*mat3(viewMatrix);
             float tipLight=.42+.38*sin(1.1*frond.z+.59*frond.x-.65*frond.y)+.19*gust(frond);
               vec3 fresh=mix(vec3(.055,.228,.006),vec3(.75,1.06,.077),tipLight*tipLight);
             diffuseColor.rgb=mix(diffuseColor.rgb,fresh,.94*bower(frond));
 `:''}
           outgoingLight=mix(mix(outgoingLight,diffuseColor.rgb,.58),vec3(.66,.68,.63),.59*haze);
-          ${morning()?`            float vein=.72+.21*facing+.43*(texture2D(inkMap,inkPos.xz*.47+inkPos.y*.77).g-.4);
+          ${canes?`            float vein=.72+.21*facing+.43*(texture2D(inkMap,inkPos.xz*.47+inkPos.y*.77).g-.4);
             outgoingLight=mix(outgoingLight,fresh*vein, .89*bower(frond));
 `:''}
         #else
@@ -246,7 +247,7 @@ export function createInkMaterial({ color, shadowColor, bands = 3, strength = 1,
         outgoingLight=mix(outgoingLight,olive,.84*bower(mossPoint));
 #endif`:''}
       #include <opaque_fragment>
-      ${morning()?`#if (defined(INK_CANE_TIPS) || defined(INK_GROUND_COVER))
+      ${canes?`#if (defined(INK_CANE_TIPS) || defined(INK_GROUND_COVER))
         #ifdef INK_GROUND_COVER
           gl_FragColor.a=mix(gl_FragColor.a,.64-.36*tip,bower(mossPoint));
         #else
