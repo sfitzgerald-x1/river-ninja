@@ -69,6 +69,7 @@
             <button id="rn-back" type="button">Back</button>
           </div>
         </div>
+        <p id="rn-home" hidden>Full screen: tap <svg aria-hidden="true" viewBox="0 0 20 24"><path d="M10 15V2M5.6 6 10 1.6 14.4 6M6.5 9.5H2.4V22h15.2V9.5h-4.1"/></svg> Share, then <b>Add to Home Screen</b></p>
       </section>
     </template>
     <script id="boot-scene-script">
@@ -215,6 +216,10 @@
             const restart = document.getElementById('rn-restart');
             ui.toggleAttribute('data-saved', !!saved);
             document.getElementById('rn-place').textContent = summary || '';
+            // Safari never offers to install a page, and has no full screen for one on iPhone: only its own Share menu does it.
+            // (an iPad may call itself a Mac; from the home screen the game is in full screen already)
+            var apple = /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+            document.getElementById('rn-home').hidden = !apple || !!navigator.standalone || matchMedia('(display-mode: fullscreen), (display-mode: standalone)').matches;
             function confirm(on) {
               ui.toggleAttribute('data-confirm', on);
               (on ? back : ask).focus({preventScroll:true});

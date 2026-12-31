@@ -600,6 +600,16 @@ video.rn-ascent-picture.playing { opacity: 1; }
   background:radial-gradient(ellipse closest-side,#fff6e2 73%,transparent); font-size:max(15px,.7em); text-shadow:0 0 3px white,0 0 5px white; }
 #rn-ascent #rn-place:empty { display:none; }
 #rn-ascent .rn-confirm { position:relative; top:.65em; }
+/* iPhone and iPad: how the game gets full screen. In the corner across from the choices. */
+#rn-ascent #rn-home {
+  position:absolute; left:max(6vw,calc(14px + env(safe-area-inset-left,0px))); bottom:max(16px,calc(6px + env(safe-area-inset-bottom,0px)));
+  margin:0; padding:.5em 1em; max-width:calc(100vw - 28px); box-sizing:border-box; isolation:isolate; font-size:15px; font-weight:400; text-wrap:balance;
+}
+#rn-ascent #rn-home::before { content:''; position:absolute; inset:0; z-index:-1; background:#fff5dced; clip-path:var(--brush); }
+#rn-ascent #rn-home svg { width:.95em; height:1.14em; margin:0 .08em; vertical-align:-.16em; fill:none; stroke:currentColor; stroke-width:2; stroke-linecap:round; stroke-linejoin:round; }
+#rn-ascent #rn-home[hidden] { display:none; }
+@media (orientation:portrait) { #rn-ascent #rn-home { left:50%; top:23%; bottom:auto; transform:translateX(-50%); width:max-content; } } /* (the choices stand at the foot) */
+@media (orientation:landscape) and (max-width:720px) { #rn-ascent #rn-home { max-width:38vw; } }
 #rn-ascent .rn-confirm::before { content:''; position:absolute; z-index:-1; inset:-25% -22%; background:radial-gradient(ellipse,#fff7e4 32%,#fff6e3aa 49%,transparent 72%); }
 #rn-ascent .rn-confirm p { text-shadow:0 0 4px var(--paper); margin:0 0 .7em; }
 #rn-ascent .rn-confirm span { display:block; margin-top:.2em; font-size:max(16px,.77em); }
