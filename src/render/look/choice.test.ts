@@ -1,8 +1,9 @@
 import { it, expect } from 'vitest';
 import { chooseLook } from './choice';
 
-it('keeps a cold Today boot on touch-first devices unless explicitly selected', () => {
-  for (const q of ['', 'tier=high', 'look=today&tier=high&fx=grade', 'look=1'])
+it('opens seasonal colours on touch-first devices unless explicitly disabled', () => {
+  for (const q of ['', 'tier=high']) expect(chooseLook(new URLSearchParams(q), true)).toBe(true);
+  for (const q of ['look=today&tier=high&fx=grade', 'look=1'])
     expect(chooseLook(new URLSearchParams(q), true)).toBe(false);
   for (const coarse of [true, false]) {
     expect(chooseLook(new URLSearchParams('look=aaa'), coarse)).toBe(true);

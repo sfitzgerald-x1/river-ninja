@@ -8,7 +8,7 @@ import { inSun, SHADOW_LAYER, type Stem } from './stems';
 import type { Backdrop, Solid } from '../../core/contract';
 import { fitTree, hardwood, WallGrid } from './treeFit';
 import { frost } from './snow';
-import { morning } from './dawn';
+import { fullLight } from './dawn';
 import { sprig } from './sprig';
 import { sakura, sakuraFork } from './sakura';
 import { planted, Stretches } from './stretches';
@@ -480,7 +480,7 @@ export class Forest {
       const separate=parts.every(p=>p.shadow && p.reduced);
       // Pine kits (including their twig and leader meshes) have no reduced
       // proxy. Give the light its own list but keep the two paint tiers.
-      const lightOnly=separate || (morning() && !!this.sun);
+      const lightOnly=separate || (fullLight() && !!this.sun);
       const stems=forks.get(key);
       if(stems) {
         const wood=parts.find(p=>!p.material.alphaTest)!;

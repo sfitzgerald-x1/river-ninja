@@ -179,7 +179,7 @@ export function waterfall(f:Fall,field:T.Texture,rivers:readonly River[]=[],terr
         #include <colorspace_fragment>
       }`,
   }));
-  if(look?.fx.env){
+  if(look && (look.fx.env || (look.fx.palette && !look.fx.shafts))){
     const mat=curtain.material;
     mat.uniforms.newLook=look.enabled;
     mat.uniforms.season={value:look.mood};

@@ -1,4 +1,4 @@
-import {inBower,morning} from './dawn';
+import {inBower,fullLight} from './dawn';
 import * as T from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import type { CharacterView, GameEvents, Level, Solid, Zone } from '../../core/contract';
@@ -459,13 +459,13 @@ export class Grove {
       // Consolidate neighbouring stands of the same low brush. The GPU
       // still gets only the instances in range, not the entire 48 m tile.
       const span = slope ? 8 : brush(kind) ? 48 : small(kind) ? 24 : 60;
-      const broad = kind==='bamboo' && morning() && inBower(p.x,p.z);
+      const broad = kind==='bamboo' && fullLight() && inBower(p.x,p.z);
       const plateau = tag==='plateau-wood';
       const group = `${broad?'opening':autumn?'autumn':kind}-${variant}${plateau?'-plateau':''}`;
       const key = level.chunks?.length && !slope ? group :
         `${group}:${slope?.id}:${Math.floor(p.x / span)}:${Math.floor(p.z / span)}`;
       if (!this.stands.has(key)) {
-        const sun=morning() && !small(kind) && kind!=='thicket' ? this.sun : undefined;
+        const sun=fullLight() && !small(kind) && kind!=='thicket' ? this.sun : undefined;
         this.stands.set(key, new Stand(kind, variant, this.fade.horizon, slope, autumn, broad, sun));
       }
       const stand=this.stands.get(key)!;
