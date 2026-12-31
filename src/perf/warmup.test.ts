@@ -1,0 +1,35 @@
+import * as THREE from 'three';
+import { expect, it } from 'vitest';
+import { changedBy, exposeShadowVariants, oneOfEachMake } from './warmup';
+
+// What the warm-up leaves out here is built in the middle of a fight instead, and nobody sees why it stuttered.
+it('a variant draws whoever wears a changed material or is new, and nobody else', () => {
+  const scene = new THREE.Scene(), coat = new THREE.MeshBasicMaterial(), stone = new THREE.MeshBasicMaterial(), box = new THREE.BoxGeometry();
+  const him = new THREE.Mesh(box, coat), wall = new THREE.Mesh(box, stone), two = new THREE.Mesh<THREE.BufferGeometry, THREE.Material[]>(box, [stone, coat]);
+  scene.add(him, wall, two);
+  const changed = changedBy(scene);
+  expect(changed().size).toBe(0);
+  coat.transparent = true;
+  expect(changed()).toEqual(new Set([him, two]));
+  coat.transparent = false;
+  stone.defines = { WET: 1 };
+  expect(changed()).toEqual(new Set([wall, two]));
+  delete stone.defines;
+  const trail = new THREE.Mesh(box, stone);
+  him.add(trail);
+  wall.material = coat;
+  expect(changed()).toEqual(new Set([trail, wall]));
+});
+
+it('the shadow step draws the smallest caster of every make', () => {
+  const scene = new THREE.Scene(), stone = new THREE.MeshBasicMaterial(), leaf = new THREE.MeshBasicMaterial({ side: THREE.DoubleSide });
+  const cast = <T extends THREE.Object3D>(o: T) => { o.castShadow = true; scene.add(o); return o; };
+  cast(new THREE.Mesh(new THREE.SphereGeometry(1, 32, 32), stone));
+  const small = cast(new THREE.Mesh(new THREE.BoxGeometry(), stone)), thin = cast(new THREE.Mesh(new THREE.BoxGeometry(), leaf));
+  const many = cast(new THREE.InstancedMesh(new THREE.BoxGeometry(), stone, 3)), bare = cast(new THREE.Mesh(new THREE.BoxGeometry().deleteAttribute('uv'), stone));
+  scene.updateMatrixWorld();
+  const given: THREE.Object3D[] = [], undo = exposeShadowVariants([scene], THREE.PCFShadowMap, undefined, undefined, given);
+  expect(given.length).toBe(5);
+  expect(oneOfEachMake(given)).toEqual(new Set([small, thin, many, bare]));
+  undo();
+});

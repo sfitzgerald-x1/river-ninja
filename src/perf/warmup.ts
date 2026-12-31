@@ -9,6 +9,11 @@
 // target / cube face / mip level — is snapshotted before the first mutation and restored in `finally`, also when a
 // step throws. The game loop keeps rendering normal frames between the steps.
 //
+// ONCE EACH: everything is drawn once, in shares (`parts`). The later steps draw only what is new in them: a variant the
+// objects it changed or brought in (`changedBy`), the shadow step one caster of every make (`oneOfEachMake`). Drawing the
+// whole valley again in every step was 28,000 draws and 119 million triangles for a dozen programs. And each picture is
+// finished on the chip before the next is sent (`drained`): several in flight at once each hold memory of their own.
+//
 // Off-scene render paths (a pond's mirror scene into its own target) are only reached through `extra`: pass each
 // { scene, target } there; anything not passed is not warmed.
 //
@@ -66,6 +71,8 @@ export interface WarmExtra {
 /** The subset of WebGLRenderer the warm-up uses (CPU-testable with a fake). */
 export type WarmRenderer = Pick<THREE.WebGLRenderer, 'compileAsync' | 'getRenderTarget' | 'setRenderTarget' | 'getActiveCubeFace' | 'getActiveMipmapLevel' | 'render'> & {
   info: { programs: unknown[] | null };
+  /** (absent in a fake) the chip's own interface, to wait until it is done */
+  getContext?(): unknown;
   /** (optional in the CPU tests) the shadow map: its type decides the depth material's side, as in three */
   shadowMap?: { enabled: boolean; type: THREE.ShadowMapType; needsUpdate: boolean; autoUpdate?: boolean };
 };
@@ -81,7 +88,7 @@ const SHADOW_SIDE: Record<number, THREE.Side> = { [THREE.FrontSide]: THREE.BackS
  * quiet machine, 178–414 ms under load). Every program three can pick for the shared material is the one for some
  * caster's OWN state, so: give each such caster a temporary depth material set exactly as three sets the shared one for
  * it, draw once, and take it away (programs are cached by their parameters, not by material, so the shared material finds
- * them). Returns the restore function; `count` = casters given one.
+ * them). Returns the restore function; `count` = casters given one, `given` = who they are.
  *
  * The temporary depth materials are OWNED by `set` (a ShadowWarmSet), one per distinct depth state, and REUSED by every
  * later warm-up: a material keeps the programs it was given, so warming again acquires nothing new and the programs'
@@ -90,8 +97,7 @@ const SHADOW_SIDE: Record<number, THREE.Side> = { [THREE.FrontSide]: THREE.BackS
  * (three's own shared depth material only acquires that program on the frame it first needs it). `set.dispose()`
  * releases them all (the set is bounded: past `max` states a caster is skipped and counted in `stats.skipped`).
  */
-export function exposeShadowVariants(roots: readonly THREE.Object3D[], shadowType: THREE.ShadowMapType, stats: { casters: number; skipped?: number } = { casters: 0 }, set: ShadowWarmSet = new ShadowWarmSet()): () => void {
-  const given: THREE.Object3D[] = [];
+export function exposeShadowVariants(roots: readonly THREE.Object3D[], shadowType: THREE.ShadowMapType, stats: { casters: number; skipped?: number } = { casters: 0 }, set: ShadowWarmSet = new ShadowWarmSet(), given: THREE.Object3D[] = []): () => void {
   const restore = () => {
     for (const o of given) o.customDepthMaterial = undefined;
   };
@@ -346,6 +352,70 @@ function withoutObjects(objects: readonly THREE.Object3D[], fn: () => void): voi
   }
 }
 
+type Drawn = Renderable & { geometry?: THREE.BufferGeometry; material?: THREE.Material | THREE.Material[] };
+const isDrawn = (o: THREE.Object3D): o is Drawn => !!((o as Drawn).isMesh || (o as Drawn).isPoints || (o as Drawn).isLine || (o as Drawn).isSprite);
+const drawnIn = (scene: THREE.Object3D): Drawn[] => {
+  const all: Drawn[] = [];
+  scene.traverse((o) => { if (isDrawn(o)) all.push(o); });
+  return all;
+};
+
+/** Everything of a material that can choose another program or pipeline state: its plain fields, its defines and its own key. */
+function stateOf(m: THREE.Material): string {
+  const plain = Object.entries(m).filter(([, v]) => v === null || typeof v !== 'object' && typeof v !== 'function');
+  return JSON.stringify([plain, (m as THREE.ShaderMaterial).defines ?? null, m.customProgramCacheKey?.() ?? null]);
+}
+/** What `scene`'s objects are drawn with now. The function returned tells who is new or drawn differently since, for a draw of only those. */
+export function changedBy(scene: THREE.Object3D): () => Set<THREE.Object3D> {
+  const states = new Map<THREE.Material, string>(), worn = new Map<THREE.Object3D, THREE.Material[]>();
+  const wears = (o: Drawn) => [o.material ?? [], o.customDepthMaterial ?? []].flat() as THREE.Material[];
+  for (const o of drawnIn(scene)) {
+    worn.set(o, wears(o));
+    for (const m of wears(o)) if (!states.has(m)) states.set(m, stateOf(m));
+  }
+  return () => {
+    const same = new Map<THREE.Material, boolean>();
+    const kept = (m: THREE.Material) => {
+      let k = same.get(m);
+      if (k === undefined) same.set(m, (k = states.get(m) === stateOf(m)));
+      return k;
+    };
+    return new Set(drawnIn(scene).filter((o) => {
+      const before = worn.get(o), now = wears(o);
+      return !before || before.length !== now.length || now.some((m, i) => m !== before[i] || !kept(m));
+    }));
+  };
+}
+
+/** Of the casters that wear a depth material of `exposeShadowVariants`, the smallest of every make: the same depth material on
+ *  the same kind of object with the same layout of points draws with the same program and the same pipeline state. */
+export function oneOfEachMake(casters: readonly THREE.Object3D[]): Set<THREE.Object3D> {
+  const best = new Map<string, [THREE.Object3D, number]>();
+  for (const o of casters as readonly (Drawn & { skeleton?: THREE.Skeleton; instanceColor?: unknown; morphTexture?: unknown; isBatchedMesh?: boolean })[]) {
+    const { attributes = {}, morphAttributes = {}, index } = o.geometry ?? {};
+    const layout = Object.entries(attributes).map(([name, a]) => {
+      const { data } = a as THREE.InterleavedBufferAttribute;
+      return [name, (data ?? a as THREE.BufferAttribute).array.constructor.name, a.itemSize, a.normalized, data?.stride, (a as THREE.InterleavedBufferAttribute).offset, (a as THREE.InstancedBufferAttribute).meshPerAttribute];
+    });
+    const key = JSON.stringify([o.type, o.customDepthMaterial!.uuid, layout, index?.array.constructor.name, Object.entries(morphAttributes).map(([k, l]) => [k, l?.length]),
+      !!o.isInstancedMesh, !!o.instanceColor, !!o.morphTexture, !!o.isBatchedMesh, o.skeleton?.bones.length, o.matrixWorld.determinant() < 0]);
+    const size = index?.count ?? attributes.position?.count ?? 0, had = best.get(key);
+    if (!had || size < had[1]) best.set(key, [o, size]);
+  }
+  return new Set([...best.values()].map(([o]) => o));
+}
+
+/** Resolves once the chip has finished what was sent so far, or after `ms`: then it goes on as it did before. */
+export async function drained(renderer: Pick<WarmRenderer, 'getContext'>, ms = 1500): Promise<void> {
+  const gl = renderer.getContext?.() as WebGL2RenderingContext | undefined;
+  const fence = gl?.fenceSync?.(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
+  if (!gl || !fence) return breath();
+  const end = performance.now() + ms;
+  gl.flush();
+  do await breath(); while (gl.getSyncParameter(fence, gl.SYNC_STATUS) === gl.UNSIGNALED && !gl.isContextLost() && performance.now() < end);
+  gl.deleteSync(fence);
+}
+
 /** Run `fn` with `roots` exposed and the renderer's target / cube face / mip level saved; restore all of it after. */
 export function withExposure<T>(renderer: WarmRenderer, roots: readonly THREE.Object3D[], fn: () => T, stats?: { objects: number; batches: number }): T {
   const target = renderer.getRenderTarget();
@@ -407,13 +477,13 @@ async function warmUpInner(renderer: WarmRenderer, scene: THREE.Scene, camera: T
   //    the post target's colour space)
   const stats = { objects: 0, batches: 0 };
   // (this draw also sends every shape and texture to the graphics chip, 0.9 s in one go on a phone: `parts` sends them ahead)
-  if (parts > 1)
-    for (const others of shares(scene, parts)) {
-      withExposure(renderer, [scene], () => withoutObjects(others, draw));
-      await breath();
-    }
-  withExposure(renderer, [scene], draw, stats);
-  await breath();
+  for (const others of parts > 1 ? shares(scene, parts) : [[]]) {
+    withExposure(renderer, [scene], () => withoutObjects(others, draw), stats);
+    await drained(renderer);
+  }
+  if (parts > 1) stats.objects /= parts, stats.batches /= parts; // (every share exposes everybody)
+  /** One picture of these objects alone. */
+  const drawOnly = (who: ReadonlySet<THREE.Object3D>) => withExposure(renderer, [scene], () => withoutObjects(drawnIn(scene).filter((o) => !who.has(o)), draw), stats);
   // 3. the off-scene paths, each into its own target
   for (const x of extra)
     withExposure(
@@ -425,18 +495,19 @@ async function warmUpInner(renderer: WarmRenderer, scene: THREE.Scene, camera: T
       },
       stats,
     );
-  await breath();
-  // 4. play-only material states: one draw each, the state restored whatever happens
+  await drained(renderer);
+  // 4. play-only material states: one draw each of what they change, the state restored whatever happens
   for (const v of variants) {
+    const changed = changedBy(scene);
     try {
       v.apply();
-      withExposure(renderer, [scene], draw, stats);
+      drawOnly(changed());
     } finally {
       v.restore(); // (after a partial apply too)
     }
-    await breath();
+    await drained(renderer);
   }
-  // 5. shadow-depth variants (see exposeShadowVariants): one more draw with every caster on its own depth material.
+  // 5. shadow-depth variants (see exposeShadowVariants): one more draw with one caster of every make on its own depth material.
   //    ONLY into maps that redraw from scratch every frame (the renderer's map and the light auto-updating: see the
   //    file header): the hidden casters exposed for these draws are gone from them on the game's next frame. On-demand
   //    maps are held still (hold), so the step is skipped when the renderer's map is on demand or no auto-updating
@@ -448,13 +519,14 @@ async function warmUpInner(renderer: WarmRenderer, scene: THREE.Scene, camera: T
     const cs = { casters: 0 };
     const sets = setsFor(renderer);
     // (a) with the light state of the frames so far
-    let undo = exposeShadowVariants([scene], sm.type, cs, sets.lit);
+    let given: THREE.Object3D[] = [];
+    let undo = exposeShadowVariants([scene], sm.type, cs, sets.lit, given);
     try {
-      withExposure(renderer, [scene], draw, stats);
+      drawOnly(oneOfEachMake(given));
     } finally {
       undo();
     }
-    await breath(); // (none between the two draws of (b): the second needs the light state the first leaves)
+    await drained(renderer); // (none between the two draws of (b): the second needs the light state the first leaves)
     // (b) three runs a frame's shadow pass BEFORE it sets up that frame's lights, so the depth programs it picks carry
     //     the PREVIOUS render's light counts. After a render that saw no lights (the post's sight-through passes render
     //     the scene on layers without them) those counts are all 0, and the next shadow pass compiled zero-light depth
@@ -464,9 +536,9 @@ async function warmUpInner(renderer: WarmRenderer, scene: THREE.Scene, camera: T
     const dark = camera.clone();
     dark.layers.set(31);
     withExposure(renderer, [scene], () => renderer.render(scene, dark), stats);
-    undo = exposeShadowVariants([scene], sm.type, { casters: 0 }, sets.dark);
+    undo = exposeShadowVariants([scene], sm.type, { casters: 0 }, sets.dark, (given = []));
     try {
-      withExposure(renderer, [scene], draw, stats);
+      drawOnly(oneOfEachMake(given));
     } finally {
       undo();
     }
