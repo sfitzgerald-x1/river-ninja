@@ -41,6 +41,10 @@ export class GhostWallRouter {
   private backoffUntil = -Infinity;
   private backoffDur = BACKOFF;
   private failGoal: Vec3 | null = null;
+  private tracking: Vec3 | null = null;
+  private steer: Vec3 | null = null;
+  private nearest = Infinity;
+  private stuck = 0;
   /** Counter: how many times a route was obtained and followed (0 on open ground / non-act battles). */
   uses = 0;
   /** Counter: how many `wayOnFoot` calls were issued by this ghost. */
@@ -66,6 +70,42 @@ export class GhostWallRouter {
   /** True when the route planner has answered no/timed out and is currently backing off (no way found). */
   failed(now: number): boolean {
     return !this.active() && now < this.backoffUntil;
+  }
+
+  /** Blind wraith only. Foot routes round a cylinder; the ghost's sweep must clear its whole box.
+   *  Shift a clipped point to the nearest face, leaving room for the waypoint arrival tolerance. */
+  blindStep(ctx: SimContext, pos: Vec3, target: Vec3): Vec3 | 'stalled' | null {
+    if (this.steer && this.route?.[this.idx] === this.tracking && distXZ(pos, this.steer) <= WAYPOINT_REACH) this.idx++;
+    const wp = this.step(ctx, pos, target);
+    if (!wp) return null;
+    if (wp !== this.tracking) {
+      this.steer = null;
+      const r = WISP.radius + 0.002, wide = r + 0.5; // as in clearOf
+      const { x, y, z } = wp;
+      for (const { box: { min, max }, shape } of ctx.physics.querySolids({
+        min: { x: x - wide, y: y + WISP.overStep, z: z - wide }, max: { x: x + wide, y: y + WISP.height - 0.05, z: z + wide },
+      })) {
+        if (shape !== 'cylinder' || x + r <= min.x || x - r >= max.x || z + r <= min.z || z - r >= max.z) continue;
+        const m = r + WAYPOINT_REACH;
+        const sx = x - min.x < max.x - x ? min.x - m : max.x + m;
+        const sz = z - min.z < max.z - z ? min.z - m : max.z + m;
+        this.steer = Math.abs(sx - x) < Math.abs(sz - z) ? { x: sx, y, z } : { x, y, z: sz };
+        break;
+      }
+      this.tracking = wp;
+      this.nearest = Infinity;
+    }
+    const distance = distXZ(pos, this.steer ?? wp);
+    if (distance < this.nearest - 0.1) {
+      this.nearest = distance;
+      this.stuck = 0;
+    } else if ((this.stuck += ctx.dt) >= 3 - 1e-9) {
+      this.clear();
+      this.backoffUntil = ctx.time + BACKOFF;
+      this.failGoal = { ...target };
+      return 'stalled';
+    }
+    return this.steer ?? wp;
   }
 
   /**

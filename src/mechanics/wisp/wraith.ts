@@ -942,7 +942,11 @@ export class WraithActor implements EnemyActor {
         const rProbe = Math.min(3.0, distXZ(this.pos, routeTarget));
         const straightFree = !!ghostMove(ctx, this.host, this.pos, this.pos.x + rF.x * rProbe, this.pos.z + rF.z * rProbe);
         if (!straightFree || this.wallRouter.active()) {
-          const wp = this.wallRouter.step(ctx, this.pos, p.pos);
+          const wp = this.wallRouter.blindStep(ctx, this.pos, p.pos);
+          if (wp === 'stalled') {
+            this.stallRisePending = true; // the three seconds on this leg already paid the wait
+            return;
+          }
           if (wp) {
             this.drift(ctx, yawToward(this.pos, wp), driftSpeed);
             return;
