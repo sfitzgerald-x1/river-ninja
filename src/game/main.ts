@@ -1345,6 +1345,7 @@ const veilHost = {
 void Promise.all([bounded(charsReady), bounded(worldReady), sceneCompile])
   .then(() => awaitGardenChunk(gardenChunk, veilHost, BOOT.models.to))
   .then((ok) => { if (!ok) return new Promise<never>(() => {}); })
+  .then(() => bounded(worldReady)) // (a chunk that came late has only now let the garden be planted)
   // the court's drawing is here: only now is there a map of its seasons (snow falls in winter's quarter alone). Before the warm-up, for it changes a shader
   .then(() => { if (gardenChunk) vfx?.setGardenSeasons?.(world.gardenSeasons?.()); })
   .then(() => bootStage('summoning the ninja…', BOOT.warm))
