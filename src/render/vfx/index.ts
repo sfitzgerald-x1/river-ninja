@@ -3430,6 +3430,10 @@ export class InkVfx implements VfxSystem {
       this.drawStroke(s, time, dt, actor);
       this.ribbons.playerAttack = false;
     }
+    if (this.wispTells.count) for (const a of views) {
+      if (a.ninjaClass === 'wisp' && a.maxHp === 3 && a.anim === 'attack' && a.animProgress === 4 / 16 &&
+          a.hp > 0 && !a.hidden && a.presence !== 0 && this.wispTells.pending(a.id)) this.enemySwipes!.plantRake(a);
+    }
     this.enemySwipes!.end();
     if (this.gateHeal.active) this.gateHeal.eachFlare(time, this.healFlare);
     if (this.rageKick > this.trauma) {

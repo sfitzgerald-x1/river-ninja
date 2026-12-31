@@ -2938,6 +2938,41 @@ describe('enemy weapon trails', () => {
     vfx.update(0.1, actors, 1.19); expect(mesh.visible).toBe(true); // tapering tail
     vfx.update(0.08, actors, 1.27); expect(mesh.visible).toBe(false);
   });
+  it('inks the planted three-life hand before contact, then holds only the bounded real rake without a spark', () => {
+    const { bus, vfx, scene } = harness();
+    const a = { ...enemy(7716, 'wisp'), yaw: 0, hp: 1, maxHp: 3, animProgress: 3 / 16 };
+    const socket = { time: 1, weapon: 0, tip: new T.Vector3(.41, 1.21, -3.8), grip: centre.clone() };
+    scene.userData.weaponTips = new Map([[a.id, socket]]);
+    bus.emit('groundTell', { ownerId: a.id, kind: 'wispStrike', a: v3(0, 0, -12), b: a.pos, duration: 1.2, dangerStart: 1 });
+    vfx.update(0, [a], 1);
+    socket.time += 1/60; socket.tip.x = .23; a.animProgress = 4 / 16;
+    vfx.update(1/60, [a], socket.time);
+    const mesh = trails(scene);
+    expect(mesh.geometry.drawRange.count).toBe(6);
+    expect(vertex(mesh, 0).lerp(vertex(mesh, 1), .5).distanceTo(socket.tip)).toBeLessThan(1e-5);
+    const arc = 2 * Math.PI / 9;
+    bus.emit('swipe', { ...swipe(a.id, 1.5), arc });
+    socket.time += 2/60; socket.tip.set(-.85, 1, -3.4); a.animProgress = 6 / 16;
+    vfx.update(2/60, [a], socket.time);
+    expect(mesh.geometry.drawRange.count).toBe(12);
+    for (let i = 0; i < 8; i++) {
+      const p = vertex(mesh, i).sub(centre);
+      expect(p.length()).toBeLessThan(1.5);
+      expect(Math.abs(Math.atan2(p.x, p.z))).toBeLessThanOrEqual(arc / 2 + 1e-6);
+      expect(mesh.geometry.getAttribute('brush').getX(i)).toBeLessThan(0);
+    }
+    scene.userData.weaponTips.clear();
+    vfx.update(.08, [a], socket.time + .08); expect(mesh.geometry.drawRange.count).toBe(12);
+    vfx.update(.07, [a], socket.time + .15); expect(mesh.visible).toBe(false);
+  });
+  it('skips a dropped wraith rake but keeps the summoned wisp’s blade fallback', () => {
+    const { bus, vfx, scene } = harness();
+    const a = { ...enemy(4010, 'wisp'), maxHp: 3 }, b = { ...enemy(3, 'wisp'), maxHp: 1 };
+    bus.emit('swipe', swipe(a.id)); vfx.update(.01, [a], 1);
+    expect(trails(scene)).toBeUndefined();
+    bus.emit('swipe', swipe(b.id)); vfx.update(.01, [a, b], 1.01);
+    expect(trails(scene).geometry.drawRange.count).toBe(54);
+  });
   it('copies borrowed points by enemy id, freezes through hit-stop, clamps outliers, and never switches to a phantom arc on socket loss', () => {
     const { bus, vfx, scene, ribbons } = harness();
     const a = enemy(3), b = enemy(4, 'heavy');

@@ -68,6 +68,8 @@ class Path {
 export class EnemySwipes {
   private paths = new Map<number, Path>();
   private fallback = new Path();
+  // Before the swipe event: the planted wraith's chest and unpadded WISP.charge sector.
+  private plant = { pos: new T.Vector3(), dir: new T.Vector3(), radius: 1.5, arc: T.MathUtils.degToRad(40) };
   private sockets?: Map<number, Socket>;
   private grip = new T.Vector3();
   private tip = new T.Vector3();
@@ -114,12 +116,22 @@ export class EnemySwipes {
           return length(p - t*d) - radius;
         }
         void main() {
-          float handle = distance(hand.xyz,point) < .35 ? .20 : .31;
-          float gap = min(clearance(hand.xyz, point, hand.w, .38), clearance(hand.xyz,hand.xyz,handle,0.));
+          float handle = paint.x < 0. ? .09 : (distance(hand.xyz,point) < .35 ? .20 : .31);
+          float gap = hand.w < 0. ? 1. : min(clearance(hand.xyz, point, hand.w, .38), clearance(hand.xyz,hand.xyz,handle,0.));
           if (feet.z < -.1) gap = min(gap, clearance(feet,head,.47,0.));
           if (gap <= 0.) discard;
           float alpha; vec3 color;
-          if (paint.x > 4.5) {
+          if (paint.x < 0.) {
+            // Three separate nibs on the same strip. Stagger their points and leave air between them.
+            float u = -paint.x - 1.;
+            float y = paint.y * 3.;
+            float lane = clamp(floor(y + .5), -1., 1.);
+            float d = y - lane;
+            float taper = smoothstep(.02, .33, u - .06*lane) * (1.-smoothstep(.68,1.,u - .04*lane));
+            float w = (.56 - .12*abs(lane)) * taper;
+            alpha = 1.-smoothstep(.55*w,w+.035,abs(d));
+            color = mix(wash, rim, 1.-smoothstep(.12,.4,abs(d-.14)));
+          } else if (paint.x > 4.5) {
             // A pulled brush: fine split tail, coloured belly, sharp glint at the leading end.
             float u = .5 * (paint.x - 5.);
             float width = min(.05 + .84*u, 4.2*(1.-u));
@@ -176,11 +188,61 @@ export class EnemySwipes {
     }
   }
 
+  // Tick 4 already has a short piece of real travel (3 → 4). Paint only that,
+  // never the wind-up, and give all event-driven cuts first claim on the batch.
+  plantRake(actor: CharacterView) {
+    const path = this.paths.get(actor.id);
+    if (!path || path.times[0] !== this.time || this.cursor + samples * 4 * this.data.stride > this.data.array.length) return;
+    const s = this.plant;
+    s.pos.copy(actor.pos); s.pos.y += 1.1;
+    s.dir.set(Math.sin(actor.yaw), 0, Math.cos(actor.yaw));
+    this.rake(s, path, 1);
+  }
+
+  private rake(s: Pick<Cut, 'pos' | 'dir' | 'radius' | 'arc'>, path: Path, strength: number) {
+    if (path.count < 2 || strength <= 0) return;
+    const view = this.camera.matrixWorldInverse;
+    this.grip.copy(path.grip).applyMatrix4(view);
+    this.tip.copy(path.points[0]).applyMatrix4(view);
+    if (this.grip.z >= -.1 || this.tip.z >= -.1) return;
+    // The hand withdraws after tick 7. Don't mask a phantom blade across the lingering tips.
+    const guard = path.times[0] === this.time ? .025 : -1;
+    const slope = Math.tan(Math.abs(s.arc) * .5);
+    // At 30 Hz we may see just ticks 4 and 6. Fit both tapered ends to the
+    // observed travel instead of extrapolating either end of the sweep.
+    const start = path.points[path.count - 1];
+    const travel = this.across.subVectors(start, path.points[0]);
+    const span = travel.x * s.dir.z - travel.z * s.dir.x;
+    if (span < .001) return;
+    for (let i = 0; i + 1 < path.count; i++) {
+      if (!path.linked(i)) continue;
+      for (let j = i; j <= i + 1; j++) {
+        const point = path.points[j];
+        const x = point.x - s.pos.x, z = point.z - s.pos.z;
+        const forward = Math.max(0, x * s.dir.x + z * s.dir.z);
+        const limit = forward * slope;
+        const side = T.MathUtils.clamp(x * s.dir.z - z * s.dir.x, -limit, limit);
+        const u = T.MathUtils.clamp(((start.x - point.x) * s.dir.z - (start.z - point.z) * s.dir.x) / span, 0, 1);
+        // Vertical spread keeps every nib on the sampled XZ bearing. The sector
+        // is convex: clipping the four corners also bounds the interpolated strip.
+        for (let v = -1; v <= 1; v += 2) {
+          this.p.set(s.pos.x + forward * s.dir.x + side * s.dir.z, point.y + v * .21, s.pos.z + forward * s.dir.z - side * s.dir.x);
+          this.vertex(s, -1 - u, v, strength, coldInk, frost, guard);
+        }
+      }
+    }
+  }
+
   draw(s: Cut, actor: CharacterView, spirit: boolean) {
     const sampled = this.paths.get(s.id);
     // A dropped pose can extend a bound stroke, but it must not bind a fresh
     // event to the previous hand. Use the event bearing until its pose arrives.
     const path = sampled && (sampled.times[0] === this.time || s.count >= 2) ? sampled : this.fallback;
+    if (actor.ninjaClass === 'wisp' && actor.maxHp === 3) {
+      // No signed-arc fallback: the palm crosses in the opposite direction.
+      if (sampled) this.rake(s, sampled, 1 - T.MathUtils.smoothstep(s.age, .065, .17));
+      return;
+    }
     const jab = actor.ninjaClass === 'archer';
     if (path === this.fallback) {
       if (s.count >= 2) { s.life = 0; return; } // beyond the hold window
@@ -267,7 +329,7 @@ export class EnemySwipes {
     }
   }
 
-  private vertex(s: Cut, u: number, v: number, opacity: number, body: T.Color, edge: T.Color, guard: number) {
+  private vertex(s: Pick<Cut, 'pos' | 'radius'>, u: number, v: number, opacity: number, body: T.Color, edge: T.Color, guard: number) {
     // Clamp all four corners, including the spark, to the emitted reach from the fixed event centre.
     this.p.sub(s.pos).clampLength(0, Math.max(0, s.radius - 0.0001)).add(s.pos);
     const a = this.data.array, i = this.cursor;
