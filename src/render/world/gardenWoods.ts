@@ -85,6 +85,21 @@ function leafInk(t:BigTree,g:T.BufferGeometry) {
 
 /** What follows him once the garden is planted. */
 export type GardenStep=(eye:T.Vector3)=>void;
+
+// These two live as long as the garden. They are made out here because a function keeps everything alive that the
+// functions beside it use: made in the planting, they held all its crowns from before the merge (56 MB).
+const releaseWith=(ink:T.Material,map:T.Texture)=>ink.addEventListener('dispose',()=>map.dispose());
+// Only the distant valley uses the skyline batch. Measure from the
+// perimeter, not the bole: even opposite corners are 180 m apart.
+function skyline(stands:readonly T.Mesh[],{x0,z0,x1,z1}:typeof plan.bounds):GardenStep {
+  let outside=false;
+  return ({x,z})=>{
+    const distant=Math.max(x0-x,x-x1,z0-z,z-z1)>110;
+    if(distant===outside) return;
+    outside=distant;
+    for(const mesh of stands) mesh.visible=(mesh.name==='Garden far')===outside;
+  };
+}
 /** `yield` after each tree and each stand: it is planted behind the loading screen, which must go on answering. */
 export function* gardenWoods(level:Level,fade:FoliageFade,root:T.Object3D,kit?:GardenForest,cover?:BodyCover,shake?:GardenShake):Generator<void,GardenStep|undefined,void> {
   const crowns=new Map<T.BufferGeometry,{x:number;y:number;z:number}>();
@@ -166,7 +181,7 @@ export function* gardenWoods(level:Level,fade:FoliageFade,root:T.Object3D,kit?:G
     const map=(leaf?.material as T.MeshLambertMaterial|undefined)?.map??fan;
     const ink=treeInk(name,fade,map);
     // The first to use the fan releases it: the planting may stop before the last does.
-    if(map===fan && !owned) { owned=true; ink.addEventListener('dispose',()=>fan.dispose()); }
+    if(map===fan && !owned) { owned=true; releaseWith(ink,fan); }
     for(const parts of cells.values()) {
       const g=parts.length===1?parts[0]:mergeGeometries(parts)!;
       let start=0,shaken=false;
@@ -195,14 +210,5 @@ export function* gardenWoods(level:Level,fade:FoliageFade,root:T.Object3D,kit?:G
       yield;
     }
   }
-  // Only the distant valley uses the skyline batch. Measure from the
-  // perimeter, not the bole: even opposite corners are 180 m apart.
-  const {x0,z0,x1,z1}=plan.bounds;
-  let outside=false;
-  return ({x,z}:T.Vector3)=>{
-    const distant=Math.max(x0-x,x-x1,z0-z,z-z1)>110;
-    if(distant===outside) return;
-    outside=distant;
-    for(const mesh of stands) mesh.visible=(mesh.name==='Garden far')===outside;
-  };
+  return skyline(stands,plan.bounds);
 }
