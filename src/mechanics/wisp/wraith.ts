@@ -509,7 +509,7 @@ export class WraithActor implements EnemyActor {
   }
 
   private setSeq(s: WraithSeq): void {
-    if (s !== 'hover' && this.battle?.acts?.length) this.inPictureT = 0;
+    if (s !== 'hover') this.inPictureT = 0;
     this.seq = s;
     this.t = 0;
     if (s === 'dissolve') {
@@ -839,7 +839,7 @@ export class WraithActor implements EnemyActor {
     if (!inArena(ctx.physics, this, this.pos.x, this.pos.z, this.pos.y)) {
       const back = nearestInArena(ctx.physics, this, this.pos);
       if (back) {
-        if (this.battle?.acts?.length) this.inPictureT = 0;
+        this.inPictureT = 0;
         this.wallRouter.clear();
         this.yaw = yawToward(this.pos, back);
         this.drift(ctx, this.yaw, WRAITH.drift[this.stage()], back);
@@ -847,7 +847,7 @@ export class WraithActor implements EnemyActor {
       }
     }
     if (!p || !p.alive() || this.across(ctx, p)) {
-      if (this.battle?.acts?.length) this.inPictureT = 0;
+      this.inPictureT = 0;
       return;
     }
     // Captain fallback (fc1d5bc1): while mourning opening has not begun ('before'), stay at post watching without drifting or charging
@@ -855,13 +855,15 @@ export class WraithActor implements EnemyActor {
       this.yaw = yawToward(this.pos, p.pos);
       return;
     }
-    const picPt = this.battle?.acts?.length ? { x: this.pos.x, y: this.pos.y + WISP.chest, z: this.pos.z } : this.pos;
+    // Only steering widens beyond Winter's mains. The lift has finished; wait for the knight's solo too.
+    const steer = this.stayInPicture || this.usesCemeteryLock || (this.battle?.opening?.mourning && this.mourningStage === 'open');
+    const picPt = { x: this.pos.x, y: this.pos.y + WISP.chest, z: this.pos.z };
     const inPic = inPicture(ctx, picPt);
-    if (!inPic && this.battle?.acts?.length) this.inPictureT = 0;
+    if (!inPic) this.inPictureT = 0;
     if (inPic) {
       this.inPictureT += ctx.dt;
-      if (!this.stayInPicture || Math.abs(angleDiff(ctx.input.cameraYaw, Math.atan2(this.pos.x - p.pos.x, this.pos.z - p.pos.z))) <= 0.35) this.outOfPicT = 0;
-    } else if (this.stayInPicture) {
+      if (!steer || Math.abs(angleDiff(ctx.input.cameraYaw, Math.atan2(this.pos.x - p.pos.x, this.pos.z - p.pos.z))) <= 0.35) this.outOfPicT = 0;
+    } else if (steer) {
       this.outOfPicT += ctx.dt;
     }
 
@@ -980,7 +982,7 @@ export class WraithActor implements EnemyActor {
       wz = -az;
     } else {
       let orbitSpeed = WISP.hover.orbit;
-      if (this.stayInPicture && this.outOfPicT >= 1.0) {
+      if (steer && this.outOfPicT >= 1.0) {
         const off = angleDiff(ctx.input.cameraYaw, Math.atan2(this.pos.x - p.pos.x, this.pos.z - p.pos.z));
         if (Math.abs(off) > 0.35) {
           this.orbitDir = off >= 0 ? 1 : -1;

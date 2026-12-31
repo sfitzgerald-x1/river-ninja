@@ -15,9 +15,10 @@ import { WRAITH, WraithActor } from './wraith';
 const reach = WISP.charge.maxLen + WISP.charge.short;
 function fixture(mode: 'acts' | 'plain' | 'solo' | 'winter', z = 8.5, id = 3314) {
   const L = flatLevel(), ground = [box3(-50, -2, -50, 50, 10, 50)];
-  const sp: EnemySpawn = { id, kind: 'ninja', class: 'wisp', pos: at(0, 0, z), yaw: Math.PI, groupId: 700, ground };
+  const sp: EnemySpawn = { id, kind: 'ninja', class: 'wisp', pos: at(0, 0, z), yaw: Math.PI, groupId: id === 4010 ? 4010 : 700, ground };
   L.spawns.enemies = [sp];
   if (mode !== 'solo') L.battles = [{ groupId: 700, ground, gap: 0.4,
+    opening: id === 7716 ? { mourning: true, quiet: 1.5, alone: 5 } : undefined, // funeral after the knight fell
     acts: mode === 'acts' ? [{ ground, company: [id], mains: [3118] }] : undefined }];
   if (mode === 'winter') L.battles = [{ groupId: 700, ground, gap: 0.4, lanes: { far: [3118, 3365], gap: 3 },
     acts: [{ ground, company: [3314, 3300, 3301, 3302], mains: [3118, 3365], press: 3 }] }];
@@ -110,18 +111,61 @@ it('a free post beyond charge reach cannot bypass the distance gate', () => {
   expect(distXZ(w.pos, p.pos)).toBeLessThanOrEqual(reach);
 });
 
-it.each(['solo', 'plain'] as const)('keeps legacy post and warning clock in %s', (mode) => {
+it.each(['solo', 'plain'] as const)('keeps legacy post in %s', (mode) => {
   const { w, step, occupy, dissolve } = fixture(mode, 38);
   occupy({ ...w.pos });
   dissolve(null);
   step();
   expect(w.currentSeq()).toBe('rise');
   expect(w.pos.z).toBe(38);
-  const near = fixture(mode);
-  for (let i = 0; i < (mode === 'solo' ? 1 : 111); i++) near.step();
-  for (let i = 0; i < 45; i++) near.step(true);
-  expect(near.w.stats.charges).toBe(1);
 });
+
+it.each([4010, 7716])('requires a fresh half second in view for #%i after looking away', (id) => {
+  const { sim, w, step } = fixture(id === 4010 ? 'solo' : 'plain', 8.5, id);
+  const half = Math.round(WRAITH.inPictureBeforeWarn / FIXED_DT);
+  let away = false, outside = 0, warnings = 0;
+  sim.events.on('enemyTelegraph', e => {
+    if (e.enemyId !== id) return;
+    warnings++;
+    if (away) outside++;
+  });
+  for (let i = 0; i < (id === 4010 ? half : 111); i++) step(); // visible, but still on first cooldown / rise mark
+  expect(w.currentSeq()).toBe('hover');
+  expect(warnings).toBe(0);
+  away = true;
+  for (let i = 0; i < 120; i++) step(true);
+  away = false;
+  for (let i = 1; i < half; i++) step();
+  const early = warnings;
+  for (let i = 0; i < 5; i++) step();
+  console.log(`[visibility] #${id}: ${outside}/${warnings} warnings out of picture`);
+  expect(early).toBe(0);
+  expect(warnings).toBe(1);
+});
+
+it.each([[4010, true], [4010, false], [7716, true], [7716, false]] as const)(
+  '#%i checks its chest, not its feet, for the full warning gate (chest visible: %s)', (id, chestVisible) => {
+    const { sim, w, step } = fixture(id === 4010 ? 'solo' : 'plain', 8.5, id);
+    for (let i = 0; i < (id === 4010 ? 30 : 111); i++) step(); // awake; the funeral's knight is down
+    expect(w.currentSeq()).toBe('hover');
+    step(true); // lose any prior credit, including idle → hover
+    // Seen from 4 m behind the player, the chest is at −5°, the feet at −10°. Crop one at the frame edge.
+    const pitch = (chestVisible ? 22.5 : -37.5) * Math.PI / 180;
+    const view = { ...emptyInput(), cameraPos: at(0, 2.2, -4), cameraPitch: pitch,
+      aimDir: at(0, Math.sin(pitch), Math.cos(pitch)), fovY: Math.PI / 3, aspect: 16 / 9 };
+    const half = Math.round(WRAITH.inPictureBeforeWarn / FIXED_DT);
+    const warnings: number[] = [];
+    let tick = 0;
+    sim.events.on('enemyTelegraph', e => { if (e.enemyId === id) warnings.push(tick); });
+    const due = id === 4010 ? half : half + 1; // funeral turn grants the bid on the following step
+    for (tick = 1; tick <= (chestVisible ? due : 2 * half); tick++) {
+      const ctx = sim.context(view, FIXED_DT);
+      expect(inPicture(ctx, w.pos)).toBe(!chestVisible);
+      expect(inPicture(ctx, { ...w.pos, y: w.pos.y + WISP.chest })).toBe(chestVisible);
+      sim.step(view, FIXED_DT);
+    }
+    expect(warnings).toEqual(chestVisible ? [due] : []);
+  });
 
 function crowded(id: number) {
   const f = fixture('winter', 8.5, id), turn = squadFor(f.ctx.physics, f.w.groupId).turn!;
