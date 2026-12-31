@@ -549,7 +549,7 @@ canvas#overlay {
 .rn-paper { position: absolute; inset: 0; background: #efe5ce; opacity: 0; transition: opacity 0.2s linear; }
 .rn-ascent-picture { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
 video.rn-ascent-picture { opacity: 0; }
-.rn-menu-gone video.rn-ascent-picture { transition: opacity 0.16s linear; }
+.rn-menu-gone video.rn-ascent-picture { transition: opacity 0.3s linear; }
 video.rn-ascent-picture.playing { opacity: 1; }
 #rn-ascent {
   --paper:#fff7df; --ink:#181511; --seal:#a42515;

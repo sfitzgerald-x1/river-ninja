@@ -182,9 +182,9 @@
               film.onended = film.onerror = leave;
               setTimeout(leave, 9000); // (a film that stalls never keeps him from the game)
               setTimeout(function () { if (!film.currentTime) leave(); }, 3500); // (... nor one that has not come yet over a slow line)
-              // The shot joins the calm loop without a jump at every 40th picture of its 30 a second.
-              // (Where the loading held the timer up, it goes at once, under the short blend of `.rn-menu-gone`: nobody waits for more than one join.)
-              var beat = 4 / 3, tries = 0;
+              // At every 42nd picture of the calm loop's 30 a second his scarf is where the shot begins; the leaves, 14 s of wind long, blend (`.rn-menu-gone`).
+              // (Where the loading held the timer up, it goes at once: nobody waits for more than one join.)
+              var beat = 1.4, tries = 0;
               (function join() {
                 var past = calmFilm.currentTime % beat;
                 if (calmFilm.paused || past < 0.05 || past > beat - 0.02 || ++tries > 1) return void film.play().catch(leave);
