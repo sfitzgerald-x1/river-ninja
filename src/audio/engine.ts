@@ -49,6 +49,10 @@ const BESIDE: ReadonlySet<SoundName> = new Set<SoundName>(SOUND_NAMES.filter((n)
 const BACK = { to: dB(-7), glide: 0.15, home: 1.2 }; // time constants (s)
 /** These last too, but are of the fight and of him: they do not step back. */
 const STAYS: ReadonlySet<LastingName> = new Set<LastingName>(['berserk-on', 'phase-on', 'breath-charge', 'breath-charge-2', 'breath-charge-3', ...CIRCLE.gathers, 'fire-zone']);
+/** The loops of a place: water, wind, a camp fire. Decoded they are up to 5 MB each and he hears two or three at a time, so each is decoded when
+ *  he comes within hearing, silent until it is there, and let go when he has not heard it for so long (s). */
+const OF_PLACES: ReadonlySet<SoundName> = new Set<SoundName>(LASTING.filter((n) => !STAYS.has(n) && !SOUNDS[n].file && SOUNDS[n].made));
+const FORGET = 30;
 /** The gestures that may start sound; iOS can interrupt a running context, so they stay subscribed. */
 const GESTURES = ['pointerup', 'touchend', 'click', 'keydown'] as const;
 
@@ -123,6 +127,8 @@ interface Long {
   glide: number;
   /** The last time it was not silent. */
   soundedAt: number;
+  /** The last time it was loud enough to begin. */
+  wantedAt: number;
 }
 
 export class Engine {
@@ -131,7 +137,7 @@ export class Engine {
   private readonly blank: HeardSound[] = Array.from({ length: KEPT }, () => ({ name: 'jump', version: 'a', at: 0, silent: false }));
   /** How loud each lasting sound is now: the same curve as its node's. */
   readonly lasting = Object.fromEntries(LASTING.map((n) => [n, 0])) as Record<LastingName, number>;
-  private readonly longs: Long[] = LASTING.map((name) => ({ name, gain: null, pan: null, src: null, version: 'a', on: false, to: 0, side: 0, glide: 1, soundedAt: 0 }));
+  private readonly longs: Long[] = LASTING.map((name) => ({ name, gain: null, pan: null, src: null, version: 'a', on: false, to: 0, side: 0, glide: 1, soundedAt: 0, wantedAt: 0 }));
   private starts = 0;
   private askAt = 0;
   private glidedAt = 0;
@@ -157,6 +163,8 @@ export class Engine {
   private readonly banks = new Map<SoundName, Bank>();
   private files: Files | null = null;
   private loops: Files | null = null; // fetched after the others
+  private far: Files | null = null; // the same file, for the loops of the places, as it came
+  private readonly coming = new Set<SoundName>(); // … and which of them are being decoded
   /** Of each season's file: how often it was asked for, whether that is still on its way (or done), and not before when again. */
   private readonly asks = FILES.map(() => ({ tries: 0, out: false, at: 0 }));
   private asked = false; // load() was called
@@ -676,7 +684,7 @@ export class Engine {
     this.master = null;
     this.voices.length = 0;
     this.banks.clear();
-    this.files = null;
+    this.files = this.far = null;
     if (ctx) ctx.close().catch(() => undefined);
   }
 
@@ -737,14 +745,25 @@ export class Engine {
     }
     for (let i = 0; i < this.longs.length; i++) {
       const l = this.longs[i];
-      this.aim(l, this.here(l.name) ? places.loud[l.name] : 0, places.side[l.name], now);
+      const want = places.loud[l.name];
+      if (want >= STEP) l.wantedAt = now;
+      this.aim(l, (want >= STEP || l.on) && this.here(l.name) ? want : 0, places.side[l.name], now);
+      // (an empty bank stays: its loop could not be had, and is not to be tried again and again)
+      if (!l.on && now - l.wantedAt > FORGET && OF_PLACES.has(l.name) && this.banks.get(l.name)?.a.length) this.banks.delete(l.name);
     }
     for (let i = 0; i < FILES.length; i++) if (places.seasons.near(i, x, z)) this.need(i, now);
   }
 
-  /** Is it there to be heard? A season's bed is silent until its file has come, and only then begins to rise. */
+  /** Is it there to be heard? A season's bed is silent until its file has come, and a place's loop until it is decoded: only then it begins to rise. */
   private here(name: LastingName): boolean {
-    return !SOUNDS[name].file || !!this.banks.get(name)?.a.length;
+    if (!SOUNDS[name].file && !OF_PLACES.has(name)) return true;
+    if (this.banks.get(name)?.a.length) return true;
+    const { far, ctx } = this;
+    if (far && ctx && OF_PLACES.has(name) && !this.coming.has(name) && !this.banks.has(name)) { // (one that failed stays away: its bank is empty)
+      this.coming.add(name);
+      this.decoding = this.decoding.then(() => this.decodeAll(ctx, 'loops', far, (n) => n === name)).catch((e) => this.complain(e)).then(() => { this.coming.delete(name); });
+    }
+    return false;
   }
 
   /** He comes near this season: its file is fetched, once, and once more if it did not come. */
@@ -969,14 +988,17 @@ export class Engine {
     if (!ctx) return;
     this.files = this.loops = null;
     if (files) this.decoding = this.decodeAll(ctx, 'first', files).catch((e) => this.complain(e));
-    if (loops) this.decoding = this.decoding.then(() => this.decodeAll(ctx, 'loops', loops)).catch((e) => this.complain(e));
+    if (loops) {
+      this.far = loops;
+      this.decoding = this.decoding.then(() => this.decodeAll(ctx, 'loops', loops, (n) => !OF_PLACES.has(n))).catch((e) => this.complain(e));
+    }
   }
 
   /** One after another, so that no frame has to take them all. */
-  private async decodeAll(ctx: AudioContext, file: FileName, { index, bin }: Files): Promise<void> {
+  private async decodeAll(ctx: AudioContext, file: FileName, { index, bin }: Files, only: (n: SoundName) => boolean = () => true): Promise<void> {
     let any = false;
     for (const name of SOUND_NAMES) {
-      if (fileOf(name) !== file) continue;
+      if (fileOf(name) !== file || !only(name)) continue;
       const bank: Bank = { a: [], b: [], c: [], d: [], last: -1, before: -1 };
       for (const version of VERSIONS.slice(0, SOUNDS[name].versions)) {
         const rows = index[`${name}/${version}`];
