@@ -1,0 +1,343 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+    <title>River Ninja</title>
+    <!-- Full screen on phones: "Add to Home Screen" opens the game with no browser bars (iPhone has no Fullscreen API
+         for pages); Android gets an install prompt and a full-screen launch. The in-game button covers Android Chrome. -->
+    <link rel="manifest" href="./manifest.webmanifest" />
+    <meta name="theme-color" content="#151515" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <meta name="apple-mobile-web-app-title" content="River Ninja" />
+    <link rel="apple-touch-icon" href="./icon-180.png" />
+    <!-- Share card (X / Open Graph). Absolute URLs are filled in at build time from VITE_GAME_URL (vite.config.ts). -->
+    <meta name="description" content="One life. Four bosses. Fight your way up the valley." />
+    <meta property="og:type" content="website" />
+    <meta property="og:title" content="River Ninja" />
+    <meta property="og:description" content="One life. Four bosses. Fight your way up the valley." />
+    <meta property="og:image" content="https://play.scottfitzgerald.ai/river-ninja/share-card.jpg" />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+    <meta property="og:url" content="https://play.scottfitzgerald.ai/river-ninja/" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:title" content="River Ninja" />
+    <meta name="twitter:description" content="One life. Four bosses. Fight your way up the valley." />
+    <meta name="twitter:image" content="https://play.scottfitzgerald.ai/river-ninja/share-card.jpg" />
+    <!-- the character and forest models start downloading with the page (the game asks for them only after the level
+         build, ≈ 3 s in): same URL and credentials mode as GLTFLoader / fetch, so the preloads are reused; `vite build`
+         points them at the .glb.gz copies that src/render/loadGlb.ts asks for -->
+    <link rel="preload" href="./models/ual-body.glb.gz" as="fetch" crossorigin="anonymous" />
+    <link rel="preload" href="./models/ual-moves.glb.gz" as="fetch" crossorigin="anonymous" />
+    <link rel="preload" href="./nature/forest.glb.gz" as="fetch" crossorigin="anonymous" />
+    <script type="module" crossorigin src="./assets/game-BVdIxf-Z.js"></script>
+    <link rel="modulepreload" crossorigin href="./assets/style-Cg3HA9Et.js">
+    <link rel="modulepreload" crossorigin href="./assets/preload-helper-R788qrqa.js">
+    <link rel="stylesheet" crossorigin href="./assets/style-BWCNCCWK.css">
+    <script>(function(){var q=new URLSearchParams(location.search);if(q.has('nocache'))return;var s=q.get('seed');if(s!==null&&Math.floor(Number(s))!==1)return;var m={"journey":"./assets/level-journey-1-d858c0a6222f.json"};var h=m.journey;if(!h)return;var l=document.createElement('link');l.rel='preload';l.as='fetch';l.crossOrigin='anonymous';l.href=h;document.head.appendChild(l);})();</script>
+  </head>
+  <body>
+    <canvas id="game"></canvas>
+    <!-- Painted with the HTML, before the module runs: the level build (about 2–3 s for the ascent) and the asset
+         warm-up happen behind it. main.ts fades it out as the player steps out of the ink swipe. -->
+    <div id="boot-veil" style="position:fixed;inset:0;z-index:50;display:flex;align-items:center;justify-content:center;overflow:hidden;background:#efe9dc;color:#151515;font:600 28px Georgia,serif;letter-spacing:.08em;transition:opacity .6s ease">
+      <div id="boot-scene" aria-hidden="true"><img id="boot-still" alt="" /></div>
+      <div class="rn-boot-ui">River Ninja
+        <!-- Loading progress (user: "We should show a loading screen to help signal progress"): an ink stroke that fills
+             as each boot step starts (main.ts bootStage). It moves by CSS transform transitions, which the compositor
+             runs even while a long step (the level build) blocks the main thread, so it keeps creeping instead of
+             freezing; each step's transition is sized to that step's typical length. -->
+        <div id="boot-bar" role="progressbar" aria-label="Loading River Ninja" style="position:relative;width:240px;height:7px;border-radius:4px;background:rgba(21,21,21,.16);overflow:hidden">
+          <div id="boot-fill" style="position:absolute;inset:0;border-radius:4px;background:linear-gradient(90deg,#151515 0%,#2b2b2b 70%,#151515 100%);transform-origin:0 50%;transform:scaleX(.06);transition:transform 2.5s cubic-bezier(.2,.7,.3,1)"></div>
+        </div>
+        <div id="boot-stage" style="font-weight:400;font-size:15px;opacity:.78;letter-spacing:.04em">opening the scroll…</div>
+      </div>
+    </div>
+    <!-- The start menu (VFX & HUD): title and choices over the opening shot. startMenu() below wakes it. -->
+    <template id="start-menu-page">
+      <section id="rn-ascent" aria-labelledby="rn-name">
+        <h1 id="rn-name">River Ninja</h1>
+        <div class="rn-choice">
+          <div class="rn-normal">
+            <button id="menu-go" type="button"><span class="rn-begin">Begin your ascent</span><span class="rn-continue">Continue your ascent</span></button>
+            <div class="rn-under">
+              <div id="rn-place"></div>
+              <button id="rn-new" type="button">Restart your journey</button>
+            </div>
+          </div>
+          <div class="rn-confirm" role="group" aria-labelledby="rn-question">
+            <p id="rn-question">Restart your journey? <span>Your saved run will be gone.</span></p>
+            <button id="rn-restart" type="button">Restart</button>
+            <button id="rn-back" type="button">Back</button>
+          </div>
+        </div>
+      </section>
+    </template>
+    <script id="boot-scene-script">
+      (function () {
+        try {
+          // Read only the save. No game imports, no waiting for main.ts, no changes to the run.
+          // Borders: the three forts' north exits (-118, 247, 521) and the Shogun's garden gate (845, shrine 23).
+          function seasonAt(z) { return z >= 845 ? 'palace' : z >= 521 ? 'winter' : z >= 247 ? 'autumn' : z >= -118 ? 'summer' : 'spring'; }
+          var shrines = { 8: 'summer', 10: 'summer', 15: 'autumn', 18: 'winter', 21: 'winter', 22: 'winter', 23: 'palace', 24: 'palace', 25: 'palace' };
+          function bootSeason() {
+            try {
+              var q = new URLSearchParams(location.search);
+              if (q.has('test')) return 'spring';
+              // A link that starts somewhere shows that place's season: named (?summer=1), a point (?at=x,y,z) or a spot (?at=boss3).
+              var order = ['spring', 'summer', 'autumn', 'winter'];
+              for (var i = 0; i < order.length; i++) if (q.get(order[i]) === '1') return order[i];
+              var at = q.get('at');
+              if (at && at !== 'start' && q.get('opening') !== '1') {
+                var parts = at.split(',');
+                if (parts.length === 2 || parts.length === 3) {
+                  return parts.every(function (t) { return t.trim() !== '' && Number.isFinite(Number(t)); }) ? seasonAt(Number(parts[parts.length - 1])) : 'spring';
+                }
+                var spot = /^(cp|boss|arena)(\d+)$/.exec(at);
+                if (spot) return (spot[1] === 'cp' ? shrines[spot[2]] : order[spot[2] - 1]) || 'spring';
+                return order[Math.min(3, Math.floor(Number(q.get('skip'))))] || 'spring'; // (a named section: by the forts behind it)
+              }
+              if (at || q.has('newrun') || q.has('skip') || q.has('bosshp') || q.get('opening') === '1') return 'spring';
+              var n = Math.floor(Number(q.get('seed')));
+              var seed = Number.isFinite(n) && n > 0 ? n : 1;
+              var save = JSON.parse(localStorage.getItem('river-ninja.run.journey.' + seed));
+              // Required fields of runSave.parseSave. Every map edition counts: the game carries older saves on.
+              if (!save || save.v !== 1 || save.level !== 'journey' || save.seed !== seed) return 'spring';
+              function numbers(a) { return Array.isArray(a) && a.every(Number.isFinite); }
+              if (!numbers([save.time, save.kills, save.deaths, save.bosses]) ||
+                  ![save.shrines, save.killed, save.counted, save.spent].every(numbers) ||
+                  !Array.isArray(save.beaten) || !save.beaten.every(function (b) { return b && Number.isFinite(b.fortId); }) ||
+                  (save.shrine !== null && !Number.isFinite(save.shrine))) return 'spring';
+              // The saved position wins over the last shrine. 
+              var p = save.pose;
+              if (p && numbers([p.x, p.y, p.z, p.yaw])) {
+                return seasonAt(p.z);
+              }
+              // A death clears the pose. The shrine, not the old position, is the next start.
+              return shrines[save.shrine] || 'spring';
+            } catch (_) { return 'spring'; }
+          }
+          // `gardenOn` mirrors TEMPLE_COURT_ON.on (checked by loadingScenes.test.ts): true: the Shogun's garden is on.
+          var gardenOn = true;
+          var scenes = { spring: 'sakura', summer: 'ridge', autumn: 'maple', winter: 'bamboo', palace: gardenOn ? 'garden' : 'winter' };
+          var scene = scenes[bootSeason()];
+          var still = document.getElementById('boot-still');
+          var offline = null; // replaced by scripts/single-file.mjs: one wide WebP per season, no video
+          var upright = matchMedia('(orientation: portrait)').matches;
+          var net = navigator.connection;
+          var limited = net && (net.saveData || /2g|3g/.test(net.effectiveType));
+          // Small and portrait screens keep the original byte budget, including landscape phones.
+          var large = !upright && !limited && innerWidth >= 1000;
+          var path = './loading/' + scene + (upright ? '-phone' : large ? '-hd' : '');
+          still.fetchPriority = 'high';
+          still.src = offline ? offline[scene] : path + '.webp';
+          // Start decoding in parallel. Waiting for image.onload lets the level build delay playback by seconds.
+          var calm = matchMedia('(prefers-reduced-motion: reduce)').matches, films = !offline && !limited && !calm, ask = new URLSearchParams(location.search);
+          // THE START MENU (the user, 28 Dec: the trailer's opening shot), a page before the season's loading screen: his yes the same day.
+          if (!offline && menuFirst(ask)) startMenu();
+          else if (films) startFilm();
+          /** Not for a link that starts somewhere, nor for a new run asked for in the game or here (newrun), nor for a measurement (?menu=0). */
+          function menuFirst(q) {
+            if (q.get('menu') === '0' || (q.has('level') && q.get('level') !== 'journey')) return false;
+            return !['newrun', 'at', 'yaw', 'skip', 'spring', 'summer', 'autumn', 'winter', 'opening', 'bosshp', 'kills', 'debug', 'test', 'powercard'].some(function (k) { return q.has(k); });
+          }
+          /** The game loads behind it. main.ts calls `ready` once its longest blocking step is over, so that a click is answered at once, and steps into play
+           *  when `entered` settles: the shot has played, and the loading screen has stood for a moment. */
+          function startMenu() {
+            var size = upright ? '-phone' : large && document.createElement('video').canPlayType('video/mp4; codecs="avc1.640032"') ? '-hd' : '';
+            var menu = document.createElement('div'), calmFilm = clip('calm'), film = clip('phase'), paper = document.createElement('div'), enter, line = '', kept = false;
+            try {
+              var n = Math.floor(Number(ask.get('seed'))), run = JSON.parse(localStorage.getItem('river-ninja.run.journey.' + (Number.isFinite(n) && n > 0 ? n : 1)));
+              kept = !!run && run.v === 1 && run.level === 'journey' && Number.isFinite(run.time) && Number.isFinite(run.kills);
+              if (kept) {
+                var sec = Math.floor(run.time), mm = Math.floor(sec / 60) % 60, ss = ('0' + (sec % 60)).slice(-2), h = Math.floor(sec / 3600);
+                line = { spring: 'Spring', summer: 'Summer', autumn: 'Autumn', winter: 'Winter', palace: 'The Shogun\u2019s garden' }[bootSeason()] + ' \u00b7 ' + (h ? h + ':' + ('0' + mm).slice(-2) : mm) + ':' + ss + ' \u00b7 ' + run.kills + (run.kills === 1 ? ' kill' : ' kills');
+              }
+            } catch (_) { kept = false; }
+            menu.id = 'start-menu';
+            menu.className = 'rn-menu';
+            menu.innerHTML = '<img class="rn-ascent-picture" src="./loading/menu-calm' + size + '.webp" alt="" />';
+            if (films) {
+              calmFilm.loop = true;
+              menu.appendChild(calmFilm);
+              menu.appendChild(film);
+              calmFilm.play().catch(function () { /* the still picture stays */ });
+            }
+            menu.appendChild(document.getElementById('start-menu-page').content.cloneNode(true));
+            document.body.appendChild(menu);
+            var show = wireAscent(kept, line, function (intent) {
+              if (intent === 'restart') { ask.set('newrun', '1'); return location.assign(location.pathname + '?' + ask + location.hash); }
+              // The shot, then warm paper for a moment (summer's loading screen shows the same rock), then the loading screen of his season, as ever.
+              var over = false, leave = function () {
+                if (over) return;
+                over = true;
+                paper.className = 'rn-paper';
+                menu.appendChild(paper);
+                void paper.offsetWidth; // (so that it fades in)
+                paper.style.opacity = '1';
+                if (films) startFilm();
+                setTimeout(function () { menu.classList.add('left'); }, 220);
+                setTimeout(function () { [calmFilm, film].forEach(function (v) { v.removeAttribute('src'); v.load(); }); menu.remove(); }, 650);
+                setTimeout(enter, 2200); // (never only a flash of it)
+              };
+              if (!films) return setTimeout(leave, 400);
+              film.onended = film.onerror = leave;
+              setTimeout(leave, 9000); // (a film that stalls never keeps him from the game)
+              setTimeout(function () { if (!film.currentTime) leave(); }, 3500); // (... nor one that has not come yet over a slow line)
+              // At every 42nd picture of the calm loop's 30 a second his scarf is where the shot begins; the leaves, 14 s of wind long, blend (`.rn-menu-gone`).
+              // (Where the loading held the timer up, it goes at once: nobody waits for more than one join.)
+              var beat = 1.4, tries = 0;
+              (function join() {
+                var past = calmFilm.currentTime % beat;
+                if (calmFilm.paused || past < 0.05 || past > beat - 0.02 || ++tries > 1) return void film.play().catch(leave);
+                setTimeout(join, (beat - past) * 1000);
+              })();
+            });
+            function clip(name) {
+              var v = document.createElement('video');
+              v.className = 'rn-ascent-picture';
+              v.muted = v.playsInline = true;
+              v.disablePictureInPicture = true;
+              v.preload = 'auto';
+              v.onplaying = function () { v.classList.add('playing'); };
+              if (films) v.src = './loading/menu-' + name + size + '.mp4';
+              return v;
+            }
+            window.__rnMenu = {
+              entered: new Promise(function (done) { enter = function () { done(); }; }),
+              ready: show,
+            };
+          }
+          function wireAscent(saved, summary, enter) {
+            const veil = document.getElementById('rn-ascent').closest('.rn-menu');
+            const ui = document.getElementById('rn-ascent');
+            const go = document.getElementById('menu-go');
+            const ask = document.getElementById('rn-new');
+            const back = document.getElementById('rn-back');
+            const restart = document.getElementById('rn-restart');
+            ui.toggleAttribute('data-saved', !!saved);
+            document.getElementById('rn-place').textContent = summary || '';
+            function confirm(on) {
+              ui.toggleAttribute('data-confirm', on);
+              (on ? back : ask).focus({preventScroll:true});
+            }
+            function commit(intent) {
+              if (ui.inert || !veil.classList.contains('rn-menu-ready')) return;
+              ui.inert = true;
+              veil.classList.add('rn-menu-gone');
+              enter(intent);
+            }
+            go.onclick = () => commit(saved ? 'continue' : 'begin');
+            ask.onclick = () => confirm(true);
+            back.onclick = () => confirm(false);
+            restart.onclick = () => commit('restart');
+            ui.onkeydown = e => {
+              if (e.key === 'Escape' && ui.hasAttribute('data-confirm')) {
+                e.preventDefault(); e.stopPropagation(); confirm(false);
+              }
+            };
+            return function ready() {
+              if (veil.classList.contains('rn-menu-ready')) return;
+              veil.classList.add('rn-menu-ready');
+              go.focus({preventScroll:true, focusVisible:false});
+            };
+          }
+          function startFilm() {
+            var film = document.createElement('video');
+            // MP4 only: 1440p encode is High@5.0; older decoders may support only Main@3.1; browsers without H.264 keep the still picture.
+            var main = 'video/mp4; codecs="avc1.4D401F"';
+            var movie = path + '.mp4';
+            if (!film.canPlayType(large ? 'video/mp4; codecs="avc1.640032"' : main)) {
+              if (large && film.canPlayType(main)) movie = './loading/' + scene + '.mp4';
+              else return;
+            }
+            film.muted = film.loop = film.playsInline = true;
+            film.disablePictureInPicture = true;
+            film.onplaying = function () { film.className = 'playing'; };
+            // Release the decoder on removal (including startup failure), not just at the next navigation.
+            var observer = new MutationObserver(function () { if (!film.isConnected) stop(); });
+            function stop() {
+              if (!film.parentNode) return;
+              observer.disconnect();
+              film.onerror = film.onplaying = null;
+              film.remove();
+              film.removeAttribute('src');
+              film.load();
+            }
+            still.parentNode.appendChild(film);
+            observer.observe(document.body, { childList: true, subtree: true });
+            // canPlayType is only a hint. Retry a failed HD source once on the same element and boot timer.
+            var small = './loading/' + scene;
+            var retry = large && movie !== small + '.mp4' && film.canPlayType(main) ? small + '.mp4' : '';
+            function play(src) {
+              film.className = '';
+              film.onerror = function () {
+                if (!retry || !film.isConnected) return stop();
+                var next = retry;
+                retry = '';
+                play(next);
+              };
+              film.src = src;
+              var failed = film.onerror;
+              film.play().catch(function (error) {
+                if (film.onerror !== failed) return; // old play promise settled after retry or teardown
+                if (error && error.name === 'NotSupportedError') failed();
+                else stop(); // low-power mode or autoplay disabled: leave the still
+              });
+            }
+            play(movie);
+          }
+
+          // Optional preview hold (?bootHold=10): keeps the loading screen visible for up to 30 s so a reviewer can
+          // watch a full loop without touching main.ts. Never active on ordinary visits.
+          var holdM = typeof location !== 'undefined' && /[?&]bootHold=(\d+)/.exec(location.search);
+          if (holdM) {
+            var holdMs = Math.min(30, Math.max(1, Number(holdM[1]))) * 1000, veil = document.getElementById('boot-veil');
+            if (veil) {
+              var origRemove = veil.remove.bind(veil), until = Date.now() + holdMs;
+              veil.className = (veil.className ? veil.className + ' ' : '') + 'rn-boot-hold';
+              veil.remove = function () {
+                var left = Math.max(0, until - Date.now());
+                setTimeout(function () {
+                  veil.className = veil.className.replace(/\brn-boot-hold\b/, '').trim();
+                  veil.style.opacity = '0';
+                  setTimeout(origRemove, 650);
+                }, left);
+              };
+            }
+          }
+        } catch (e) { /* the scene is only scenery: it never stops the game from loading */ }
+      })();
+    </script>
+    <script>
+      // the first stretch (downloading the game's scripts) creeps the stroke before the module runs
+      // (the stroke only moves forward: if the module has already set a later step, this leaves it alone)
+      requestAnimationFrame(function () { var f = document.getElementById('boot-fill'); if (f && !(Number(f.dataset.to) >= 0.16)) { f.dataset.to = '0.16'; f.style.transform = 'scaleX(.16)'; } });
+    </script>
+    <script>
+      // A fatal startup error (no WebGL, a failed entry-module download, an uncaught exception before spawn…) never
+      // reaches the spawn that fades the boot veil: turn the veil into a visible error with a Reload link instead of an
+      // endless "grinding ink…". Ordinary resource failures (images, stylesheets) don't bubble here and are ignored.
+      (function () {
+        function fail(msg) {
+          var v = document.getElementById('boot-veil');
+          if (!v || v.dataset.failed || v.style.opacity === '0') return;
+          v.dataset.failed = '1';
+          var m = document.getElementById('start-menu');
+          if (m) m.remove();
+          v.innerHTML = '<div style="text-align:center;max-width:32em;padding:0 1em">River Ninja could not start' +
+            '<div id="boot-msg" style="font:400 15px Georgia,serif;opacity:.75;margin-top:12px;letter-spacing:0"></div>' +
+            '<a href="" style="display:inline-block;margin-top:16px;font:600 16px Georgia,serif;color:#151515">Reload</a></div>';
+          document.getElementById('boot-msg').textContent = String(msg || 'An error stopped the game from loading.');
+        }
+        window.__rnBootFail = fail;
+        window.addEventListener('error', function (e) { fail(e && e.message); });
+        window.addEventListener('unhandledrejection', function (e) { fail(e && e.reason && (e.reason.message || e.reason)); });
+        // A failed bootstrap module never runs. The dynamic import below handles failures after that.
+        window.addEventListener('load', function () { if (!window.__rnStarting && !window.__rnBooted) fail('The game files could not be downloaded.'); });
+      })();
+    </script>
+  </body>
+</html>

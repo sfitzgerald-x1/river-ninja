@@ -1,0 +1,1 @@
+var e={on:!0},t={x0:-57,z0:823.5,x1:28.5,west:{x0:-58,x1:-57,z1:853,top:82.5},northTop:84,gate:{x0:12,x1:19,z0:818.5,back:819.1,open:[12.5,18.5],head:71.9},ground:{z0:824,footZ:822,footX1:-40,x1:28}},n={door:{group:3,at:[15.5,839],into:`+z`,leaf:-4.5,room:7,back:.5,side:void 0,forward:{x0:7,x1:26}},descents:{A1:[4,833],A2:[22.6,839]}};export{e as n,n as r,t};
