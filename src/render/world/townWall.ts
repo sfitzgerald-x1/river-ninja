@@ -3,6 +3,7 @@ import type { Solid } from '../../core/contract';
 import type { Box3 } from '../../core/math';
 import { townBridge } from './townBridge';
 import { brookBridge } from './brookBridge';
+import { sendPictureOnce } from './oneCopy';
 
 // The defensive ring uses the tall collision slabs themselves. Gate bars
 // and ordinary bridges are drawn elsewhere.
@@ -78,7 +79,7 @@ function paintStone() {
   }
   ctx.fillStyle='white';ctx.fillRect(0,0,40,40);
   const tex=new T.CanvasTexture(canvas); tex.colorSpace=T.SRGBColorSpace;tex.anisotropy=4;
-  return tex;
+  return sendPictureOnce(tex);
 }
 
 // Keep all the tiled ridges, lanterns, woodwork and masonry in a single

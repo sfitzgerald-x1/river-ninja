@@ -1,4 +1,5 @@
 import { Box3, MathUtils, Ray, Vector3, type Mesh, type InstancedMesh } from 'three';
+import { stillRead } from '../world/oneCopy';
 import type { Occluder } from './sight';
 
 // The four stance bands are shared with the trees, so a post covering an
@@ -27,6 +28,7 @@ export class StaticCover {
     // Forms appends indices and vertices together, in placement order.
     // The village concatenates the same way, then recentres its one instance.
     const {index,attributes}=mesh.geometry, n=index?.count??attributes.position.count;
+    stillRead(attributes.position,...(index?[index]:[])); // (`sample` tests these very triangles in play)
     let i=0;
     for(const row of rows) {
       while(i<n && (index?index.getX(i):i)<row.start) i+=3;

@@ -11,6 +11,7 @@ import { confluence, fanWash, moatStrip, mouthWash } from './confluence';
 import type { Heightfield } from '../../core/terrain';
 import type { MirrorSight } from './mirrorSight';
 import { MirrorWindow } from './mirrorWindow';
+import { stillRead } from './oneCopy';
 
 type GardenArt=Pick<typeof GardenBundle,'gardenSurface'|'gardenWater'|'joinedCourses'|'joinedWash'>;
 
@@ -140,6 +141,7 @@ export class Pond {
       mesh.receiveShadow=true;
       reserveSurface(mesh.material,'river');
     }
+    stillRead(geometry); // (cut up into reaches when he first comes near it)
     this.strips.push({mesh,mouth,reaches:joined||moatStrip(r,'ring')?reaches(geometry):undefined});
   }
 

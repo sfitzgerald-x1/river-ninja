@@ -291,7 +291,7 @@ export class FindStones {
     let end=all;
     while(this.pending.length) {
       const item=this.pending.pop()!;
-      item.index=g.index!;
+      item.index=g.index!.setUsage(T.DynamicDrawUsage); // (rewritten when the find is taken)
       item.start=end-=item.count;
     }
     return all-end;
@@ -299,7 +299,7 @@ export class FindStones {
 
   /** The cell casts its shadow with an index of its own: a blade that is taken leaves both. */
   shade(g:T.BufferGeometry,casters:T.BufferAttribute) {
-    for(const item of this.live.values()) if(item.index===g.index) item.casters=casters;
+    for(const item of this.live.values()) if(item.index===g.index) item.casters=casters.setUsage(T.DynamicDrawUsage);
   }
 
   /** Is a find left? If not, `update` need not be called. */

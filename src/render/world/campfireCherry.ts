@@ -4,6 +4,7 @@ import { fibre, landmarkInk } from './landmarkBark';
 import type { Sapling } from './nature';
 import { barkWash } from './barkWash';
 import { Rng } from '../../core/math';
+import { sendPictureOnce } from './oneCopy';
 
 /** A 30 m print in the terrain wash. Broken curls of overlapping petals
  * catch against the roots; a few loose pairs run out onto the fighting ring. */
@@ -36,7 +37,7 @@ export function cherryCarpet(seed:number) {
   }
   const map=new T.CanvasTexture(paper);
   map.flipY=false; map.colorSpace=T.SRGBColorSpace; map.anisotropy=4;
-  return map;
+  return sendPictureOnce(map);
 }
 
 /** The campfire's old cherry. Grow into the existing blossom sprays; the
