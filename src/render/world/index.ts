@@ -1,7 +1,7 @@
 import * as T from 'three';
 import { look } from '../look/state';
 import {bracken} from './bracken';
-import {clock,drift,morning} from './dawn';
+import {clock,drift,greenShoots,morning} from './dawn';
 import { chaseSight, GHOST_LAYER, Sight } from '../ink/sight';
 import { LooseCover } from './looseCover';
 import { gorgeBanks, withNib } from '../ink/nib';
@@ -297,6 +297,7 @@ export class InkWorldRenderer implements WorldRenderer {
   /** `yield`: a place to pause, for whoever builds behind the loading screen (a click there must not wait for seconds). */
   private *buildScene(level: Level, gardenArt: Garden | undefined, scene: T.Scene, renderer: T.WebGLRenderer, events?: EventBus<GameEvents>, eventTime?: () => number): Generator<void, void, void> {
     const b = level.backdrop, prevFog = scene.fog, prevBackground = scene.background;
+    greenShoots(level);
     const shadows = renderer.shadowMap, enabled = shadows.enabled, type = shadows.type;
     this.restore = () => {
       gorgeBanks.delete(scene);
