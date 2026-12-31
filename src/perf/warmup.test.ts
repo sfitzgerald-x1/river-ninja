@@ -27,9 +27,9 @@ it('the shadow step draws the smallest caster of every make', () => {
   const cast = <T extends THREE.Object3D>(o: T) => { o.castShadow = true; scene.add(o); return o; };
   cast(new THREE.Mesh(new THREE.SphereGeometry(1, 32, 32), stone));
   const small = cast(new THREE.Mesh(new THREE.BoxGeometry(), stone)), thin = cast(new THREE.Mesh(new THREE.BoxGeometry(), leaf));
-  const empty = cast(new THREE.Mesh(new THREE.BoxGeometry(), stone)), away = cast(new THREE.Mesh(new THREE.PlaneGeometry(), stone));
+  const empty = cast(new THREE.Mesh(new THREE.PlaneGeometry(), stone)), away = cast(new THREE.Mesh(new THREE.PlaneGeometry(), stone));
   empty.geometry.setDrawRange(0, 0);
-  away.layers.set(4); // (smaller than the box, but no camera sees that layer)
+  away.layers.set(4); // (both smaller than the box, but one is empty and no camera sees the other)
   const many = cast(new THREE.InstancedMesh(new THREE.BoxGeometry(), stone, 3)), bare = cast(new THREE.Mesh(new THREE.BoxGeometry().deleteAttribute('uv'), stone));
   scene.updateMatrixWorld();
   const given: THREE.Object3D[] = [], undo = exposeShadowVariants([scene], THREE.PCFShadowMap, undefined, undefined, given);
