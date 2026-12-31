@@ -977,6 +977,7 @@ export class InkWorldRenderer implements WorldRenderer {
     for (const [key, draws] of batches) {
       yield;
       for (const draw of draws) draw(forms);
+      batches.delete(key); // (the small pieces it was put together from: this scope outlives the building)
       const mesh = forms.mesh(formMaterial!);
       if(key==='tunnel') {
         const lacquer=formMaterial!.clone(), {chest,fringe}=this.grove.fade;
