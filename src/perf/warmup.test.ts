@@ -63,10 +63,13 @@ it('everything is drawn once, a variant that only fills an empty shape as well, 
   vi.stubGlobal('document', { hidden: false });
   vi.useFakeTimers({ toFake: ['setTimeout', 'performance'] });
   try {
-    const done = warmUp(chip as never, scene, new THREE.Camera(), draw, [], [{ name: 'fire', apply: () => wreath.geometry.setDrawRange(0, 3), restore: () => wreath.geometry.setDrawRange(0, 0) }], 2);
-    await vi.advanceTimersByTimeAsync(10_000);
-    await done;
+    const done = warmUp(chip as never, scene, new THREE.Camera(), draw, [], [{ name: 'fire', apply: () => wreath.geometry.setDrawRange(0, 3), restore: () => wreath.geometry.setDrawRange(0, 0) }], 8);
+    let over = false;
+    void done.then(() => (over = true));
+    await vi.advanceTimersByTimeAsync(6_500);
+    for (let i = 0; i < 50; i++) await new Promise((go) => setImmediate(go)); // (the breaths between the last pictures are no timers)
+    expect(over).toBe(true); // (however many pictures: `parts` is 8 here)
   } finally { vi.useRealTimers(); vi.unstubAllGlobals(); }
-  expect(pictures.slice(0, 2).join().split(',').filter(Boolean).sort()).toEqual(['roof', 'wall']);
-  expect(pictures.slice(2)).toEqual(['wreath']);
+  expect(pictures.slice(0, 8).join().split(',').filter(Boolean).sort()).toEqual(['roof', 'wall']);
+  expect(pictures.slice(8)).toEqual(['wreath']);
 });

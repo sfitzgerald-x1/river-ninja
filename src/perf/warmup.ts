@@ -417,6 +417,9 @@ export function oneOfEachMake(casters: readonly THREE.Object3D[]): Set<THREE.Obj
   return new Set([...best.values()].map(([o]) => o));
 }
 
+/** ms a whole warm-up waits for the chip, at most. */
+const WAITS_MS = 6000;
+
 /** Resolves once the chip has finished what was sent so far, or after `ms`: then it goes on as it did before. (It asks every few ms; in a tab
  *  behind others, where a timer takes a second, without one.) */
 export async function drained(renderer: Pick<WarmRenderer, 'getContext'>, ms = 1500): Promise<void> {
@@ -489,10 +492,17 @@ async function warmUpInner(renderer: WarmRenderer, scene: THREE.Scene, camera: T
   // 2. one real draw of everything through the game's own passes and targets (pipeline states, shadow depth,
   //    the post target's colour space)
   const stats = { objects: 0, batches: 0 };
+  /** Between two pictures. All waits together end after WAITS_MS: a chip that never answers must not add a second and a half for every one of them. */
+  let left = WAITS_MS;
+  const settled = async () => {
+    const since = performance.now();
+    await (left > 0 ? drained(renderer, Math.min(1500, left)) : breath());
+    left -= performance.now() - since;
+  };
   // (this draw also sends every shape and texture to the graphics chip, 0.9 s in one go on a phone: `parts` sends them ahead)
   for (const others of parts > 1 ? shares(scene, parts) : [[]]) {
     withExposure(renderer, [scene], () => withoutObjects(others, draw), stats);
-    await drained(renderer);
+    await settled();
   }
   if (parts > 1) stats.objects /= parts, stats.batches /= parts; // (every share exposes everybody)
   /** One picture of these objects alone. */
@@ -508,7 +518,7 @@ async function warmUpInner(renderer: WarmRenderer, scene: THREE.Scene, camera: T
       },
       stats,
     );
-  await drained(renderer);
+  await settled();
   // 4. play-only material states: one draw each of what they change, the state restored whatever happens
   for (const v of variants) {
     const changed = changedBy(scene);
@@ -518,7 +528,7 @@ async function warmUpInner(renderer: WarmRenderer, scene: THREE.Scene, camera: T
     } finally {
       v.restore(); // (after a partial apply too)
     }
-    await drained(renderer);
+    await settled();
   }
   // 5. shadow-depth variants (see exposeShadowVariants): one more draw with one caster of every make on its own depth material.
   //    ONLY into maps that redraw from scratch every frame (the renderer's map and the light auto-updating: see the
@@ -539,7 +549,7 @@ async function warmUpInner(renderer: WarmRenderer, scene: THREE.Scene, camera: T
     } finally {
       undo();
     }
-    await drained(renderer); // (none between the two draws of (b): the second needs the light state the first leaves)
+    await settled(); // (none between the two draws of (b): the second needs the light state the first leaves)
     // (b) three runs a frame's shadow pass BEFORE it sets up that frame's lights, so the depth programs it picks carry
     //     the PREVIOUS render's light counts. After a render that saw no lights (the post's sight-through passes render
     //     the scene on layers without them) those counts are all 0, and the next shadow pass compiled zero-light depth
