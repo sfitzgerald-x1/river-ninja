@@ -1,8 +1,7 @@
-// Computers start in the new look (the user, 25 Dec); phones keep Today. `look=today` still opens the old one.
-const desktopDefault = true;
-export function chooseLook(q: URLSearchParams, touchFirst: boolean) {
+// Same default palette; settings() limits the work on touch-first devices.
+export function chooseLook(q: URLSearchParams, _touchFirst: boolean) {
   const mode = q.get('look');
-  return mode === 'aaa' || (!touchFirst && mode === null && desktopDefault);
+  return mode === 'aaa' || mode === null;
 }
 
 // A cold Today page has no LUT or grading shader. Change only the next load
@@ -18,7 +17,7 @@ export function phoneChoice(parent: HTMLElement, active: boolean) {
     button.textContent = next ? 'Low' : 'Today';
     note.textContent = next !== active ? 'on reload' : 'look';
     button.append(note);
-    button.setAttribute('aria-label', `Low · grading only on next load`);
+    button.setAttribute('aria-label', `Low · seasonal colours on next load`);
     button.setAttribute('aria-pressed', String(next));
   }
   button.addEventListener('click', () => {

@@ -2,7 +2,7 @@ import * as T from 'three';
 import { lightWash } from '../look/wash';
 import { sightAlpha, sightFragment, sightSelect, sightVertex } from './sight';
 import { Rng, clamp } from '../../core/math';
-import {greenCanes,season,lightUniforms,morning} from '../world/dawn';
+import {fullLight,season,lightUniforms,morning} from '../world/dawn';
 import { pigment } from './brush';
 
 /** R = wet pools, G = combed hairs, B = pressure ramp across a frayed brush,
@@ -101,9 +101,9 @@ export function createInkMaterial({ color, shadowColor, bands = 3, strength = 1,
     });
     const spray=nature==='bloom'||nature==='summer'||nature==='maple' ? 'varying float vSpray;' : '';
     const fan=foliage?'varying float vFanWash;':'';
-    const canes=morning() || (!!material.defines?.INK_CANE_TIPS && greenCanes());
+    const canes=morning();
     if(canes) Object.assign(shader.uniforms,lightUniforms());
-    shader.vertexShader = `${morning()?season:''}${spray}
+    shader.vertexShader = `${fullLight()?season:''}${spray}
       ${spray?'attribute float sprayLight;':''}
       ${fan}
       #ifdef INK_GROVE
@@ -119,7 +119,7 @@ export function createInkMaterial({ color, shadowColor, bands = 3, strength = 1,
       #endif
       ${spray?'vSpray=sprayLight;':''}
       #include <begin_vertex>
-      ${morning()?`#if defined(INK_CANE_TIPS) && defined(USE_INSTANCING)
+      ${fullLight()?`#if defined(INK_CANE_TIPS) && defined(USE_INSTANCING)
         vec3 foot=instanceMatrix[3].xyz;
         float stemWind=bower(foot)*smoothstep(4.2,8.5,position.y);
         vec2 breeze=vec2(.18,.25);
