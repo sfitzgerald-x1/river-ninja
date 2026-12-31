@@ -3,6 +3,9 @@
 //
 // SIX TIDES OF FOUR (the user, 25 Dec: "for all of the seasons, there should be recurring tides of ninja enemies"; the table is the Mechanics Lead's, garden-tides.md), three reds and a white or an archer in turn. THE FIRST HALF is the
 // two blades' in the sand garden: four tides, one after the other. THE SECOND HALF is the wraith's on the frozen lake, once both blades have fallen: the wraith, three ghosts and two tides, and a ghost more as it has lost its first life.
+//
+// A WRAITH FOR EACH BLADE (the user, 31 Dec: "I also want two added to the winter garden fight one for each of the ronins after they fall"): as the first of the two falls, whichever, `firstWraith` rises in the sand and fights on beside
+// the other blade; as the second falls, `wraith` rises for the lake's half. The first one brings no ghosts and no tide, and the second half doesn't wait for it; winter isn't won while it stands.
 import type { Battle, Level } from '../../../core/contract';
 import type { Vec3 } from '../../../core/math';
 import { PhysicsWorld } from '../../../core/physics';
@@ -14,9 +17,9 @@ import { palaceLift } from './graph';
 type Act = NonNullable<Battle['acts']>[number];
 type Later = NonNullable<Act['later']>[number];
 
-/** (the two blades and the wraith are `GARDEN_COMPANY`'s too: its keepers and its ghost) */
+/** (the two blades and the two wraiths are `GARDEN_COMPANY`'s too: its keepers, its `firstGhost` and its `ghost`) */
 export const WINTER_IDS = {
-  blades: [3080, 3115], wraith: 3118,
+  blades: [3080, 3115], firstWraith: 3365, wraith: 3118,
   /** the lake's ghosts: three with the wraith, the last as it has lost its first life */
   wisps: [3313, 3314, 3315], lastWisp: 3318,
 } as const;
@@ -28,7 +31,7 @@ export const WINTER_TIDES: readonly { reds: readonly number[]; fourth: number; f
 ];
 /** the first tide of the second half, from 0 */
 const WINTER_HALF = 4;
-/** by class, for `classOfGroups` (the blades and the wraith have their own lines there) */
+/** by class, for `classOfGroups` (the blades and the wraiths have their own lines there) */
 export const WINTER_CLASS = {
   blade: WINTER_TIDES.flatMap((t) => t.reds),
   phantom: [3103, 3104, 3309],
@@ -43,8 +46,8 @@ export const WINTER_WALLS: readonly { id: string; way: string; apart: number }[]
   { id: 'winter-wall-1', way: 'W1', apart: 1.3 }, { id: 'winter-wall-2', way: 'W2', apart: 1.3 }, { id: 'winter-wall-3', way: 'W3', apart: 1.3 },
 ];
 
-/** `mains`: the wraith among them, or the act could end over it: with mains the runner lets the last two of the others run (GARDEN.stragglers). `tides`: the six (WINTER_TIDES). `later`: the wraith and the ghosts, nobody else.
- *  `swell`: three ghosts at a time, whatever the wraith's health; nobody else is counted */
+/** `mains`: both wraiths among them, or the act could end over one: with mains the runner lets the last two of the others run (GARDEN.stragglers). THE FIRST WRAITH IS THE LAST OF THEM: once both blades are down the first living main
+ *  gets the big place, and that is the lake's. `tides`: the six (WINTER_TIDES). `later`: the wraiths and the ghosts, nobody else. `swell`: three ghosts at a time, whatever the wraith's health; nobody else is counted */
 export interface WinterCrowd { mains: number[]; tides: NonNullable<Act['tides']>; later: Later[]; swell: NonNullable<Act['swell']>; maxAlive: number; hides: CrowdHide[] }
 
 /** Winter's crowd on the finished level, or null if the garden is not built. */
@@ -61,13 +64,16 @@ export function winterCrowd(level: Level): WinterCrowd | null {
   // (each ghost is a wave of its own, for each place on the shore holds one)
   const ghost = (id: number, when: Later['when'], after?: number): Later => ({ ids: [id], from: [...shore], ...(after === undefined ? {} : { after }), when }), breath = 3;
   return {
-    mains: [...I.blades, I.wraith],
+    mains: [...I.blades, I.wraith, I.firstWraith],
     // (`half` WITHOUT `after`: the fifth tide's own sign is 3 s, and so it comes out as the wraith rises)
     tides: { of: WINTER_TIDES.map((t) => [...t.reds, t.fourth]), from: WINTER_TIDES.map((t) => t.from), lastManSec: 3, breathSec: 3, half: { from: WINTER_HALF, allFallen: [...I.blades] }, halfFirst: { late: 'winter-wall-1' } },
     later: [
       // (THE BREATH is `after`; the wraith's own rise is its sign, the ghosts show theirs from then on)
       { ids: [I.wraith], after: breath, when: bothDown },
-      ...I.wisps.map((id) => ghost(id, bothDown, breath)),
+      // (no `from`: like the other it rises by itself, out of its own graves)
+      { ids: [I.firstWraith], after: breath, when: { kind: 'fallenCount', ids: blades, count: 1 } },
+      // (a second apart: called together they looked for a place in the same step, found the same one, and rose as one)
+      ...I.wisps.map((id, i) => ghost(id, bothDown, breath + i)),
       ghost(I.lastWisp, lifeLost),
     ],
     swell: { of: I.wraith, at: [2 / 3, 1 / 3], caps: [3, 3, 3], ids: [...I.wisps, I.lastWisp] },

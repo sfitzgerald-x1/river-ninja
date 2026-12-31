@@ -25,7 +25,7 @@
 import type { Actor, AnimState, Awareness, Battle, CharacterView, EnemySpawn, HitInfo, HitResult, Level, SimContext } from '../../core/contract';
 import { BODY_SIZE, FIXED_DT } from '../../core/contract';
 import type { Box3, Vec3 } from '../../core/math';
-import { clamp, distXZ, forwardFromYaw } from '../../core/math';
+import { angleDiff, clamp, distXZ, forwardFromYaw } from '../../core/math';
 import { emitGroundTellEnd, LIT_FLARE, padField, WEDGE_PAD } from '../boss/groundTells';
 import { squadFor, type Squad } from '../enemies';
 import { battleOf, edgeBetween, feetOfThrow, inArena, nearestInArena, onGround, ownGround, standsBy } from '../shared/battle';
@@ -123,6 +123,9 @@ export class WraithActor implements EnemyActor {
   // ---- in a heart battle (null / unused without one)
   private readonly battle: Battle | null;
   private readonly usesCemeteryLock: boolean;
+  /** Winter's main wraiths (`acts[].mains`): steer back into camera picture while hovering and prefer central graves. */
+  private readonly stayInPicture: boolean;
+  private outOfPicT = 0;
   private squad: Squad | null = null;
   private retired = false;
   /** (buried) it knows of the player; it rises a step later at the soonest, when the battle's runner has said who waits */
@@ -161,6 +164,7 @@ export class WraithActor implements EnemyActor {
     this.yaw = spawn.yaw;
     this.battle = battleOf(level, spawn.groupId) ?? null;
     this.usesCemeteryLock = spawn.groupId === MAUSOLEUM_WRAITH_GROUP;
+    this.stayInPicture = !!this.battle?.acts?.some((a) => a.mains?.includes(spawn.id));
     this.ground = (this.battle && ownGround(level, this)) ?? spawn.ground ?? [];
     this.graves = spawn.patrol ?? [];
     this.orbitDir = spawn.id % 2 ? 1 : -1;
@@ -391,12 +395,22 @@ export class WraithActor implements EnemyActor {
     return !fellows && this.seesPlayer(ctx, p, WRAITH.watchRange);
   }
 
+  private riseClear(ctx: SimContext, q: Vec3): boolean {
+    if (this.battle?.acts?.length && (!ctx.player || distXZ(q, ctx.player.pos) > WISP.charge.maxLen + WISP.charge.short)) return false;
+    for (const a of ctx.actors) {
+      if (a === this || !(a instanceof WraithActor) || !a.alive() || a.seq === 'buried' || a.seq === 'dissolve' || a.seq === 'gone') continue;
+      if (distXZ(q, a.pos) < 3.0) return false;
+    }
+    return true;
+  }
+
   /** Where it rises in a heart battle: always in the player's picture and >= 5 m from him; null: nowhere now. */
   private pickGrave(ctx: SimContext, p: Actor): Vec3 | null {
     const prev = { ...this.pos };
     const valid = (q: Vec3, min: number): Vec3 | null => {
       if (!this.inGround(q) || distXZ(q, p.pos) < min) return null;
       if (!inArena(ctx.physics, this, q.x, q.z, q.y)) { this.arenaRefused++; return null; }
+      if (!this.riseClear(ctx, q)) return null;
       const g = ctx.physics.groundHeight(q.x, q.z, Math.max(q.y, p.pos.y) + 2.0);
       if (!Number.isFinite(g.y)) return null;
       const spot = { x: q.x, y: g.y, z: q.z };
@@ -412,7 +426,11 @@ export class WraithActor implements EnemyActor {
           if (other && distXZ(g, prev) < 2.0) continue;
           const c = valid(g, min);
           if (!c) continue;
-          const score = Math.abs(distXZ(c, p.pos) - WISP.hover.ideal);
+          const f = forwardFromYaw(ctx.input.cameraYaw);
+          const dist = Math.max(0.1, distXZ(c, p.pos));
+          const ideal = this.stayInPicture ? 12.0 : WISP.hover.ideal;
+          const centerPen = this.stayInPicture ? (1 - ((c.x - p.pos.x) * f.x + (c.z - p.pos.z) * f.z) / dist) * 4 : 0;
+          const score = Math.abs(dist - ideal) + centerPen;
           if (score < bestScore) {
             bestScore = score;
             best = c;
@@ -421,7 +439,7 @@ export class WraithActor implements EnemyActor {
         if (best) return best;
       }
     }
-    for (const d of [8.5, 10.0, 12.0, 7.0, 5.5]) {
+    for (const d of this.stayInPicture ? [12.0, 10.0, 8.5, 7.0, 5.5] : [8.5, 10.0, 12.0, 7.0, 5.5]) {
       for (const off of [0, 0.25, -0.25, 0.5, -0.5, 0.7, -0.7]) {
         const f = forwardFromYaw(ctx.input.cameraYaw + off);
         const c = valid({ x: p.pos.x + f.x * d, y: p.pos.y, z: p.pos.z + f.z * d }, WRAITH.minRiseDist);
@@ -432,9 +450,11 @@ export class WraithActor implements EnemyActor {
   }
 
   private setSeq(s: WraithSeq): void {
+    if (s !== 'hover' && this.battle?.acts?.length) this.inPictureT = 0;
     this.seq = s;
     this.t = 0;
     this.blockedSightT = 0;
+    this.outOfPicT = 0;
     this.sightTarget = null;
   }
 
@@ -538,6 +558,12 @@ export class WraithActor implements EnemyActor {
       case 'dissolve':
         this.presence = clamp(1 - this.t / WISP.dissolve, 0, 1);
         if (this.t >= WISP.dissolve - 1e-9) {
+          // A reservation can go stale during dissolve. Fall through to the visible graves/ring and retry buried if full.
+          const reserved = this.stallRiseTarget ?? (this.pendingRiseToPost ? this.post : null);
+          if (reserved && this.battle?.acts?.length && !this.riseClear(ctx, reserved)) {
+            this.stallRiseTarget = null;
+            this.pendingRiseToPost = false;
+          }
           if (this.dead) {
             this.presence = 0;
             this.seq = 'gone';
@@ -724,15 +750,26 @@ export class WraithActor implements EnemyActor {
     if (!inArena(ctx.physics, this, this.pos.x, this.pos.z, this.pos.y)) {
       const back = nearestInArena(ctx.physics, this, this.pos);
       if (back) {
+        if (this.battle?.acts?.length) this.inPictureT = 0;
         this.wallRouter.clear();
         this.yaw = yawToward(this.pos, back);
         this.drift(ctx, this.yaw, WRAITH.drift[this.stage()], back);
         return;
       }
     }
-    if (!p || !p.alive() || this.across(ctx, p)) return;
+    if (!p || !p.alive() || this.across(ctx, p)) {
+      if (this.battle?.acts?.length) this.inPictureT = 0;
+      return;
+    }
     const picPt = this.battle?.acts?.length ? { x: this.pos.x, y: this.pos.y + WISP.chest, z: this.pos.z } : this.pos;
-    if (inPicture(ctx, picPt)) this.inPictureT += ctx.dt;
+    const inPic = inPicture(ctx, picPt);
+    if (!inPic && this.battle?.acts?.length) this.inPictureT = 0;
+    if (inPic) {
+      this.inPictureT += ctx.dt;
+      if (!this.stayInPicture || Math.abs(angleDiff(ctx.input.cameraYaw, Math.atan2(this.pos.x - p.pos.x, this.pos.z - p.pos.z))) <= 0.35) this.outOfPicT = 0;
+    } else if (this.stayInPicture) {
+      this.outOfPicT += ctx.dt;
+    }
 
     const d = distXZ(this.pos, p.pos);
     this.yaw = yawToward(this.pos, p.pos);
@@ -843,9 +880,17 @@ export class WraithActor implements EnemyActor {
       wx = -ax;
       wz = -az;
     } else {
+      let orbitSpeed = WISP.hover.orbit;
+      if (this.stayInPicture && this.outOfPicT >= 1.0) {
+        const off = angleDiff(ctx.input.cameraYaw, Math.atan2(this.pos.x - p.pos.x, this.pos.z - p.pos.z));
+        if (Math.abs(off) > 0.35) {
+          this.orbitDir = off >= 0 ? 1 : -1;
+          orbitSpeed = driftSpeed;
+        }
+      }
       const radial = clamp((band.ideal - d) / 1.5, -1, 1) * 0.6;
-      wx = ax * radial + -az * this.orbitDir * (WISP.hover.orbit / driftSpeed);
-      wz = az * radial + ax * this.orbitDir * (WISP.hover.orbit / driftSpeed);
+      wx = ax * radial + -az * this.orbitDir * (orbitSpeed / driftSpeed);
+      wz = az * radial + ax * this.orbitDir * (orbitSpeed / driftSpeed);
     }
     const len = Math.hypot(wx, wz);
     if (len < 1e-6) return;

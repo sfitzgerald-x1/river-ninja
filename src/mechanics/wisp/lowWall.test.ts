@@ -115,6 +115,8 @@ function runScene(opts: {
     const sameSide = (wraith.pos.x > -24.6) === (w.player.pos.x > -24.6);
     const camYaw = sameSide ? Math.atan2(wraith.pos.x - w.player.pos.x, wraith.pos.z - w.player.pos.z) : opts.playerYaw;
     const stepIn = scriptedInput([], [], [], camYaw);
+    // The yaw above tracks from the player, not scriptedInput's default world origin.
+    stepIn.cameraPos = { ...w.player.pos, y: w.player.pos.y + 1.5 };
     physCalls = 0;
     const t0 = performance.now();
     w.step(stepIn);
