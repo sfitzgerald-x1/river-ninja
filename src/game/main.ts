@@ -66,6 +66,7 @@ import { CrossingHints, footing, pursued } from './crossingHints';
 import { BossFights, ShrineTracker, dropInFlightProjectiles, gatesPassed, previousShrinePos, healAtShrine, reachedToday, replaceGroups, resolveResumePose, resumePlayer, resumePoint, resumePointsOf, searchReturnPose, resumeAt, routeFacts, type ResumePoint } from './resume';
 import { comeBack, pointOf, resetWorld, takeWorldPoint } from './worldReset';
 import { debugAllowed, gatedParams, gatedSearch } from './debugGate';
+import { atStandstill } from '../perf/standstill';
 import { statsOn } from '../perf/mobile/statsOn';
 import { PACE_30, paceOn } from '../perf/mobile/paceOn';
 import { setTrueAmbush, trueAmbushFor } from './whiteAmbush';
@@ -1313,7 +1314,8 @@ const charsReady = (chars as { ready?: Promise<void> }).ready;
 const worldReady = (world as { ready?: Promise<void> }).ready;
 const warmDraw = () => (post ? post.render(stage.renderer, stage.scene, stage.camera, sim.time) : stage.renderer.render(stage.scene, stage.camera));
 // every wait is bounded: a stalled asset request must never leave the player stuck in the ink swipe (the forest has its
-// own 15 s abort; character GLBs get the same ceiling here). Startup proceeds with whatever has loaded.
+// own abort; character GLBs get the same ceiling here). Startup proceeds with whatever has loaded. The 15 s are of
+// standstill, not of loading: on a slow phone the world is still being built then, and trees would come up in play.
 const LOAD_CAP_MS = 15000;
 // warmUp awaits its own compileAsync with no deadline: during its synchronous call (where that compile is issued) the
 // renderer's compileAsync is swapped for a bounded one, so a driver that never settles can't leave the veil up or a
@@ -1332,7 +1334,7 @@ function withCappedCompile<R>(fn: () => R): R {
   }
 }
 const bounded = (p: Promise<void> | undefined): Promise<void> =>
-  p ? Promise.race([p.catch(() => undefined), new Promise<void>((r) => setTimeout(r, LOAD_CAP_MS))]) : Promise.resolve();
+  p ? new Promise<void>((go) => { const off = atStandstill(LOAD_CAP_MS, go); void p.catch(() => undefined).then(() => { off(); go(); }); }) : Promise.resolve();
 bootStage('grinding the ink…', BOOT.models);
 const gardenChunk = (world as { gardenChunk?: Promise<void> }).gardenChunk;
 const veilHost = {
