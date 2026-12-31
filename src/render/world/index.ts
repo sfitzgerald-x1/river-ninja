@@ -83,6 +83,7 @@ import { watchWheel } from './watchWheel';
 import { sakuraWatch } from './sakuraWatch';
 import { bellMarker, FortRites } from './shrine';
 import { readForest } from './nature';
+import { atStandstill, moved } from '../../perf/standstill';
 import { terrainBlocks } from './tiles';
 import { packGround } from './packed';
 import { Village, runFaces, villageDecor, villageSolid } from './village';
@@ -258,7 +259,7 @@ export class InkWorldRenderer implements WorldRenderer {
       while (!done) {
         step();
         if (done || performance.now() - from < BUILD_SLICE) continue;
-        await breath();
+        await breath(); moved();
         signal.throwIfAborted();
         from = performance.now();
       }
@@ -1106,7 +1107,7 @@ export class InkWorldRenderer implements WorldRenderer {
         let step=steps.next(), from=performance.now();
         while(!step.done) {
           if(performance.now()-from>=BUILD_SLICE) {
-            await breath();
+            await breath(); moved();
             if(this.grove!==grove) return; // (another level meanwhile)
             from=performance.now();
           }
@@ -1130,7 +1131,7 @@ export class InkWorldRenderer implements WorldRenderer {
     }
     const load = this.forestLoad = new AbortController();
     const { signal } = load;
-    const deadline = setTimeout(() => load.abort(new Error('Forest stream timed out after 15 s')), 15_000);
+    const arrived = atStandstill(15_000, () => load.abort(new Error('Forest stream timed out: nothing moved for 15 s')));
     const cancelled = new Promise<never>((_, reject) => {
       signal.addEventListener('abort', () => reject(signal.reason), { once: true });
     });
@@ -1155,7 +1156,7 @@ export class InkWorldRenderer implements WorldRenderer {
     const gardenReady = this.ready;
     const assets = Promise.all([installed, gardenReady]).then(() => {});
     this.ready = Promise.race([assets, cancelled]).finally(() => {
-      clearTimeout(deadline);
+      arrived();
       if (this.forestLoad === load) this.forestLoad = undefined;
     });
     // A failed forest fetch can beat the garden chunk. List the fallback

@@ -13,6 +13,7 @@ import { PhysicsWorld } from '../../core/physics';
 import { InkVfx } from '../vfx';
 import { stubForestAssets } from './forestTestKit';
 import { sakuraCamp } from './campfire';
+import { moved } from '../../perf/standstill';
 
 // Node has no canvas. Keep the real renderer init, installation and disposal.
 vi.mock('./contact', () => ({contact:()=>({})}));
@@ -468,6 +469,17 @@ it.each([true,false])('rejects after 15 s, aborting a stalled fetch or discardin
     expect(url).toMatch(/forest\.glb$/);
     expect(init.signal?.aborted).toBe(true);
   } else await load.late();
+});
+
+it('keeps the forest of a phone still at work after 15 s, and gives it up 15 s after the last move', async () => {
+  const load = stalledForest(), given = vi.fn();
+  load.ready.catch(given);
+  await vi.advanceTimersByTimeAsync(10_000);
+  moved();
+  await vi.advanceTimersByTimeAsync(10_000);
+  expect(given).not.toHaveBeenCalled();
+  await vi.advanceTimersByTimeAsync(5_500);
+  expect(given).toHaveBeenCalledOnce();
 });
 
 it.each(['dispose','reinit'])('settles captured readiness on %s without waiting for network', async action => {

@@ -1,3 +1,5 @@
+import { moved } from '../perf/standstill';
+
 /** True only in a `vite build` made with vite.config.ts (glbGzip), which writes `<file>.glb.gz` beside every `<file>.glb`.
  * The dev server, vitest and scripts/single-file.mjs don't define it, so they read the plain files. */
 declare const __GLB_GZ__: boolean | undefined;
@@ -13,7 +15,15 @@ const isGlb = (data: ArrayBuffer) => startsWith(data, 0x67, 0x6c, 0x54, 0x46); /
 async function read(url: string, signal?: AbortSignal): Promise<ArrayBuffer> {
   const response = await fetch(url, { signal });
   if (!response.ok) throw new Error(`Model request failed: ${response.status} ${url}`);
-  return response.arrayBuffer();
+  // (piece by piece, only to tell that it is still coming)
+  const pieces = response.body?.getReader(), got: Uint8Array<ArrayBuffer>[] = [];
+  if (!pieces) return response.arrayBuffer();
+  for (;;) {
+    const { done, value } = await pieces.read();
+    moved();
+    if (done) return new Blob(got).arrayBuffer();
+    got.push(value);
+  }
 }
 
 async function readZipped(url: string, signal?: AbortSignal): Promise<ArrayBuffer> {
