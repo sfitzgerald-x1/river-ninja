@@ -2,7 +2,7 @@ import { expect, it } from 'vitest';
 import * as T from 'three';
 import type { CharacterView, Level } from '../../core/contract';
 import { terrainFromFn } from '../../core/terrain';
-import { SnowTracks } from './snowTracks';
+import { pavedMask, SnowTracks } from './snowTracks';
 
 function setup(y = 2) {
   const level = {
@@ -18,6 +18,33 @@ function setup(y = 2) {
   };
   return { mesh: tracks.mesh, move, scene };
 }
+
+it.each([[T.RGFormat, 2], [T.RGBAFormat, 4]] as const)('notes for each point of the paths’ picture whether it is paved (%i)', (format, step) => {
+  // (37 x 11: the last byte of the mask is not full)
+  const width = 37, height = 11, data = new Uint8Array(step * width * height).map((_, i) => (i * 73 + (i >> 3)) % 50);
+  const paved = pavedMask(new T.DataTexture(data, width, height, format));
+  const read = Array.from({ length: width * height }, (_, j) => paved.at(j));
+  expect(read).toEqual(Array.from({ length: width * height }, (_, j) => data[step * j + 1] > 24));
+  expect(new Set(read).size).toBe(2);
+});
+
+it('leaves no track on paving, and still knows it when the picture is gone', () => {
+  const data = new Uint8Array(2 * 32 * 32);
+  for (let j = 0; j < 32; j++) for (let i = 16; i < 32; i++) data[2 * (32 * j + i) + 1] = 200; // (paved where x > 0)
+  const level = {
+    terrain: terrainFromFn(-8, -8, 1, 17, 17, () => 2), solids: [], zones: [], rivers: [],
+    backdrop: { snow: { line: 0, full: 1 }, sunDir: { x: -.2, y: .38, z: .9 } },
+  } as unknown as Level;
+  const map = new T.DataTexture(data, 32, 32, T.RGFormat), tracks = (x: number) => {
+    const t = new SnowTracks(level, new T.Scene(), map);
+    map.image = { data: null as never, width: 32, height: 32 };
+    for (const [time, z] of [[0, 0], [.05, .62]]) t.update({ x, y: 4, z: 0 }, time, 1 / 60, [{ id: 3, kind: 'ninja', hp: 2, grounded: true, pos: { x, y: 2, z }, yaw: 0, anim: 'slide', animProgress: .5 } as CharacterView]);
+    map.image = { data, width: 32, height: 32 };
+    return t.mesh.geometry.instanceCount;
+  };
+  expect(tracks(-4)).toBeGreaterThan(0);
+  expect(tracks(4)).toBe(0);
+});
 
 it.each(['dodge', 'slide', 'slideAttack'] as const)('caps just the foremost %s stamp, without another quad', anim => {
   const { mesh, move } = setup();
