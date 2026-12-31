@@ -40,13 +40,33 @@ async function unpackSurfaces(blob:Blob,size:number,signal:AbortSignal) {
   }
 }
 
-async function bytes(name:string,size:number,signal:AbortSignal) {
+// Count idle network ticks, not wall time. A blocked main thread can delay
+// one tick, not spend the entire budget before fetch gets its first turn.
+async function download(name:string) {
   const base=import.meta.env.BASE_URL;
   const root=base==='./'?new URL(/* @vite-ignore */ '../look/',import.meta.url).href:base+'look/';
-  const response=await fetch(root+name+'.bin',{signal});
-  if(!response.ok || !response.body) throw Error('Missing look asset '+name);
-  if(name==='surfaces') return unpackSurfaces(await response.blob(),size,signal);
-  const reader=response.body.pipeThrough(new DecompressionStream('gzip'),{signal}).getReader();
+  const controller=new AbortController();
+  let idle=0;
+  const timer=setInterval(()=>{
+    if(++idle===12) controller.abort(Error('Stalled look file '+name));
+  },1000);
+  try {
+    const response=await fetch(root+name+'.bin',{signal:controller.signal});
+    if(!response.ok || !response.body) throw Error('Missing look asset '+name);
+    idle=0;
+    const reader=response.body.getReader(),chunks:BlobPart[]=[];
+    for(;;){
+      const {done,value}=await reader.read();
+      if(done) return new Blob(chunks);
+      chunks.push(value);idle=0;
+    }
+  }finally{clearInterval(timer);}
+}
+
+async function bytes(name:string,size:number,signal:AbortSignal) {
+  const file=await download(name);
+  if(name==='surfaces') return unpackSurfaces(file,size,signal);
+  const reader=file.stream().pipeThrough(new DecompressionStream('gzip'),{signal}).getReader();
   const data=new Uint8Array(size);
   let offset=0;
   while(true){
@@ -112,8 +132,17 @@ export class Look {
   light?:T.DirectionalLight;
   grave={value:0};
   async load(renderer:T.WebGLRenderer,signal:AbortSignal,level:Level|Promise<Level>) {
-    const [sky,maps,lut]=await Promise.all([this.fx.env && bytes('sky',64*32*12*8,signal),this.fx.pbr && bytes('surfaces',512*512*8*4,signal),this.fx.grade && bytes('grade',32**3*16,signal)]);
-    this.level=await level;
+    // Each optional file owns only its own effect. In particular a missing
+    // grade must not turn off the terrain, sky or foliage colours.
+    const asset=(effect:'env'|'pbr'|'grade',name:string,size:number)=>
+      this.fx[effect] && bytes(name,size,signal).catch(error=>{
+        this.fx[effect]=false;
+        console.warn(`Skipping look asset ${name}`,error);
+      });
+    const [sky,maps,lut,ready]=await Promise.all([
+      asset('env','sky',64*32*12*8),asset('pbr','surfaces',512*512*8*4),asset('grade','grade',32**3*16),level,
+    ]);
+    this.level=ready;
     this.daylight=new Daylight(this.level);
     signal.throwIfAborted();
     this.sun.copy(this.level.backdrop.sunDir).normalize();
@@ -173,17 +202,14 @@ export async function prepareLook(renderer:T.WebGLRenderer,level:Level|Promise<L
   if(!(fx.env||fx.pbr||fx.grade||fx.ssao||fx.contact||fx.fog||fx.shafts||fx.lights||fx.probes||fx.ssr||fx.sss||fx.taa||fx.bloom)) return;
   const next=new Look(fx,q.get('strength')!=='strong');
   const controller=new AbortController();
-  let timer:ReturnType<typeof setTimeout>|undefined;
   try{
-    await Promise.race([next.load(renderer,controller.signal,level),new Promise<never>((_,reject)=>{
-      timer=setTimeout(()=>reject(Error('Look load timed out')),12000);
-    })]);
+    await next.load(renderer,controller.signal,level);
     look=next;
   }catch(error){
     controller.abort();
     next.dispose();
     console.warn('AAA assets unavailable, using today rendering',error);
-  }finally{clearTimeout(timer);}
+  }
 }
 
 // Install only after warm-up so even a key held during boot can't skip a draw.
