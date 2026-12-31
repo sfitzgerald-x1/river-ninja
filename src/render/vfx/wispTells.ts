@@ -4,7 +4,7 @@
 //    Called off (`groundTellCancel`, its `tellId`) before it completes, it fades out where it is.
 //  - 'wispStrike': only the charge path, never a projection of the planted cut.
 import * as T from 'three';
-import type { GameEvents, GroundSampler } from '../../core/contract';
+import type { CharacterView, GameEvents, GroundSampler } from '../../core/contract';
 import { type Batch, Stamp } from './ink';
 
 type Tell = GameEvents['groundTell'];
@@ -23,7 +23,9 @@ const MAX_RISE = 4, MAX_STRIKE = 3;
 /** Stamps the tells can draw at most at once (the cut-mark batch makes room for them). */
 export const WISP_STAMPS = MAX_RISE * (R_RIM * 2 + R_SLIPS * 2 + R_SEEP) + MAX_STRIKE * LANE;
 
+const ice = new T.Color('#88dcff'), moon = new T.Color('#e7fbff');
 class Rise {
+  funeral = false; ground = 0;
   live = false; owner = -1; tellId = -1; x = 0; z = 0; radius = 1; duration = 1.2; born = 0; dropAt = NaN;
   readonly pts = new Float32Array(R_POINTS * 6);
 }
@@ -46,6 +48,7 @@ export class WispTells {
   private readonly m = new T.Matrix4(); private readonly s = new T.Vector3(); private readonly n = new T.Vector3();
   private readonly along = new T.Vector3(); private readonly side = new T.Vector3(); private readonly p = new T.Vector3();
   private decals?: Batch;
+  private funeralSeen = false;
 
   /** Live tells (tests). */
   get count() { let n = 0; for (const r of this.rises) if (r.live) n++; for (const k of this.strikes) if (k.live) n++; return n; }
@@ -76,6 +79,7 @@ export class WispTells {
   pending(owner: number) { for (const k of this.strikes) if (k.live && k.owner === owner && k.dropAt !== k.dropAt) return true; return false; }
   /** Clear one wisp's tells, or all. */
   clear(owner?: number) {
+    if (owner === undefined || owner === 7716) this.funeralSeen = false;
     for (const r of this.rises) if (owner === undefined || r.owner === owner) r.live = false;
     for (const k of this.strikes) if (owner === undefined || k.owner === owner) k.live = false;
   }
@@ -102,6 +106,10 @@ export class WispTells {
     r.live = true; r.owner = e.ownerId; r.x = e.a.x; r.z = e.a.z;
     r.radius = Math.max(0.3, e.radius ?? 1); r.duration = Math.max(0.1, e.duration); r.born = e.startTime ?? now;
     r.tellId = e.tellId ?? -1; r.dropAt = NaN;
+    // An outside hit can send him back to this very grave on full health. Only the opening gets light.
+    r.funeral = r.owner === 7716 && !this.funeralSeen && Math.hypot(r.x - 112, r.z - 560.4) < .3;
+    if (r.owner === 7716) this.funeralSeen = true;
+    r.ground = e.a.y;
     for (let i = 0; i < R_RIM; i++) this.put(r.pts, i, e.a, (i / R_RIM) * Math.PI * 2, r.radius * 0.92, sample);
     for (let i = 0; i < R_SLIPS; i++) this.put(r.pts, R_RIM + i, e.a, Math.PI / 4 + (i * Math.PI) / 2, r.radius * 1.12, sample);
     for (let i = 0; i < R_SEEP; i++) this.put(r.pts, R_RIM + R_SLIPS + i, e.a, (i / R_SEEP) * Math.PI * 2 + 0.4, i ? r.radius * 0.45 : 0, sample);
@@ -126,13 +134,22 @@ export class WispTells {
   }
 
   /** Draw every live tell at sim time `time`; expired ones free their slot. */
-  draw(time: number, decals: Batch, dead?: (owner: number) => boolean) {
+  draw(time: number, decals: Batch, dead?: (owner: number) => boolean, actor?: (id: number) => CharacterView | undefined, camera?: T.Camera) {
     this.decals = decals;
     for (const r of this.rises) {
       if (!r.live) continue;
       const age = ageAt(time, r.born), dropped = r.dropAt === r.dropAt;
-      if ((dropped && age > r.dropAt + WISP_DROP) || age > r.duration + WISP_OUT) { r.live = false; continue; }
+      const v = r.funeral ? actor?.(r.owner) : undefined;
+      const light = v?.ninjaClass === 'wisp' && v.maxHp === 3 && camera;
+      if ((dropped && age > r.dropAt + WISP_DROP) || age > r.duration + (light ? 1 : WISP_OUT)) { r.live = false; continue; }
       if (!(age >= 0)) continue;
+      if (light) {
+        if (!v.hidden && v.hp > 0) {
+          const fade = 1 - T.MathUtils.smoothstep(age, r.duration, r.duration + 1);
+          this.graveLight(r, v, light, age, fade * (dropped ? Math.max(0, 1 - (age - r.dropAt) / WISP_DROP) : 1));
+        }
+        continue;
+      }
       const fade = Math.min(1, age / WISP_IN) * (dropped ? Math.max(0, 1 - (age - r.dropAt) / WISP_DROP) : age > r.duration ? 1 - (age - r.duration) / WISP_OUT : 1);
       // A dropped rise stops where it was: no further brushing round or filling in.
       const at = dropped ? Math.min(age, r.dropAt) : age;
@@ -170,6 +187,37 @@ export class WispTells {
       const laneA = fade * (lit ? 0 : 0.22 * (1 - 0.6 * ripe));
       for (let i = 0; i < k.lane; i++) this.stamp(k.pts, i, NaN, NaN, 0, 0.5, k.halfWidth * 2 * 0.9, mist, laneA, k.yaw);
       if (k.endSeen) k.endDone = true; // (its end's own frame is drawn; the next is not)
+    }
+  }
+
+  /** Same depth-tested batch as the old circle, below every weapon and warning. No rim. */
+  private graveLight(r: Rise, v: CharacterView, camera: T.Camera, age: number, fade: number) {
+    const a = fade * T.MathUtils.smoothstep(age, 0, .15);
+    if (a < .01) return;
+    const centre = R_RIM + R_SLIPS;
+    this.stamp(r.pts, centre, NaN, NaN, 0, 6, 5, ice, a, -.38, Stamp.Mist);
+    this.stamp(r.pts, centre, NaN, NaN, 0, 4, 3, moon, a, -.38, Stamp.Mist);
+
+    // A wash behind the hood, not over the face. The feet can lift well above the snow.
+    const rise = v.anim === 'rise' ? v.animProgress : 1;
+    const crown = v.pos.y - r.ground + v.height * T.MathUtils.smoothstep(rise, 0, .85);
+    const high = Math.max(.35, crown);
+    this.n.set(camera.position.x - r.x, 0, camera.position.z - r.z).normalize();
+    this.side.set(this.n.z, 0, -this.n.x);
+    this.p.set(r.x, r.ground + high * .54, r.z).addScaledVector(this.n, -.68);
+    this.m.compose(this.p, camera.quaternion, this.s.set(4.8, 2.6 + high, 1));
+    this.decals!.add(this.m, ice, a, Stamp.Mist);
+    this.m.compose(this.p, camera.quaternion, this.s.set(3.3, 2 + high, 1));
+    this.decals!.add(this.m, moon, a, Stamp.Mist);
+    // Uneven rising veils: stretch the atlas's watercolour blooms, never a hard shaft.
+    for (let i = 0; i < 9; i++) {
+      const u = (i * .382 + age * .62) % 1;
+      const drift = Math.sin(i * 7.1 + age * 2.8);
+      this.p.set(r.x, r.ground + u * (high + .68), r.z).addScaledVector(this.n, -.54)
+        .addScaledVector(this.side, (i - 4) * .29 + .16 * drift);
+      this.along.set(0, 1, 0).addScaledVector(this.side, .18 * drift);
+      this.m.makeBasis(this.side, this.along, this.n).scale(this.s.set(.48 + .24 * u, 1.6 + u, 1)).setPosition(this.p);
+      this.decals!.add(this.m, i % 3 ? moon : ice, a * Math.sin(Math.PI * u), Stamp.Mist);
     }
   }
 

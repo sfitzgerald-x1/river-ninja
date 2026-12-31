@@ -132,6 +132,12 @@ export class WraithActor implements EnemyActor {
   private roused = false;
   /** sim time at which the battle's opening was first seen under way (NaN: it is not) */
   private openAt = NaN;
+  /** Funeral opening (opening.mourning) phase: 'before' (battle not yet in TURN.alone) -> 'alone' (knight's 5 s) -> 'open'. */
+  private mourningStage: 'before' | 'alone' | 'open' = 'before';
+  /** Funeral opening first rise: lifts +1.2 m above hover, holds 1.5 s facing player, then sinks 0.5 s to hover. */
+  private openingLift = false;
+  private openingHoldT = 0;
+  private openingBaseY = 0;
 
   // active charge state (same protocol as WispActor)
   private tellId = 0;
@@ -196,6 +202,7 @@ export class WraithActor implements EnemyActor {
   }
 
   private hittable(): boolean {
+    if (this.openingLift && this.seq === 'hover' && this.openingHoldT > 0.5) return false;
     return !this.dead && this.seq !== 'dissolve' && this.seq !== 'gone' && this.presence >= WISP.rise.hittablePresence - 1e-9;
   }
 
@@ -245,7 +252,7 @@ export class WraithActor implements EnemyActor {
 
   notice(ctx: SimContext, at: Vec3, _reason: AlertReason): void {
     if (this.battle) {
-      if (this.retired || this.across(ctx, ctx.player)) return;
+      if (this.retired || (!this.battle.opening?.mourning && this.across(ctx, ctx.player))) return;
       if (this.seq === 'buried') {
         this.roused = true;
         return;
@@ -315,6 +322,11 @@ export class WraithActor implements EnemyActor {
     this.stallClock.reset();
     this.stallRiseTarget = null;
     this.stallRisePending = false;
+    if (this.battle?.opening?.mourning) {
+      this.mourningStage = 'before';
+      this.openingLift = false;
+      this.openingHoldT = 0;
+    }
     if (!this.a || this.struck || ctx.time >= this.contactAt - 1e-9) return;
     this.callOffTell(ctx);
     this.endTurn(ctx);
@@ -357,11 +369,37 @@ export class WraithActor implements EnemyActor {
     return !!this.battle && standsBy(ctx.physics, this);
   }
 
+  private knightAlive(ctx: SimContext): boolean {
+    const first = this.battle?.opening?.first;
+    return first !== undefined && ctx.actors.some((a) => a.id === first && a.alive());
+  }
+
+  /** Funeral opening (opening.mourning): sampled every tick in update() so buried, rise, hover, lifted hold, dissolve, and across all follow TURN.alone cleanly. */
+  private openingAlone(ctx: SimContext, _p: Actor | null): boolean {
+    if (!this.battle?.opening?.mourning) return false;
+    if (this.livesLeft < WRAITH.lives) {
+      this.mourningStage = 'open';
+      return false;
+    }
+    const isAlone = this.turn(ctx)?.limit(ctx.time) === TURN.alone;
+    if (this.mourningStage === 'before') {
+      if (isAlone) this.mourningStage = 'alone';
+      else if (!this.knightAlive(ctx)) this.mourningStage = 'open';
+    }
+    if (this.mourningStage === 'alone' && (!isAlone || !this.knightAlive(ctx))) this.mourningStage = 'open';
+    return this.mourningStage !== 'open';
+  }
+
   /** May it come out of a grave now? */
   private released(ctx: SimContext, p: Actor | null): boolean {
-    if (!p || !p.alive() || this.across(ctx, p) || this.waits(ctx)) return false;
+    const mourning = !!this.battle?.opening?.mourning;
+    if (!p || !p.alive() || (!mourning && this.across(ctx, p)) || this.waits(ctx)) return false;
     const o = this.battle?.opening;
     if (!o) return true;
+    if (mourning) {
+      this.openingAlone(ctx, p);
+      return this.mourningStage === 'open';
+    }
     // (the turn's limit is TURN.alone exactly while an opening's `alone` runs)
     if (this.turn(ctx)?.limit(ctx.time) !== TURN.alone) {
       this.openAt = NaN;
@@ -372,24 +410,45 @@ export class WraithActor implements EnemyActor {
   }
 
   private runBuried(ctx: SimContext, p: Actor | null): void {
-    if (!p || !p.alive() || this.across(ctx, p)) {
+    const mourning = !!this.battle?.opening?.mourning;
+    if (!p || !p.alive() || (!mourning && this.across(ctx, p))) {
       this.roused = false;
+      if (mourning) this.mourningStage = 'before';
       return;
     }
     if (!this.roused) {
       this.roused = this.wakes(ctx, p);
-      return;
+      if (!this.roused || !mourning) return;
+    }
+    if (mourning) {
+      const held = this.openingAlone(ctx, p);
+      // Still 'before' or 'alone': rise at this.post as soon as it is in the player's picture (>= 5 m, ghostSpotOk, 1.2 s)
+      if (this.livesLeft === WRAITH.lives && held) {
+        if (this.waits(ctx) || distXZ(this.post, p.pos) < WRAITH.minRiseDist) return;
+        const g = ctx.physics.groundHeight(this.post.x, this.post.z, Math.max(this.post.y, p.pos.y) + 2.0);
+        if (!Number.isFinite(g.y)) return;
+        const spot = { x: this.post.x, y: g.y, z: this.post.z };
+        if (inPicture(ctx, { ...spot, y: g.y + WISP.chest }) && ghostSpotOk(ctx, this.host, spot)) {
+          this.openingLift = true;
+          this.openingHoldT = 2.0; // 1.5 s high hold (+1.2 m) + 0.5 s smooth sink to hover
+          this.openingBaseY = g.y;
+          this.riseAt(ctx, p, spot);
+        }
+        return;
+      }
     }
     if (this.released(ctx, p)) this.beginRise(ctx, p);
   }
 
-  /** Does a fellow member know of the player? With none left alive: does it see him itself? */
+  /** Does a fellow member know of the player (or show '?' suspicious in a mourning opening)? With none left alive: does it see him itself? */
   private wakes(ctx: SimContext, p: Actor): boolean {
+    const mourning = !!this.battle?.opening?.mourning;
     let fellows = false;
     for (const a of ctx.actors) {
       // (hp, not alive(): a white between two portals is there)
       if (a === this || (a as { groupId?: number }).groupId !== this.groupId || a.hp() <= 0) continue;
-      if (a.awareness() === 'alert') return true;
+      const aw = a.awareness();
+      if (aw === 'alert' || (mourning && aw === 'suspicious' && distXZ(this.post, p.pos) <= WRAITH.watchRange)) return true;
       fellows = true;
     }
     return !fellows && this.seesPlayer(ctx, p, WRAITH.watchRange);
@@ -453,6 +512,10 @@ export class WraithActor implements EnemyActor {
     if (s !== 'hover' && this.battle?.acts?.length) this.inPictureT = 0;
     this.seq = s;
     this.t = 0;
+    if (s === 'dissolve') {
+      this.openingLift = false;
+      this.openingHoldT = 0;
+    }
     this.blockedSightT = 0;
     this.outOfPicT = 0;
     this.sightTarget = null;
@@ -513,6 +576,7 @@ export class WraithActor implements EnemyActor {
     this.vel.z = 0;
 
     const p = ctx.player;
+    if (this.battle?.opening?.mourning) this.openingAlone(ctx, p);
     if (this.usesCemeteryLock && (this.seq === 'windup' || this.seq === 'dash' || (this.seq === 'cut' && !this.struck))) cemeteryLock(ctx)?.claim(this.id);
     switch (this.seq) {
       case 'buried':
@@ -528,6 +592,9 @@ export class WraithActor implements EnemyActor {
         break;
       case 'rise':
         this.presence = clamp(this.t / this.riseDuration, 0, 1);
+        if (this.openingLift && this.battle?.opening?.mourning) {
+          this.pos.y = this.openingBaseY + 1.2 * this.presence;
+        }
         if (p) this.yaw = yawToward(this.pos, p.pos);
         if (this.t >= this.riseDuration - 1e-9) {
           this.presence = 1;
@@ -647,6 +714,10 @@ export class WraithActor implements EnemyActor {
     this.stallRiseTarget = null;
     const spot = stallSpot ?? (this.pendingRiseToPost ? this.post : this.battle ? p && this.pickGrave(ctx, p) : this.pickRiseSpot(ctx, p));
     if (!spot) return; // (a heart battle, and no place in his picture: it asks again next step)
+    this.riseAt(ctx, p, spot);
+  }
+
+  private riseAt(ctx: SimContext, p: Actor | null, spot: Vec3): void {
     const g = ctx.physics.groundHeight(spot.x, spot.z, spot.y + 1.0);
     this.pos.x = spot.x;
     this.pos.y = Number.isFinite(g.y) ? g.y : spot.y;
@@ -723,6 +794,24 @@ export class WraithActor implements EnemyActor {
   }
 
   private runHover(ctx: SimContext, p: Actor | null): void {
+    if (this.battle?.opening?.mourning && this.openingLift) {
+      if (this.mourningStage === 'open' && !this.knightAlive(ctx)) {
+        // Smooth 0.5 s sink instead of a 1-frame 1.2 m pop when the knight falls during the high hold
+        this.openingHoldT = Math.min(this.openingHoldT, 0.5);
+      }
+      if (p) this.yaw = yawToward(this.pos, p.pos);
+      this.openingHoldT = Math.max(0, this.openingHoldT - ctx.dt);
+      if (this.openingHoldT > 0.5) {
+        this.pos.y = this.openingBaseY + 1.2;
+        return;
+      }
+      if (this.openingHoldT > 0) {
+        this.pos.y = this.openingBaseY + 1.2 * (this.openingHoldT / 0.5);
+        return;
+      }
+      this.pos.y = this.openingBaseY;
+      this.openingLift = false;
+    }
     if (this.waits(ctx)) {
       this.setSeq('return'); // (its company or its act waits: back to its post, and nothing begins)
       return;
@@ -761,6 +850,11 @@ export class WraithActor implements EnemyActor {
       if (this.battle?.acts?.length) this.inPictureT = 0;
       return;
     }
+    // Captain fallback (fc1d5bc1): while mourning opening has not begun ('before'), stay at post watching without drifting or charging
+    if (this.battle?.opening?.mourning && this.mourningStage === 'before') {
+      this.yaw = yawToward(this.pos, p.pos);
+      return;
+    }
     const picPt = this.battle?.acts?.length ? { x: this.pos.x, y: this.pos.y + WISP.chest, z: this.pos.z } : this.pos;
     const inPic = inPicture(ctx, picPt);
     if (!inPic && this.battle?.acts?.length) this.inPictureT = 0;
@@ -782,8 +876,8 @@ export class WraithActor implements EnemyActor {
     // (a heart battle) a place near him is asked for only when it is that near, or would charge; without one it holds off
     const turn = this.turn(ctx);
     let ring = turn?.ring(this.id) ?? null;
-    let mayCharge = true;
-    if (turn) {
+    let mayCharge = !this.openingAlone(ctx, p);
+    if (turn && mayCharge) {
       const near = turn.limit(ctx.time)?.within;
       // Winter's mains charge from their hover band on the far turn, not from a blade's pressing place.
       if (!this.stayInPicture && (ready || (near !== undefined && d < near + TURN.clear))) {
