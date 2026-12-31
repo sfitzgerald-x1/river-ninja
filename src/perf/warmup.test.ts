@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { expect, it, vi } from 'vitest';
 import { lateRead, oneCopy } from '../render/world/oneCopy';
-import { changedBy, exposeShadowVariants, oneOfEachMake } from './warmup';
+import { changedBy, exposeShadowVariants, oneOfEachMake, warmUp } from './warmup';
 
 // What the warm-up leaves out here is built in the middle of a fight instead, and nobody sees why it stuttered.
 it('a variant draws whoever wears a changed material or is new, and nobody else', () => {
@@ -27,16 +27,38 @@ it('the shadow step draws the smallest caster of every make', () => {
   const cast = <T extends THREE.Object3D>(o: T) => { o.castShadow = true; scene.add(o); return o; };
   cast(new THREE.Mesh(new THREE.SphereGeometry(1, 32, 32), stone));
   const small = cast(new THREE.Mesh(new THREE.BoxGeometry(), stone)), thin = cast(new THREE.Mesh(new THREE.BoxGeometry(), leaf));
+  const empty = cast(new THREE.Mesh(new THREE.BoxGeometry(), stone)), away = cast(new THREE.Mesh(new THREE.PlaneGeometry(), stone));
+  empty.geometry.setDrawRange(0, 0);
+  away.layers.set(4); // (smaller than the box, but no camera sees that layer)
   const many = cast(new THREE.InstancedMesh(new THREE.BoxGeometry(), stone, 3)), bare = cast(new THREE.Mesh(new THREE.BoxGeometry().deleteAttribute('uv'), stone));
   scene.updateMatrixWorld();
   const given: THREE.Object3D[] = [], undo = exposeShadowVariants([scene], THREE.PCFShadowMap, undefined, undefined, given);
-  expect(given.length).toBe(5);
-  expect(oneOfEachMake(given)).toEqual(new Set([small, thin, many, bare]));
+  expect(given.length).toBe(7);
+  expect(oneOfEachMake(given)).toEqual(new Set([small, away, thin, many, bare]));
   // on a phone the page has let its numbers go by now: telling the makes apart must not fetch them back
   const told = vi.spyOn(lateRead, 'told');
   oneCopy(scene, { getContext: () => ({ getParameter: () => ({}) }) } as never, true);
   for (const o of given) for (const at of Object.values((o as THREE.Mesh).geometry.attributes)) (at as THREE.BufferAttribute).onUploadCallback();
-  expect(oneOfEachMake(given)).toEqual(new Set([small, thin, many, bare]));
+  expect(oneOfEachMake(given)).toEqual(new Set([small, away, thin, many, bare]));
   expect(told).not.toHaveBeenCalled();
   undo();
+});
+
+it('everything is drawn once, a variant that only fills an empty shape as well, and a chip that never answers holds nobody up', async () => {
+  const scene = new THREE.Scene(), of = (name: string) => { const o = new THREE.Mesh(new THREE.BoxGeometry(), new THREE.MeshBasicMaterial()); o.name = name; scene.add(o); return o; };
+  of('wall'); of('roof');
+  const wreath = of('wreath');
+  wreath.geometry.setDrawRange(0, 0);
+  const pictures: string[] = [], draw = () => { pictures.push(scene.children.filter((o) => o.layers.mask && (o as THREE.Mesh).geometry.drawRange.count).map((o) => o.name).join()); };
+  const silent = { fenceSync: () => ({}), flush() {}, getSyncParameter: () => 1, isContextLost: () => false, deleteSync() {}, UNSIGNALED: 1 };
+  const chip = { compileAsync: async () => scene, getRenderTarget: () => null, setRenderTarget() {}, getActiveCubeFace: () => 0, getActiveMipmapLevel: () => 0, render() {}, info: { programs: [] }, getContext: () => silent };
+  vi.stubGlobal('document', { hidden: false });
+  vi.useFakeTimers({ toFake: ['setTimeout', 'performance'] });
+  try {
+    const done = warmUp(chip as never, scene, new THREE.Camera(), draw, [], [{ name: 'fire', apply: () => wreath.geometry.setDrawRange(0, 3), restore: () => wreath.geometry.setDrawRange(0, 0) }], 2);
+    await vi.advanceTimersByTimeAsync(10_000);
+    await done;
+  } finally { vi.useRealTimers(); vi.unstubAllGlobals(); }
+  expect(pictures.slice(0, 2).join().split(',').filter(Boolean).sort()).toEqual(['roof', 'wall']);
+  expect(pictures.slice(2)).toEqual(['wreath']);
 });

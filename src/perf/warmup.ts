@@ -361,29 +361,37 @@ const drawnIn = (scene: THREE.Object3D): Drawn[] => {
   return all;
 };
 
-/** Everything of a material that can choose another program or pipeline state: its plain fields, its defines and its own key. */
-function stateOf(m: THREE.Material): string {
-  const plain = Object.entries(m).filter(([, v]) => v === null || typeof v !== 'object' && typeof v !== 'function');
-  return JSON.stringify([plain, (m as THREE.ShaderMaterial).defines ?? null, m.customProgramCacheKey?.() ?? null]);
+/** Everything of a material that can choose another program or pipeline state: its plain fields, its defines and its own key. As they are, not
+ *  written out: the shaders' texts are among them, and copies of those for the whole valley were 220 MB a time at the fullest moment of a start. */
+function stateOf(m: THREE.Material): unknown[] {
+  const own = m.customProgramCacheKey !== THREE.Material.prototype.customProgramCacheKey;
+  const state: unknown[] = [m.onBeforeCompile, own ? m.customProgramCacheKey() : null, JSON.stringify((m as THREE.ShaderMaterial).defines ?? null)];
+  for (const [name, v] of Object.entries(m)) if (v === null || typeof v !== 'object' && typeof v !== 'function') state.push(name, v);
+  return state;
 }
 /** What `scene`'s objects are drawn with now. The function returned tells who is new or drawn differently since, for a draw of only those. */
 export function changedBy(scene: THREE.Object3D): () => Set<THREE.Object3D> {
-  const states = new Map<THREE.Material, string>(), worn = new Map<THREE.Object3D, THREE.Material[]>();
+  const states = new Map<THREE.Material, unknown[]>(), worn = new Map<THREE.Object3D, unknown[]>();
   const wears = (o: Drawn) => [o.material ?? [], o.customDepthMaterial ?? []].flat() as THREE.Material[];
+  /** All of it, and how much of which shape: the fire wreath lies in the scene with nothing to draw until its variant gives it a triangle. */
+  const look = (o: Drawn) => [o.geometry, o.geometry?.drawRange.start, o.geometry?.drawRange.count, (o.geometry as THREE.InstancedBufferGeometry | undefined)?.instanceCount, o.count, o.layers.mask, ...wears(o)];
   for (const o of drawnIn(scene)) {
-    worn.set(o, wears(o));
+    worn.set(o, look(o));
     for (const m of wears(o)) if (!states.has(m)) states.set(m, stateOf(m));
   }
   return () => {
     const same = new Map<THREE.Material, boolean>();
     const kept = (m: THREE.Material) => {
       let k = same.get(m);
-      if (k === undefined) same.set(m, (k = states.get(m) === stateOf(m)));
+      if (k === undefined) {
+        const was = states.get(m), now = stateOf(m);
+        same.set(m, (k = was?.length === now.length && now.every((v, i) => Object.is(v, was[i]))));
+      }
       return k;
     };
     return new Set(drawnIn(scene).filter((o) => {
-      const before = worn.get(o), now = wears(o);
-      return !before || before.length !== now.length || now.some((m, i) => m !== before[i] || !kept(m));
+      const before = worn.get(o), now = look(o);
+      return !before || before.length !== now.length || now.some((v, i) => v !== before[i]) || !wears(o).every(kept);
     }));
   };
 }
@@ -399,21 +407,23 @@ export function oneOfEachMake(casters: readonly THREE.Object3D[]): Set<THREE.Obj
       return [name, numbersOf(data ?? a as THREE.BufferAttribute), a.itemSize, a.normalized, data?.stride, (a as THREE.InterleavedBufferAttribute).offset, (a as THREE.InstancedBufferAttribute).meshPerAttribute];
     });
     const key = JSON.stringify([o.type, o.customDepthMaterial!.uuid, layout, index && numbersOf(index), Object.entries(morphAttributes).map(([k, l]) => [k, l?.length]),
-      !!o.isInstancedMesh, !!o.instanceColor, !!o.morphTexture, !!o.isBatchedMesh, o.skeleton?.bones.length, o.matrixWorld.determinant() < 0]);
-    const size = index?.count ?? attributes.position?.count ?? 0, had = best.get(key);
+      !!o.isInstancedMesh, !!o.instanceColor, !!o.morphTexture, !!o.isBatchedMesh, o.skeleton?.bones.length, o.matrixWorld.determinant() < 0,
+      o.layers.mask]); // (whoever stands on a layer of his own, as behind the garden's south wall, may not be drawn just now: he can't stand in for the others)
+    const size = Math.min(index?.count ?? attributes.position?.count ?? 0, o.geometry?.drawRange.count ?? 0) || Infinity, had = best.get(key); // (nor can an empty shape)
     if (!had || size < had[1]) best.set(key, [o, size]);
   }
   return new Set([...best.values()].map(([o]) => o));
 }
 
-/** Resolves once the chip has finished what was sent so far, or after `ms`: then it goes on as it did before. */
+/** Resolves once the chip has finished what was sent so far, or after `ms`: then it goes on as it did before. (It asks every few ms; in a tab
+ *  behind others, where a timer takes a second, without one.) */
 export async function drained(renderer: Pick<WarmRenderer, 'getContext'>, ms = 1500): Promise<void> {
   const gl = renderer.getContext?.() as WebGL2RenderingContext | undefined;
   const fence = gl?.fenceSync?.(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
   if (!gl || !fence) return breath();
   const end = performance.now() + ms;
   gl.flush();
-  do await breath(); while (gl.getSyncParameter(fence, gl.SYNC_STATUS) === gl.UNSIGNALED && !gl.isContextLost() && performance.now() < end);
+  do await (document.hidden ? breath() : new Promise((go) => setTimeout(go, 2))); while (gl.getSyncParameter(fence, gl.SYNC_STATUS) === gl.UNSIGNALED && !gl.isContextLost() && performance.now() < end);
   gl.deleteSync(fence);
 }
 
