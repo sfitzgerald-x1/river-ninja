@@ -82,7 +82,7 @@ describe('Winter main wraiths stay in player picture (Step 4)', () => {
     expect(transitions, 'no edge flickering').toBeLessThanOrEqual(3);
   });
 
-  it('2. lake ghost (not in acts[].mains) and mausoleum wraith (no battle) keep today\'s fixed-orbit behaviour', () => {
+  it('2. lake ghost (not in acts[].mains) keeps its fixed orbit', () => {
     // Lake ghost #3313: id is odd -> orbitDir = +1 (decreases theta); place at theta = -110 deg (camera yaw=0) so fixed orbit goes AWAY from picture
     const ghost = makeSim({ inActs: true, isMain: false, spawnId: 3313, post: { x: 0, y: 0, z: 8.5 } });
     ghost.step(0);
@@ -92,14 +92,24 @@ describe('Winter main wraiths stay in player picture (Step 4)', () => {
     const dirBefore = (ghost.wraith as unknown as { orbitDir: number }).orbitDir;
     for (let i = 0; i < Math.round(2.5 / FIXED_DT); i++) ghost.step((-110 * Math.PI) / 180);
     expect((ghost.wraith as unknown as { orbitDir: number }).orbitDir, 'lake ghost orbitDir unchanged').toBe(dirBefore);
+  });
 
-    // Mausoleum wraith #4010 (no battle): orbitDir unchanged too
-    const maus = makeSim({ inActs: false, isMain: false, spawnId: 4010, post: { x: 0, y: 0, z: 8.5 } });
-    maus.step(0);
-    maus.wraith.notice(maus.step(0), { x: 0, y: 0, z: 0 }, 'sight');
-    const mausDir = (maus.wraith as unknown as { orbitDir: number }).orbitDir;
-    for (let i = 0; i < Math.round(2.5 / FIXED_DT); i++) maus.step((110 * Math.PI) / 180);
-    expect((maus.wraith as unknown as { orbitDir: number }).orbitDir, 'mausoleum wraith orbitDir unchanged').toBe(mausDir);
+  it('mausoleum #4010 comes back into view and warns after a fresh half second', () => {
+    const { sim, wraith, step } = makeSim({ inActs: false, isMain: false, spawnId: 4010, post: { x: 0, y: 0, z: 8.5 } });
+    step();
+    const yaw = -110 * Math.PI / 180;
+    let first = Infinity, streak = 0;
+    const warnings: number[] = [];
+    sim.events.on('enemyTelegraph', e => { if (e.enemyId === 4010) warnings.push(streak); });
+    for (let i = 0; i < 60 * 60; i++) {
+      const ctx = step(yaw);
+      streak = inPicture(ctx, { ...wraith.pos, y: wraith.pos.y + WISP.chest }) ? streak + 1 : 0;
+      if (streak) first = Math.min(first, sim.time);
+    }
+    console.log(`[mausoleum] back=${first.toFixed(2)}s warnings/min=${warnings.length} prior visible ticks=${warnings}`);
+    expect(first).toBeLessThanOrEqual(4);
+    expect(warnings.length).toBeGreaterThan(0);
+    expect(Math.min(...warnings)).toBeGreaterThanOrEqual(29); // warning tick itself is the 30th
   });
 
   it('3. Lever 2: main wraith prefers 12 m grave over 8.5 m grave in picture; lake ghost keeps 8.5 m', () => {

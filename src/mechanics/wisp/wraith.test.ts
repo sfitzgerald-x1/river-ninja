@@ -347,8 +347,8 @@ function makeFellow(pos: Vec3): { actor: Actor; fall(): void } {
 
 /** The wraith in a battle run by the real runner. The player is put back on `he` and made whole before every step, and looks at the wraith
  *  (while there is none to see: where he last looked) through a camera 4 m behind him. */
-function battleStage(he: Vec3, rules: Partial<Battle> = {}, withFellow = false) {
-  const spawn = makeSpawn();
+function battleStage(he: Vec3, rules: Partial<Battle> = {}, withFellow = false, id = WRAITH_ID) {
+  const spawn = makeSpawn({ id });
   const fellow = withFellow ? makeFellow(at(0, 0, -8)) : null;
   const level: Level = { ...makeLevel(), battles: [{ groupId: G, gap: 0.4, ground: GROUND, ...rules }] };
   const enemies: EnemySpawn[] = [spawn, ...(fellow ? [{ id: FELLOW_ID, kind: 'ninja' as const, pos: at(0, 0, -8), yaw: 0, groupId: G }] : [])];
@@ -404,12 +404,12 @@ function battleStage(he: Vec3, rules: Partial<Battle> = {}, withFellow = false) 
     },
   };
   w.sim.events.on('groundTell', (e) => {
-    if (e.ownerId !== WRAITH_ID) return;
+    if (e.ownerId !== id) return;
     if (e.kind === 'wispRise') me.rises++;
     if (e.kind === 'wispStrike') me.strikes.push({ tellId: e.tellId!, dangerStart: e.dangerStart!, at: w.sim.time });
   });
   w.sim.events.on('groundTellCancel', (e) => {
-    if (e.ownerId === WRAITH_ID) me.cancelled.push(e.tellId);
+    if (e.ownerId === id) me.cancelled.push(e.tellId);
   });
   return me;
 }
@@ -442,6 +442,40 @@ describe('the wraith in a heart battle (wraith.ts)', () => {
     expect(s.hit().applied).toBe(false);
     expect(s.until(WRAITH.riseTime[0] + 0.1, () => s.wraith.currentSeq() === 'hover')).toBe(true);
     expect(s.wraith.view().presence).toBeUndefined();
+  });
+
+  it('funeral #7716 stays over the grave through the lift and before contact, then returns to the knight’s picture', () => {
+    const s = battleStage(at(0, 0, 5.5), { opening: { mourning: true, first: FELLOW_ID, quiet: 1.5, alone: 5 } }, true, 7716);
+    const wr = s.wraith;
+    s.follow = false;
+    s.w.sim.step(s.ctx().input, FIXED_DT); // alert fellow, battle not yet opened
+    expect(wr.currentSeq()).toBe('rise');
+    Object.assign(s.fellow!.actor.pos, at(-8, 0, 3));
+    s.yaw = yawToward(s.he, s.fellow!.actor.pos); // knight to his left; grave behind him, 8.5 m away
+    for (let i = 0; i < 5 * 60; i++) {
+      s.w.sim.step(s.ctx().input, FIXED_DT);
+      expect(distXZ(wr.pos, POST)).toBe(0);
+    }
+    expect(wr.pos).toEqual(POST);
+    expect(wr.currentSeq()).toBe('hover');
+    const release = s.w.sim.time + 5;
+    s.run(5);
+    expect(s.strikes).toHaveLength(0);
+    expect((wr as unknown as { outOfPicT: number }).outOfPicT).toBe(0);
+    let first = Infinity, streak = 0;
+    const warnings: number[] = [];
+    s.w.sim.events.on('enemyTelegraph', e => { if (e.enemyId === wr.id) warnings.push(streak); });
+    s.run(40, () => {
+      streak = inPicture(s.ctx(), { ...wr.pos, y: wr.pos.y + WISP.chest }) ? streak + 1 : 0;
+      if (streak) first = Math.min(first, s.w.sim.time - release);
+    });
+    const times = s.strikes.map(t => t.at - release);
+    console.log(`[funeral steer] back=${first.toFixed(2)}s warns=${times.map(t => t.toFixed(2))} prior visible ticks=${warnings}`);
+    expect(times.length).toBeGreaterThan(0);
+    expect(times[0]).toBeLessThanOrEqual(10);
+    expect(warnings).toHaveLength(times.length);
+    expect(Math.min(...warnings)).toBeGreaterThanOrEqual(29); // warning tick itself is the 30th
+    for (const [i, last] of times.entries()) expect((times[i + 1] ?? 40) - last).toBeLessThanOrEqual(15);
   });
 
   it('standing by: buried until the battle lets it join', () => {
@@ -610,7 +644,10 @@ describe('the wraith in a heart battle (wraith.ts)', () => {
       let warnedAt = -1;
       let returned = false;
       for (let i = 0; i < Math.round(4.0 / FIXED_DT); i++) {
-        w.step(look(0));
+        // Track it from the player: a fixed +Z view leaves the west lantern behind the camera.
+        const input = look(yawToward(w.player.pos, wr.pos));
+        input.cameraPos = { ...w.player.pos, y: w.player.pos.y + 1.5 };
+        w.step(input);
         const seq = wr.currentSeq();
         if (seq === 'return') returned = true;
         if (seq === 'windup' || seq === 'dash') { warnedAt = w.sim.time; break; }
