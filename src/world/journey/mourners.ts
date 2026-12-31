@@ -26,6 +26,10 @@ const deg = (d: number) => r3(((d > 180 ? d - 360 : d) * Math.PI) / 180);
 export interface Gravestone { readonly x: number; readonly z: number; readonly h: number; readonly yaw: number; readonly lean?: number }
 const stone = (x: number, z: number, h: number, faces: number, lean?: number): Gravestone => ({ x, z, h, yaw: deg(faces), ...(lean === undefined ? {} : { lean }) });
 
+/** the fresh grave's own place, and its long axis, from the headstone toward the way in: its mound lies here, and the wraith rises out of it with its face
+ *  that way (`MOURNERS.fresh`, `MOURNERS.wraith`) */
+const FRESH_GRAVE = { x: 112.0, z: 560.4, yaw: deg(338) };
+
 export const MOURNERS = {
   /** off: the level is exactly as it is without this file. The forest's clearing and World Terrain's hollow follow the same switch */
   get on(): boolean {
@@ -66,9 +70,10 @@ export const MOURNERS = {
     { id: 7714, name: 'wanderer', x: 109.3, z: 562.5, yaw: deg(128), ground: [[104.5, 110.5, 561, 567], [88, 106, 565.5, 577.5]] },
     { id: 7715, name: 'sorcerer', x: 115.2, z: 562.3, yaw: deg(239) },
   ] as readonly { readonly id: number; readonly name: string; readonly x: number; readonly z: number; readonly yaw: number; readonly ground?: readonly (readonly [x0: number, x1: number, z0: number, z1: number])[] }[],
-  /** the 3-life tomb wraith (user: "Add this character to what spawns from the grave in the winter wellspring fight on the first conflict"):
-   *  rises from open ground in front of grave (115.8, 560.0), 12.8 m from START (108, 570) and in plain sight from where the fight begins; lives 2 & 3 rise from patrol graves */
-  wraith: { id: 7716, name: 'wisp', x: 115.2, z: 559.4, yaw: deg(325), patrol: [[109.7, 557.7], [111.5, 555.9]] as readonly XZ[] },
+  /** the 3-life tomb wraith (user: "Add this character to what spawns from the grave in the winter wellspring fight on the first conflict"; "Theres supposed to be
+   *  a wraith that spawns during the first contact with the funeral scene"): it rises out of the fresh grave the mourners stand round (the captain's ruling).
+   *  Lives 2 & 3 rise there or from a grave in `patrol`; the first of those, in front of the stone at (115.8, 560.0), was its post before */
+  wraith: { id: 7716, name: 'wisp', ...FRESH_GRAVE, patrol: [[115.2, 559.4], [109.7, 557.7], [111.5, 555.9]] as readonly XZ[] },
   /** Mechanics Lead ruling (two clashes in time via garden-battle ACTS, #755): Act 1 has 4 (knight 7712 opening alone 5 s, wraith 7716 replacing regular wisps, phantom 7713, sorcerer 7711); Act 2 enters when knight 7712 falls (wanderer 7714, sorcerer 7715, regular wisps at the fresh grave) */
   acts: { first: [7712, 7716, 7713] as readonly number[], second: [7714, 7715] as readonly number[] },
   /** the great tree. `seed` 3: the smallest whose drawn trunk is the old, thick one (`trunkVariantIndex` 2). NEVER the tag
@@ -135,10 +140,7 @@ export const MOURNERS = {
   },
   /** the fresh grave: a low mound he walks over, so no solid; its headstone at the southern end, and behind that a slim wooden post */
   fresh: {
-    x: 112.0,
-    z: 560.4,
-    /** along its long axis */
-    yaw: deg(338),
+    ...FRESH_GRAVE,
     length: 3,
     width: 1.6,
     height: 0.3,

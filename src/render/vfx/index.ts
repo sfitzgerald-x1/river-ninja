@@ -1480,6 +1480,7 @@ export class InkVfx implements VfxSystem {
       ...this.offscreen.attach(bus), ...this.wells.attach(bus, () => this.eventTime?.() ?? this.previousTime ?? 0),
       // A battle starts over while he lives: one swipe of ink at each post, as whoever belongs there stands on it again.
       bus.on('battleReset', e => {
+        if (e.groupId === 7701) this.wispTells.clear(7716);
         this.rakeGravel();
         for (const at of e.posts) this.stroke('anew', at, 0.6);
       }),
@@ -3268,7 +3269,7 @@ export class InkVfx implements VfxSystem {
       if (m.endSeen) m.active = false; // (its end's own frame was drawn; the next is not)
     }
     this.cutMarks.update(time, this.casterDown);
-    if (this.cutDecals) this.wispTells.draw(time, this.cutDecals, this.casterDown);
+    if (this.cutDecals) this.wispTells.draw(time, this.cutDecals, this.casterDown, this.actorFn, this.camera);
     if (this.decals) this.gateNudge.draw(time, this.views, this.decals);
     if (!this.ended) this.peonySpells.draw(this.stamps, this.camera, this.scene, views, projectiles, time);
     if (!this.ended) for (const v of this.views) {

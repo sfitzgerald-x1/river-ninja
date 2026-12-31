@@ -40,6 +40,26 @@ function harness() {
 }
 afterEach(() => vi.unstubAllGlobals());
 
+it('lights only the opening funeral rise, follows the lifted hood and releases the old circle batch', () => {
+  const { bus, vfx, scene } = harness();
+  const marks = scene.getObjectByName('Ink cut marks') as T.InstancedMesh;
+  const a = v3(112, 62, 560.4);
+  const v = { ...windup(), id: 7716, ninjaClass: 'wisp', maxHp: 3, hp: 3, pos: { ...a }, anim: 'rise', animProgress: .8 } as CharacterView;
+  const start = (startTime: number) => bus.emit('groundTell', { ownerId: v.id, kind: 'wispRise', a, radius: 1, duration: 1.2, startTime });
+  const paint = (time: number) => { vfx.update(1/60, [v], time); return marks.count; };
+  start(0);
+  expect(paint(.96)).toBe(13);
+  const y = (i: number) => marks.instanceMatrix.array[i * 16 + 13];
+  const ground = y(0), veil = y(2);
+  v.pos.y += 1.2;
+  expect(paint(.96)).toBe(13);
+  expect(y(0)).toBe(ground); expect(y(2)).toBeGreaterThan(veil + .5);
+  v.anim = 'idle'; expect(paint(1.7)).toBe(13); expect(paint(2.21)).toBe(0);
+  v.anim = 'rise'; start(3); expect(paint(3.96)).toBeGreaterThan(13); // full-health return: ordinary paper circle
+  bus.emit('battleReset', { groupId: 7701, posts: [] }); start(5); expect(paint(5.96)).toBe(13);
+  bus.emit('battleReset', { groupId: 7701, posts: [] }); v.maxHp = 1; start(7); expect(paint(7.96)).toBeGreaterThan(13);
+});
+
 it('garden warp sinks seated, rises standing and skips without combat cues on a stopped sim clock', () => {
   const { bus, vfx, stamps, ribbons, drops, scene, ctx } = harness();
   const warp = { actorId: 2, from: v3(1, 0, -8), to: v3(-1, 0, -9), duration: 0.6, entrance: 'seatedShogun' } as const;
