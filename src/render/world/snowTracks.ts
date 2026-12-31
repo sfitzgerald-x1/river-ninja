@@ -184,6 +184,15 @@ function trackMesh() {
   return mesh;
 }
 
+/** Where the paths are paved, one bit for each point of their picture: all that a footprint asks of it. The picture itself is
+ * 32 times as large, and a phone lets it go once it is sent (oneCopy.ts). */
+export function pavedMask({image,format}:T.DataTexture) {
+  const {width,height}=image, data=image.data as Uint8Array, step=format===T.RGFormat ? 2 : 4;
+  const bits=new Uint8Array(Math.ceil(width*height/8));
+  for(let j=0,k=1;j<width*height;j++,k+=step) if(data[k]>24) bits[j>>3]|=1<<(j&7);
+  return {width,height,at:(j:number)=>(bits[j>>3]>>(j&7)&1)===1};
+}
+
 /** Sample the height actually drawn by ground.ts: bilinear grid subdivided
  * until its twist is small, then split along the b–d diagonal. */
 class SnowBed {
@@ -194,9 +203,11 @@ class SnowBed {
   private readonly decks:Set<Solid>;
   private readonly support={y:0,solid:null as Solid|null};
   private readonly water:Partial<WaterHit>={};
-  constructor(private readonly level:Level,private readonly paths:T.DataTexture|undefined,
+  private readonly paved?:ReturnType<typeof pavedMask>;
+  constructor(private readonly level:Level,paths:T.DataTexture|undefined,
     cover:readonly Box3[], bare:readonly Box3[],private readonly seasons?:GardenSeasons,private readonly garden?:GardenArt) {
     const line=level.backdrop.snow!.line;
+    if(paths) this.paved=pavedMask(paths);
     this.raked=!!garden && level.solids.some(s=>s.tag==='garden-set-rock');
     // Index the drawn eaves alongside the snowy solids in this private grid.
     // Never scan several thousand roof strips per footfall or add them to play.
@@ -220,10 +231,10 @@ class SnowBed {
     const i=Math.floor(u)+Math.floor(v)*cols;
     const surface=paint?.[Math.round(u)+Math.round(v)*cols];
     if(surface===2 || surface===3 || surface===5) return NaN;
-    if(this.paths) {
-      const {data,width,height}=this.paths.image;
+    if(this.paved) {
+      const {width,height}=this.paved;
       const j=Math.floor(u*width/(cols-1))+width*Math.floor(v*height/(rows-1));
-      if(data && data[j*(this.paths.format===T.RGFormat ? 2 : 4)+1]>24) return NaN;
+      if(this.paved.at(j)) return NaN;
     }
     const twist=heights[i]-heights[i+1]-heights[i+cols]+heights[i+cols+1];
     let n=1;

@@ -98,7 +98,7 @@ import { STRETCH_OF } from '../../world/stretchRecord';
 import { trunkBaseRadius } from '../../world/trunks';
 import { Stem, StemBatches, SHADOW_LAYER } from './stems';
 import { casterIndex, castWith } from './shadowCasters';
-import { oneCopy } from './oneCopy';
+import { oneCopy, sendPictureOnce } from './oneCopy';
 import { ground, inkField, riverMeshes, snowLip, washMaterial } from './pigment';
 import { cutPool } from './waterline';
 import { farGround } from './ground';
@@ -1062,6 +1062,7 @@ export class InkWorldRenderer implements WorldRenderer {
         this.cover, audience?.bare,seasons,gardenArt);
       this.root.add(this.tracks.mesh);
     }
+    if(pathMap) sendPictureOnce(pathMap); // (14 MB; the tracks have noted what they need of it)
     groundWashes(wash,this.root.children);
     const falls=level.falls??[];
     const crossings=walls.filter(s=>s.tag==='ford-paving'||(s.tag==='stepping-stone' && s.group!==2003)||
