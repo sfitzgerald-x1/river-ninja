@@ -25,7 +25,26 @@ const cut = [
   [0.4801, 1.285, 0.5894, 0.5328, -0.7925, -0.2967, 0.4039, 0.5463, -0.7338],
   [0.4709, 1.2874, 0.5662, 0.5642, -0.7517, -0.3416, 0.2709, 0.5593, -0.7834],
 ] as const;
-const through = cut.length - 1;
+// Two-handed descending stroke. The grip stays outside the brow until the
+// edge is in front. Pitch is unwrapped: from behind the head, over the
+// crown and past the target, never the short way back through the robe.
+// [grip x, y, z, pitch from forward] at the planted 60 Hz ticks.
+const overhead = [
+  [-0.09, 2.04, 0.32, 2.29],
+  [-0.11, 2.08, 0.38, 2.08],
+  [-0.19, 2.13, 0.41, 1.56],
+  [-0.31, 2.12, 0.42, 0.91],
+  [-0.44, 1.96, 0.36, -0.13],
+  [-0.30, 1.58, 0.72, -0.86],
+  [-0.19, 1.34, 0.83, -1.16],
+  [-0.17, 1.21, 0.84, -1.29],
+  [-0.16, 1.15, 0.83, -1.35],
+  [-0.16, 1.11, 0.82, -1.39],
+  [-0.16, 1.09, 0.81, -1.41],
+  [-0.16, 1.08, 0.81, -1.42],
+] as const;
+const through = overhead.length - 1;
+const tilt = 0.48, vertical = Math.sqrt(1 - tilt * tilt);
 const centre = wispContact * 16;
 const sides = ['R', 'L'] as const;
 const right = new T.Vector3(1, 0, 0);
@@ -84,6 +103,26 @@ export class Wisp {
     const v = this.along.subVectors(to, from);
     this.scale.set(1, v.length(), 1);
     m.compose(from, this.rotation.setFromUnitVectors(up, v.normalize()), this.scale);
+  }
+
+  private overhead(active: number, lift: number) {
+    const k = Math.floor(this.tick), f = this.tick - k;
+    const a = overhead[k], b = overhead[Math.min(k + 1, through)];
+    const pitch = a[3] + (b[3] - a[3]) * f;
+    const s = Math.sin(pitch), c = Math.cos(pitch);
+    // Tilt the stroke towards the sword shoulder. At contact the luminous
+    // ridge cuts through chest height 1.2 m ahead and the point stops short
+    // of the 1.5 m boundary. The edge leads along the tangent.
+    this.grip.fromArray(a).lerp(this.offset.fromArray(b), f)
+      .lerp(this.offset.set(-0.077, lift + 0.45, 0.417), 1 - active);
+    this.grip.z += 1.16 * active * (1 - active);
+    // Ease the wrists forward only as the tip falls, including fractional ticks.
+    if (k === centre - 1) this.grip.z -= 0.19 * f * (1 - f) * active;
+    this.blade.set(-tilt * s, vertical * s, c).lerp(this.offset.set(-0.858, -0.514, 0), 1 - active).normalize();
+    // Show the blue bevel in high guard; square it to the stroke on release.
+    this.edge.set(tilt * c, -vertical * c, s)
+      .addScaledVector(this.offset.set(vertical, tilt, 0), -0.84 * (1 - smoothstep(0, 2, this.tick)))
+      .lerp(this.offset.set(0.443, -0.74, 0.506), 1 - active);
   }
 
   pose(v: CharacterView, parts: Rig['parts'], time: number) {
@@ -145,29 +184,29 @@ export class Wisp {
 
     // Interpolate between planted keys, never advance during a spacing
     // hold. Draw a cancelled guard directly to rest, not through tick 5.
-    const k = Math.floor(this.tick),
-      first = cut[k],
-      next = cut[Math.min(k + 1, through)];
-    const f = this.tick - k;
-    this.grip.fromArray(first).lerp(this.offset.fromArray(next), f);
-    this.blade.fromArray(first, 3).lerp(this.offset.fromArray(next, 3), f);
-    this.edge.fromArray(first, 6).lerp(this.offset.fromArray(next, 6), f);
-    // Brace at the shoulder during the glide. Only lift the wrists on
-    // approach to the plant; the point remains behind both hands.
-    const brace = a === 'rush' ? 1 - smoothstep(0.75, 1, p) : gathering;
-    this.grip.x -= 0.24 * brace;
-    this.grip.y -= 0.39 * brace;
-    this.grip.z -= 0.16 * brace + 0.22 * chamber;
-    this.grip.lerp(this.offset.set(-0.077, lift + 0.45, 0.337), 1 - active);
-    // Lift the guard slightly as the point passes under the wrists.
-    this.grip.y += 0.14 * Math.sin(Math.PI * rest);
-    this.blade.lerp(this.offset.set(-0.858, -0.514, 0), 1 - active).normalize();
-    this.edge.lerp(this.offset.set(0.443, -0.74, 0.506), 1 - active);
+    if (cowl) this.overhead(active, lift);
+    else {
+      const k = Math.floor(this.tick),
+        first = cut[k],
+        next = cut[Math.min(k + 1, through)];
+      const f = this.tick - k;
+      this.grip.fromArray(first).lerp(this.offset.fromArray(next), f);
+      this.blade.fromArray(first, 3).lerp(this.offset.fromArray(next, 3), f);
+      this.edge.fromArray(first, 6).lerp(this.offset.fromArray(next, 6), f);
+      // The smaller ghosts still brace at the shoulder during the glide.
+      const brace = a === 'rush' ? 1 - smoothstep(0.75, 1, p) : gathering;
+      this.grip.x -= 0.24 * brace;
+      this.grip.y -= 0.39 * brace;
+      this.grip.z -= 0.16 * brace + 0.22 * chamber;
+      this.grip.lerp(this.offset.set(-0.077, lift + 0.45, 0.337), 1 - active);
+      this.grip.y += 0.14 * Math.sin(Math.PI * rest);
+      this.blade.lerp(this.offset.set(-0.858, -0.514, 0), 1 - active).normalize();
+      this.edge.lerp(this.offset.set(0.443, -0.74, 0.506), 1 - active);
+    }
     this.flat.crossVectors(this.edge, this.blade).normalize();
     this.edge.crossVectors(this.blade, this.flat);
     sword.matrixWorld.makeBasis(this.flat, this.edge, this.blade).setPosition(this.grip);
-    // The guardian summons the blade between its closing palms. Keep the
-    // exact same live guard, plant and cutting edge as the smaller spirits.
+    // The guardian summons the blade between its closing palms.
     const close = cowl ? smoothstep(0.41, 0.86, active) : 1;
     if (cowl) sword.matrixWorld.scale(this.scale.setScalar(close));
     for (const side of sides) {
@@ -197,6 +236,14 @@ export class Wisp {
       elbow.x += sign * (0.038 + (cowl ? 0.035 : 0.129) * bend);
       elbow.y -= 0.046 + 0.108 * bend;
       elbow.z -= 0.066 * bend;
+      if (cowl) {
+        // Spread the elbows to frame the eyes. Stop the cloth at the heel
+        // of the glove; the socket itself sits on the axis of the hilt.
+        elbow.x += sign * 0.34 * active;
+        elbow.z += 0.075 * active;
+        elbow.addScaledVector(this.blade, 0.92 * close * this.offset.subVectors(hand, elbow).dot(this.blade));
+        hand.addScaledVector(this.offset.subVectors(elbow, hand).normalize(), (r ? 0.093 : 0.113) * close);
+      }
       this.sleeve((r ? parts.upperR : parts.upperL).matrixWorld, shoulder, elbow);
       this.sleeve((r ? parts.armR : parts.armL).matrixWorld, elbow, hand);
     }

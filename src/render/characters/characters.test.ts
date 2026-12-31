@@ -854,7 +854,7 @@ describe('Paper Vow wisp', () => {
     }
   });
 
-  it('summons the guardian blade during the warning and keeps the exact plant and cut through recovery', () => {
+  it('summons the guardian blade on the same warning clock and holds it above the hood through the rush', () => {
     const v = { ...spirit(), hp: 3, maxHp: 3 };
     const guardian = new Rig(library, 'ninja', 'wisp'), small = new Rig(library, 'ninja', 'wisp');
     const { sword, sash, arrow } = guardian.parts;
@@ -871,7 +871,10 @@ describe('Paper Vow wisp', () => {
           }
           if (anim === 'rush' || anim === 'attack' || (anim === 'windup' && i >= 18)) {
             expect(sash.matrixWorld.determinant()).toBe(0);
-            expect(tip(guardian).distanceTo(tip(small))).toBeLessThan(1e-6);
+            if (anim !== 'attack' || !i) {
+              expect(tip(guardian).y).toBeGreaterThan(point(guardian.parts.hood).y + 1);
+              expect(tip(guardian).z).toBeLessThan(point(guardian.parts.hood).z);
+            }
             expect(guardian.wisp!.charge).toBe(small.wisp!.charge);
           }
         }
