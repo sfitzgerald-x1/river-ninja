@@ -1,4 +1,5 @@
 import * as T from 'three';
+import '../fastShapes'; // (as the game has them: they read shapes too)
 import { afterAll, expect, it, vi } from 'vitest';
 import type { CharacterView, GameEvents } from '../../core/contract';
 import { EventBus } from '../../core/events';

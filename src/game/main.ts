@@ -1362,7 +1362,7 @@ void Promise.all([bounded(charsReady), bounded(worldReady), sceneCompile])
           warmDraw,
           [...((world as { warmExtras?(): WarmExtra[] }).warmExtras?.() ?? []), ...((post as { warmExtras?(): WarmExtra[] } | null)?.warmExtras?.() ?? [])],
           [...((chars as { warmVariants?(): WarmVariant[] }).warmVariants?.() ?? []), ...((vfx as { warmVariants?(): WarmVariant[] } | null | undefined)?.warmVariants?.() ?? [])],
-          4, // (in four parts to the graphics chip: clicks are answered in between)
+          16, // (in sixteen parts to the graphics chip: clicks are answered in between, and each part's drawing holds memory of its own until it is done. Four made a peak of 2.1 GB in Safari's engine, sixteen 1.85: a phone ends a page at about 2)
         ),
       ),
     ),
