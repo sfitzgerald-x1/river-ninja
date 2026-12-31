@@ -314,6 +314,8 @@ export function exposeAll(roots: readonly THREE.Object3D[], stats = { objects: 0
 }
 
 /** `scene`'s drawn objects in `n` shares of about the same weight (bytes of shapes and textures not in an earlier share): for each share, everybody else. */
+/** What one more draw weighs, in bytes: its own numbers for the chip. Without it thousands of small things that share shapes and pictures all end up in the last share. */
+const DRAW = 65536;
 export function shares(scene: THREE.Object3D, n: number): THREE.Object3D[][] {
   const all: [THREE.Object3D, number][] = [];
   const known = new Set<object>();
@@ -322,7 +324,7 @@ export function shares(scene: THREE.Object3D, n: number): THREE.Object3D[][] {
   scene.traverse((o) => {
     const r = o as Renderable & { geometry?: THREE.BufferGeometry; material?: THREE.Material | THREE.Material[] };
     if (!(r.isMesh || r.isPoints || r.isLine || r.isSprite)) return;
-    let w = 0;
+    let w = DRAW;
     for (const a of [...Object.values(r.geometry?.attributes ?? {}), r.geometry?.index]) w += once(a?.array, a?.array.byteLength ?? 0);
     for (const m of [r.material ?? []].flat())
       for (const t of [...Object.values(m), ...Object.values((m as THREE.ShaderMaterial).uniforms ?? {}).map((u) => u?.value)])

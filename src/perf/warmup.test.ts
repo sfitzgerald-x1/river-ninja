@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { expect, it, vi } from 'vitest';
 import { lateRead, oneCopy } from '../render/world/oneCopy';
-import { changedBy, exposeShadowVariants, oneOfEachMake, warmUp } from './warmup';
+import { changedBy, exposeShadowVariants, oneOfEachMake, shares, warmUp } from './warmup';
 
 // What the warm-up leaves out here is built in the middle of a fight instead, and nobody sees why it stuttered.
 it('a variant draws whoever wears a changed material or is new, and nobody else', () => {
@@ -42,6 +42,14 @@ it('the shadow step draws the smallest caster of every make', () => {
   expect(oneOfEachMake(given)).toEqual(new Set([small, away, thin, many, bare]));
   expect(told).not.toHaveBeenCalled();
   undo();
+});
+
+it('no share is left with all the small things that wear what an earlier one has sent', () => {
+  const scene = new THREE.Scene(), shape = new THREE.SphereGeometry(1, 64, 64), stone = new THREE.MeshBasicMaterial();
+  for (let i = 0; i < 400; i++) scene.add(new THREE.Mesh(shape, stone));
+  const sizes = shares(scene, 4).map((others) => 400 - others.length);
+  expect(sizes.reduce((a, b) => a + b)).toBe(400);
+  expect(Math.max(...sizes)).toBeLessThan(110);
 });
 
 it('everything is drawn once, a variant that only fills an empty shape as well, and a chip that never answers holds nobody up', async () => {
