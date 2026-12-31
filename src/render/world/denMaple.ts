@@ -5,6 +5,7 @@ import { Rng } from '../../core/math';
 import { fibre, landmarkInk } from './landmarkBark';
 import type { Sapling } from './nature';
 import { barkWash } from './barkWash';
+import { sendPictureOnce } from './oneCopy';
 
 // Both banks use the same lobed silhouette, dry edges and fine veins.
 function mapleStamps(colors: string[]) {
@@ -79,7 +80,7 @@ export function denCarpet(tree:Decor, decor:readonly Decor[]) {
   }
   const map=new T.CanvasTexture(paper);
   map.flipY=false;map.colorSpace=T.SRGBColorSpace;map.anisotropy=4;
-  return map;
+  return sendPictureOnce(map);
 }
 
 // One old maple. The streamed crown already has three high grafts, but on

@@ -1,6 +1,7 @@
 import * as T from 'three';
 import type { Level } from '../../core/contract';
 import { sheet } from '../ink/brush';
+import { onPhone, sendPictureOnce } from './oneCopy';
 import { paint, paintAndPack, type PaintJob } from './paint';
 
 // Level data and seed are immutable. Cache CPU bytes only: every renderer owns
@@ -41,8 +42,8 @@ export function contact(level: Level, field: T.CanvasTexture, solids = level.sol
   let worker: Worker | undefined;
   preview.addEventListener('dispose', () => { worker?.terminate(); worker = undefined; });
   const finish = (bytes: Uint8Array) => {
-    cache.set(level, bytes);
-    contactMap.value = packedTexture(bytes, width, height);
+    if (!onPhone()) cache.set(level, bytes); // (16 MB, for a second view of the same level: a phone shows one)
+    contactMap.value = sendPictureOnce(packedTexture(bytes, width, height));
     rawContact.value = false;
     preview.dispose();
   };

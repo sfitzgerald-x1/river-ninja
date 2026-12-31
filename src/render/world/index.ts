@@ -97,6 +97,7 @@ import { STRETCH_OF } from '../../world/stretchRecord';
 import { trunkBaseRadius } from '../../world/trunks';
 import { Stem, StemBatches, SHADOW_LAYER } from './stems';
 import { casterIndex, castWith } from './shadowCasters';
+import { oneCopy } from './oneCopy';
 import { ground, inkField, riverMeshes, snowLip, washMaterial } from './pigment';
 import { cutPool } from './waterline';
 import { farGround } from './ground';
@@ -268,7 +269,11 @@ export class InkWorldRenderer implements WorldRenderer {
       for (const play of cues.values()) play();
       return { ready: scenery };
     });
-    const ready: Promise<void> = this.ready = built.then(scene => scene.ready);
+    // (with the forest or its fallback, before the warm-up sends anything)
+    const ready: Promise<void> = this.ready = built.then(scene => scene.ready.finally(() => {
+      // (the ponds' mirrors draw some of the same shapes in scenes of their own)
+      if (!signal.aborted) for (const scenery of [this.root, ...this.warmExtras().map(({ scene }) => scene)]) oneCopy(scenery);
+    }));
     void ready.catch(() => {}); // (a failed forest has its own warning and fallback in buildScene)
     this.gardenChunk = built.then(() => {});
     void this.gardenChunk.catch(() => {}); // handled fatally by main.ts awaitGardenChunk()

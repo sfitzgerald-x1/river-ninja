@@ -29,7 +29,7 @@ export function alarmPapers(level: Pick<Level,'decor'|'spawns'>, events: EventBu
     ranges,
     bind(g:T.BufferGeometry) {
       for(const [gate,offsets] of ranges) if(offsets.length) {
-        strips.set(gate,folds(g.getAttribute('position') as T.BufferAttribute,offsets,gate.yaw));
+        strips.set(gate,folds((g.getAttribute('position') as T.BufferAttribute).setUsage(T.DynamicDrawUsage),offsets,gate.yaw));
         offsets.length=0;
       }
     },

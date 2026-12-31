@@ -57,6 +57,7 @@ export function casterIndex(g:T.BufferGeometry,sun:Vec3,{tail=0,moving=[],least=
 export function castWith(mesh:T.Mesh,casters:T.BufferAttribute|undefined,sun:Vec3) {
   if(!casters) return;
   const {x,y,z}=new T.Vector3().copy(sun).normalize();
+  mesh.userData.casters=casters;
   let painted:T.BufferAttribute|null=null;
   mesh.onBeforeShadow=(_renderer,_scene,_camera,light,geometry,depth)=>{
     const e=light.matrixWorld.elements; // a camera looks down its own -Z: +Z points to the sun

@@ -1,4 +1,5 @@
 import * as T from 'three';
+import { sendPictureOnce } from './oneCopy';
 
 /**
  * The painted `.webp` atlases, decoded while the level loads. An <img> may put its decoding off until the first
@@ -93,7 +94,7 @@ export async function loadAtlas(url: string): Promise<T.Texture> {
   }
   const map = await new T.TextureLoader().loadAsync(url);
   await decoded(map);
-  return map;
+  return sendPictureOnce(map);
 }
 
 /** The same, with the (still empty) texture at once, so that its material compiles with a map. Draw it only after `ready`. */
@@ -105,6 +106,6 @@ export function openAtlas(url: string): { map: T.Texture; ready: Promise<void> }
   let map: T.Texture = new T.Texture(); // (stands in if load() itself throws, as it does without a document)
   const ready = new Promise<T.Texture>((resolve, reject) => {
     map = new T.TextureLoader().load(url, resolve, undefined, reject);
-  }).then(decoded);
+  }).then(async (map) => { await decoded(map); sendPictureOnce(map); });
   return { map, ready };
 }
