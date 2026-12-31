@@ -1316,7 +1316,7 @@ const warmDraw = () => (post ? post.render(stage.renderer, stage.scene, stage.ca
 // every wait is bounded: a stalled asset request must never leave the player stuck in the ink swipe (the forest has its
 // own abort; character GLBs get the same ceiling here). Startup proceeds with whatever has loaded. The 15 s are of
 // standstill, not of loading: on a slow phone the world is still being built then, and trees would come up in play.
-const LOAD_CAP_MS = 15000;
+const LOAD_CAP_MS = 16000; // (a second more than the forest's own: it must have settled for its fallback before the start stops waiting for it)
 // warmUp awaits its own compileAsync with no deadline: during its synchronous call (where that compile is issued) the
 // renderer's compileAsync is swapped for a bounded one, so a driver that never settles can't leave the veil up or a
 // deferred warm-up running after spawn. If the early compile already timed out, the warm-up doesn't wait on it at all.
