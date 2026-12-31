@@ -5,18 +5,22 @@ import { box3, distXZ, type Vec3 } from '../../core/math';
 import { Sim } from '../../core/sim';
 import { components } from '../../game/registry';
 import { at, flatLevel } from '../archer/testkit';
+import { squadFor } from '../enemies/squad';
+import { NO_HIT } from '../shared/damage';
 import { inPicture } from '../shared/perception';
 import { findLevelRiseSpot } from './wallRoute';
 import { WISP, type WispHost } from './wisp';
 import { WRAITH, WraithActor } from './wraith';
 
 const reach = WISP.charge.maxLen + WISP.charge.short;
-function fixture(mode: 'acts' | 'plain' | 'solo', z = 8.5, id = 3314) {
+function fixture(mode: 'acts' | 'plain' | 'solo' | 'winter', z = 8.5, id = 3314) {
   const L = flatLevel(), ground = [box3(-50, -2, -50, 50, 10, 50)];
   const sp: EnemySpawn = { id, kind: 'ninja', class: 'wisp', pos: at(0, 0, z), yaw: Math.PI, groupId: 700, ground };
   L.spawns.enemies = [sp];
   if (mode !== 'solo') L.battles = [{ groupId: 700, ground, gap: 0.4,
     acts: mode === 'acts' ? [{ ground, company: [id], mains: [3118] }] : undefined }];
+  if (mode === 'winter') L.battles = [{ groupId: 700, ground, gap: 0.4, lanes: { far: [3118, 3365], gap: 3 },
+    acts: [{ ground, company: [3314, 3300, 3301, 3302], mains: [3118, 3365], press: 3 }] }];
   const sim = new Sim(L), p = components.createPlayer(sim, L), w = new WraithActor(sp, L);
   sim.add(w);
   const input = (away: boolean) => ({ ...emptyInput(), cameraYaw: away ? Math.PI : 0,
@@ -117,4 +121,79 @@ it.each(['solo', 'plain'] as const)('keeps legacy post and warning clock in %s',
   for (let i = 0; i < (mode === 'solo' ? 1 : 111); i++) near.step();
   for (let i = 0; i < 45; i++) near.step(true);
   expect(near.w.stats.charges).toBe(1);
+});
+
+function crowded(id: number) {
+  const f = fixture('winter', 8.5, id), turn = squadFor(f.ctx.physics, f.w.groupId).turn!;
+  const blades = [3300, 3301, 3302];
+  turn.stage(null, new Set(blades), 3);
+  function tick() {
+    for (const blade of blades) turn.mayPress(blade, f.sim.time, 2);
+    f.step();
+  }
+  const front = () => blades.filter(id => turn.hasPlace(id, f.sim.time));
+  return { ...f, turn, tick, front };
+}
+
+it('a main waiting on the far lane hovers at 7–10 m, not the refused 8–12 m ring', () => {
+  const { turn, sim, w, p, tick, front } = crowded(3118);
+  for (let i = 0; i < 114; i++) tick();
+  turn.ask(3365, sim.time, false, 1.2, 1.2);
+  tick();
+  expect(turn.ask(3365, sim.time, false, 1.2, 1.2)).toBe(true);
+  turn.begin(3365, sim.time, sim.time + 1.2);
+  for (let i = 0; i < 65; i++) tick();
+  expect(w.stats.charges).toBe(0);
+  expect(turn.bidding(w.id, sim.time)).toBe(true);
+  expect(distXZ(w.pos, p.pos)).toBeCloseTo(WISP.hover.ideal, 1);
+  expect(front()).toEqual([3300, 3301, 3302]);
+});
+
+it('both mains can charge past a full front, but share one far warning and keep the blade hit a second away', () => {
+  const { sim, p, ctx, turn, tick, front } = crowded(3118);
+  // Their approaches diverge, so neither body stops the other's dash.
+  const other = new WraithActor({ ...ctx.level.spawns.enemies[0], id: 3365, pos: at(-3.5, 0, 8.5) }, ctx.level);
+  sim.add(other);
+  other.notice(ctx, p.pos, 'sight');
+  const starts: number[] = [], hits: number[] = [], ids: number[] = [];
+  sim.events.on('groundTell', e => {
+    if (e.kind !== 'wispStrike') return;
+    expect(turn.holds(e.ownerId)).toBe(true);
+    expect(turn.hasPlace(e.ownerId, sim.time)).toBe(false);
+    expect(distXZ(e.a, p.pos)).toBeGreaterThanOrEqual(WISP.hover.min);
+    expect(distXZ(e.a, p.pos)).toBeLessThanOrEqual(WISP.hover.max);
+    expect(front()).toEqual([3300, 3301, 3302]);
+    starts.push(sim.time);
+    ids.push(e.ownerId);
+  });
+  p.receiveHit = () => { hits.push(sim.time); return NO_HIT; };
+  let bladeHit = Infinity;
+  for (let i = 0; i < 9 * 60; i++) {
+    const t = sim.time;
+    // Bid against the second charge. A recovering wraith, unlike a hovering one, still presses.
+    if (starts.length === 2 && bladeHit === Infinity && turn.ask(3300, t, false, 0.42, 0.42)) {
+      bladeHit = t + 0.42;
+      turn.begin(3300, t, bladeHit + FIXED_DT);
+    }
+    if (t >= bladeHit && turn.holds(3300)) turn.end(3300, t);
+    tick();
+    if (i === 150) expect(starts).toHaveLength(1);
+    if (i === 60 || hits.length === 1) expect(front()).toEqual([3300, 3301, 3302]);
+  }
+  console.log('[winter far] warnings', starts, 'contacts', hits, 'blade due', bladeHit);
+  expect(ids.sort()).toEqual([3118, 3365]);
+  expect(hits).toHaveLength(2);
+  expect(starts[1] - hits[0]).toBeGreaterThanOrEqual(3 - 1e-8);
+  expect(Number.isFinite(bladeHit)).toBe(true);
+  expect(bladeHit - hits[1]).toBeGreaterThanOrEqual(1 - 1e-8);
+  expect(turn.stats.clashes).toBe(0);
+});
+
+it('the lake ghost still needs a pressing place at the same distance', () => {
+  const { w, turn, sim, tick, step } = crowded(3314);
+  for (let i = 0; i < 3 * 60; i++) tick();
+  expect(w.stats.charges).toBe(0);
+  turn.drop(3300, sim.time);
+  for (let i = 0; i < 6; i++) step();
+  expect(w.stats.charges).toBe(1);
 });

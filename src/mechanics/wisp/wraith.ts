@@ -785,7 +785,8 @@ export class WraithActor implements EnemyActor {
     let mayCharge = true;
     if (turn) {
       const near = turn.limit(ctx.time)?.within;
-      if (ready || (near !== undefined && d < near + TURN.clear)) {
+      // Winter's mains charge from their hover band on the far turn, not from a blade's pressing place.
+      if (!this.stayInPicture && (ready || (near !== undefined && d < near + TURN.clear))) {
         mayCharge = turn.mayPress(this.id, ctx.time, d);
         ring = mayCharge ? null : TURN.ring;
       }
