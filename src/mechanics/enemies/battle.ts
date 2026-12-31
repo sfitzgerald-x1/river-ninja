@@ -308,7 +308,7 @@ function wavesProblems(b: GardenBattleV3, a: GardenActV3, its: string, stock: re
   if (swell && !(swell.at[0] > swell.at[1])) out.push(`${its}: its swell goes from ${swell.at[0]} to ${swell.at[1]} of his health, which is not down.`);
   if (swell && ![...mustsOf(a), ...(a.second === undefined ? [] : [a.second]), ...stock].includes(swell.of)) out.push(`${its}: its swell goes by the health of ${swell.of}, who is not in it.`);
   if (refill && mains.length < 2) out.push(`${its} has a refill but not two mains, so it never comes.`);
-  const counted = later.some(l => l.when.kind === 'fallenCount');
+  const counted = later.some(l => l.when.kind === 'fallenCount' && l.from?.length);
   if (counted && (a.company ?? []).filter(id => b.standBy?.some(s => s.id === id)).length > (maxAlive ?? GARDEN.maxAlive)) out.push(`${its}: more posted members than places.`);
   const handoff = handsOff(a, mains);
   if (refill && !handoff && mains.length >= 2 && !mains.some((x, i) => mains.slice(i + 1).some((y) => !comesAfter(later, x).has(y) && !comesAfter(later, y).has(x)))) out.push(`${its} has a refill, but no two of its mains can ever be up together, so it never comes.`);
@@ -728,7 +728,7 @@ class Garden {
     return this.called.has(id) && !!this.acts[this.act - 1]?.mains?.includes(id);
   }
   counted(): boolean {
-    return !!this.acts[this.act - 1]?.later?.some(l => l.when.kind === 'fallenCount');
+    return !!this.acts[this.act - 1]?.later?.some(l => l.when.kind === 'fallenCount' && l.from?.length);
   }
   /** Only an act with its own boxes can put the fight in close quarters. */
   closeQuarters(p: Vec3): boolean {

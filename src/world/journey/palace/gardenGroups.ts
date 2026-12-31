@@ -28,7 +28,7 @@ const GROUPS = [1, 2, 3, 4] as const;
 type Class = NonNullable<EnemySpawn['class']>;
 
 /** WHO THEY ARE, as the user settled them. The first of `keepers` has the entrance; `door`: they come out with him; `wall`: down that quarter's wall a little later; `far`: they shoot or cast. Ids from
- *  3110 on are nobody else's. (Autumn's wisps are the game's `GardenWisps`; winter's wraith is a member, a wisp with three lives) */
+ *  3110 on are nobody else's. (Autumn's wisps are the game's `GardenWisps`; winter's two wraiths are members, wisps with three lives) */
 export const GARDEN_COMPANY = {
   // (spring's crowd, `gardenWaves.ts`: the lieutenant, nine bandits and nine bows; who comes back for them in the refill: 3132 to 3140 bows, 3141 to 3149 bandits)
   1: { keepers: [3081], door: [3098, 3120, 3121, 3094, 3095, 3096, 3097, 3122, 3123, 3124, ...SPRING_IDS.storm], wall: [], posted: [3088, 3089, 3130, 3126, 3129], caster: undefined, ghost: undefined },
@@ -36,12 +36,12 @@ export const GARDEN_COMPANY = {
   2: { keepers: [3110], door: [...SUMMER_ROW.map((m) => m.id), 3222, 3223], wall: [], posted: [3111, 3112, 3113], caster: 3105, ghost: undefined },
   // (autumn's fighters come in tides, `AUTUMN_TIDES`, the first two with the entrance)
   3: { keepers: [3084], door: [], wall: [], posted: [3085, 3086, 3087, 3114, 3342, 3364], caster: undefined, ghost: undefined },
-  // (winter's crowd, `winterWaves.ts`: everybody but the two blades comes by `later`, the wraith too, and nobody with the entrance)
-  4: { keepers: [3080, 3115], door: [], wall: [], posted: [], caster: undefined, ghost: 3118 },
+  // (winter's crowd, `winterWaves.ts`: everybody but the two blades comes by `later`, the wraiths too, and nobody with the entrance. `firstGhost`: the one that rises as the first blade falls)
+  4: { keepers: [3080, 3115], door: [], wall: [], posted: [], caster: undefined, firstGhost: 3365, ghost: 3118 },
 } as const;
 const C = GARDEN_COMPANY;
 const CLASS: ReadonlyMap<number, Class> = new Map<number, Class>([
-  [3081, 'berserker'], [3110, 'heavy'], [3084, 'sorceress'], [3080, 'wanderer'], [3115, 'wanderer'], [3098, 'lieutenant'], [3105, 'sorcerer'], [3118, 'wisp'],
+  [3081, 'berserker'], [3110, 'heavy'], [3084, 'sorceress'], [3080, 'wanderer'], [3115, 'wanderer'], [3098, 'lieutenant'], [3105, 'sorcerer'], [3118, 'wisp'], [3365, 'wisp'],
   ...[3094, 3095, 3096, 3097, 3120, 3121, 3122, 3123, 3124, 3141, 3142, 3143, 3144, 3145, 3146, 3147, 3148, 3149].map((id): [number, Class] => [id, 'bandit']),
   ...[3132, 3133, 3134, 3135, 3136, 3137, 3138, 3139, 3140].map((id): [number, Class] => [id, 'archer']),
   ...[...SUMMER_ROW.map((m) => m.id), ...AUTUMN_IDS.reds, ...SIEGE_IDS.guards, ...SIEGE_IDS.reds, ...SIEGE_IDS.back.reds, ...SPRING_IDS.storm, ...SPRING_IDS.reds].map((id): [number, Class] => [id, 'blade']),
@@ -94,8 +94,10 @@ export interface GardenGroups {
   warps: Vec3[];
   /** autumn's wisps rise here */
   wisps: Vec3[];
-  /** winter's wraith rises here, in his view (`EnemySpawn.patrol`) */
+  /** winter's wraith rises here, in his view (`EnemySpawn.patrol`); the first is its post */
   graves: Vec3[];
+  /** ... and a wraith with places of its own out of these instead, by its id */
+  gravesOf: ReadonlyMap<number, Vec3[]>;
   classOf(id: number): Class | undefined;
 }
 
@@ -152,8 +154,8 @@ const groundBox = (r: Rect, up: number, over = OVER): Box3 => flat(r, P.floor + 
 const roomsOf = (which: (g: GardenGroup) => boolean): Rect[] => doorPlaces().filter((d) => which(d.group)).map((d) => d.room);
 const groundOf = (g: GardenGroup, up: number): Box3[] => less([...P.grounds[g].map((r) => groundBox(r, up)), ...roomsOf((q) => q === g).map((r) => groundBox(r, up, P.doors.high))], up);
 
-/** WHO HOLDS THE TEMPLE'S GATE once its four by name are down and the garden is not won yet, the one to be marked first: winter's second ronin, then the wraith. */
-export const GARDEN_GATE_HELD: readonly number[] = [C[4].keepers[1], C[4].ghost!];
+/** WHO HOLDS THE TEMPLE'S GATE once its four by name are down and the garden is not won yet, the one to be marked first: winter's second ronin, then the two wraiths. */
+export const GARDEN_GATE_HELD: readonly number[] = [C[4].keepers[1], C[4].firstGhost, C[4].ghost];
 /** The groups' places on this level, or null if the garden is not built. */
 export function groupStage(level: Level): GardenGroups | null {
   const leavesOf = (g: GardenGroup) => level.solids.filter((s) => s.tag === doorTag(g)).map((s) => s.box);
@@ -259,6 +261,7 @@ export function groupStage(level: Level): GardenGroups | null {
     warps: [at([82.5, 855.4]), at([66, 848.5]), at([62.5, 857.6]), at([70, 840.5])],
     wisps: AUTUMN_RISE.map(([x, z]) => onDeck(x, z)),
     graves: P.graves.map(([x, z]) => onDeck(x, z)),
+    gravesOf: new Map(([[C[4].firstGhost, P.wraithGraves.sand], [C[4].ghost, P.wraithGraves.lake]] as const).map(([id, at]): [number, Vec3[]] => [id, at.map(([x, z]) => onDeck(x, z))])),
     classOf: classOfGroups,
   };
 }
@@ -317,8 +320,8 @@ export function placeGardenGroups(level: Level): Battle {
     standBy: [M.mains[0], ...M.guards.map((g) => g.id)].map((id, i, all) => ({ id, on: i ? [M.top, M.terrace] : [M.anywhere], also: all.filter((q) => q !== id) })),
     canopies: [flat(P.tower.crown.rect, P.tower.crown.from + up, P.tower.crown.to + up)],
     // (`gap`: the bows' own pause between two arrows, the Mechanics Lead; first figure, for 10 to 12 warnings a minute)
-    // (winter's wraith has the far lane to itself; its whites and wisps strike in the blades')
-    lanes: { far: [...far, ...bowsBack, 3084, C[4].ghost, ...WINTER_CLASS.archer], gap: 3 }, hides: [...W.hides, ...wallHides(level, SPRING_WALLS), ...M.hides, ...A.hides, ...N.hides, ...wallHides(level, WINTER_WALLS)],
+    // (winter's two wraiths share the far lane with its archers; its whites and wisps strike in the blades')
+    lanes: { far: [...far, ...bowsBack, 3084, C[4].firstGhost, C[4].ghost, ...WINTER_CLASS.archer], gap: 3 }, hides: [...W.hides, ...wallHides(level, SPRING_WALLS), ...M.hides, ...A.hides, ...N.hides, ...wallHides(level, WINTER_WALLS)],
     acts: GROUPS.map((g) => ({
       keeper: first[g - 1], ground: stage.grounds[g], press: g === 4 ? 3 : 4,
       ...(g === 3 ? { closeQuarters: [...stage.pagoda.places, ...stage.hall.places] } : {}),

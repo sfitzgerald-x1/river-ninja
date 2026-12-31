@@ -873,11 +873,11 @@ export function createGardenGroupsBattle(opts: GardenGroupsOptions): GardenGroup
     const beside = (p: Vec3): Vec3 => ({ x: p.x + f.z * u - f.x * behind, y: p.y, z: p.z - f.x * u - f.z * behind });
     return { id, class: cls, from: beside(hide.at), to: beside(hide.exit), ...(hide.by ? { by: hide.by.map(beside) } : {}), yaw, after, ...(cls !== 'lieutenant' ? { fodder: true } : {}) };
   }
-  /** Winter's wraith: it waits in the ground and rises by itself, from the grave in his view. */
+  /** Winter's wraith: it waits in the ground and rises by itself, from the grave in his view: one of its own, if it has any (`gravesOf`). */
   function raise(act: Season, id: number): void {
-    const at = stage.graves[0];
+    const graves = stage.gravesOf.get(id) ?? stage.graves, at = graves[0];
     if (!at) throw new Error("the garden's groups: its wraith has no grave");
-    bringIn({ id, kind: 'ninja', class: 'wisp', pos: copy3(at), yaw: 0, groupId, patrol: stage.graves.map(copy3), ground: stage.grounds[act] });
+    bringIn({ id, kind: 'ninja', class: 'wisp', pos: copy3(at), yaw: 0, groupId, patrol: graves.map(copy3), ground: stage.grounds[act] });
   }
 
   /** The places on a season's walls that nobody stands on or comes down from now. */
@@ -995,7 +995,8 @@ export function createGardenGroupsBattle(opts: GardenGroupsOptions): GardenGroup
       for (const id of mains) {
         if (!fallen.has(id) || paid.has(id)) continue;
         paid.add(id);
-        if (mains.some((q) => !fallen.has(q))) heal(KEEPER_HEAL_PIPS, ctx);
+        // (none for a wraith, only for a ronin: winter's two wraiths are there for more of a fight, which the user asked for on 31 Dec, not for more hearts. No other season has a wisp among its mains)
+        if (stage.classOf(id) !== 'wisp' && mains.some((q) => !fallen.has(q))) heal(KEEPER_HEAL_PIPS, ctx);
       }
     }
   }

@@ -265,8 +265,12 @@ export const GARDEN_PLAN = {
     crossings: [{ from: [56, 865.8], to: [56, 860.2], stones: 5 }, { from: [98, 865.9], to: [98, 860.1], stones: 5 }] as readonly { from: P2; to: P2; stones: number }[],
   },
 
-  /** winter's wraith rises here: round the lake and the sand, 8 m or more apart, one of them always before him */
+  /** winter's wraith rises here: round the lake and the sand, 8 m or more apart, one of them always before him. (For a wraith without places of its own: both of today's have them, `wraithGraves`.) Points only: nothing is built
+   *  or drawn there */
   graves: [[-23, 866.5], [-22.5, 880], [-12, 888], [11, 886], [16.5, 872], [-31, 890]] as readonly P2[],
+  /** ... and each of winter's two out of its own, so that they never share one; the first is its post: `sand` for the one that comes as the first blade falls, west of the low wall, `lake` for the frozen lake's.
+   *  (Two that are closer than the rest: [-49, 878] lies 5 m from a tide's wall place, [-31, 890] 2 m from a lantern) */
+  wraithGraves: { sand: [[-40, 880], [-50, 867], [-38, 867], [-49, 878], [-31, 890]], lake: [[-23, 866.5], [-22.5, 880], [-12, 888], [11, 886], [16.5, 872]] } as { readonly sand: readonly P2[]; readonly lake: readonly P2[] },
 
   /** THE OPENING SCENE (the user, 24 Dec: "you should see the shogun meditating on the seal, when you enter fully a cut scene starts where he looks up to see you then teleports to the gate, it shuts, and he walks up the
    *  stairs, then the spring gate opens with the enemies"). `trigger`: both feet in it, on the garden's floor before the steps; whoever looks in from above is not. `shots`: as `GameEvents.bossEntrance.shots`, heights
