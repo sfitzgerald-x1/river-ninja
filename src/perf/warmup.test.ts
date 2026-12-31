@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { expect, it, vi } from 'vitest';
 import { lateRead, oneCopy } from '../render/world/oneCopy';
-import { changedBy, exposeShadowVariants, oneOfEachMake, shares, warmUp } from './warmup';
+import { breath, changedBy, exposeShadowVariants, oneOfEachMake, shares, warmUp } from './warmup';
 
 // What the warm-up leaves out here is built in the middle of a fight instead, and nobody sees why it stuttered.
 it('a variant draws whoever wears a changed material or is new, and nobody else', () => {
@@ -67,7 +67,7 @@ it('everything is drawn once, a variant that only fills an empty shape as well, 
     let over = false;
     void done.then(() => (over = true));
     await vi.advanceTimersByTimeAsync(6_500);
-    for (let i = 0; i < 50; i++) await new Promise((go) => setImmediate(go)); // (the breaths between the last pictures are no timers)
+    for (let i = 0; i < 50; i++) await breath(); // (the breaths between the last pictures are no timers)
     expect(over).toBe(true); // (however many pictures: `parts` is 8 here)
   } finally { vi.useRealTimers(); vi.unstubAllGlobals(); }
   expect(pictures.slice(0, 8).join().split(',').filter(Boolean).sort()).toEqual(['roof', 'wall']);
