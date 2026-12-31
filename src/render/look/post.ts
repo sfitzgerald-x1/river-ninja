@@ -220,7 +220,7 @@ export class LookPost {
   constructor(private look:Look,quad:T.Mesh<T.PlaneGeometry,T.ShaderMaterial>){
     const material=quad.material,u=material.uniforms;
     u.newLook=look.enabled;
-    if(look.fx.shafts){
+    if(look.fx.palette){
       u.daylight=look.daylight.weights;
       material.fragmentShader='uniform vec4 daylight;\n'+material.fragmentShader;
     }
@@ -421,7 +421,7 @@ export class LookPost {
             color+=veil*.88*(daylight.y*(blue*(.32+.77*color)-color)+daylight.z*(gold*(.39+.74*color)-color));
           }`:''}\n        }`);
     }
-    if(look.fx.fog){
+    if(look.fx.fog || (look.fx.palette && !look.fx.shafts)){
       u.eyeHeight={value:new T.Vector3()};
       material.fragmentShader='uniform vec3 eyeHeight;\n'+material.fragmentShader.replace('color=mix(color,vec3(.93,.91,.86),haze*(.19+grain*.9));',`
         if(!newLook || keepPaper || keepRed){
@@ -434,12 +434,12 @@ export class LookPost {
         float air=(1.-exp(-max(z-9.,0.)*(.004+.012*bank)))*(1.-smoothstep(.82,1.,z/planes.y));
         float signal=max(base.r,max(base.g,base.b))-min(base.r,min(base.g,base.b));
         vec3 mist=mix(vec3(.39,.44,.54),vec3(.875,.89,.92),smoothstep(-8.,13.,dy));
-        ${look.fx.shafts?`mist=mix(mist,mix(vec3(.50,.48,.31),vec3(1.,.64,.41),smoothstep(-8.,13.,dy)),daylight.x);`:''}
-        ${look.fx.shafts?`mist+=(vec3(.35,.696,1.)-mist)*daylight.y+(vec3(.975,.478,.228)-mist)*daylight.z;`:''}
+        ${look.fx.palette?`mist=mix(mist,mix(vec3(.50,.48,.31),vec3(1.,.64,.41),smoothstep(-8.,13.,dy)),daylight.x);`:''}
+        ${look.fx.palette?`mist+=(vec3(.35,.696,1.)-mist)*daylight.y+(vec3(.975,.478,.228)-mist)*daylight.z;`:''}
         float neutral=1.-smoothstep(.085,.39,signal/max(.055,max(base.r,max(base.g,base.b))));
         color=mix(color,mist,air*.48*smoothstep(22.,62.,z)*neutral*(1.-line));
         float depthWash=smoothstep(26.,76.,z)*(1.-smoothstep(.7,.94,z/planes.y));
-        color=mix(color,${look.fx.shafts?'mix(vec3(.59,.72,.86),vec3(.986,.59,.35),daylight.x)':'vec3(.59,.72,.86)'},depthWash*neutral*(1.-line)*.34);
+        color=mix(color,${look.fx.palette?'mix(vec3(.59,.72,.86),vec3(.986,.59,.35),daylight.x)':'vec3(.59,.72,.86)'},depthWash*neutral*(1.-line)*.34);
         color*=1.-.19*(1.-smoothstep(2.,11.,z))*neutral*smoothstep(.025,.15,base.g);\n        }`);
       this.height=u.eyeHeight.value;
     }

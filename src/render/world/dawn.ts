@@ -4,22 +4,14 @@ import type {Heightfield} from '../../core/terrain';
 import {look} from '../look/state';
 
 import type {Level} from '../../core/contract';
-import {Daylight,springField} from '../look/daylight';
+import {springField} from '../look/daylight';
 
-export const morning=()=>!!look?.fx.shafts;
+export const morning=()=>!!look?.fx.palette;
+export const fullLight=()=>!!look?.fx.shafts;
 export const inBower=(x:number,z:number)=>(look?.daylight.springAt(x,z)??0)>.5;
-// Phones keep today's light, sky and ground, but their spring bamboo wears the new look's golden green: a few terms in
-// the two brushes that paint it already, no texture, light or draw more.
-let shoots:Daylight|undefined;
-export function greenShoots(level:Level|undefined,phone=!!globalThis.matchMedia?.('(pointer: coarse)').matches){
- shoots=level && phone && !morning() ? new Daylight(level) : undefined;
-}
-/** Is the bamboo painted in its spring green: with the whole new look, or alone? */
-export const greenCanes=()=>morning() || !!shoots;
-const always={value:true};
 export const clock={value:0};
 export function lightUniforms(){
- const {enabled,daylight}=morning() ? look! : {enabled:always,daylight:shoots!};
+ const {enabled,daylight}=look!;
  return {reedLight:enabled,reedClock:clock,springRoad:daylight.road,springBend:daylight.bend};
 }
 export const season=`

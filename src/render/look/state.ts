@@ -9,12 +9,13 @@ import * as T from 'three';
 import type { Level,CharacterView } from '../../core/contract';
 
 export function settings(q:URLSearchParams, phone=false, storage:Pick<Storage,'getItem'|'removeItem'>|null=browserStorage(), nowMs=Date.now()) {
-  // A shared desktop link must not lift a touch-first device above grading.
+  // A shared desktop link must not enable expensive lighting on touch.
   const tier=phone?'low':q.get('tier') ?? readSavedTier(q,storage,nowMs) ?? 'high';
   const allowed=q.get('fx')?.split(',');
   const has=(name:string)=>q.get('look')!=='today' && (tier!=='low'||name==='grade') &&
     (!allowed || allowed.includes(name));
-  return {env:has('env'),pbr:has('pbr'),grade:has('grade'),ssao:has('ssao'),contact:has('contact'),fog:has('fog'),shafts:has('shafts'),lights:has('lights'),medium:tier==='medium',
+  const palette=has('shafts') || (phone && q.get('look')!=='today' && (!allowed || allowed.includes('palette')));
+  return {palette,env:has('env'),pbr:has('pbr'),grade:has('grade'),ssao:has('ssao'),contact:has('contact'),fog:has('fog'),shafts:has('shafts'),lights:has('lights'),medium:tier==='medium',
     probes:tier==='high'&&has('probes'),ssr:tier==='high'&&has('ssr'),sss:tier==='high'&&has('sss'),
     taa:tier==='high'&&has('taa'),bloom:tier==='high'&&has('bloom')};
 }
@@ -199,7 +200,7 @@ export async function prepareLook(renderer:T.WebGLRenderer,level:Level|Promise<L
   look?.dispose();
   const q=new URLSearchParams(location.search);
   const fx=settings(q,phone);
-  if(!(fx.env||fx.pbr||fx.grade||fx.ssao||fx.contact||fx.fog||fx.shafts||fx.lights||fx.probes||fx.ssr||fx.sss||fx.taa||fx.bloom)) return;
+  if(!(fx.palette||fx.env||fx.pbr||fx.grade||fx.ssao||fx.contact||fx.fog||fx.shafts||fx.lights||fx.probes||fx.ssr||fx.sss||fx.taa||fx.bloom)) return;
   const next=new Look(fx,q.get('strength')!=='strong');
   const controller=new AbortController();
   try{

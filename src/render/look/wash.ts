@@ -66,7 +66,8 @@ export function lightWash(shader:Shader,kind:'world'|'forest'|'cast'|'canes'|'ga
       return;
     }
   }
-  if(!(look.sky||look.maps||look.field||thin)) return;
+  const timed=look.fx.palette && (kind==='world'||kind==='forest');
+  if(!(look.sky||look.maps||look.field||thin||timed)) return;
   const sky=kind!=='cast' && look.sky, maps=kind!=='cast' && kind!=='canes' && (kind!=='forest'||bark) && look.maps;
   if(!sky && kind==='canes' && !look.fx.lights) return;
   const field=look.field && (kind==='world'||look.fx.lights);
@@ -75,7 +76,6 @@ export function lightWash(shader:Shader,kind:'world'|'forest'|'cast'|'canes'|'ga
   if(sky) Object.assign(u,{skyWash:{value:sky},season:{value:look.mood}});
   if(maps) u.substrate={value:maps};
   u.newLook=look.enabled;
-  const timed=look.fx.shafts && (kind==='world'||kind==='forest');
   if(timed) u.skyHours=look.daylight.weights;
   u.washSun={value:look.sun};
   if(look.sky) u.lightStrength=look.strength;
@@ -275,15 +275,15 @@ export function lightWash(shader:Shader,kind:'world'|'forest'|'cast'|'canes'|'ga
         if(snowAt(p.y)*smoothstep(.3,.83,N.y)>.45) substrateId=4.;
       #endif
       washGain=washLight(p,N,normalize(cameraPosition-p),substrateId,metalLoad,grain);
-      ${sky?`
+      ${sky||timed?`
         float exposed=smoothstep(.54,.99,shadow.g);
         washGain*=mix(vec3(.73,.77,.83),vec3(1.),exposed);
         float direct=exposed*smoothstep(.01,.4,dot(N,washSun));
         float signalRed=smoothstep(.02,.11,col.r-2.5*max(col.g,col.b));
-        #ifndef TERRAIN
+        ${sky?`#ifndef TERRAIN
           float rimLoad=mix(.08,1.,smoothstep(.015,.12,max(col.g,col.b)));
           picked+=vec3(.065)*sunRim(N,normalize(cameraPosition-p))*exposed*(1.-signalRed)*rimLoad;
-        #endif
+        #endif`:''}
         washGain*=mix(mix(.63,1.2,direct),1.,signalRed);
         // Preserve detail in deep recesses even when key and PCF agree.
         washGain=max(washGain,vec3(.34));
@@ -330,14 +330,15 @@ export function lightWash(shader:Shader,kind:'world'|'forest'|'cast'|'canes'|'ga
           washGain=min(washGain,vec3(1.02));
           picked=min(picked,.07*col);
         }
-        // Amber paper emits its own light. Finish 5 also carries cold glass.
+        // Finish 5 also carries the cherry walk's warm timbers. This dye
+        // and the paper glow need neither an environment map nor probes.
         if(abs(finish-5.)<.5 && tint.r>tint.g*1.5){
           washGain=vec3(1.);
-          picked=${sky?'vec3(.12,.035,0.)':'vec3(0.)'};
+          picked=${sky||timed?'vec3(.12,.035,0.)':'vec3(0.)'};
         }
       #endif
       }\n      float level=clamp`).replace('vec3 paperInk=loadInk(p*.155,col','if(newLook) level=clamp(level+.32*(washGain.g-1.),0.,1.); vec3 paperInk=loadInk(p*.155,col')
-      .replace('paperInk=tint*(.93+grain);',sky?'paperInk=tint*(.93+grain)*(newLook && tint.r>tint.g*1.5 ? vec3(1.14,1.,.58) : vec3(1.));':'$&')
+      .replace('paperInk=tint*(.93+grain);',sky||timed?'paperInk=tint*(.93+grain)*(newLook && tint.r>tint.g*1.5 ? vec3(1.14,1.,.58) : vec3(1.));':'$&')
       .replace('max(col*mix(vec3(1.),shadow','max((newLook?litDye(col,washGain)+picked:col)*mix(vec3(1.),shadow')
       .replace('#include <fog_fragment>',`
         #ifdef WELDED
@@ -354,7 +355,7 @@ export function lightWash(shader:Shader,kind:'world'|'forest'|'cast'|'canes'|'ga
       #endif
       vec3 leafGain=washLight(cameraPosition-vViewPosition*mat3(viewMatrix),
         normalize(normal*mat3(viewMatrix)),worldEye,layerId,0.,fract(inkPos.y*.37)-.5);
-      ${sky?`
+      ${sky||timed?`
       #ifdef INK_BLOOM
         // Read the painted spray before lighting. Its pale tips have both
         // green and blue in the wash, even on a back-facing card.

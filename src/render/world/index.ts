@@ -1,7 +1,7 @@
 import * as T from 'three';
 import { look } from '../look/state';
 import {bracken} from './bracken';
-import {clock,drift,greenShoots,morning} from './dawn';
+import {clock,drift,fullLight} from './dawn';
 import { chaseSight, GHOST_LAYER, Sight } from '../ink/sight';
 import { LooseCover } from './looseCover';
 import { gorgeBanks, withNib } from '../ink/nib';
@@ -303,7 +303,6 @@ export class InkWorldRenderer implements WorldRenderer {
   /** `yield`: a place to pause, for whoever builds behind the loading screen (a click there must not wait for seconds). */
   private *buildScene(level: Level, gardenArt: Garden | undefined, scene: T.Scene, renderer: T.WebGLRenderer, events?: EventBus<GameEvents>, eventTime?: () => number): Generator<void, void, void> {
     const b = level.backdrop, prevFog = scene.fog, prevBackground = scene.background;
-    greenShoots(level);
     const shadows = renderer.shadowMap, enabled = shadows.enabled, type = shadows.type;
     this.restore = () => {
       gorgeBanks.delete(scene);
@@ -775,7 +774,7 @@ export class InkWorldRenderer implements WorldRenderer {
     if(stretch) STRETCH_OF.set(forest,stretch);
     yield;
     this.grove = new Grove(forest, paths, camp?.tree.pos, camp?.fire.pos, crop.cover,this.sight,events);
-    if(morning()) {
+    if(fullLight()) {
       this.opening=[drift(terrain,level),bracken(this.grove.stems,terrain,paths,wash,level)];
       for(const brush of this.opening) this.root.add(brush.mesh);
     }
@@ -1209,10 +1208,12 @@ export class InkWorldRenderer implements WorldRenderer {
 
   update(camera: T.PerspectiveCamera, time: number, dt: number, actors?: readonly CharacterView[], projectiles?: readonly ProjectileView[]) {
     if(this.arriving) return; // nothing stands yet
-    if(look?.fx.shafts) look.daylight.track(camera.position);
+    if(look?.fx.palette) {
+      look.daylight.track(camera.position);
+      clock.value=time;
+    }
     this.tracks?.update(camera.position,time,dt,actors);
     if(this.opening) {
-      clock.value=time;
       for(const brush of this.opening) {
         if(look?.enabled.value && look.daylight.weights.value.x>0) brush.update(camera);
         else brush.mesh.visible=false;

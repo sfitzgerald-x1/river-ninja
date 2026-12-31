@@ -16,7 +16,7 @@ const reservedPaper=`
 export function reserveSurface(mat:ShaderMaterial,kind:'river'|'fall'|'lip'){
   if(!look) return;
   mat.uniforms.newLook=look.enabled;
-  const spray=kind==='fall' && look.fx.shafts;
+  const spray=kind==='fall' && look.fx.palette;
   if(spray) mat.uniforms.lightStrength=look.strength;
   const uniform=mat.fragmentShader.includes('uniform bool newLook;')?'':'uniform bool newLook;\n';
   mat.fragmentShader=uniform+(spray?'uniform float lightStrength;\n':'')+reservedPaper+mat.fragmentShader.replace('#include <fog_fragment>',`
@@ -35,7 +35,7 @@ export function reserveSurface(mat:ShaderMaterial,kind:'river'|'fall'|'lip'){
     #include <fog_fragment>
     ${kind==='lip'?'':`
     if(newLook){
-      ${kind==='river' && look.fx.env?`
+      ${kind==='river' && (look.fx.env || (look.fx.palette && !look.fx.shafts))?`
       // Deepen only the blue strokes, leaving white foam alone.
       float blueStroke=smoothstep(.035,.24,gl_FragColor.b-gl_FragColor.r);
       gl_FragColor.rg*=1.-blueStroke*vec2(.09,.025);`:''}
@@ -51,7 +51,9 @@ export function reserveSurface(mat:ShaderMaterial,kind:'river'|'fall'|'lip'){
 export function protectPowder(mat:ShaderMaterial){
   if(!look) return;
   const {env,pbr,contact,lights}=look.fx;
-  const relight=env||pbr||contact||lights;
+  // The base snow dye reads the existing coverage and shadow, not the
+  // optional surface atlas or lamps. Without it the grade greys whole banks.
+  const relight=env||pbr||contact||lights||(look.fx.palette && !look.fx.shafts);
   const lamp=lights&&look.field;
   const declaration=mat.uniforms.newLook?'':'uniform bool newLook;\n';
   mat.uniforms.newLook=look.enabled;

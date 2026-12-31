@@ -8,7 +8,7 @@ import { tributaryWash, type Junction } from './tributary';
 import { riverWash, type Mouth } from './confluence';
 import type { Crossing } from './toll';
 import { capContact, crestWash, feeds, receives } from './falls';
-import {greenCanes,season,lightUniforms,morning} from './dawn';
+import {fullLight,season,lightUniforms,morning} from './dawn';
 import { caneCurve } from './bamboo';
 import { coniferInk } from './treeLeader';
 import { TRUNK_COLUMN_HEIGHT } from '../../world/trunks';
@@ -174,9 +174,6 @@ export function snowLip(field:T.Texture,b:Backdrop) {
 export function washMaterial(field: T.Texture, b: Backdrop, terrain = false, spill?: Fall, garden?: typeof gardenPigment) {
   const paint=uniforms(field,b);
   if(morning()) Object.assign(paint,lightUniforms(),{daylight:look!.daylight.weights});
-  // (on phones only what is built is painted with it: the ground has no canes)
-  const canes=morning() || (!terrain && greenCanes());
-  if(canes && !morning()) Object.assign(paint,lightUniforms());
   const material = new T.ShaderMaterial({
     uniforms: paint, vertexColors: true, lights: true, fog: true, defines: terrain ? { TERRAIN: 1 } : { WELDED: 1 },
     vertexShader: `
@@ -331,7 +328,7 @@ export function washMaterial(field: T.Texture, b: Backdrop, terrain = false, spi
       #if defined(TERRAIN) && defined(WALKING_PATHS) && !defined(PAST_SPRING)
         uniform sampler2D reedRoots;
       #endif
-      uniform vec4 reedArea, daylight;`:canes?season:''}
+      uniform vec4 reedArea, daylight;`:''}
       varying vec3 p,n,tint;
       varying float finish;
       ${sightFragment}
@@ -1166,7 +1163,7 @@ ${garden.stone}
               float band=1.-smoothstep(.018,.052+aa,abs(line));
               float lip=1.-smoothstep(.01,.041+aa,abs(line-.058));
               vec3 jade=mix(vec3(.053,.091,.085),vec3(.17,.21,.088),tint.b);
-              ${canes?`              float beam=clamp(.56+.26*sin(p.z*.82+p.x*.46-p.y*.43+2.35*streak)+.39*cos(p.y*.58+p.z*.52+p.x*.54)+.23*gust(p),.0,1.);
+              ${morning()?`              float beam=clamp(.56+.26*sin(p.z*.82+p.x*.46-p.y*.43+2.35*streak)+.39*cos(p.y*.58+p.z*.52+p.x*.54)+.23*gust(p),.0,1.);
               float newShoot=.25*tint.b+.55*beam+.2*wrap;
                 vec3 stemDye=mix(vec3(.062,.237,.011),vec3(.57,.85,.052),newShoot*newShoot);
               jade=mix(jade,stemDye*(1.+.47*smoothstep(6.,26.,distance(cameraPosition,p))),bower(p)*.96);
@@ -1656,8 +1653,8 @@ ${garden.slate}
             vec3 moss=mix(vec3(.046,.117,.009),vec3(.354,.537,.025),clamp(grain*.44+.54*gaps+.34*pool-.18,0.,1.));
             col=mix(col,moss*(.57+.62*grain+pool*.38),green*.83);
             col*=mix(vec3(1.),mix(vec3(.75,.71,.62),vec3(1.68,1.36,.82),gaps),dawn);
-          float tuft=texture2D(reedRoots,(p.xz-reedArea.xy)/reedArea.zw).r;
-          col*=1.-green*.965*sqrt(tuft);
+          ${fullLight()?`float tuft=texture2D(reedRoots,(p.xz-reedArea.xy)/reedArea.zw).r;
+          col*=1.-green*.965*sqrt(tuft);`:''}
         }
 #endif`:''}
         ${morning()?`#if defined(TERRAIN) && defined(WALKING_PATHS)
