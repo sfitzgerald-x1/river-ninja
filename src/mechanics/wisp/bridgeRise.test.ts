@@ -111,6 +111,60 @@ describe('winter red bridge: stall-rise onto player level (Lead dbaac0c2)', () =
     expect(maxRiseProbes, 'rise-spot search probes <= 400 per step').toBeLessThanOrEqual(400);
   });
 
+  it('rounds the red bridge outcrop on the ice without a stall-rise', { timeout: 120_000 }, () => {
+    const level = buildJourney(1), battle = placeGardenGroups(level), groupId = battle.groupId;
+    const ground = battle.acts![3].ground!;
+    for (const [x, z] of [[12, 878], [11, 877.5], [13, 879], [12, 871]]) {
+      const open = z === 871, player = { x, y: 78.9, z };
+      const w = setupReal([], { ...player }, level);
+      player.y = w.sim.physics.groundHeight(x, z, 82).y;
+      w.player.receiveHit = () => NO_HIT;
+      setActiveActGround(w.sim.physics, groupId, ground);
+      setArrivedInAct(w.sim.physics, groupId, new Set([3118]));
+      const pos = { x: 2.64, y: 78.9, z: open ? z : 877.49 };
+      const wr = createWraith({ id: 3118, groupId, ground: [...ground], kind: 'ninja', class: 'wisp', pos, yaw: 0 }, level) as WraithActor;
+      w.sim.add(wr);
+      Object.assign(wr, { seq: 'hover', presence: 1, cooldown: 0 });
+      let line = Infinity, south = false, last = 0, gap = 0;
+      w.sim.events.on('enemyTelegraph', e => {
+        if (e.enemyId === wr.id) { gap = Math.max(gap, w.sim.time - last); last = w.sim.time; }
+      });
+      for (let i = 0; i < 35 * 60; i++) {
+        Object.assign(w.player.pos, player);
+        const a = wr.pos, yaw = Math.atan2(a.x - x, a.z - z);
+        if (a.x > 3 && a.x < 7 && a.z < 877 - WISP.radius) south = true;
+        if (!Number.isFinite(line) && w.sim.physics.lineOfSight({ ...a, y: a.y + WISP.chest }, { x, y: player.y + 1, z })) line = w.sim.time;
+        w.step({ ...scriptedInput([], [], [], yaw), aspect: 16 / 9, fovY: Math.PI / 3,
+          cameraPos: { x: x - Math.sin(yaw) * 3.5, y: player.y + 2.2, z: z - Math.cos(yaw) * 3.5 } });
+      }
+      gap = Math.max(gap, w.sim.time - last);
+      console.log(`[rock] (${x},${z}) line=${line.toFixed(3)} gap=${gap.toFixed(3)} routes=${wr.wallRouteUses} rises=${wr.stallRises}`);
+      expect.soft(line).toBeLessThanOrEqual(5);
+      expect.soft(south).toBe(true);
+      // A second orbit behind the stone can add another passage to the open-ice cycle.
+      expect.soft(gap).toBeLessThanOrEqual(open ? 6.1 : 9.5);
+      expect.soft(wr.stallRises).toBe(0);
+      expect.soft(wr.wallRouteUses > 0).toBe(!open);
+    }
+  });
+
+  it('abandons a blind route with the first point sealed between two walls and rises again', () => {
+    const ground = [box3(-25, -2, -25, 25, 10, 25)], groupId = 601;
+    const level = flatLevel([-1, 1].map((z, i) => ({ id: 900 + i, box: box3(-4, 0, z - 0.4, 4, 4, z + 0.4), material: 'stone' as const })));
+    level.battles = [{ groupId, ground, gap: 0.4, acts: [{ ground, company: [3118], mains: [3118] }] }];
+    const w = setupReal([], { x: 0, y: 0, z: -6 }, level);
+    setActiveActGround(w.sim.physics, groupId, ground);
+    setArrivedInAct(w.sim.physics, groupId, new Set([3118]));
+    const wr = createWraith({ id: 3118, groupId, ground, kind: 'ninja', class: 'wisp', pos: { x: 0, y: 0, z: 2 }, yaw: 0 }, level) as WraithActor;
+    w.sim.add(wr);
+    Object.assign(wr, { seq: 'hover', presence: 1, cooldown: 0 });
+    Object.assign((wr as unknown as { wallRouter: object }).wallRouter, { route: [{ x: 0, y: 0, z: 0 }], goal: { ...w.player.pos } });
+    w.run(3, scriptedInput([], [], [], 0));
+    expect(wr.stallRises).toBe(0);
+    w.run(1, scriptedInput([], [], [], 0));
+    expect(wr.stallRises).toBe(1);
+  });
+
   it('unstandable spire 6 m above terrain: 0 wayOnFoot asks, 0 false rises, bounded probes <= 400', { timeout: 60_000 }, () => {
     const GROUND = [box3(-25, -2, -25, 25, 10, 25)];
     const base = flatLevel([{ id: 9901, box: box3(-0.4, 0, -0.4, 0.4, 6.0, 0.4), material: 'stone', tag: 'spire' }]);
