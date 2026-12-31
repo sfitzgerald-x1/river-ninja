@@ -14,7 +14,8 @@ name: Site
 # files: it fetches parts of the game as he plays. So `built` also holds the files under assets/ that the
 # versions before had and this one has not (KEEP_OLD_HOURS, KEEP_OLD_MB). Each of them is named by what it
 # holds, so old and new lie side by side and no page is ever given another version's file. source.json says
-# under "kept" which they are, and since when no version uses them.
+# under "kept" which they are, and since when no version uses them. The site leaves out one of them that it
+# would stop for, so an older version's file never holds back the version that put it right.
 #
 # `built` is this workflow's own branch: nobody works on it, it holds no history, and every publish
 # OVERWRITES it (a forced push, by design: the repository does not grow by a build a merge). Do not merge it,
@@ -157,8 +158,8 @@ jobs:
             # and was used within KEEP_OLD_HOURS. (One that no list names yet was in use until now.)
             echo '{}' > kept.json
             if [ -n "$was" ]; then
-              git -C look show "FETCH_HEAD:source.json" > before.json
-              ls -A pub/dist/assets > names.txt
+              git -C look show "FETCH_HEAD:source.json" | jq -c . > before.json 2>/dev/null || echo '{}' > before.json   # (a list that cannot be read is none)
+              mkdir -p pub/dist/assets; ls -A pub/dist/assets > names.txt
               git -C look ls-tree -l FETCH_HEAD dist/assets/ | jq -Rn --slurpfile before before.json --rawfile names names.txt --argjson now "$(date -u +%s)" '
                 ($before[0].kept | if type == "object" then . else {} end) as $since
                 | ($names | split("\n") | map({ (.): true }) | add) as $new
