@@ -2,6 +2,7 @@ import * as T from 'three';
 import { look } from '../look/state';
 import {bracken} from './bracken';
 import {clock,drift,morning} from './dawn';
+import { shadowSheet } from './shadowSheet';
 import { chaseSight, GHOST_LAYER, Sight } from '../ink/sight';
 import { LooseCover } from './looseCover';
 import { gorgeBanks, withNib } from '../ink/nib';
@@ -313,6 +314,7 @@ export class InkWorldRenderer implements WorldRenderer {
     sun.position.copy(this.sunOffset);
     sun.castShadow = true;
     sun.shadow.mapSize.set(2048, 2048);
+    sun.shadow.map = shadowSheet(2048);
     Object.assign(sun.shadow.camera, { left: -34, right: 34, top: 34, bottom: -34, near: 1, far: 204 });
     sun.shadow.camera.layers.enable(SHADOW_LAYER);
     sun.shadow.camera.updateProjectionMatrix();
