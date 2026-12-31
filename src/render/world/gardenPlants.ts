@@ -30,7 +30,10 @@ export function* plantCourt(level:Level,ground:Heightfield,ink:Material,sight:Si
   yield;
   const screen=tall.mesh(ink),beds=low.mesh(ink);
   yield;
-  if(shake) { shake.cane=screen.geometry; shake.bush=beds.geometry; }
+  if(shake) {
+    shake.cane=screen.geometry; shake.bush=beds.geometry;
+    for(const {geometry} of [screen,beds]) (geometry.attributes.position as BufferAttribute).setUsage(DynamicDrawUsage);
+  }
   screen.name='Seasonal wall screens';beds.name='Seasonal understory';
   screen.receiveShadow=screen.castShadow=beds.receiveShadow=true;
   sight.staticBatch(screen,tall.props);

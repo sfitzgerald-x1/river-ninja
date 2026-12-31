@@ -272,7 +272,7 @@ export class InkWorldRenderer implements WorldRenderer {
     // (with the forest or its fallback, before the warm-up sends anything)
     const ready: Promise<void> = this.ready = built.then(scene => scene.ready.finally(() => {
       // (the ponds' mirrors draw some of the same shapes in scenes of their own)
-      if (!signal.aborted) for (const scenery of [this.root, ...this.warmExtras().map(({ scene }) => scene)]) oneCopy(scenery);
+      if (!signal.aborted) for (const scenery of [this.root, ...this.warmExtras().map(({ scene }) => scene)]) oneCopy(scenery, renderer);
     }));
     void ready.catch(() => {}); // (a failed forest has its own warning and fallback in buildScene)
     this.gardenChunk = built.then(() => {});

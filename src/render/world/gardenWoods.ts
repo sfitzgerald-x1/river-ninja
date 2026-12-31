@@ -13,6 +13,7 @@ import { nearCrown, clearSkirt, extraBole, gardenHeight, gardenYaw, type GardenF
 import { gardenTreeLod } from './gardenTreeLod';
 import { bindingSprays } from './cherryBinding';
 import { packed } from './packed';
+import { stillRead } from './oneCopy';
 import { GARDEN_PLAN } from '../../world/journey/palace/gardenPlan';
 
 function treeInk(name:string,fade:FoliageFade,map:T.Texture) {
@@ -168,10 +169,10 @@ export function* gardenWoods(level:Level,fade:FoliageFade,root:T.Object3D,kit?:G
     if(map===fan && !owned) { owned=true; ink.addEventListener('dispose',()=>fan.dispose()); }
     for(const parts of cells.values()) {
       const g=parts.length===1?parts[0]:mergeGeometries(parts)!;
-      let start=0;
+      let start=0,shaken=false;
       if(shake) for(const part of parts) {
         const base=crowns.get(part),end=start+part.attributes.position.count;
-        if(base) shake.add(base,start,end,g,1,name==='wood');
+        if(base) { shake.add(base,start,end,g,1,name==='wood'); shaken=true; }
         start=end;
       }
       g.computeBoundingSphere();
@@ -180,6 +181,11 @@ export function* gardenWoods(level:Level,fade:FoliageFade,root:T.Object3D,kit?:G
       g.setAttribute('normal',packed(normal.array,3,Int8Array));
       if(!uv.normalized) g.setAttribute('uv',packed(uv.array,2,Uint16Array)); // (the winter pines' come small already)
       g.setAttribute('color',packed(color.array,3,Uint16Array));
+      if(shaken) {
+        // GardenShake moves the crown, and looks up how freely each point swings.
+        (g.attributes.position as T.BufferAttribute).setUsage(T.DynamicDrawUsage);
+        stillRead(g.attributes.uv,...(g.attributes.forkHeight?[g.attributes.forkHeight]:[]));
+      }
       const mesh=new T.Mesh(g,ink);
       mesh.name='Garden '+name;
       mesh.receiveShadow=true;
