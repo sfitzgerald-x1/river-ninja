@@ -7,24 +7,6 @@ import type { Rig } from './pose';
 // The lane is harmless. The 16-tick planted stroke crosses the centre
 // of the wedge on tick 5; a spacing hold can freeze the view on tick 4.
 export const wispContact = 5 / 16;
-// Local-space keys at 60 Hz: hilt centre, steel axis, sharpened side.
-// Bring the wrists down from high guard, then turn the edge through the
-// target. The *middle* of the sword passes through the lane on tick 5;
-// the point stays off-axis. Roll out low on the opposite side.
-const cut = [
-  [-0.1633, 1.9211, 0.4453, -0.4542, -0.7395, -0.4969, -0.1117, -0.5061, 0.8552],
-  [-0.0293, 1.7857, 0.5308, -0.6391, -0.7101, -0.2955, -0.2255, -0.1944, 0.9547],
-  [0.0859, 1.6485, 0.6579, -0.7722, -0.6244, -0.1177, -0.0142, -0.1683, 0.9856],
-  [0.1787, 1.5391, 0.8195, -0.8446, -0.5354, 0.008, 0.0087, 0.0013, 1],
-  [0.2647, 1.4548, 0.9752, -0.8681, -0.4856, 0.1028, 0.2532, -0.255, 0.9332],
-  [0.3527, 1.3752, 1.0606, -0.8079, -0.5768, 0.1207, 0.5891, -0.796, 0.139],
-  [0.4282, 1.2983, 0.9978, -0.5955, -0.7985, 0.0879, 0.7188, -0.5785, -0.3856],
-  [0.4861, 1.2633, 0.8689, -0.1684, -0.9857, 0.0088, 0.9244, -0.161, -0.3459],
-  [0.5013, 1.2653, 0.7422, 0.1925, -0.976, -0.1018, 0.7744, 0.2148, -0.5951],
-  [0.4929, 1.2775, 0.642, 0.4367, -0.873, -0.2171, 0.6311, 0.4693, -0.6177],
-  [0.4801, 1.285, 0.5894, 0.5328, -0.7925, -0.2967, 0.4039, 0.5463, -0.7338],
-  [0.4709, 1.2874, 0.5662, 0.5642, -0.7517, -0.3416, 0.2709, 0.5593, -0.7834],
-] as const;
 // Two-handed descending stroke. The grip stays outside the brow until the
 // edge is in front. Pitch is unwrapped: from behind the head, over the
 // crown and past the target, never the short way back through the robe.
@@ -184,25 +166,10 @@ export class Wisp {
 
     // Interpolate between planted keys, never advance during a spacing
     // hold. Draw a cancelled guard directly to rest, not through tick 5.
-    if (cowl) this.overhead(active, lift);
-    else {
-      const k = Math.floor(this.tick),
-        first = cut[k],
-        next = cut[Math.min(k + 1, through)];
-      const f = this.tick - k;
-      this.grip.fromArray(first).lerp(this.offset.fromArray(next), f);
-      this.blade.fromArray(first, 3).lerp(this.offset.fromArray(next, 3), f);
-      this.edge.fromArray(first, 6).lerp(this.offset.fromArray(next, 6), f);
-      // The smaller ghosts still brace at the shoulder during the glide.
-      const brace = a === 'rush' ? 1 - smoothstep(0.75, 1, p) : gathering;
-      this.grip.x -= 0.24 * brace;
-      this.grip.y -= 0.39 * brace;
-      this.grip.z -= 0.16 * brace + 0.22 * chamber;
-      this.grip.lerp(this.offset.set(-0.077, lift + 0.45, 0.337), 1 - active);
-      this.grip.y += 0.14 * Math.sin(Math.PI * rest);
-      this.blade.lerp(this.offset.set(-0.858, -0.514, 0), 1 - active).normalize();
-      this.edge.lerp(this.offset.set(0.443, -0.74, 0.506), 1 - active);
-    }
+    this.overhead(active, lift);
+    // The small spirit keeps a full-length blade after the cut. Lift the
+    // wrists while the point rolls beneath them on the way back to idle.
+    if (!cowl) this.grip.y += 1.04 * rest * (1 - rest);
     this.flat.crossVectors(this.edge, this.blade).normalize();
     this.edge.crossVectors(this.blade, this.flat);
     sword.matrixWorld.makeBasis(this.flat, this.edge, this.blade).setPosition(this.grip);
@@ -236,14 +203,12 @@ export class Wisp {
       elbow.x += sign * (0.038 + (cowl ? 0.035 : 0.129) * bend);
       elbow.y -= 0.046 + 0.108 * bend;
       elbow.z -= 0.066 * bend;
-      if (cowl) {
-        // Spread the elbows to frame the eyes. Stop the cloth at the heel
-        // of the glove; the socket itself sits on the axis of the hilt.
-        elbow.x += sign * 0.34 * active;
-        elbow.z += 0.075 * active;
-        elbow.addScaledVector(this.blade, 0.92 * close * this.offset.subVectors(hand, elbow).dot(this.blade));
-        hand.addScaledVector(this.offset.subVectors(elbow, hand).normalize(), (r ? 0.093 : 0.113) * close);
-      }
+      // Spread the elbows to frame the eyes. Stop the cloth at the heel
+      // of the glove; the socket itself sits on the axis of the hilt.
+      elbow.x += sign * 0.34 * active;
+      elbow.z += 0.075 * active;
+      elbow.addScaledVector(this.blade, 0.92 * close * this.offset.subVectors(hand, elbow).dot(this.blade));
+      hand.addScaledVector(this.offset.subVectors(elbow, hand).normalize(), (r ? 0.093 : 0.113) * close);
       this.sleeve((r ? parts.upperR : parts.upperL).matrixWorld, shoulder, elbow);
       this.sleeve((r ? parts.armR : parts.armL).matrixWorld, elbow, hand);
     }

@@ -885,7 +885,7 @@ describe('Paper Vow wisp', () => {
     }
   });
 
-  it('trails both palms during the dash and cuts across the target with the middle of the blade on tick five', () => {
+  it('holds the small ghost’s katana overhead in the dash, then cuts down through the target on tick five', () => {
     const v = spirit(),
       rig = new Rig(library, 'ninja', 'wisp');
     const { sword, handR, handL, armR, armL, offhand } = rig.parts;
@@ -904,7 +904,7 @@ describe('Paper Vow wisp', () => {
     mesh.dispose();
     const lane = new T.Vector3(0, 0, 1);
     let prev = new T.Vector3(),
-      prevEdge = new T.Vector3();
+      prevEdge = new T.Vector3(), prevBlade = new T.Vector3();
     for (const [anim, ticks] of [
       ['idle', 1],
       ['windup', 30],
@@ -924,7 +924,9 @@ describe('Paper Vow wisp', () => {
         ] as const) {
           const socket = new T.Vector3(0, 0, z).applyMatrix4(sword.matrixWorld);
           expect(point(hand).distanceTo(socket)).toBeLessThan(1e-6);
-          expect(new T.Vector3(0, 1, 0).applyMatrix4(arm.matrixWorld).distanceTo(socket)).toBeLessThan(1e-6);
+          // Cuffs stop at the glove, not on the hilt axis inside it.
+          const cuff = new T.Vector3(0, 1, 0).applyMatrix4(arm.matrixWorld);
+          expect(cuff.distanceTo(socket)).toBeCloseTo(hand === handR ? 0.093 : 0.113, 6);
         }
         expect(point(offhand).distanceTo(point(handL))).toBeLessThan(1e-6);
         expect(point(handR).distanceTo(point(handL))).toBeCloseTo(0.16, 6);
@@ -935,31 +937,26 @@ describe('Paper Vow wisp', () => {
           if (i > 18) expect(current.distanceTo(prev)).toBeLessThan(1e-6);
         }
         if (anim === 'rush') {
-          expect(edge().dot(lane)).toBeGreaterThan(0.85);
+          expect(edge().dot(lane)).toBeGreaterThan(0.55);
+          expect(current.y).toBeGreaterThan(2.5);
           for (const hand of [handR, handL]) {
             // Include the actual curved tip and both hand offsets, not just the hilt axis.
             expect(current.clone().sub(point(hand)).dot(lane)).toBeLessThan(-0.5);
           }
         }
         if (anim === 'attack') {
-          const motion = current.clone().sub(prev);
-          if (i > 0 && motion.length() > 0.0001)
-            expect(motion.normalize().dot(edge().add(prevEdge).normalize())).toBeGreaterThan(0.99);
-          // The 1.8 m wedge is a damage limit, not a cue to extend the point
-          // 1.8 m down the lane. The player stands 1.2 m from the stop.
-          const steel = new T.Vector3(0, 0.032, 0.46).applyMatrix4(sword.matrixWorld);
-          if (i === 4) expect(steel.x).toBeLessThan(-0.1);
+          // On release the edge leads the rotation about the moving hands.
+          const turn = blade().sub(prevBlade);
+          if (i > 2 && turn.length() > 0.0001)
+            expect(turn.normalize().dot(edge().add(prevEdge).normalize())).toBeGreaterThan(0.99);
+          const steel = new T.Vector3(0, 0.034, 0.72).applyMatrix4(sword.matrixWorld);
+          if (i === 4) expect(steel.y).toBeGreaterThan(1.7);
           if (i === 5) {
-            const visible = current.clone().sub(point(handR)).normalize();
-            expect(Math.abs(visible.dot(lane))).toBeLessThan(0.15);
-            expect(Math.abs(blade().dot(lane))).toBeLessThan(0.15);
-            expect(current.x).toBeLessThan(-0.5);
-            expect(steel.distanceTo(new T.Vector3(0, 1.1, 1.2))).toBeLessThan(0.1);
-            expect(edge().x).toBeGreaterThan(0.55);
-            expect(edge().y).toBeLessThan(-0.75);
+            expect(steel.distanceTo(new T.Vector3(0, 1.1, 1.2))).toBeLessThan(0.07);
+            expect(current.clone().sub(prev).normalize().y).toBeLessThan(-0.85);
           }
-          if (i === 6) expect(steel.x).toBeGreaterThan(0.15);
-          if (i === 8) expect(current.x).toBeGreaterThan(0.5);
+          if (i === 6) expect(steel.y).toBeLessThan(0.85);
+          if (i === 8) expect(current.y).toBeLessThan(0.3);
         }
         if (anim === 'recover') {
           expect(current.z).toBeLessThan(1.2);
@@ -967,6 +964,7 @@ describe('Paper Vow wisp', () => {
         }
         prev = current;
         prevEdge = edge();
+        prevBlade = blade();
       }
     }
     rig.dispose();
@@ -1017,7 +1015,7 @@ describe('Paper Vow wisp', () => {
       v.animProgress = i / 72;
       rig.pose(v, FIXED_DT);
       if (!i) expect(tip(rig).distanceTo(held)).toBeLessThan(1e-6);
-      expect(tip(rig).x).toBeLessThan(-0.5);
+      expect(tip(rig).x).toBeLessThan(-0.39);
     }
     rig.dispose();
   });

@@ -2,7 +2,7 @@ import * as T from 'three';
 import { describe, expect, it } from 'vitest';
 import type { CharacterView } from '../../core/contract';
 import { emptyCowl } from './emptyCowl';
-import { joints, type Joint } from './model';
+import { joints, model, type Joint } from './model';
 import { wispPoint } from './paperVow';
 import type { Rig } from './pose';
 import { Wisp } from './wisp';
@@ -47,13 +47,13 @@ function clothCheck(mesh: T.BufferGeometry, parts: Rig['parts']) {
 }
 
 describe('overhead spirit cut', () => {
-  it.each([3, 2, 1])('clears the costume, including a cancelled hold, with %i lives left', hp => {
+  it.each([[3, 3], [3, 2], [3, 1], [1, 1]])('clears the costume and cancelled hold (maxHp %i, hp %i)', (maxHp, hp) => {
     const parts = Object.fromEntries([...joints, 'handL', 'handR'].map(k => [k, new T.Object3D()])) as Rig['parts'];
-    const pose = new Wisp(), check = clothCheck(emptyCowl(false), parts);
+    const pose = new Wisp(), check = clothCheck(maxHp === 3 ? emptyCowl(false) : model('ninja', 'wisp'), parts);
     const tip = new T.Vector3(), edge = new T.Vector3();
     let t = hp, last = Infinity;
     const sample = (anim: CharacterView['anim'], i: number, ticks: number) => {
-      const view = { id: 7716, maxHp: 3, hp, anim, animProgress: i / ticks } as CharacterView;
+      const view = { id: 7716, maxHp, hp, anim, animProgress: i / ticks } as CharacterView;
       pose.presence(view);
       pose.pose(view, parts, t += 1 / 60);
       expect(check(), `${anim} ${i}`).toBeUndefined();
@@ -67,6 +67,7 @@ describe('overhead spirit cut', () => {
         expect(parts.armR.matrixWorld.elements[12]).toBeLessThan(-0.3);
         expect(parts.armL.matrixWorld.elements[12]).toBeGreaterThan(0.3);
       }
+      if (anim === 'recover' && maxHp === 1) expect(tip.y).toBeGreaterThan(0.09);
       if (anim !== 'attack' || i < 4) return;
       expect(tip.y).toBeLessThanOrEqual(last);
       last = tip.y;
