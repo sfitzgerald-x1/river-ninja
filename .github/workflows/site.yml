@@ -10,6 +10,13 @@ name: Site
 #           each time, never by files of an older commit of main), then asks the site to rebuild when the
 #           page is behind `built` AND this workflow last asked MINUTES_BETWEEN_BUILDS minutes ago or more.
 #
+# FILES OF OLDER VERSIONS. A page that is open while a newer version is published goes on asking for its own
+# files: it fetches parts of the game as he plays. So `built` also holds the files under assets/ that the
+# versions before had and this one has not (KEEP_OLD_HOURS, KEEP_OLD_MB). Each of them is named by what it
+# holds, so old and new lie side by side and no page is ever given another version's file. source.json says
+# under "kept" which they are, and since when no version uses them. The site leaves out one of them that it
+# would stop for, so an older version's file never holds back the version that put it right.
+#
 # `built` is this workflow's own branch: nobody works on it, it holds no history, and every publish
 # OVERWRITES it (a forced push, by design: the repository does not grow by a build a merge). Do not merge it,
 # branch from it or push to it.
@@ -50,6 +57,8 @@ env:
   PAGE: https://play.scottfitzgerald.ai/river-ninja/
   BUILT: built   # the branch of built files
   FROM: main     # the branch they are built from
+  KEEP_OLD_HOURS: 48   # an older version's files stay this long after the last version that used them,
+  KEEP_OLD_MB: 60      # the latest of them first, up to this much in all
 permissions: {}
 jobs:
   build:
@@ -145,14 +154,33 @@ jobs:
             # One commit with no parent: source.json (which commit) and dist/ (the files).
             rm -rf pub; git init -q pub
             cp -R incoming/dist pub/dist
-            jq -n --arg r "https://github.com/$GITHUB_REPOSITORY" --arg c "$COMMIT" --arg d "$committed" '{ repository: $r, commit: $c, committed: $d }' > pub/source.json
+            # The older versions' files under assets/: whichever is not among the new ones, is named by what it holds,
+            # and was used within KEEP_OLD_HOURS. (One that no list names yet was in use until now.)
+            echo '{}' > kept.json
+            if [ -n "$was" ]; then
+              git -C look show "FETCH_HEAD:source.json" | jq -c . > before.json 2>/dev/null || echo '{}' > before.json   # (a list that cannot be read is none)
+              mkdir -p pub/dist/assets; ls -A pub/dist/assets > names.txt
+              git -C look ls-tree -l FETCH_HEAD dist/assets/ | jq -Rn --slurpfile before before.json --rawfile names names.txt --argjson now "$(date -u +%s)" '
+                ($before[0].kept | if type == "object" then . else {} end) as $since
+                | ($names | split("\n") | map({ (.): true }) | add) as $new
+                | [ inputs | capture("^100644 blob [0-9a-f]+ +(?<size>[0-9]+)\tdist/assets/(?<name>[A-Za-z0-9._-]+-([A-Za-z0-9_-]{8}|[0-9a-f]{12})[.][a-z0-9]+)$")
+                    | select($new[.name] | not)
+                    | { name, size: (.size | tonumber), since: ($since[.name] | if type == "number" and . < $now then . else $now end) }
+                    | select(.since > $now - (env.KEEP_OLD_HOURS | tonumber) * 3600) ]
+                | sort_by(-.since, .size)
+                | reduce .[] as $f ({ bytes: 0, kept: {} };
+                    if .bytes + $f.size <= (env.KEEP_OLD_MB | tonumber) * 1048576 then .bytes += $f.size | .kept[$f.name] = $f.since else . end)
+                | .kept' > kept.json
+              jq -r 'keys[]' kept.json | while read -r name; do git -C look cat-file blob "FETCH_HEAD:dist/assets/$name" > "pub/dist/assets/$name"; done
+            fi
+            jq -n --arg r "https://github.com/$GITHUB_REPOSITORY" --arg c "$COMMIT" --arg d "$committed" --slurpfile k kept.json '{ repository: $r, commit: $c, committed: $d, kept: $k[0] }' > pub/source.json
             git -C pub add -A -f
             git -C pub -c core.hooksPath=/dev/null -c user.name='github-actions[bot]' -c user.email='41898282+github-actions[bot]@users.noreply.github.com' \
               commit -q -m "The page's files, built from $COMMIT"
             # Forced, and only over the commit just read: if another run published meanwhile, this push is refused.
             if git -C pub -c "http.https://github.com/.extraheader=AUTHORIZATION: basic $auth" \
                 push -q --force-with-lease="refs/heads/$BUILT:$old" "$REMOTE" "HEAD:refs/heads/$BUILT"; then
-              echo "published the files of $COMMIT as $BUILT ($(find pub/dist -type f | wc -l | tr -d ' ') files)"; exit 0
+              echo "published the files of $COMMIT as $BUILT ($(find pub/dist -type f | wc -l | tr -d ' ') files, $(jq length kept.json) of them of older versions)"; exit 0
             fi
             echo "$BUILT moved while this run was publishing: looking again ($try)"
           done
