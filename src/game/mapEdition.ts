@@ -184,6 +184,12 @@ export const MAP_EDITIONS: readonly MapEdition[] = [
     // it is new (4010), with its three lives, on the terrace before the door
     changed: { ids: [[4010, 4010]] },
   },
+  {
+    edition: 26,
+    news: 'At the funeral in the snow, a wraith rises from the fresh grave now.',
+    // it (7716) opens the mourners' battle from its new place; all of them stand again, for the scene begins with all of them
+    changed: { groups: [7701] },
+  },
 ];
 
 /** The editions of the level a page loads: only the journey has any beyond the first. */

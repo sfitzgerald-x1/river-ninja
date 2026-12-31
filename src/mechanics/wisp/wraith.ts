@@ -129,6 +129,8 @@ export class WraithActor implements EnemyActor {
   private roused = false;
   /** sim time at which the battle's opening was first seen under way (NaN: it is not) */
   private openAt = NaN;
+  /** Funeral opening (opening.mourning) phase: 'before' (battle not yet in TURN.alone) -> 'alone' (knight's 5 s) -> 'open'. */
+  private mourningStage: 'before' | 'alone' | 'open' = 'before';
 
   // active charge state (same protocol as WispActor)
   private tellId = 0;
@@ -241,7 +243,7 @@ export class WraithActor implements EnemyActor {
 
   notice(ctx: SimContext, at: Vec3, _reason: AlertReason): void {
     if (this.battle) {
-      if (this.retired || this.across(ctx, ctx.player)) return;
+      if (this.retired || (!this.battle.opening?.mourning && this.across(ctx, ctx.player))) return;
       if (this.seq === 'buried') {
         this.roused = true;
         return;
@@ -311,6 +313,7 @@ export class WraithActor implements EnemyActor {
     this.stallClock.reset();
     this.stallRiseTarget = null;
     this.stallRisePending = false;
+    if (this.battle?.opening?.mourning) this.mourningStage = 'before';
     if (!this.a || this.struck || ctx.time >= this.contactAt - 1e-9) return;
     this.callOffTell(ctx);
     this.endTurn(ctx);
@@ -353,11 +356,34 @@ export class WraithActor implements EnemyActor {
     return !!this.battle && standsBy(ctx.physics, this);
   }
 
+  private knightAlive(ctx: SimContext): boolean {
+    const first = this.battle?.opening?.first;
+    return first !== undefined && ctx.actors.some((a) => a.id === first && a.alive());
+  }
+
+  /** Funeral opening (opening.mourning): advance stage cleanly and return true while knight's 5 s alone runs (or before battle opens). */
+  private openingAlone(ctx: SimContext, p: Actor | null): boolean {
+    if (!this.battle?.opening?.mourning) return false;
+    const isAlone = this.turn(ctx)?.limit(ctx.time) === TURN.alone;
+    if (this.mourningStage === 'before') {
+      if (isAlone) this.mourningStage = 'alone';
+      else if (!this.knightAlive(ctx)) this.mourningStage = 'open';
+      else if (p && this.inGround(p.pos) && this.seq === 'hover' && this.t >= this.battle.opening.alone - 1e-9) this.mourningStage = 'open';
+    }
+    if (this.mourningStage === 'alone' && (!isAlone || !this.knightAlive(ctx))) this.mourningStage = 'open';
+    return this.mourningStage !== 'open';
+  }
+
   /** May it come out of a grave now? */
   private released(ctx: SimContext, p: Actor | null): boolean {
-    if (!p || !p.alive() || this.across(ctx, p) || this.waits(ctx)) return false;
+    const mourning = !!this.battle?.opening?.mourning;
+    if (!p || !p.alive() || (!mourning && this.across(ctx, p)) || this.waits(ctx)) return false;
     const o = this.battle?.opening;
     if (!o) return true;
+    if (mourning) {
+      this.openingAlone(ctx, p);
+      return this.mourningStage === 'open';
+    }
     // (the turn's limit is TURN.alone exactly while an opening's `alone` runs)
     if (this.turn(ctx)?.limit(ctx.time) !== TURN.alone) {
       this.openAt = NaN;
@@ -368,13 +394,29 @@ export class WraithActor implements EnemyActor {
   }
 
   private runBuried(ctx: SimContext, p: Actor | null): void {
-    if (!p || !p.alive() || this.across(ctx, p)) {
+    const mourning = !!this.battle?.opening?.mourning;
+    if (!p || !p.alive() || (!mourning && this.across(ctx, p))) {
       this.roused = false;
+      if (mourning) this.mourningStage = 'before';
       return;
     }
     if (!this.roused) {
       this.roused = this.wakes(ctx, p);
-      return;
+      if (!this.roused || !mourning) return;
+    }
+    if (mourning) {
+      const held = this.openingAlone(ctx, p);
+      // Still 'before' or 'alone': rise at this.post as soon as it is in the player's picture (>= 5 m, ghostSpotOk, 1.2 s)
+      if (this.livesLeft === WRAITH.lives && held) {
+        if (this.waits(ctx) || distXZ(this.post, p.pos) < WRAITH.minRiseDist) return;
+        const g = ctx.physics.groundHeight(this.post.x, this.post.z, Math.max(this.post.y, p.pos.y) + 2.0);
+        if (!Number.isFinite(g.y)) return;
+        const spot = { x: this.post.x, y: g.y, z: this.post.z };
+        if (inPicture(ctx, { ...spot, y: g.y + WISP.chest }) && ghostSpotOk(ctx, this.host, spot)) {
+          this.riseAt(ctx, p, spot);
+        }
+        return;
+      }
     }
     if (this.released(ctx, p)) this.beginRise(ctx, p);
   }
@@ -621,6 +663,10 @@ export class WraithActor implements EnemyActor {
     this.stallRiseTarget = null;
     const spot = stallSpot ?? (this.pendingRiseToPost ? this.post : this.battle ? p && this.pickGrave(ctx, p) : this.pickRiseSpot(ctx, p));
     if (!spot) return; // (a heart battle, and no place in his picture: it asks again next step)
+    this.riseAt(ctx, p, spot);
+  }
+
+  private riseAt(ctx: SimContext, p: Actor | null, spot: Vec3): void {
     const g = ctx.physics.groundHeight(spot.x, spot.z, spot.y + 1.0);
     this.pos.x = spot.x;
     this.pos.y = Number.isFinite(g.y) ? g.y : spot.y;
@@ -745,8 +791,8 @@ export class WraithActor implements EnemyActor {
     // (a heart battle) a place near him is asked for only when it is that near, or would charge; without one it holds off
     const turn = this.turn(ctx);
     let ring = turn?.ring(this.id) ?? null;
-    let mayCharge = true;
-    if (turn) {
+    let mayCharge = !this.openingAlone(ctx, p);
+    if (turn && mayCharge) {
       const near = turn.limit(ctx.time)?.within;
       if (ready || (near !== undefined && d < near + TURN.clear)) {
         mayCharge = turn.mayPress(this.id, ctx.time, d);
