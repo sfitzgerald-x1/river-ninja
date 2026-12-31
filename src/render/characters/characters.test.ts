@@ -854,31 +854,84 @@ describe('Paper Vow wisp', () => {
     }
   });
 
-  it('summons the guardian blade during the warning and keeps the exact plant and cut through recovery', () => {
-    const v = { ...spirit(), hp: 3, maxHp: 3 };
-    const guardian = new Rig(library, 'ninja', 'wisp'), small = new Rig(library, 'ninja', 'wisp');
-    const { sword, sash, arrow } = guardian.parts;
+  it('rakes with an open hand on all three lives, publishing only the claw crossing the planted wedge', async () => {
+    const scene = new T.Scene(), renderer = new InkCharacterRenderer();
+    renderer.init(scene);
+    await renderer.ready;
+    const v = { ...spirit(), hp: 3, maxHp: 3, yaw: 1.17, pos: { x: 103, y: 62, z: 561 } };
+    let time = 0;
     try {
-      for (const [anim, ticks] of [['idle', 1], ['windup', 30], ['rush', 25], ['attack', 16], ['recover', 72]] as const) {
-        for (let i = 0; i <= ticks; i++) {
-          v.anim = anim;
-          v.animProgress = i / ticks;
-          guardian.pose(v, FIXED_DT);
-          small.pose({ ...v, hp: 1, maxHp: 1 }, FIXED_DT);
-          if (anim === 'idle' || (anim === 'recover' && i === ticks)) {
-            expect(sword.matrixWorld.determinant()).toBe(0);
-            expect(point(sash).distanceTo(point(arrow))).toBeGreaterThan(0.6);
-          }
-          if (anim === 'rush' || anim === 'attack' || (anim === 'windup' && i >= 18)) {
-            expect(sash.matrixWorld.determinant()).toBe(0);
-            expect(tip(guardian).distanceTo(tip(small))).toBeLessThan(1e-6);
-            expect(guardian.wisp!.charge).toBe(small.wisp!.charge);
+      renderer.sync([v], FIXED_DT, time);
+      const actor = renderer['actors'].get(v.id)!, { parts } = actor.rig;
+      const limbs: { joint: Joint; local: T.Vector3 }[] = [];
+      const claw = new T.Vector3();
+      // Body and veil; the outline reuses the body mesh.
+      for (const child of [actor.root.children[0], actor.root.children[2]]) {
+        const { swatch, position } = (child as T.Mesh).geometry.attributes;
+        const used = new Set<Joint>();
+        for (let i = 0; i < position.count; i++) {
+          const joint = joints[swatch.getX(i)];
+          used.add(joint);
+          if (!['sash', 'arrow', 'armR', 'armL', 'upperR', 'upperL'].includes(joint)) continue;
+          const local = new T.Vector3().fromBufferAttribute(position, i);
+          if (joint === 'arrow' && local.y < claw.y) claw.copy(local);
+          if (!joint.startsWith('upper') || local.y > 0.45) limbs.push({ joint, local }); // exclude the shoulder seam
+        }
+        expect(used.has('sword') || used.has('offhand')).toBe(false);
+      }
+      expect(claw.y).toBeLessThan(-0.28);
+      const hood = new T.Matrix4(), chest = new T.Matrix4(), hips = new T.Matrix4();
+      const p = new T.Vector3(), q = new T.Vector3();
+      let clearance = Infinity;
+      for (v.hp = 3; v.hp >= 1; v.hp--) {
+        let last = Infinity;
+        for (const [anim, ticks] of [['rise', 60], ['idle', 1], ['windup', 30], ['rush', 27], ['attack', 16], ['recover', 72], ['dissolve', 24]] as const) {
+          for (let i = 0; i <= ticks; i++) {
+            v.anim = anim;
+            v.animProgress = i / ticks;
+            renderer.sync([v], FIXED_DT, (time += FIXED_DT));
+            if (!actor.root.visible) continue;
+            hood.copy(parts.hood.matrixWorld).invert();
+            chest.copy(parts.chest.matrixWorld).invert();
+            hips.copy(parts.hips.matrixWorld).invert();
+            // Actual sleeve and claw vertices against the hood and mantle cores, in their own tilted frames.
+            for (const { joint, local } of limbs) {
+              p.copy(local).applyMatrix4(parts[joint].matrixWorld);
+              q.copy(p).applyMatrix4(hood);
+              clearance = Math.min(clearance, Math.hypot(q.x / 0.35, q.y / 0.43, q.z / 0.36));
+              q.copy(p).applyMatrix4(chest);
+              clearance = Math.min(clearance, Math.hypot(q.x / 0.33, (q.y - 1.02) / 0.39, q.z / 0.25));
+              q.copy(p).applyMatrix4(hips);
+              if (q.y < 1.13) clearance = Math.min(clearance, Math.hypot(q.x / 0.31, q.z / 0.29));
+            }
+            const tip = p.copy(claw).applyMatrix4(parts.arrow.matrixWorld);
+            if ((anim === 'windup' && i >= 18) || anim === 'rush') {
+              expect(tip.x).toBeGreaterThan(1);
+              expect(tip.y).toBeGreaterThan(1.55);
+              expect(actor.rig.wisp!.charge).toBe(1);
+            }
+            const sample = scene.userData.weaponTips.get(v.id);
+            if (anim !== 'attack' || i < 3 || i > 7) {
+              expect(sample).toBeUndefined();
+              continue;
+            }
+            expect(tip.x).toBeLessThan(last);
+            last = tip.x;
+            expect(Math.abs(Math.atan2(tip.x, tip.z))).toBeLessThan(Math.PI / 9);
+            expect(Math.hypot(tip.x, tip.z)).toBeLessThanOrEqual(1.5);
+            expect(Math.abs(tip.y - 1.1 - tip.x * Math.tan(Math.PI / 12))).toBeLessThan(0.02);
+            if (i === 4) expect(tip.x).toBeGreaterThan(0.2);
+            if (i === 5) {
+              expect(Math.abs(tip.x)).toBeLessThan(0.01);
+              expect(tip.z).toBeGreaterThan(1.4);
+            }
+            expect(sample.tip.distanceTo(tip.applyQuaternion(actor.root.quaternion).add(v.pos))).toBeLessThan(0.003);
           }
         }
       }
+      expect(clearance).toBeGreaterThan(1);
     } finally {
-      guardian.dispose();
-      small.dispose();
+      renderer.dispose();
     }
   });
 

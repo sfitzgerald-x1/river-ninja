@@ -7,7 +7,7 @@ import type { Rig } from './pose';
 // The lane is harmless. The 16-tick planted stroke crosses the centre
 // of the wedge on tick 5; a spacing hold can freeze the view on tick 4.
 export const wispContact = 5 / 16;
-// Local-space keys at 60 Hz: hilt centre, steel axis, sharpened side.
+// Small wisps only. Local-space keys at 60 Hz: hilt centre, steel axis, sharpened side.
 // Bring the wrists down from high guard, then turn the edge through the
 // target. The *middle* of the sword passes through the lane on tick 5;
 // the point stays off-axis. Roll out low on the opposite side.
@@ -25,6 +25,24 @@ const cut = [
   [0.4801, 1.285, 0.5894, 0.5328, -0.7925, -0.2967, 0.4039, 0.5463, -0.7338],
   [0.4709, 1.2874, 0.5662, 0.5642, -0.7517, -0.3416, 0.2709, 0.5593, -0.7834],
 ] as const;
+// Empty Cowl only. Left wrist, bearing and lift from hanging fingers, in
+// actor space. At ticks 3–7 the middle claw traces the actual ±20° sector
+// on its 15° incline; the broader preparation and follow-through are dry.
+const rake = [
+  [0.82, 1.54, 0.13, 1.18, 1.93],
+  [0.75, 1.46, 0.41, 0.94, 1.79],
+  [0.57, 1.31, 0.66, 0.62, 1.66],
+  [0.33, 1.23, 0.85, 0.32, 1.57],
+  [0.20, 1.18, 0.96, 0.18, 1.57],
+  [0.046, 1.118, 1.025, 0, Math.PI / 2],
+  [-0.12, 1.06, 0.96, -0.18, 1.57],
+  [-0.25, 1.01, 0.85, -0.32, 1.57],
+  [-0.41, 0.91, 0.76, -0.60, 1.48],
+  [-0.53, 0.86, 0.68, -0.86, 1.39],
+  [-0.60, 0.83, 0.59, -1.06, 1.32],
+  [-0.63, 0.82, 0.55, -1.16, 1.29],
+] as const;
+// Both performances settle on the same tick.
 const through = cut.length - 1;
 const centre = wispContact * 16;
 const sides = ['R', 'L'] as const;
@@ -86,11 +104,54 @@ export class Wisp {
     m.compose(from, this.rotation.setFromUnitVectors(up, v.normalize()), this.scale);
   }
 
+  private rake(parts: Rig['parts'], t: number, lift: number, active: number, lunge: number) {
+    const k = Math.floor(this.tick), f = this.tick - k;
+    const a = rake[k], b = rake[Math.min(k + 1, through)];
+    const rise = 1 - smoothstep(0.52, 1, this.emerged);
+    const across = smoothstep(2, 7, this.tick) * active;
+    for (const side of sides) {
+      const striking = side === 'L', sign = striking ? 1 : -1;
+      const hand = this.hand.set(
+        sign * (0.362 + 0.03 * rise + 0.01 * Math.cos(t + sign)),
+        lift + 0.474 + 0.286 * rise + 0.037 * Math.sin(t + sign),
+        0.105 + 0.222 * rise,
+      );
+      let yaw = -0.54, pitch = -0.61;
+      if (striking) {
+        this.grip.fromArray(a).lerp(this.offset.fromArray(b), f);
+        hand.lerp(this.grip, active);
+        // Draw back against the rush. Return under the breast, not through it.
+        hand.z += 0.92 * across * (1 - active);
+        yaw = a[3] + (b[3] - a[3]) * f;
+        pitch = a[4] + (b[4] - a[4]) * f;
+      } else {
+        hand.lerp(this.offset.set(-0.55, 0.88, -0.12 - 0.39 * lunge), active);
+      }
+      const palm = (striking ? parts.arrow : parts.sash).matrixWorld;
+      // Compose with the matching hand socket as scratch, then publish the same pose there.
+      const turn = (striking ? parts.handL : parts.handR).matrixWorld;
+      const hang = 0.07 + rise * 0.88 - 0.095 * Math.sin(t + sign);
+      palm.makeRotationY(yaw * active)
+        .multiply(turn.makeRotationX(-hang - (pitch - hang) * active))
+        .multiply(turn.makeRotationY(1.2 * active))
+        .scale(this.scale.set(1 + 0.95 * active, 1 + 0.45 * active, 1 + 0.36 * active))
+        .setPosition(hand);
+      turn.copy(palm);
+      const shoulder = this.shoulder.set(0.366 * sign, 1.156, 0.022).applyMatrix4(parts.chest.matrixWorld);
+      const elbow = this.elbow.lerpVectors(shoulder, hand, 0.48);
+      elbow.x += sign * (0.067 + (striking ? 0.29 * across : 0));
+      elbow.y -= 0.09 + 0.04 * active;
+      if (striking) elbow.z += 0.28 * across;
+      this.sleeve((striking ? parts.upperL : parts.upperR).matrixWorld, shoulder, elbow);
+      this.sleeve((striking ? parts.armL : parts.armR).matrixWorld, elbow, hand);
+    }
+  }
+
   pose(v: CharacterView, parts: Rig['parts'], time: number) {
     const a = v.anim,
       p = clamp(v.animProgress, 0, 1);
     // Preserve the interrupted silhouette. A cancelled hold must not play
-    // a cut in recovery; a spirit killed mid-charge keeps its blade there.
+    // a cut in recovery; a spirit killed mid-charge keeps that arm pose.
     if (this.previous !== undefined && (a === 'dissolve' || (v.hp <= 0 && a !== 'rise'))) {
       // Retain the last grip, not the telegraph glow or the dash wake.
       this.charge = this.slip = 0;
@@ -136,6 +197,8 @@ export class Wisp {
       const scale = (1 - this.cowl.x * 0.21) * (1 + 0.34 * this.charge);
       const wick = this.offset.set(0, 1.022, 0.319).applyMatrix4(chest.matrixWorld);
       neck.matrixWorld.makeScale(scale, scale * (1 + 0.075 * Math.sin(t * 3)), scale).setPosition(wick);
+      this.rake(parts, t, lift, active, lunge);
+      return;
     } else {
       const flame = 0.068 + 0.026 * this.charge + 0.007 * Math.cos(2.3 * t);
       neck.matrixWorld
@@ -166,35 +229,17 @@ export class Wisp {
     this.flat.crossVectors(this.edge, this.blade).normalize();
     this.edge.crossVectors(this.blade, this.flat);
     sword.matrixWorld.makeBasis(this.flat, this.edge, this.blade).setPosition(this.grip);
-    // The guardian summons the blade between its closing palms. Keep the
-    // exact same live guard, plant and cutting edge as the smaller spirits.
-    const close = cowl ? smoothstep(0.41, 0.86, active) : 1;
-    if (cowl) sword.matrixWorld.scale(this.scale.setScalar(close));
     for (const side of sides) {
       const r = side === 'R',
         sign = r ? -1 : 1;
       const hand = this.hand.copy(this.grip).addScaledVector(this.blade, wispGrip[side]);
-      if (cowl) {
-        const reach = 1 - smoothstep(0.52, 1, this.emerged);
-        const wrist = this.offset.set(
-          sign * (0.362 + 0.03 * reach + 0.01 * Math.cos(t + sign)),
-          lift + 0.474 + 0.286 * reach + 0.037 * Math.sin(t + sign),
-          0.105 + 0.222 * reach,
-        );
-        hand.lerp(wrist, 1 - smoothstep(0, 0.86, active));
-        const open = r ? parts.sash : parts.arrow;
-        open.matrixWorld
-          .makeRotationX(-0.07 - reach * 0.88 - 0.55 * active + 0.095 * Math.sin(t + sign))
-          .scale(this.scale.setScalar(1 - close))
-          .setPosition(hand);
-      }
       const palm = r ? parts.handR : parts.handL;
       palm.matrixWorld.copy(sword.matrixWorld).setPosition(hand);
       if (!r) offhand.matrixWorld.copy(palm.matrixWorld);
-      const shoulder = this.shoulder.set((cowl ? 0.366 : 0.284) * sign, 1.156, 0.022).applyMatrix4(chest.matrixWorld);
+      const shoulder = this.shoulder.set(0.284 * sign, 1.156, 0.022).applyMatrix4(chest.matrixWorld);
       const elbow = this.elbow.lerpVectors(shoulder, hand, 0.48);
       const bend = 1 - smoothstep(0.28, 0.75, hand.distanceTo(shoulder));
-      elbow.x += sign * (0.038 + (cowl ? 0.035 : 0.129) * bend);
+      elbow.x += sign * (0.038 + 0.129 * bend);
       elbow.y -= 0.046 + 0.108 * bend;
       elbow.z -= 0.066 * bend;
       this.sleeve((r ? parts.upperR : parts.upperL).matrixWorld, shoulder, elbow);

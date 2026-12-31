@@ -1,9 +1,10 @@
 import * as T from 'three';
 import { Brush, type Ring } from './model';
 import { orderedFade, type Washes } from './paint';
-import { katana } from './paperVow';
 
-// The first ten inks share the Paper Vow blade's swatches, in winter blue.
+// End of the middle talon, also sampled by the swipe trail.
+export const cowlTip = [0, -0.286, -0.036] as const;
+
 const [black, slate, blue, ice, bone, fire, white, voidInk, gold, silver, rim, shred, halo, earth, mote] =
   [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14];
 const palette = ['090f20', '233654', '287fbb', '83d6ff', 'cad9dd', '57cfff', 'efffff', '020816', 'f3c372',
@@ -75,9 +76,11 @@ function sleeves(b: Brush) {
     b.joint = s < 0 ? 'sash' : 'arrow';
     b.loft(silver, [[0,-0.104,0,0.048,0.023], [0,-0.073,0,0.057,0.03], [0,0.036,0,0.034]], 10, 0.005);
     for (let i = -2; i <= 2; i++) {
-      const x = s * i * 0.024, h = 0.266 - i * i * (i === -2 ? 0.029 : 0.009);
-      b.loft(bone, [[x * 0.54,-0.019,0.025,0.003], [x,-0.086,0.02,0.014], [x * 1.25,-0.063 - h * 0.43,0.017,0.011],
-        [x * 1.23,-h,-0.009,0.008], [x * 1.06,-h - 0.02,-0.036,0.001]], 7, 0.003);
+      // Pale knuckles, then five split brush points curling back into ink.
+      const x = s * i * 0.027, h = -cowlTip[1] - i * i * (i === -2 ? 0.029 : 0.009);
+      const knuckle: Ring = [x * 1.44, -h * 0.64, 0.018, 0.016];
+      b.loft(bone, [[x * 0.54,-0.019,0.025,0.003], [x,-0.086,0.02,0.017], knuckle], 7, 0.003);
+      b.loft(blue, [knuckle, [x * 1.62,-h + 0.036,-0.003,0.011], [x * 1.53,-h,cowlTip[2],0.001]], 7, 0.005);
     }
   }
 }
@@ -112,7 +115,6 @@ export function emptyCowl(veil: boolean) {
     hood(b);
     mantle(b);
     sleeves(b);
-    katana(b, true);
   } else {
     b.joint = 'neck';
     b.oval(halo, 0, 0.056, 0, 0.193, 0.226, 0.184, 0, 16);

@@ -3,6 +3,7 @@ import type { CharacterView } from '../../core/contract';
 import { katanaPointY, katanaBow, katanaPointZ, katanaWidth, masterPointZ } from './dimensions';
 import type { Rig } from './pose';
 import { wispPoint } from './paperVow';
+import { cowlTip } from './emptyCowl';
 import { wandererBlade } from './wandererLight';
 
 // A borrowed sample of the displayed weapon, not the gameplay wedge. The
@@ -44,7 +45,13 @@ export class WeaponTip {
       } else if (v.ninjaClass === 'wisp') {
         // A projectile may cancel the charge after the actor published its pose this tick.
         if (v.hp <= 0 || v.anim === 'rise' || v.anim === 'dissolve') return false;
-        tip.set(...wispPoint);
+        if (v.maxHp === 3) {
+          // Only ink the part of the rake inside the marked wedge. In particular,
+          // don't let the history buffer join the harmless dash to the swipe.
+          if (v.anim !== 'attack' || v.animProgress < 3 / 16 || v.animProgress > 7 / 16) return false;
+          blade = arrow; // Empty Cowl's open left hand
+          tip.set(...cowlTip);
+        } else tip.set(...wispPoint);
       } else if (v.ninjaClass === 'berserker') {
         if (v.comboIndex % 2) blade = offhand;
         tip.set(0, 0.312, 1.031);
