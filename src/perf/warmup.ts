@@ -30,6 +30,7 @@
 // #453). The depth variants of casters seen only by on-demand or frozen lights are therefore not warmed. (The game's
 // sun auto-updates.)
 import * as THREE from 'three';
+import { numbersOf } from '../render/world/oneCopy';
 
 export interface WarmStats {
   ms: number;
@@ -395,9 +396,9 @@ export function oneOfEachMake(casters: readonly THREE.Object3D[]): Set<THREE.Obj
     const { attributes = {}, morphAttributes = {}, index } = o.geometry ?? {};
     const layout = Object.entries(attributes).map(([name, a]) => {
       const { data } = a as THREE.InterleavedBufferAttribute;
-      return [name, (data ?? a as THREE.BufferAttribute).array.constructor.name, a.itemSize, a.normalized, data?.stride, (a as THREE.InterleavedBufferAttribute).offset, (a as THREE.InstancedBufferAttribute).meshPerAttribute];
+      return [name, numbersOf(data ?? a as THREE.BufferAttribute), a.itemSize, a.normalized, data?.stride, (a as THREE.InterleavedBufferAttribute).offset, (a as THREE.InstancedBufferAttribute).meshPerAttribute];
     });
-    const key = JSON.stringify([o.type, o.customDepthMaterial!.uuid, layout, index?.array.constructor.name, Object.entries(morphAttributes).map(([k, l]) => [k, l?.length]),
+    const key = JSON.stringify([o.type, o.customDepthMaterial!.uuid, layout, index && numbersOf(index), Object.entries(morphAttributes).map(([k, l]) => [k, l?.length]),
       !!o.isInstancedMesh, !!o.instanceColor, !!o.morphTexture, !!o.isBatchedMesh, o.skeleton?.bones.length, o.matrixWorld.determinant() < 0]);
     const size = index?.count ?? attributes.position?.count ?? 0, had = best.get(key);
     if (!had || size < had[1]) best.set(key, [o, size]);

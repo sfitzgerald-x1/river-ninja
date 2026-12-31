@@ -50,6 +50,9 @@ const absent: PropertyDescriptor = {
   set(this: Shape, array: T.TypedArray) { own(this, array); },
 };
 
+/** What kind of numbers `at` holds, by name. Asked of `at.array` itself, numbers that are gone would come back for it. */
+export const numbersOf = (at: Shape): string => (Object.getOwnPropertyDescriptor(at, 'array')?.get ? gone.get(at)!.Numbers : at.array.constructor).name;
+
 /** `at`'s numbers, once sent, are the chip's alone. */
 function sendOnce(at: Shape | null | undefined, gl: WebGL2RenderingContext, isIndex = false): void {
   if (!at || kept.has(at) || at.usage !== T.StaticDrawUsage || at.array.byteLength < SMALL) return;

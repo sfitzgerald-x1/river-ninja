@@ -1,5 +1,6 @@
 import * as THREE from 'three';
-import { expect, it } from 'vitest';
+import { expect, it, vi } from 'vitest';
+import { lateRead, oneCopy } from '../render/world/oneCopy';
 import { changedBy, exposeShadowVariants, oneOfEachMake } from './warmup';
 
 // What the warm-up leaves out here is built in the middle of a fight instead, and nobody sees why it stuttered.
@@ -31,5 +32,11 @@ it('the shadow step draws the smallest caster of every make', () => {
   const given: THREE.Object3D[] = [], undo = exposeShadowVariants([scene], THREE.PCFShadowMap, undefined, undefined, given);
   expect(given.length).toBe(5);
   expect(oneOfEachMake(given)).toEqual(new Set([small, thin, many, bare]));
+  // on a phone the page has let its numbers go by now: telling the makes apart must not fetch them back
+  const told = vi.spyOn(lateRead, 'told');
+  oneCopy(scene, { getContext: () => ({ getParameter: () => ({}) }) } as never, true);
+  for (const o of given) for (const at of Object.values((o as THREE.Mesh).geometry.attributes)) (at as THREE.BufferAttribute).onUploadCallback();
+  expect(oneOfEachMake(given)).toEqual(new Set([small, thin, many, bare]));
+  expect(told).not.toHaveBeenCalled();
   undo();
 });
