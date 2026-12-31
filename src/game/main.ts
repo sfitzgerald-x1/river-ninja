@@ -1,3 +1,4 @@
+import '../render/fastShapes'; // (first: three's own loops over a shape's points, faster)
 import { awaitGardenChunk, canHideBootVeil } from './bootVeil';
 // Integrated game entry (3D). Owned by the captain. Wires every merged component together:
 //   world (Level) + mechanics (player, enemies, boss) + renderers (world, characters, VFX, HUD, ink post).

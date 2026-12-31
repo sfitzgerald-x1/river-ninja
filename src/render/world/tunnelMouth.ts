@@ -4,6 +4,7 @@ import { clamp, Rng, smoothstep } from '../../core/math';
 import { Heightfield } from '../../core/terrain';
 import { RIVER_TUNNEL, SOURCES, type Source } from '../../world/riverTunnel';
 import { caveDark } from '../ink/forestSnow';
+import { dropTriangles } from './brokenRock';
 import { column as columnAt, hash as hashAt, noise as noiseAt, tones, toneRock } from './rockShape';
 
 // WHERE THE SUMMER WOOD's BROOK COMES OUT OF THE ROCK. The heightfield under it is a slot open to the sky, closed by boxes
@@ -108,7 +109,7 @@ function tunnelMouth(map: Level, wash: T.ShaderMaterial, floor: T.BufferGeometry
   const slope = (x: number, z: number) => { const d = 0.9, gx = base(clamp(x + d, 60, 78), z) - base(clamp(x - d, 60, 78), z), gz = base(x, clamp(z + d, AREA.z0, AREA.z1)) - base(x, clamp(z - d, AREA.z0, AREA.z1)), l = Math.hypot(gx, gz) || 1; return [gx / l, gz / l] as const; };
   // (the slope's own paint, taken from the floor beside the cut, for the earth over the cave)
   const soil: { k: number; x: number; z: number }[] = [], fp = floor.attributes.position, names = ['color', 'paintMix', 'canopy', 'ice', 'damp'] as const;
-  if (L.walked) for (let k = 0; k < fp.count; k++) { const x = ux(fp.getX(k)), z = uz(fp.getZ(k)); if (x > 72 && x < AREA.x1 + 4 && ((z > z0 - 5 && z <= z0) || (z >= z1 && z < z1 + 5))) soil.push({ k, x, z }); }
+  if (L.walked) for (let k = 0, at = fp.array; k < fp.count; k++) { const x = ux(at[3 * k]), z = uz(at[3 * k + 2]); if (x > 72 && x < AREA.x1 + 4 && ((z > z0 - 5 && z <= z0) || (z >= z1 && z < z1 + 5))) soil.push({ k, x, z }); }
   const earthy: { id: number; from: number; much: number }[] = [];
   function vertex(i: number, j: number): number {
     const key = j * xs.length + i, seen = ids.get(key);
@@ -179,12 +180,7 @@ function tunnelMouth(map: Level, wash: T.ShaderMaterial, floor: T.BufferGeometry
   toneRock(wash);
   const hill = new T.Mesh(g, wash); hill.name = 'Brook · the rock it comes out of'; hill.receiveShadow = true;
   // those cells, and the slot's, leave the drawn floor
-  const p = floor.attributes.position, was = floor.index!, keep: number[] = [];
-  for (let i = 0; i < was.count; i += 3) {
-    const [a, b, c] = [was.getX(i), was.getX(i + 1), was.getX(i + 2)], x = ux((p.getX(a) + p.getX(b) + p.getX(c)) / 3), z = uz((p.getZ(a) + p.getZ(b) + p.getZ(c)) / 3);
-    if (!(x > AREA.x0 && x < AREA.x1 && z > AREA.z0 && z < AREA.z1 && (has(x, z) || slot(x, z)))) keep.push(a, b, c);
-  }
-  floor.setIndex(keep);
+  dropTriangles(floor, (cx, cz) => { const x = ux(cx), z = uz(cz); return x > AREA.x0 && x < AREA.x1 && z > AREA.z0 && z < AREA.z1 && (has(x, z) || slot(x, z)); });
 
   // --- the throat, the dark on the water, foam, roots and ferns: the welded kit
   const P: number[] = [], C: number[] = [], I: number[] = [], col = new T.Color();
