@@ -5,7 +5,7 @@ import { orderedFade, type Washes } from './paint';
 // End of the middle talon, also sampled by the swipe trail.
 export const cowlTip = [0, -0.286, -0.036] as const;
 
-const [black, slate, blue, ice, bone, fire, white, voidInk, gold, silver, rim, shred, halo, earth, mote] =
+const [black, slate, blue, ice, , fire, white, voidInk, gold, silver, rim, shred, halo, earth, mote] =
   [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14];
 const palette = ['090f20', '233654', '287fbb', '83d6ff', 'cad9dd', '57cfff', 'efffff', '020816', 'f3c372',
   '7a95ac', 'bef1ff', '182940', '389dff', '44bcff', '89e6ff'].map(hex => new T.Color('#' + hex).convertLinearToSRGB());
@@ -65,6 +65,28 @@ function mantle(b: Brush) {
     [s * 0.083,0.054,0,0.012], [s * 0.072,0.112,0,0.001]], 7, 0);
 }
 
+// A hooked silhouette even at rest. The thumb opposes the four scythes;
+// length comes from the high arch, not from pushing the hit point out.
+function talons(b: Brush, side: number) {
+  b.loft(black, [[0,0.034,0,0.036], [0,-0.057,0.017,0.054,0.037],
+    [0,-0.106,0.044,0.064,0.031], [0,-0.131,0.046,0.021]], 9, 0.006);
+  const thumb: Ring = [-side * 0.09, -0.136, -0.071, 0.015];
+  b.loft(slate, [[0,-0.037,0,0.021], [-side * 0.071,-0.081,-0.039,0.024], thumb], 7, 0.004);
+  b.loft(blue, [thumb, [-side * 0.077,-0.187,-0.064,0.009], [-side * 0.05,-0.213,-0.026,0.001]], 6, 0.003);
+  for (let i = -1; i <= 2; i++) {
+    const x = side * i * 0.036, h = -cowlTip[1] - i * i * 0.017;
+    const peak = 0.155 - 0.011 * i * i;
+    const crook: Ring = [x * 1.45, -h * 0.66, peak, 0.013];
+    b.loft(slate, [[x * 0.64,-0.073,0.024,0.021], [x,-0.119,0.082,0.022], crook], 7, 0.004);
+    const bend: Ring = [x * 1.71, -h * 0.91, peak * 0.69, 0.011];
+    b.loft(black, [crook, bend, [x * 1.81,-h * 0.97,0.041,0.007],
+      [x * 1.77,-h,cowlTip[2] - 0.011 * i * i,0.001]], 7, 0.003);
+    // Short split of cold light on the cutting edge, tapering before the torn point.
+    b.loft(ice, [[crook[0],crook[1],peak + 0.011,0.001], [bend[0],bend[1] - 0.009,bend[2],0.006],
+      [x * 1.81,-h * 0.993,0.043,0.004], [x * 1.8,-h * 0.995,0.007,0.001]], 5, 0);
+  }
+}
+
 function sleeves(b: Brush) {
   for (const s of [-1, 1]) {
     b.joint = s < 0 ? 'upperR' : 'upperL';
@@ -74,14 +96,7 @@ function sleeves(b: Brush) {
     b.plate(black, 0, 0.51, 0, 0.108, 0.44, 0.109, 0.82, 0.005);
     b.loft(ice, [[0,0.571,0,0.109], [0,0.618,0,0.107]], 14, 0);
     b.joint = s < 0 ? 'sash' : 'arrow';
-    b.loft(silver, [[0,-0.104,0,0.048,0.023], [0,-0.073,0,0.057,0.03], [0,0.036,0,0.034]], 10, 0.005);
-    for (let i = -2; i <= 2; i++) {
-      // Pale knuckles, then five split brush points curling back into ink.
-      const x = s * i * 0.027, h = -cowlTip[1] - i * i * (i === -2 ? 0.029 : 0.009);
-      const knuckle: Ring = [x * 1.44, -h * 0.64, 0.018, 0.016];
-      b.loft(bone, [[x * 0.54,-0.019,0.025,0.003], [x,-0.086,0.02,0.017], knuckle], 7, 0.003);
-      b.loft(blue, [knuckle, [x * 1.62,-h + 0.036,-0.003,0.011], [x * 1.53,-h,cowlTip[2],0.001]], 7, 0.005);
-    }
+    talons(b, s);
   }
 }
 

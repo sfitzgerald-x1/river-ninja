@@ -29,18 +29,18 @@ const cut = [
 // actor space. At ticks 3–7 the middle claw traces the actual ±20° sector
 // on its 15° incline; the broader preparation and follow-through are dry.
 const rake = [
-  [0.82, 1.54, 0.13, 1.18, 1.93],
-  [0.75, 1.46, 0.41, 0.94, 1.79],
-  [0.57, 1.31, 0.66, 0.62, 1.66],
+  [0.82, 1.59, 0.13, 0.63, 1.72],
+  [0.75, 1.48, 0.41, 0.65, 1.69],
+  [0.57, 1.31, 0.66, 0.57, 1.62],
   [0.33, 1.23, 0.85, 0.32, 1.57],
   [0.20, 1.18, 0.96, 0.18, 1.57],
   [0.046, 1.118, 1.025, 0, Math.PI / 2],
   [-0.12, 1.06, 0.96, -0.18, 1.57],
   [-0.25, 1.01, 0.85, -0.32, 1.57],
-  [-0.41, 0.91, 0.76, -0.60, 1.48],
-  [-0.53, 0.86, 0.68, -0.86, 1.39],
-  [-0.60, 0.83, 0.59, -1.06, 1.32],
-  [-0.63, 0.82, 0.55, -1.16, 1.29],
+  [-0.41, 0.91, 0.76, -0.60, 1.33],
+  [-0.53, 0.83, 0.68, -0.86, 0.94],
+  [-0.60, 0.74, 0.59, -1.06, 0.53],
+  [-0.63, 0.68, 0.55, -1.16, 0.22],
 ] as const;
 // Both performances settle on the same tick.
 const through = cut.length - 1;
@@ -109,6 +109,8 @@ export class Wisp {
     const a = rake[k], b = rake[Math.min(k + 1, through)];
     const rise = 1 - smoothstep(0.52, 1, this.emerged);
     const across = smoothstep(2, 7, this.tick) * active;
+    const cock = 1 - smoothstep(0, 3, this.tick);
+    const sink = smoothstep(7, through, this.tick);
     for (const side of sides) {
       const striking = side === 'L', sign = striking ? 1 : -1;
       const hand = this.hand.set(
@@ -116,7 +118,7 @@ export class Wisp {
         lift + 0.474 + 0.286 * rise + 0.037 * Math.sin(t + sign),
         0.105 + 0.222 * rise,
       );
-      let yaw = -0.54, pitch = -0.61;
+      let yaw = -0.37, pitch = -0.78;
       if (striking) {
         this.grip.fromArray(a).lerp(this.offset.fromArray(b), f);
         hand.lerp(this.grip, active);
@@ -125,16 +127,21 @@ export class Wisp {
         yaw = a[3] + (b[3] - a[3]) * f;
         pitch = a[4] + (b[4] - a[4]) * f;
       } else {
-        hand.lerp(this.offset.set(-0.55, 0.88, -0.12 - 0.39 * lunge), active);
+        hand.lerp(this.offset.set(-0.50, 0.79, -0.21 - 0.35 * lunge), active);
       }
       const palm = (striking ? parts.arrow : parts.sash).matrixWorld;
       // Compose with the matching hand socket as scratch, then publish the same pose there.
       const turn = (striking ? parts.handL : parts.handR).matrixWorld;
       const hang = 0.07 + rise * 0.88 - 0.095 * Math.sin(t + sign);
+      // Cock back on the tell; keep the original socket through the five
+      // contact samples. Roll down into the cuff as the arm comes home.
+      const arch = striking ? cock * active : 0;
+      const roll = striking ? 1.2 - 1.56 * cock - 0.94 * sink : -0.38;
+      const tuck = 1 - (striking ? 1 - sink * 0.4 : 0.59) * active;
       palm.makeRotationY(yaw * active)
         .multiply(turn.makeRotationX(-hang - (pitch - hang) * active))
-        .multiply(turn.makeRotationY(1.2 * active))
-        .scale(this.scale.set(1 + 0.95 * active, 1 + 0.45 * active, 1 + 0.36 * active))
+        .multiply(turn.makeRotationY(roll * active))
+        .scale(this.scale.set(1.95 - 1.28 * tuck, 1.45 - 0.81 * tuck + 0.34 * arch, 1.36 - 0.73 * tuck + 0.62 * arch))
         .setPosition(hand);
       turn.copy(palm);
       const shoulder = this.shoulder.set(0.366 * sign, 1.156, 0.022).applyMatrix4(parts.chest.matrixWorld);

@@ -854,7 +854,7 @@ describe('Paper Vow wisp', () => {
     }
   });
 
-  it('rakes with an open hand on all three lives, publishing only the claw crossing the planted wedge', async () => {
+  it('rakes with hooked talons on all three lives, publishing only the claw crossing the planted wedge', async () => {
     const scene = new T.Scene(), renderer = new InkCharacterRenderer();
     renderer.init(scene);
     await renderer.ready;
@@ -864,7 +864,7 @@ describe('Paper Vow wisp', () => {
       renderer.sync([v], FIXED_DT, time);
       const actor = renderer['actors'].get(v.id)!, { parts } = actor.rig;
       const limbs: { joint: Joint; local: T.Vector3 }[] = [];
-      const claw = new T.Vector3();
+      const claw = new T.Vector3(), crook = new T.Vector3();
       // Body and veil; the outline reuses the body mesh.
       for (const child of [actor.root.children[0], actor.root.children[2]]) {
         const { swatch, position } = (child as T.Mesh).geometry.attributes;
@@ -874,7 +874,9 @@ describe('Paper Vow wisp', () => {
           used.add(joint);
           if (!['sash', 'arrow', 'armR', 'armL', 'upperR', 'upperL'].includes(joint)) continue;
           const local = new T.Vector3().fromBufferAttribute(position, i);
-          if (joint === 'arrow' && local.y < claw.y) claw.copy(local);
+          // The light along the outer bend can overhang the curved point.
+          if (joint === 'arrow' && local.z < 0 && local.y < claw.y) claw.copy(local);
+          if (joint === 'arrow' && Math.abs(local.x) < 0.02 && local.z > crook.z) crook.copy(local);
           if (!joint.startsWith('upper') || local.y > 0.45) limbs.push({ joint, local }); // exclude the shoulder seam
         }
         expect(used.has('sword') || used.has('offhand')).toBe(false);
@@ -909,6 +911,16 @@ describe('Paper Vow wisp', () => {
               expect(tip.x).toBeGreaterThan(1);
               expect(tip.y).toBeGreaterThan(1.55);
               expect(actor.rig.wisp!.charge).toBe(1);
+              // The knuckle hooks down and towards the player, never a flat wave.
+              const arch = q.copy(crook).applyMatrix4(parts.arrow.matrixWorld);
+              expect(arch.y - tip.y).toBeGreaterThan(0.24);
+              expect(tip.z - arch.z).toBeGreaterThan(0.1);
+              expect(point(parts.sash).z).toBeLessThan(0);
+            }
+            if (anim === 'recover') {
+              const wrist = point(parts.arrow);
+              expect(wrist.y - tip.y).toBeGreaterThan(0.14);
+              if (i >= 67) expect(wrist.distanceTo(tip)).toBeLessThan(0.2);
             }
             const sample = scene.userData.weaponTips.get(v.id);
             if (anim !== 'attack' || i < 3 || i > 7) {
