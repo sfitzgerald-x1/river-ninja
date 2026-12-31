@@ -375,14 +375,7 @@ function skin(level: Level, rock: Rock, geometry: T.BufferGeometry): Skin {
   }
 
   // out go the old triangles of these cells
-  const pos = geometry.attributes.position, index = geometry.index!, keep: number[] = [];
-  let removed = 0;
-  for (let i = 0; i < index.count; i += 3) {
-    const a = index.getX(i), b = index.getX(i + 1), c = index.getX(i + 2);
-    if (has((pos.getX(a) + pos.getX(b) + pos.getX(c)) / 3, (pos.getZ(a) + pos.getZ(b) + pos.getZ(c)) / 3)) removed++;
-    else keep.push(a, b, c);
-  }
-  for (const v of tris) keep.push(v);
+  const removed = dropTriangles(geometry, has, tris);
   for (const [name, a] of src) {
     const more = extra.get(name)!, all = new (a.array.constructor as Float32ArrayConstructor)(a.array.length + more.length);
     all.set(a.array as unknown as Float32Array); all.set(more, a.array.length);
@@ -391,9 +384,25 @@ function skin(level: Level, rock: Rock, geometry: T.BufferGeometry): Skin {
   const light = new Int8Array(4 * (old + count));
   light.set(geometry.attributes.rockTone.array); light.set(tones, 4 * old);
   geometry.setAttribute('rockTone', new T.BufferAttribute(light, 4, true));
-  geometry.setIndex(new T.BufferAttribute(new Uint32Array(keep), 1));
   dress(geometry, old, tris);
   return { rock: rock.name, first: old, count, triangles: tris.length / 3, removed };
+}
+
+/** Takes the triangles whose middle `out` names from a ground of plain floats, puts `more` after the rest, and tells how many went.
+ *  The ground has some hundred thousand triangles and every rock and tunnel mouth asks it anew, so it is read straight from its lists. */
+export function dropTriangles(geometry: T.BufferGeometry, out: (x: number, z: number) => boolean, more: readonly number[] = []): number {
+  const at = geometry.attributes.position.array, was = geometry.index!.array, keep = new Uint32Array(was.length + more.length);
+  let n = 0;
+  for (let i = 0; i < was.length; i += 3) {
+    const a = was[i], b = was[i + 1], c = was[i + 2];
+    if (out((at[3 * a] + at[3 * b] + at[3 * c]) / 3, (at[3 * a + 2] + at[3 * b + 2] + at[3 * c + 2]) / 3)) continue;
+    keep[n] = a; keep[n + 1] = b; keep[n + 2] = c;
+    n += 3;
+  }
+  const removed = (was.length - n) / 3;
+  keep.set(more, n);
+  geometry.setIndex(new T.BufferAttribute(keep.slice(0, n + more.length), 1));
+  return removed;
 }
 
 /** The sun stands behind these walls all day, so their faces lie in one flat shade: the brush lays the tone in. On this level's ground only. */
