@@ -51,6 +51,7 @@ import { escarpments } from './escarpment';
 import { moatBanks } from './moatBanks';
 import { moatShingle } from './moatShingle';
 import { scarpShade } from './scarpShade';
+import { shadowSheet } from './shadowSheet';
 import { courtWash, undergrowth } from './valley';
 import { dragonSeal } from './empress';
 import { palaceRim } from './palaceRim';
@@ -319,6 +320,7 @@ export class InkWorldRenderer implements WorldRenderer {
     sun.position.copy(this.sunOffset);
     sun.castShadow = true;
     sun.shadow.mapSize.set(2048, 2048);
+    sun.shadow.map = shadowSheet(2048);
     Object.assign(sun.shadow.camera, { left: -34, right: 34, top: 34, bottom: -34, near: 1, far: 204 });
     sun.shadow.camera.layers.enable(SHADOW_LAYER);
     sun.shadow.camera.updateProjectionMatrix();
