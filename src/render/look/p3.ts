@@ -1,4 +1,14 @@
 import type { ShaderMaterial, WebGLRenderer } from 'three';
+import { browserStorage } from './tierFallback';
+
+// On for whoever has never touched the switch (the user, 31 Dec); only a choice is stored.
+export const RICHER_KEY = 'rn-richer-colours';
+export function richerColours(storage: Pick<Storage, 'getItem'> | null = browserStorage()): boolean {
+  try { return storage?.getItem(RICHER_KEY) !== 'off'; } catch { return true; }
+}
+export function saveRicherColours(on: boolean, storage: Pick<Storage, 'setItem'> | null = browserStorage()): void {
+  try { storage?.setItem(RICHER_KEY, on ? 'on' : 'off'); } catch { /* storage is optional */ }
+}
 
 // Linear sRGB -> XYZ D65 -> linear Display P3, in GLSL column order.
 // Both spaces use the sRGB transfer curve. The resolved path can store
@@ -91,7 +101,7 @@ export function installP3(renderer: WebGLRenderer, material: ShaderMaterial, ena
 
   const wide = { value: false };
   let ui: ReturnType<typeof control> | undefined;
-  let selected = false;
+  let selected = richerColours();
   let active = enabled.value;
 
   function setSpace(space: PredefinedColorSpace) {
@@ -134,7 +144,7 @@ export function installP3(renderer: WebGLRenderer, material: ShaderMaterial, ena
       material.needsUpdate = true;
     }
     if (!gamut.matches) return;
-    ui = control(parent, () => { selected = !selected; sync(); });
+    ui = control(parent, () => { selected = !selected; saveRicherColours(selected); sync(); });
     sync();
   }
   const modern = typeof gamut.addEventListener === 'function' && typeof gamut.removeEventListener === 'function';
